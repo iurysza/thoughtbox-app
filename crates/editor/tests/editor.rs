@@ -118,7 +118,11 @@ fn bold_italic_and_spans() {
     e.select(9..9);
     assert!(e.toggle_bold());
     let spans = e.spans();
-    let bold: Vec<_> = spans.iter().filter(|s| s.bold).map(|s| s.range.clone()).collect();
+    let bold: Vec<_> = spans
+        .iter()
+        .filter(|s| s.bold)
+        .map(|s| s.range.clone())
+        .collect();
     assert_eq!(bold, vec![8..12]);
     e.select(0..4);
     e.toggle_italic();
@@ -146,7 +150,11 @@ fn alternatives_create_add_cycle_and_save() {
     let mut e = ed("It is a test of things.");
     e.select(9..9);
     let id = e.create_group().expect("group");
-    assert_eq!(e.encode(), "It is a test of things.\n", "a group of one is not saved");
+    assert_eq!(
+        e.encode(),
+        "It is a test of things.\n",
+        "a group of one is not saved"
+    );
     assert_eq!(e.add_variant(&id, "trial"), Some(1));
     assert_eq!(e.text(), "It is a trial of things.");
     let alts = e.alternatives();
@@ -156,11 +164,18 @@ fn alternatives_create_add_cycle_and_save() {
     e.select(10..10);
     assert!(e.cycle(1));
     assert_eq!(e.text(), "It is a test of things.");
-    assert_eq!(e.selection(), 12..12, "the caret goes to the end of the new text");
+    assert_eq!(
+        e.selection(),
+        12..12,
+        "the caret goes to the end of the new text"
+    );
     assert!(e.cycle(-1));
     assert_eq!(e.text(), "It is a trial of things.");
     let file = e.encode();
-    assert!(file.starts_with("It is a trial of things.\n\n<!-- write_on {\"version\":1,"), "{file}");
+    assert!(
+        file.starts_with("It is a trial of things.\n\n<!-- write_on {\"version\":1,"),
+        "{file}"
+    );
     let mut back = Editor::decode(&file);
     assert_eq!(back.text(), "It is a trial of things.");
     assert_eq!(back.alternatives()[0].range, 8..13);
@@ -191,7 +206,11 @@ fn cycling_is_not_an_undo_step() {
     e.cycle(1);
     assert_eq!(e.text(), "one two");
     e.undo();
-    assert_eq!(e.text(), "one two", "undo takes back the added version, not the swap");
+    assert_eq!(
+        e.text(),
+        "one two",
+        "undo takes back the added version, not the swap"
+    );
     assert!(e.alternatives().is_empty());
 }
 
@@ -240,7 +259,10 @@ fn decode_reads_the_original_fixture() {
     assert_eq!(e.note(), None);
     assert_eq!(e.lines()[1].kind, LineKind::Heading(1));
     let alts = e.alternatives();
-    assert_eq!(alts.iter().map(|a| a.range.clone()).collect::<Vec<_>>(), vec![1..11, 21..25]);
+    assert_eq!(
+        alts.iter().map(|a| a.range.clone()).collect::<Vec<_>>(),
+        vec![1..11, 21..25]
+    );
     assert_eq!(e.encode(), file);
 }
 
@@ -259,7 +281,10 @@ fn keys_without_vim() {
     e.key("Shift+Left");
     assert_eq!(e.selection(), 7..8);
     e.key("Ctrl+B");
-    assert!(e.spans().iter().any(|s| s.bold && s.range == (7..8)), "bold acts on the exact selection");
+    assert!(
+        e.spans().iter().any(|s| s.bold && s.range == (7..8)),
+        "bold acts on the exact selection"
+    );
 }
 
 #[test]
@@ -267,7 +292,11 @@ fn vim_normal_insert_and_operators() {
     let mut e = ed("one two three\nfour five");
     e.set_vim(true);
     assert_eq!(e.vim_mode(), VimMode::Normal);
-    assert_eq!(e.selection(), 22..22, "the block caret sits on the last character");
+    assert_eq!(
+        e.selection(),
+        22..22,
+        "the block caret sits on the last character"
+    );
     assert!(!e.insert("x"), "keys are commands in normal mode");
     for k in ["g", "g"] {
         e.key(k);
@@ -298,9 +327,17 @@ fn vim_normal_insert_and_operators() {
     assert_eq!(e.text(), "four five\ntwo ree");
     e.key("Escape");
     assert_eq!(e.vim_mode(), VimMode::Normal);
-    assert_eq!(e.selection(), 12..12, "Escape steps back onto the last typed character");
+    assert_eq!(
+        e.selection(),
+        12..12,
+        "Escape steps back onto the last typed character"
+    );
     e.key("u");
-    assert_eq!(e.text(), "four five\n ree", "as in the original, the typing is its own step");
+    assert_eq!(
+        e.text(),
+        "four five\n ree",
+        "as in the original, the typing is its own step"
+    );
     e.key("u");
     assert_eq!(e.text(), "four five\none ree");
     e.key("A");
@@ -351,13 +388,21 @@ fn vim_versions_keys_cycle_groups() {
     e.select(4..4);
     assert!(e.key("Tab"));
     assert_eq!(e.text(), "say hello now");
-    assert_eq!(e.selection(), 4..4, "the block caret rests on the group's first character");
+    assert_eq!(
+        e.selection(),
+        4..4,
+        "the block caret rests on the group's first character"
+    );
     e.key("Ctrl+N");
     assert_eq!(e.text(), "say hi now");
     e.key("v");
     e.key("Shift+Tab");
     assert_eq!(e.text(), "say hello now");
-    assert_eq!(e.selection(), 4..9, "visual mode reselects the shown version");
+    assert_eq!(
+        e.selection(),
+        4..9,
+        "visual mode reselects the shown version"
+    );
     assert_eq!(e.vim_mode(), VimMode::Visual);
 }
 

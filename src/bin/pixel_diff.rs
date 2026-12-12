@@ -241,8 +241,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
 }
 
 fn load_rgb(path: &Path) -> Result<RgbImage, String> {
-    let img = image::open(path)
-        .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
+    let img = image::open(path).map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
     Ok(img.to_rgb8())
 }
 
@@ -404,9 +403,7 @@ fn compare_images(
     }
 
     let (w, h) = reference.dimensions();
-    let crop = crop_opt
-        .unwrap_or(Rect { x: 0, y: 0, w, h })
-        .clamped(w, h);
+    let crop = crop_opt.unwrap_or(Rect { x: 0, y: 0, w, h }).clamped(w, h);
 
     if crop.w == 0 || crop.h == 0 {
         return Err("effective crop rectangle is empty".to_string());
@@ -457,7 +454,11 @@ fn compare_images(
             for y in r.y..(r.y + r.h) {
                 for x in r.x..(r.x + r.w) {
                     if !masks.iter().any(|m| m.contains(x, y)) {
-                        acc.record(*reference.get_pixel(x, y), *actual.get_pixel(x, y), tolerance);
+                        acc.record(
+                            *reference.get_pixel(x, y),
+                            *actual.get_pixel(x, y),
+                            tolerance,
+                        );
                     }
                 }
             }
@@ -583,10 +584,9 @@ fn run() -> Result<ExitCode, String> {
                 );
                 for r in &report.regions {
                     match r.bbox {
-                        Some(b) => println!(
-                            "  {:24} bbox=({}, {}) {}x{}",
-                            r.name, b.x, b.y, b.w, b.h
-                        ),
+                        Some(b) => {
+                            println!("  {:24} bbox=({}, {}) {}x{}", r.name, b.x, b.y, b.w, b.h)
+                        }
                         None => println!("  {:24} empty", r.name),
                     }
                 }
@@ -623,9 +623,8 @@ fn run() -> Result<ExitCode, String> {
                 if let Some(parent) = path.parent()
                     && !parent.as_os_str().is_empty()
                 {
-                    std::fs::create_dir_all(parent).map_err(|e| {
-                        format!("failed to create dir '{}': {e}", parent.display())
-                    })?;
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
                 }
                 img.save(path)
                     .map_err(|e| format!("failed to save diff image '{}': {e}", path.display()))?;
@@ -733,7 +732,12 @@ mod tests {
         b.put_pixel(1, 1, Rgb([255, 0, 0]));
         b.put_pixel(8, 8, Rgb([10, 0, 0]));
 
-        let mask = Rect { x: 0, y: 0, w: 4, h: 4 };
+        let mask = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+        };
         let (rep, diff) = compare_images(&a, &b, 2, &[mask], None, false, true).unwrap();
 
         assert_eq!(rep.full_frame.diff_pixels, 2);

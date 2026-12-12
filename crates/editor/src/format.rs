@@ -23,7 +23,7 @@ use crate::chars::{is_letter_or_number, trim_end};
 use crate::emphasis::{read_emphasis, reading_of, write_emphasis};
 use crate::json::{self, Json};
 use crate::links::safe_href;
-use crate::model::{is_id, Block, BlockKind, Groups, Run, VariantGroup};
+use crate::model::{Block, BlockKind, Groups, Run, VariantGroup, is_id};
 
 const OVERFLOW_MARK: &str = "<!-- overflow -->";
 const META_OPEN: &str = "<!-- write_on ";
@@ -41,7 +41,12 @@ pub struct DocState {
 
 impl Default for DocState {
     fn default() -> DocState {
-        DocState { blocks: vec![Block::blank()], groups: Groups::default(), overflow: String::new(), reviews: None }
+        DocState {
+            blocks: vec![Block::blank()],
+            groups: Groups::default(),
+            overflow: String::new(),
+            reviews: None,
+        }
     }
 }
 
@@ -55,9 +60,14 @@ fn decode_entities(text: &str) -> String {
         let after = &rest[amp + 1..];
         let name_len = after.find(';').filter(|&semi| {
             let name = &after[..semi];
-            !name.is_empty() && (name.bytes().all(|b| b.is_ascii_alphabetic())
-                || (name.len() > 1 && name.starts_with('#') && name[1..].bytes().all(|b| b.is_ascii_digit()))
-                || (name.len() > 2 && (name.starts_with("#x") || name.starts_with("#X")) && name[2..].bytes().all(|b| b.is_ascii_hexdigit())))
+            !name.is_empty()
+                && (name.bytes().all(|b| b.is_ascii_alphabetic())
+                    || (name.len() > 1
+                        && name.starts_with('#')
+                        && name[1..].bytes().all(|b| b.is_ascii_digit()))
+                    || (name.len() > 2
+                        && (name.starts_with("#x") || name.starts_with("#X"))
+                        && name[2..].bytes().all(|b| b.is_ascii_hexdigit())))
         });
         let Some(len) = name_len else {
             out.push('&');
@@ -66,8 +76,14 @@ fn decode_entities(text: &str) -> String {
         };
         let name = &after[..len];
         let decoded = if let Some(num) = name.strip_prefix('#') {
-            let code = if num.starts_with(['x', 'X']) { u32::from_str_radix(&num[1..], 16).ok() } else { num.parse::<u32>().ok() };
-            code.filter(|&c| c > 0 && c <= 0x10ffff).and_then(char::from_u32).map(String::from)
+            let code = if num.starts_with(['x', 'X']) {
+                u32::from_str_radix(&num[1..], 16).ok()
+            } else {
+                num.parse::<u32>().ok()
+            };
+            code.filter(|&c| c > 0 && c <= 0x10ffff)
+                .and_then(char::from_u32)
+                .map(String::from)
         } else {
             match name.to_ascii_lowercase().as_str() {
                 "amp" => Some("&".into()),
@@ -94,11 +110,18 @@ fn decode_entities(text: &str) -> String {
 }
 
 fn escape_attribute(value: &str) -> String {
-    value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn escape_text(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\u{a0}', "&nbsp;")
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\u{a0}', "&nbsp;")
 }
 
 fn attributes(source: &str) -> Vec<(String, String)> {
@@ -133,9 +156,15 @@ fn attributes(source: &str) -> Vec<(String, String)> {
                     value = chars[k + 1..k + 1 + close].iter().collect();
                     i = k + 2 + close;
                 }
-            } else if k < chars.len() && !chars[k].is_whitespace() && !matches!(chars[k], '"' | '\'' | '>') {
+            } else if k < chars.len()
+                && !chars[k].is_whitespace()
+                && !matches!(chars[k], '"' | '\'' | '>')
+            {
                 let vs = k;
-                while k < chars.len() && !chars[k].is_whitespace() && !matches!(chars[k], '"' | '\'' | '>') {
+                while k < chars.len()
+                    && !chars[k].is_whitespace()
+                    && !matches!(chars[k], '"' | '\'' | '>')
+                {
                     k += 1;
                 }
                 value = chars[vs..k].iter().collect();
@@ -152,7 +181,10 @@ fn attributes(source: &str) -> Vec<(String, String)> {
 }
 
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    attrs
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.as_str())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -174,9 +206,23 @@ fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
         }
     }
     let mut block = match kind {
-        Parsed::Kind(k @ (BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol | BlockKind::H(_))) => Block { kind: k, vid: None, runs: merged },
+        Parsed::Kind(
+            k @ (BlockKind::Code
+            | BlockKind::Quote
+            | BlockKind::Ul
+            | BlockKind::Ol
+            | BlockKind::H(_)),
+        ) => Block {
+            kind: k,
+            vid: None,
+            runs: merged,
+        },
         _ if merged.is_empty() => return Block::blank(),
-        Parsed::Plain => Block { kind: BlockKind::P, vid: None, runs: merged },
+        Parsed::Plain => Block {
+            kind: BlockKind::P,
+            vid: None,
+            runs: merged,
+        },
         _ => {
             let text: String = merged.iter().map(|r| r.text.as_str()).collect();
             match heading_marker(&text) {
@@ -185,9 +231,17 @@ fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
                     if merged[0].text.is_empty() {
                         merged.remove(0);
                     }
-                    Block { kind: BlockKind::H(level), vid: None, runs: merged }
+                    Block {
+                        kind: BlockKind::H(level),
+                        vid: None,
+                        runs: merged,
+                    }
                 }
-                _ => Block { kind: BlockKind::P, vid: None, runs: merged },
+                _ => Block {
+                    kind: BlockKind::P,
+                    vid: None,
+                    runs: merged,
+                },
             }
         }
     };
@@ -200,7 +254,8 @@ fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
 /// The level of a `#{1,6} ` marker at the start of `text`.
 fn heading_marker(text: &str) -> Option<u8> {
     let hashes = text.bytes().take_while(|b| *b == b'#').count();
-    ((1..=6).contains(&hashes) && text.as_bytes().get(hashes) == Some(&b' ')).then_some(hashes as u8)
+    ((1..=6).contains(&hashes) && text.as_bytes().get(hashes) == Some(&b' '))
+        .then_some(hashes as u8)
 }
 
 struct OpenSpan {
@@ -219,20 +274,26 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
     let mut spans: Vec<OpenSpan> = Vec::new();
     let mut links: Vec<Option<String>> = Vec::new();
     let (mut bold, mut italic, mut underline, mut code) = (0usize, 0usize, 0usize, 0usize);
-    let id_of = |attrs: &[(String, String)], unread: &mut Option<&mut Vec<String>>| -> Option<String> {
-        let value = attr(attrs, "data-vid").filter(|v| !v.is_empty())?;
-        if is_id(value) {
-            return Some(value.to_string());
-        }
-        if let Some(list) = unread.as_mut()
-            && !list.iter().any(|v| v == value) {
+    let id_of =
+        |attrs: &[(String, String)], unread: &mut Option<&mut Vec<String>>| -> Option<String> {
+            let value = attr(attrs, "data-vid").filter(|v| !v.is_empty())?;
+            if is_id(value) {
+                return Some(value.to_string());
+            }
+            if let Some(list) = unread.as_mut()
+                && !list.iter().any(|v| v == value)
+            {
                 list.push(value.to_string());
             }
-        None
-    };
+            None
+        };
     macro_rules! close {
         () => {{
-            blocks.push(finish_block(kind, block_vid.take(), std::mem::take(&mut runs)));
+            blocks.push(finish_block(
+                kind,
+                block_vid.take(),
+                std::mem::take(&mut runs),
+            ));
             open = false;
             kind = Parsed::Auto;
             spans.clear();
@@ -262,7 +323,9 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                     let tag = html[name_start..j].to_ascii_lowercase();
                     let raw_attrs = &html[j..j + gt];
                     i = j + gt + 1;
-                    let heading_tag = tag.len() == 2 && tag.starts_with('h') && matches!(tag.as_bytes()[1], b'1'..=b'6');
+                    let heading_tag = tag.len() == 2
+                        && tag.starts_with('h')
+                        && matches!(tag.as_bytes()[1], b'1'..=b'6');
                     if tag == "p" || tag == "div" || heading_tag {
                         if open {
                             close!();
@@ -272,7 +335,9 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                             let attrs = attributes(raw_attrs);
                             block_vid = id_of(&attrs, &mut unread);
                             let list = attr(&attrs, "data-list");
-                            let h_attr = attr(&attrs, "data-h").and_then(|v| crate::chars::trim(v).parse::<f64>().ok()).unwrap_or(0.0);
+                            let h_attr = attr(&attrs, "data-h")
+                                .and_then(|v| crate::chars::trim(v).parse::<f64>().ok())
+                                .unwrap_or(0.0);
                             kind = if attr(&attrs, "data-code").is_some() {
                                 Parsed::Kind(BlockKind::Code)
                             } else if attr(&attrs, "data-quote").is_some() {
@@ -296,7 +361,10 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                             spans.pop();
                         } else {
                             let attrs = attributes(raw_attrs);
-                            spans.push(OpenSpan { vid: id_of(&attrs, &mut unread), ghost: attr(&attrs, "data-ghost").is_some() });
+                            spans.push(OpenSpan {
+                                vid: id_of(&attrs, &mut unread),
+                                ghost: attr(&attrs, "data-ghost").is_some(),
+                            });
                             open = true;
                         }
                     } else if tag == "a" {
@@ -354,7 +422,16 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                 in_break = false;
             }
         }
-        runs.push(Run { text, vid, ghost, bold: bold > 0, italic: italic > 0, underline: underline > 0, code: code > 0, href });
+        runs.push(Run {
+            text,
+            vid,
+            ghost,
+            bold: bold > 0,
+            italic: italic > 0,
+            underline: underline > 0,
+            code: code > 0,
+            href,
+        });
     }
     if open {
         close!();
@@ -376,10 +453,9 @@ fn styled_text(run: &Run, include_link: bool) -> String {
     if run.bold {
         html = format!("<strong>{html}</strong>");
     }
-    if include_link
-        && let Some(href) = &run.href {
-            html = format!("<a href=\"{}\">{html}</a>", escape_attribute(href));
-        }
+    if include_link && let Some(href) = &run.href {
+        html = format!("<a href=\"{}\">{html}</a>", escape_attribute(href));
+    }
     html
 }
 
@@ -396,7 +472,11 @@ pub fn runs_to_html(runs: &[Run]) -> String {
     for (vid, list) in &units {
         let ghost = list.iter().all(|r| r.ghost);
         if ghost != in_ghost {
-            html.push_str(if ghost { "<span data-ghost>" } else { "</span>" });
+            html.push_str(if ghost {
+                "<span data-ghost>"
+            } else {
+                "</span>"
+            });
             in_ghost = ghost;
         }
         match vid {
@@ -405,7 +485,10 @@ pub fn runs_to_html(runs: &[Run]) -> String {
                 html.push_str(&format!("<span data-vid=\"{}\">", escape_attribute(vid)));
                 for run in list {
                     if run.ghost && !ghost {
-                        html.push_str(&format!("<span data-ghost>{}</span>", styled_text(run, true)));
+                        html.push_str(&format!(
+                            "<span data-ghost>{}</span>",
+                            styled_text(run, true)
+                        ));
                     } else {
                         html.push_str(&styled_text(run, true));
                     }
@@ -421,17 +504,35 @@ pub fn runs_to_html(runs: &[Run]) -> String {
 }
 
 fn block_to_html(block: &Block) -> String {
-    let attr = block.vid.as_ref().map(|v| format!(" data-vid=\"{}\"", escape_attribute(v))).unwrap_or_default();
-    let inner = || if block.runs.is_empty() { "<br>".to_string() } else { runs_to_html(&block.runs) };
+    let attr = block
+        .vid
+        .as_ref()
+        .map(|v| format!(" data-vid=\"{}\"", escape_attribute(v)))
+        .unwrap_or_default();
+    let inner = || {
+        if block.runs.is_empty() {
+            "<br>".to_string()
+        } else {
+            runs_to_html(&block.runs)
+        }
+    };
     match block.kind {
         BlockKind::Blank => format!("<p{attr}><br></p>"),
-        BlockKind::H(level) => format!("<p{attr}>{} {}</p>", "#".repeat(level as usize), runs_to_html(&block.runs)),
+        BlockKind::H(level) => format!(
+            "<p{attr}>{} {}</p>",
+            "#".repeat(level as usize),
+            runs_to_html(&block.runs)
+        ),
         BlockKind::Code => format!("<p data-code{attr}>{}</p>", inner()),
         BlockKind::Quote => format!("<p data-quote{attr}>{}</p>", inner()),
         BlockKind::Ul => format!("<p data-list=\"ul\"{attr}>{}</p>", inner()),
         BlockKind::Ol => format!("<p data-list=\"ol\"{attr}>{}</p>", inner()),
         BlockKind::P => {
-            let plain = if heading_marker(&block.text()).is_some() { " data-plain" } else { "" };
+            let plain = if heading_marker(&block.text()).is_some() {
+                " data-plain"
+            } else {
+                ""
+            };
             format!("<p{plain}{attr}>{}</p>", runs_to_html(&block.runs))
         }
     }
@@ -453,18 +554,35 @@ fn capitalized(text: &str) -> String {
     // `^(\s*["'“‘([]*)(\p{Ll})(\p{L}*)`: capitalize the first letter unless the word has capitals.
     let spaces = text.len() - text.trim_start_matches(crate::chars::is_space).len();
     let after = &text[spaces..];
-    let lead_len = spaces + (after.len() - after.trim_start_matches(['"', '\'', '“', '‘', '(', '[']).len());
+    let lead_len = spaces
+        + (after.len()
+            - after
+                .trim_start_matches(['"', '\'', '“', '‘', '(', '['])
+                .len());
     let rest = &text[lead_len..];
     let mut chars = rest.chars();
-    let Some(first) = chars.next() else { return text.to_string() };
+    let Some(first) = chars.next() else {
+        return text.to_string();
+    };
     if !first.is_lowercase() {
         return text.to_string();
     }
-    let word_end = rest[first.len_utf8()..].char_indices().find(|(_, c)| !crate::chars::is_letter(*c)).map_or(rest.len(), |(i, _)| i + first.len_utf8());
-    if rest[first.len_utf8()..word_end].chars().any(char::is_uppercase) {
+    let word_end = rest[first.len_utf8()..]
+        .char_indices()
+        .find(|(_, c)| !crate::chars::is_letter(*c))
+        .map_or(rest.len(), |(i, _)| i + first.len_utf8());
+    if rest[first.len_utf8()..word_end]
+        .chars()
+        .any(char::is_uppercase)
+    {
         return text.to_string();
     }
-    format!("{}{}{}", &text[..lead_len], first.to_uppercase(), &rest[first.len_utf8()..])
+    format!(
+        "{}{}{}",
+        &text[..lead_len],
+        first.to_uppercase(),
+        &rest[first.len_utf8()..]
+    )
 }
 
 /// A block's runs, with ghost text taken out and the seams tidied when `without_ghost`.
@@ -506,7 +624,11 @@ pub fn block_pieces(block: &Block, without_ghost: bool) -> Vec<Run> {
             if next.starts_with([',', '.', ';', ':', '!', '?']) {
                 text = trim_end(&text).to_string();
                 trim_pieces_end(&mut pieces);
-            } else if spaced && !text.is_empty() && !text.ends_with(space) && !next.starts_with(space) {
+            } else if spaced
+                && !text.is_empty()
+                && !text.ends_with(space)
+                && !next.starts_with(space)
+            {
                 text.push(' ');
                 pieces.push(Run::plain(" "));
             }
@@ -520,7 +642,10 @@ pub fn block_pieces(block: &Block, without_ghost: bool) -> Vec<Run> {
     if !opened {
         return pieces;
     }
-    while pieces.first().is_some_and(|p| crate::chars::trim_start(&p.text).is_empty()) {
+    while pieces
+        .first()
+        .is_some_and(|p| crate::chars::trim_start(&p.text).is_empty())
+    {
         pieces.remove(0);
     }
     if let Some(first) = pieces.first_mut() {
@@ -530,7 +655,10 @@ pub fn block_pieces(block: &Block, without_ghost: bool) -> Vec<Run> {
 }
 
 fn block_text(block: &Block, without_ghost: bool) -> String {
-    block_pieces(block, without_ghost).iter().map(|p| p.text.as_str()).collect()
+    block_pieces(block, without_ghost)
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect()
 }
 
 fn digits_then(text: &str, then: &str) -> Option<usize> {
@@ -540,7 +668,12 @@ fn digits_then(text: &str, then: &str) -> Option<usize> {
 
 /// Escapes block-level Markdown prefixes on plain paragraphs so they stay plain on reopen.
 fn escape_block_start(text: &str) -> String {
-    if heading_marker(text).is_some() || text.starts_with("> ") || text == ">" || text.starts_with(['-', '*', '+']) && text[1..].starts_with(' ') || text.starts_with("```") {
+    if heading_marker(text).is_some()
+        || text.starts_with("> ")
+        || text == ">"
+        || text.starts_with(['-', '*', '+']) && text[1..].starts_with(' ')
+        || text.starts_with("```")
+    {
         return format!("\\{text}");
     }
     if let Some(d) = digits_then(text, ". ") {
@@ -552,9 +685,14 @@ fn escape_block_start(text: &str) -> String {
 /// Reverses block-start escapes (leaving `\*` and `` \` `` for `read_emphasis`).
 fn unescape_block_start(line: &str) -> String {
     if let Some(rest) = line.strip_prefix('\\')
-        && (heading_marker(rest).is_some() || rest.starts_with("> ") || rest == ">" || rest.starts_with("- ") || rest.starts_with("+ ")) {
-            return rest.to_string();
-        }
+        && (heading_marker(rest).is_some()
+            || rest.starts_with("> ")
+            || rest == ">"
+            || rest.starts_with("- ")
+            || rest.starts_with("+ "))
+    {
+        return rest.to_string();
+    }
     if let Some(d) = digits_then(line, "\\. ") {
         return format!("{}{}", &line[..d], &line[d + 1..]);
     }
@@ -632,17 +770,35 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
         if o.drop_empty && raw.is_empty() {
             continue;
         }
-        let text = if o.markdown { write_emphasis(&pieces) } else { raw };
-        let md = |prefix: &str| if o.markdown { prefix.to_string() } else { String::new() };
+        let text = if o.markdown {
+            write_emphasis(&pieces)
+        } else {
+            raw
+        };
+        let md = |prefix: &str| {
+            if o.markdown {
+                prefix.to_string()
+            } else {
+                String::new()
+            }
+        };
         match block.kind {
-            BlockKind::H(level) => lines.push(if o.no_heading_marker { text } else { format!("{} {text}", "#".repeat(level as usize)) }),
+            BlockKind::H(level) => lines.push(if o.no_heading_marker {
+                text
+            } else {
+                format!("{} {text}", "#".repeat(level as usize))
+            }),
             BlockKind::Quote => lines.push(md("> ") + &text),
             BlockKind::Ul => lines.push(md("- ") + &text),
             BlockKind::Ol => {
                 ol += 1;
                 lines.push(md(&format!("{ol}. ")) + &text);
             }
-            _ => lines.push(if o.markdown { escape_block_start(&text) } else { text }),
+            _ => lines.push(if o.markdown {
+                escape_block_start(&text)
+            } else {
+                text
+            }),
         }
     }
     flush(&mut lines, &mut code_run);
@@ -651,7 +807,14 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
 
 /// Blocks as Markdown, nothing trimmed. `marks: false` writes no inline markers or escapes.
 pub fn blocks_to_markdown(blocks: &[Block], marks: bool) -> String {
-    serialize_blocks(blocks, LineOptions { markdown: marks, ..LineOptions::default() }).join("\n")
+    serialize_blocks(
+        blocks,
+        LineOptions {
+            markdown: marks,
+            ..LineOptions::default()
+        },
+    )
+    .join("\n")
 }
 
 /// `(.*)$` in JavaScript: the rest of the line holds no line terminators.
@@ -673,14 +836,26 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
             let t = ticks(line);
             if t >= 3 && line[t..].chars().all(crate::chars::is_space) && t >= fence_len {
                 if fence_lines == 0 {
-                    blocks.push(Block { kind: BlockKind::Code, vid: None, runs: Vec::new() });
+                    blocks.push(Block {
+                        kind: BlockKind::Code,
+                        vid: None,
+                        runs: Vec::new(),
+                    });
                 }
                 fence_len = 0;
                 fence_lines = 0;
                 continue;
             }
-            let runs = if line.is_empty() { Vec::new() } else { vec![Run::plain(line)] };
-            blocks.push(Block { kind: BlockKind::Code, vid: None, runs });
+            let runs = if line.is_empty() {
+                Vec::new()
+            } else {
+                vec![Run::plain(line)]
+            };
+            blocks.push(Block {
+                kind: BlockKind::Code,
+                vid: None,
+                runs,
+            });
             fence_lines += 1;
             continue;
         }
@@ -697,30 +872,58 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
         if let Some(level) = heading_marker(line) {
             let rest = &line[level as usize + 1..];
             if single_line(rest) {
-                blocks.push(Block { kind: BlockKind::H(level), vid: None, runs: to_runs(rest) });
+                blocks.push(Block {
+                    kind: BlockKind::H(level),
+                    vid: None,
+                    runs: to_runs(rest),
+                });
                 continue;
             }
         }
         if let Some(rest) = line.strip_prefix('>') {
             let rest = rest.strip_prefix(' ').unwrap_or(rest);
             if single_line(rest) {
-                blocks.push(Block { kind: BlockKind::Quote, vid: None, runs: to_runs(rest) });
+                blocks.push(Block {
+                    kind: BlockKind::Quote,
+                    vid: None,
+                    runs: to_runs(rest),
+                });
                 continue;
             }
         }
-        if line.starts_with(['-', '*', '+']) && line[1..].starts_with(' ') && single_line(&line[2..]) {
-            blocks.push(Block { kind: BlockKind::Ul, vid: None, runs: to_runs(&line[2..]) });
+        if line.starts_with(['-', '*', '+'])
+            && line[1..].starts_with(' ')
+            && single_line(&line[2..])
+        {
+            blocks.push(Block {
+                kind: BlockKind::Ul,
+                vid: None,
+                runs: to_runs(&line[2..]),
+            });
             continue;
         }
         if let Some(d) = digits_then(line, ". ")
-            && single_line(&line[d + 2..]) {
-                blocks.push(Block { kind: BlockKind::Ol, vid: None, runs: to_runs(&line[d + 2..]) });
-                continue;
-            }
-        blocks.push(Block { kind: BlockKind::P, vid: None, runs: to_runs(&unescape_block_start(line)) });
+            && single_line(&line[d + 2..])
+        {
+            blocks.push(Block {
+                kind: BlockKind::Ol,
+                vid: None,
+                runs: to_runs(&line[d + 2..]),
+            });
+            continue;
+        }
+        blocks.push(Block {
+            kind: BlockKind::P,
+            vid: None,
+            runs: to_runs(&unescape_block_start(line)),
+        });
     }
     if fence_len > 0 && fence_lines == 0 {
-        blocks.push(Block { kind: BlockKind::Code, vid: None, runs: Vec::new() });
+        blocks.push(Block {
+            kind: BlockKind::Code,
+            vid: None,
+            runs: Vec::new(),
+        });
     }
     blocks
 }
@@ -738,7 +941,13 @@ fn kind_tag(kind: BlockKind) -> String {
 }
 
 fn same_reading(a: &[Block], b: &[Block]) -> bool {
-    let reading = |blocks: &[Block]| blocks.iter().map(|bl| format!("{}|{}", kind_tag(bl.kind), reading_of(&bl.runs))).collect::<Vec<_>>().join("\n");
+    let reading = |blocks: &[Block]| {
+        blocks
+            .iter()
+            .map(|bl| format!("{}|{}", kind_tag(bl.kind), reading_of(&bl.runs)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     reading(a) == reading(b)
 }
 
@@ -768,8 +977,14 @@ fn trim_blank_lines(text: &str) -> &str {
 }
 
 fn trim_blank_blocks(blocks: &[Block]) -> &[Block] {
-    let start = blocks.iter().position(|b| b.kind != BlockKind::Blank).unwrap_or(blocks.len());
-    let end = blocks.iter().rposition(|b| b.kind != BlockKind::Blank).map_or(start, |i| i + 1);
+    let start = blocks
+        .iter()
+        .position(|b| b.kind != BlockKind::Blank)
+        .unwrap_or(blocks.len());
+    let end = blocks
+        .iter()
+        .rposition(|b| b.kind != BlockKind::Blank)
+        .map_or(start, |i| i + 1);
     &blocks[start..end.max(start)]
 }
 
@@ -778,9 +993,10 @@ fn groups_in_document_order(blocks: &[Block], groups: &Groups) -> Groups {
     let mut take = |vid: Option<&String>| {
         if let Some(v) = vid
             && let Some(g) = groups.get(v)
-                && !ordered.contains(v) {
-                    ordered.insert(v.clone(), g.tidy());
-                }
+            && !ordered.contains(v)
+        {
+            ordered.insert(v.clone(), g.tidy());
+        }
     };
     for block in blocks {
         take(block.vid.as_ref());
@@ -819,36 +1035,94 @@ fn layout(state: &DocState, include_reviews: bool) -> Layout {
         }
     }
     let groups = groups_in_document_order(&blocks, &state.groups);
-    let reviews = if include_reviews { tidy_reviews(&state.reviews) } else { None };
+    let reviews = if include_reviews {
+        tidy_reviews(&state.reviews)
+    } else {
+        None
+    };
     let raw_overflow = state.overflow.replace("\r\n", "\n").replace('\r', "\n");
-    let overflow = if crate::chars::has_non_space(&raw_overflow) { trim_blank_lines(&raw_overflow).to_string() } else { String::new() };
-    let has_marks = !groups.is_empty() || reviews.is_some() || blocks.iter().any(|b| b.vid.is_some() || b.runs.iter().any(|r| r.ghost || r.vid.is_some()));
+    let overflow = if crate::chars::has_non_space(&raw_overflow) {
+        trim_blank_lines(&raw_overflow).to_string()
+    } else {
+        String::new()
+    };
+    let has_marks = !groups.is_empty()
+        || reviews.is_some()
+        || blocks
+            .iter()
+            .any(|b| b.vid.is_some() || b.runs.iter().any(|r| r.ghost || r.vid.is_some()));
     let exact = blocks_to_markdown(&blocks, true);
     let framed = trim_blank_end(&exact).to_string();
-    let syntax_start = |t: &str| heading_marker(t).is_some() || t.starts_with('>') || (t.starts_with(['-', '*', '+']) && t[1..].starts_with(' ')) || digits_then(t, ". ").is_some() || t.starts_with("```");
+    let syntax_start = |t: &str| {
+        heading_marker(t).is_some()
+            || t.starts_with('>')
+            || (t.starts_with(['-', '*', '+']) && t[1..].starts_with(' '))
+            || digits_then(t, ". ").is_some()
+            || t.starts_with("```")
+    };
     let styled = blocks.iter().any(|b| {
         !matches!(b.kind, BlockKind::P | BlockKind::Blank)
-            || b.runs.iter().any(|r| r.bold || r.italic || r.underline || r.code || r.href.is_some() || r.text.contains(['*', '`', '\\', '[', ']']) || {
-                let lower = r.text.to_ascii_lowercase();
-                lower.contains("<u>") || lower.contains("</u>")
+            || b.runs.iter().any(|r| {
+                r.bold
+                    || r.italic
+                    || r.underline
+                    || r.code
+                    || r.href.is_some()
+                    || r.text.contains(['*', '`', '\\', '[', ']'])
+                    || {
+                        let lower = r.text.to_ascii_lowercase();
+                        lower.contains("<u>") || lower.contains("</u>")
+                    }
             })
             || syntax_start(&block_text(b, false))
     });
-    let plain = !has_marks && (if !overflow.is_empty() || styled { same_reading(&markdown_to_blocks(if overflow.is_empty() { &exact } else { &framed }), &blocks) } else { true });
-    let body = if plain && overflow.is_empty() { exact } else { framed };
-    Layout { blocks, groups, reviews, body, overflow, plain }
+    let plain = !has_marks
+        && (if !overflow.is_empty() || styled {
+            same_reading(
+                &markdown_to_blocks(if overflow.is_empty() { &exact } else { &framed }),
+                &blocks,
+            )
+        } else {
+            true
+        });
+    let body = if plain && overflow.is_empty() {
+        exact
+    } else {
+        framed
+    };
+    Layout {
+        blocks,
+        groups,
+        reviews,
+        body,
+        overflow,
+        plain,
+    }
 }
 
 fn guard_comment(json: &str) -> String {
-    json.replace("--!>", "--!\\u003e").replace("-->", "--\\u003e")
+    json.replace("--!>", "--!\\u003e")
+        .replace("-->", "--\\u003e")
 }
 
 fn groups_json(groups: &Groups) -> Json {
-    Json::Object(groups.iter().map(|(k, g)| (k.to_string(), g.to_json())).collect())
+    Json::Object(
+        groups
+            .iter()
+            .map(|(k, g)| (k.to_string(), g.to_json()))
+            .collect(),
+    )
 }
 
 fn parts(state: &DocState, pretty: bool) -> Vec<String> {
-    let Layout { blocks, groups, reviews, body, overflow, plain } = layout(state, !pretty);
+    let Layout {
+        blocks,
+        groups,
+        reviews,
+        body,
+        overflow,
+        plain,
+    } = layout(state, !pretty);
     let mut list = vec![body];
     if !overflow.is_empty() {
         list.push(OVERFLOW_MARK.to_string());
@@ -866,11 +1140,29 @@ fn parts(state: &DocState, pretty: bool) -> Vec<String> {
         if let Some(r) = reviews {
             record.push(("reviews".to_string(), r));
         }
-        list.push(format!("{META_OPEN}{}{META_CLOSE}", guard_comment(&json::stringify(&Json::Object(record)))));
+        list.push(format!(
+            "{META_OPEN}{}{META_CLOSE}",
+            guard_comment(&json::stringify(&Json::Object(record)))
+        ));
         return list;
     }
-    let html = blocks.iter().map(|b| format!("    {}", block_to_html(b))).collect::<Vec<_>>().join("\n");
-    let group_lines = json::stringify_pretty(&groups_json(&groups), 2).split('\n').enumerate().map(|(i, l)| if i == 0 { l.to_string() } else { format!("  {l}") }).collect::<Vec<_>>().join("\n");
+    let html = blocks
+        .iter()
+        .map(|b| format!("    {}", block_to_html(b)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let group_lines = json::stringify_pretty(&groups_json(&groups), 2)
+        .split('\n')
+        .enumerate()
+        .map(|(i, l)| {
+            if i == 0 {
+                l.to_string()
+            } else {
+                format!("  {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     list.push(format!("{META_OPEN}{{\n  \"version\": 1,\n  \"html\": \"\n{html}\n  \",\n  \"groups\": {group_lines}\n}}{META_CLOSE}"));
     list
 }
@@ -904,17 +1196,34 @@ fn split_meta(text: &str) -> (String, Meta) {
         None => return (text.to_string(), Meta::None),
     };
     let rest = text[..start].to_string();
-    let end = text[start + META_OPEN.len()..].find("-->").map(|e| e + start + META_OPEN.len());
+    let end = text[start + META_OPEN.len()..]
+        .find("-->")
+        .map(|e| e + start + META_OPEN.len());
     let tail_ok = end.is_some_and(|e| crate::chars::trim(&text[e + 3..]).is_empty());
     if !tail_ok {
         let after = &text[start + META_OPEN.len()..];
-        let looks_ours = after.strip_prefix('{').is_some_and(|a| crate::chars::trim_start(a).starts_with("\"version\""));
-        return if looks_ours { (rest, Meta::Damaged) } else { (text.to_string(), Meta::None) };
+        let looks_ours = after
+            .strip_prefix('{')
+            .is_some_and(|a| crate::chars::trim_start(a).starts_with("\"version\""));
+        return if looks_ours {
+            (rest, Meta::Damaged)
+        } else {
+            (text.to_string(), Meta::None)
+        };
     }
-    let Some(end) = end else { return (text.to_string(), Meta::None) };
+    let Some(end) = end else {
+        return (text.to_string(), Meta::None);
+    };
     match json::parse(&text[start + META_OPEN.len()..end]) {
         Some(value) => match value.get("html").and_then(Json::as_str) {
-            Some(html) if value.is_object() => (rest, Meta::Read(FileMeta { html: html.to_string(), groups: value.get("groups").cloned(), reviews: value.get("reviews").cloned() })),
+            Some(html) if value.is_object() => (
+                rest,
+                Meta::Read(FileMeta {
+                    html: html.to_string(),
+                    groups: value.get("groups").cloned(),
+                    reviews: value.get("reviews").cloned(),
+                }),
+            ),
             _ => (rest, Meta::Damaged),
         },
         None => (rest, Meta::Damaged),
@@ -925,7 +1234,10 @@ fn split_overflow(text: &str) -> (String, Option<String>) {
     let lines: Vec<&str> = text.split('\n').collect();
     match lines.iter().rposition(|l| *l == OVERFLOW_MARK) {
         None => (text.to_string(), None),
-        Some(at) => (lines[..at].join("\n"), Some(trim_blank_lines(&lines[at + 1..].join("\n")).to_string())),
+        Some(at) => (
+            lines[..at].join("\n"),
+            Some(trim_blank_lines(&lines[at + 1..].join("\n")).to_string()),
+        ),
     }
 }
 
@@ -959,14 +1271,16 @@ fn keep_valid_groups(blocks: &mut [Block], groups: &Option<Json>) -> (Groups, us
     };
     for block in blocks.iter_mut() {
         if let Some(v) = block.vid.clone()
-            && !check(&v, &mut kept) {
-                block.vid = None;
-            }
+            && !check(&v, &mut kept)
+        {
+            block.vid = None;
+        }
         for run in block.runs.iter_mut() {
             if let Some(v) = run.vid.clone()
-                && !check(&v, &mut kept) {
-                    run.vid = None;
-                }
+                && !check(&v, &mut kept)
+            {
+                run.vid = None;
+            }
         }
     }
     (kept, dropped)
@@ -1002,7 +1316,11 @@ fn reattach(blocks: &mut [Block], vid: &str, group: &VariantGroup, preferred: is
             continue;
         }
         if group.scope == crate::model::Scope::Paragraph {
-            if block.vid.is_none() && block.runs.len() == 1 && block.runs[0].vid.is_none() && block.runs[0].text == active {
+            if block.vid.is_none()
+                && block.runs.len() == 1
+                && block.runs[0].vid.is_none()
+                && block.runs[0].text == active
+            {
                 block.vid = Some(vid.to_string());
                 return true;
             }
@@ -1016,12 +1334,22 @@ fn reattach(blocks: &mut [Block], vid: &str, group: &VariantGroup, preferred: is
             if run.vid.is_some() {
                 continue;
             }
-            let Some(at) = find_whole(&run.text, &active) else { continue };
-            let styled = |text: &str, vid: Option<String>| Run { vid, ghost: false, ..run.with_text(text) };
-            let pieces: Vec<Run> = [styled(&run.text[..at], None), styled(&active, Some(vid.to_string())), styled(&run.text[at + active.len()..], None)]
-                .into_iter()
-                .filter(|p| !p.text.is_empty())
-                .collect();
+            let Some(at) = find_whole(&run.text, &active) else {
+                continue;
+            };
+            let styled = |text: &str, vid: Option<String>| Run {
+                vid,
+                ghost: false,
+                ..run.with_text(text)
+            };
+            let pieces: Vec<Run> = [
+                styled(&run.text[..at], None),
+                styled(&active, Some(vid.to_string())),
+                styled(&run.text[at + active.len()..], None),
+            ]
+            .into_iter()
+            .filter(|p| !p.text.is_empty())
+            .collect();
             block.runs.splice(r..=r, pieces);
             return true;
         }
@@ -1040,30 +1368,45 @@ pub struct ParsedFile {
 /// Reads a file. Never fails: anything that cannot be understood is left out and described
 /// in `note`.
 pub fn parse(file_text: &str) -> ParsedFile {
-    let text = file_text.strip_prefix('\u{feff}').unwrap_or(file_text).replace("\r\n", "\n").replace('\r', "\n");
+    let text = file_text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(file_text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let (rest, meta) = split_meta(&text);
     let (body, overflow) = split_overflow(&rest);
     let damaged = matches!(meta, Meta::Damaged);
     let framed = matches!(meta, Meta::Read(_)) || damaged || overflow.is_some();
-    let text = if framed { trim_blank_end(&body).to_string() } else { body.strip_suffix('\n').unwrap_or(&body).to_string() };
+    let text = if framed {
+        trim_blank_end(&body).to_string()
+    } else {
+        body.strip_suffix('\n').unwrap_or(&body).to_string()
+    };
     let mut blocks = markdown_to_blocks(&text);
     let mut groups = Groups::default();
     let mut reviews = None;
-    let mut note = damaged.then(|| "The alternatives saved in this file could not be read. The text is intact.".to_string());
+    let mut note = damaged.then(|| {
+        "The alternatives saved in this file could not be read. The text is intact.".to_string()
+    });
     if let Meta::Read(meta) = meta {
         let mut unread = Vec::new();
         let mut recorded = html_to_blocks(&meta.html, Some(&mut unread));
         let loaded_reviews = tidy_reviews(&meta.reviews);
         let mut ids: Vec<&String> = Vec::new();
         for b in &recorded {
-            for v in std::iter::once(&b.vid).chain(b.runs.iter().map(|r| &r.vid)).flatten() {
+            for v in std::iter::once(&b.vid)
+                .chain(b.runs.iter().map(|r| &r.vid))
+                .flatten()
+            {
                 if !ids.contains(&v) {
                     ids.push(v);
                 }
             }
         }
         let total = ids.len() + unread.len();
-        let matches = |marks: bool| trim_blank_lines(&blocks_to_markdown(&recorded, marks)) == trim_blank_lines(&text);
+        let matches = |marks: bool| {
+            trim_blank_lines(&blocks_to_markdown(&recorded, marks)) == trim_blank_lines(&text)
+        };
         if matches(true) || matches(false) {
             let (kept, dropped) = keep_valid_groups(&mut recorded, &meta.groups);
             blocks = recorded;
@@ -1071,16 +1414,25 @@ pub fn parse(file_text: &str) -> ParsedFile {
             reviews = loaded_reviews;
             let lost = dropped + unread.len();
             if lost > 0 {
-                note = Some(format!("{lost} of {total} alternatives in this file could not be read."));
+                note = Some(format!(
+                    "{lost} of {total} alternatives in this file could not be read."
+                ));
             }
         } else {
             // The Markdown was edited in another tool: it wins. Groups are kept where their
             // showing text can still be found, looking first in the paragraph they were in.
-            let first_text = |list: &[Block]| list.iter().position(|b| b.kind != BlockKind::Blank).unwrap_or(0) as isize;
+            let first_text = |list: &[Block]| {
+                list.iter()
+                    .position(|b| b.kind != BlockKind::Blank)
+                    .unwrap_or(0) as isize
+            };
             let shift = first_text(&blocks) - first_text(&recorded);
             let mut position: Vec<(String, isize)> = Vec::new();
             for (index, block) in recorded.iter().enumerate() {
-                for v in std::iter::once(&block.vid).chain(block.runs.iter().map(|r| &r.vid)).flatten() {
+                for v in std::iter::once(&block.vid)
+                    .chain(block.runs.iter().map(|r| &r.vid))
+                    .flatten()
+                {
                     if !position.iter().any(|(p, _)| p == v) {
                         position.push((v.clone(), index as isize + shift));
                     }
@@ -1088,28 +1440,57 @@ pub fn parse(file_text: &str) -> ParsedFile {
             }
             let mut kept_count = 0;
             for (vid, index) in position {
-                let Some(group) = recorded_group(&meta.groups, &vid) else { continue };
+                let Some(group) = recorded_group(&meta.groups, &vid) else {
+                    continue;
+                };
                 if reattach(&mut blocks, &vid, &group.tidy(), index) {
                     groups.insert(vid, group.tidy());
                     kept_count += 1;
                 }
             }
             reviews = loaded_reviews;
-            note = Some(format!("The text was changed outside Write On, so it was read as it is now. {kept_count} of {total} alternatives were kept."));
+            note = Some(format!(
+                "The text was changed outside Write On, so it was read as it is now. {kept_count} of {total} alternatives were kept."
+            ));
         }
     }
     if blocks.is_empty() {
         blocks = vec![Block::blank()];
     }
     let blocks = html_to_blocks(&blocks_to_html(&blocks), None);
-    let blocks = if blocks.is_empty() { vec![Block::blank()] } else { blocks };
-    ParsedFile { state: DocState { blocks, groups, overflow: overflow.unwrap_or_default(), reviews }, note }
+    let blocks = if blocks.is_empty() {
+        vec![Block::blank()]
+    } else {
+        blocks
+    };
+    ParsedFile {
+        state: DocState {
+            blocks,
+            groups,
+            overflow: overflow.unwrap_or_default(),
+            reviews,
+        },
+        note,
+    }
 }
 
 /// The piece as text: headings with their marker unless `heading_marker` is false, ghost text
 /// out when `without_ghost`, Markdown marks when `markdown`.
-pub fn plain_text(blocks: &[Block], without_ghost: bool, heading_marker: bool, markdown: bool) -> String {
-    let lines = serialize_blocks(trim_blank_blocks(blocks), LineOptions { without_ghost, no_heading_marker: !heading_marker, markdown, drop_empty: true });
+pub fn plain_text(
+    blocks: &[Block],
+    without_ghost: bool,
+    heading_marker: bool,
+    markdown: bool,
+) -> String {
+    let lines = serialize_blocks(
+        trim_blank_blocks(blocks),
+        LineOptions {
+            without_ghost,
+            no_heading_marker: !heading_marker,
+            markdown,
+            drop_empty: true,
+        },
+    );
     trim_blank_lines(&lines.join("\n")).to_string()
 }
 
@@ -1119,7 +1500,10 @@ mod tests {
 
     #[test]
     fn decodes_entities_and_stray_brackets() {
-        assert_eq!(decode_entities("a &amp; b &lt; &#x1F44D; &bogus; &"), "a & b < 👍 &bogus; &");
+        assert_eq!(
+            decode_entities("a &amp; b &lt; &#x1F44D; &bogus; &"),
+            "a & b < 👍 &bogus; &"
+        );
         let blocks = html_to_blocks("<p>a < b</p>", None);
         assert_eq!(blocks[0].text(), "a < b");
     }

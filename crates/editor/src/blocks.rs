@@ -97,11 +97,17 @@ pub fn split_runs(runs: &[Run], offset: usize) -> (Vec<Run>, Vec<Run>) {
 pub fn with_runs(kind: BlockKind, vid: Option<&String>, runs: Vec<Run>) -> Block {
     let merged = merge_runs(&runs);
     let kind = match kind {
-        BlockKind::H(_) | BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol => kind,
+        BlockKind::H(_) | BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol => {
+            kind
+        }
         _ if merged.is_empty() => BlockKind::Blank,
         _ => BlockKind::P,
     };
-    Block { kind, vid: vid.cloned(), runs: merged }
+    Block {
+        kind,
+        vid: vid.cloned(),
+        runs: merged,
+    }
 }
 
 fn like(block: &Block, runs: Vec<Run>) -> Block {
@@ -179,23 +185,44 @@ pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
     let block = &blocks[pos.block];
     if block.kind.is_rich() {
         if block.runs.is_empty() {
-            return BlockEdit { blocks: replace(blocks, pos.block, 1, vec![Block::blank()]), caret: Pos::new(pos.block, 0) };
+            return BlockEdit {
+                blocks: replace(blocks, pos.block, 1, vec![Block::blank()]),
+                caret: Pos::new(pos.block, 0),
+            };
         }
         if pos.offset == 0 {
-            let empty = Block { kind: block.kind, vid: None, runs: Vec::new() };
-            return BlockEdit { blocks: replace(blocks, pos.block, 0, vec![empty]), caret: Pos::new(pos.block + 1, 0) };
+            let empty = Block {
+                kind: block.kind,
+                vid: None,
+                runs: Vec::new(),
+            };
+            return BlockEdit {
+                blocks: replace(blocks, pos.block, 0, vec![empty]),
+                caret: Pos::new(pos.block + 1, 0),
+            };
         }
         let (left, right) = split_runs(&block.runs, pos.offset);
         return BlockEdit {
-            blocks: replace(blocks, pos.block, 1, vec![like(block, left), with_runs(block.kind, None, right)]),
+            blocks: replace(
+                blocks,
+                pos.block,
+                1,
+                vec![like(block, left), with_runs(block.kind, None, right)],
+            ),
             caret: Pos::new(pos.block + 1, 0),
         };
     }
     if pos.offset == 0 && block.kind != BlockKind::Blank {
-        return BlockEdit { blocks: replace(blocks, pos.block, 0, vec![Block::blank()]), caret: Pos::new(pos.block + 1, 0) };
+        return BlockEdit {
+            blocks: replace(blocks, pos.block, 0, vec![Block::blank()]),
+            caret: Pos::new(pos.block + 1, 0),
+        };
     }
     let (left, right) = split_runs(&block.runs, pos.offset);
-    BlockEdit { blocks: replace(blocks, pos.block, 1, vec![like(block, left), plain(right)]), caret: Pos::new(pos.block + 1, 0) }
+    BlockEdit {
+        blocks: replace(blocks, pos.block, 1, vec![like(block, left), plain(right)]),
+        caret: Pos::new(pos.block + 1, 0),
+    }
 }
 
 /// Backspace at the start of block `index`.
@@ -203,21 +230,33 @@ pub fn merge_backward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
     let block = &blocks[index];
     if matches!(block.kind, BlockKind::H(_)) || block.kind.is_rich() {
         let demoted = with_runs(BlockKind::P, block.vid.as_ref(), block.runs.clone());
-        return Some(BlockEdit { blocks: replace(blocks, index, 1, vec![demoted]), caret: Pos::new(index, 0) });
+        return Some(BlockEdit {
+            blocks: replace(blocks, index, 1, vec![demoted]),
+            caret: Pos::new(index, 0),
+        });
     }
     if index == 0 {
         return None;
     }
     let previous = &blocks[index - 1];
     if previous.kind == BlockKind::Blank {
-        return Some(BlockEdit { blocks: replace(blocks, index - 1, 1, vec![]), caret: Pos::new(index - 1, 0) });
+        return Some(BlockEdit {
+            blocks: replace(blocks, index - 1, 1, vec![]),
+            caret: Pos::new(index - 1, 0),
+        });
     }
     let caret = Pos::new(index - 1, previous.len());
     if block.kind == BlockKind::Blank {
-        return Some(BlockEdit { blocks: replace(blocks, index, 1, vec![]), caret });
+        return Some(BlockEdit {
+            blocks: replace(blocks, index, 1, vec![]),
+            caret,
+        });
     }
     let runs = [previous.runs.clone(), block.runs.clone()].concat();
-    Some(BlockEdit { blocks: replace(blocks, index - 1, 2, vec![like(previous, runs)]), caret })
+    Some(BlockEdit {
+        blocks: replace(blocks, index - 1, 2, vec![like(previous, runs)]),
+        caret,
+    })
 }
 
 /// Delete at the end of block `index`.
@@ -225,14 +264,23 @@ pub fn merge_forward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
     let block = &blocks[index];
     let next = blocks.get(index + 1)?;
     if block.kind == BlockKind::Blank {
-        return Some(BlockEdit { blocks: replace(blocks, index, 1, vec![]), caret: Pos::new(index, 0) });
+        return Some(BlockEdit {
+            blocks: replace(blocks, index, 1, vec![]),
+            caret: Pos::new(index, 0),
+        });
     }
     let caret = Pos::new(index, block.len());
     if next.kind == BlockKind::Blank {
-        return Some(BlockEdit { blocks: replace(blocks, index + 1, 1, vec![]), caret });
+        return Some(BlockEdit {
+            blocks: replace(blocks, index + 1, 1, vec![]),
+            caret,
+        });
     }
     let runs = [block.runs.clone(), next.runs.clone()].concat();
-    Some(BlockEdit { blocks: replace(blocks, index, 2, vec![like(block, runs)]), caret })
+    Some(BlockEdit {
+        blocks: replace(blocks, index, 2, vec![like(block, runs)]),
+        caret,
+    })
 }
 
 pub fn delete_range(blocks: &[Block], start: Pos, end: Pos) -> BlockEdit {
@@ -249,7 +297,15 @@ pub fn delete_range(blocks: &[Block], start: Pos, end: Pos) -> BlockEdit {
         // A block deleted from its start does not pass on its kind.
         like(if start.offset == 0 { last } else { first }, runs)
     };
-    BlockEdit { blocks: replace(blocks, start.block, end.block - start.block + 1, vec![joined]), caret: start }
+    BlockEdit {
+        blocks: replace(
+            blocks,
+            start.block,
+            end.block - start.block + 1,
+            vec![joined],
+        ),
+        caret: start,
+    }
 }
 
 pub fn insert_text(blocks: &[Block], pos: Pos, text: &str) -> BlockEdit {
@@ -258,27 +314,62 @@ pub fn insert_text(blocks: &[Block], pos: Pos, text: &str) -> BlockEdit {
     let block = &blocks[pos.block];
     let marks = marks_at(block, pos.offset);
     let (left, right) = split_runs(&block.runs, pos.offset);
-    let (kind, vid) = if block.kind == BlockKind::Blank { (BlockKind::P, block.vid.as_ref()) } else { (block.kind, block.vid.as_ref()) };
+    let (kind, vid) = if block.kind == BlockKind::Blank {
+        (BlockKind::P, block.vid.as_ref())
+    } else {
+        (block.kind, block.vid.as_ref())
+    };
     if lines.len() == 1 {
-        let typed = with_runs(kind, vid, [left, vec![marks.with_text(lines[0])], right].concat());
-        return BlockEdit { blocks: replace(blocks, pos.block, 1, vec![typed]), caret: Pos::new(pos.block, pos.offset + lines[0].len()) };
+        let typed = with_runs(
+            kind,
+            vid,
+            [left, vec![marks.with_text(lines[0])], right].concat(),
+        );
+        return BlockEdit {
+            blocks: replace(blocks, pos.block, 1, vec![typed]),
+            caret: Pos::new(pos.block, pos.offset + lines[0].len()),
+        };
     }
     let last_line = lines[lines.len() - 1];
-    let continuation = if block.kind == BlockKind::Code { BlockKind::Code } else { BlockKind::P };
-    let mut made = vec![with_runs(kind, vid, [left, vec![marks.with_text(lines[0])]].concat())];
+    let continuation = if block.kind == BlockKind::Code {
+        BlockKind::Code
+    } else {
+        BlockKind::P
+    };
+    let mut made = vec![with_runs(
+        kind,
+        vid,
+        [left, vec![marks.with_text(lines[0])]].concat(),
+    )];
     for line in &lines[1..lines.len() - 1] {
         made.push(with_runs(continuation, None, vec![Run::plain(*line)]));
     }
-    made.push(with_runs(continuation, None, [vec![Run::plain(last_line)], right].concat()));
-    BlockEdit { blocks: replace(blocks, pos.block, 1, made), caret: Pos::new(pos.block + lines.len() - 1, last_line.len()) }
+    made.push(with_runs(
+        continuation,
+        None,
+        [vec![Run::plain(last_line)], right].concat(),
+    ));
+    BlockEdit {
+        blocks: replace(blocks, pos.block, 1, made),
+        caret: Pos::new(pos.block + lines.len() - 1, last_line.len()),
+    }
 }
 
 pub fn extract_text(blocks: &[Block], start: Pos, end: Pos) -> String {
     let mut lines = Vec::new();
-    for (i, block) in blocks.iter().enumerate().take(end.block + 1).skip(start.block) {
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .take(end.block + 1)
+        .skip(start.block)
+    {
         let text = block.text();
         let from = if i == start.block { start.offset } else { 0 };
-        let to = if i == end.block { end.offset } else { text.len() };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            text.len()
+        };
         lines.push(text[from.min(to)..to].to_string());
     }
     lines.join("\n")
@@ -287,12 +378,28 @@ pub fn extract_text(blocks: &[Block], start: Pos, end: Pos) -> String {
 /// The text between two positions as runs, one list per block, with inline marks and links.
 pub fn extract_runs(blocks: &[Block], start: Pos, end: Pos) -> Vec<Vec<Run>> {
     let mut lines = Vec::new();
-    for (i, block) in blocks.iter().enumerate().take(end.block + 1).skip(start.block) {
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .take(end.block + 1)
+        .skip(start.block)
+    {
         let from = if i == start.block { start.offset } else { 0 };
-        let to = if i == end.block { end.offset } else { block.len() };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            block.len()
+        };
         let (_, rest) = split_runs(&block.runs, from);
         let (inside, _) = split_runs(&rest, to.saturating_sub(from));
-        let cleaned: Vec<Run> = inside.iter().map(|p| Run { vid: None, ghost: false, ..p.clone() }).collect();
+        let cleaned: Vec<Run> = inside
+            .iter()
+            .map(|p| Run {
+                vid: None,
+                ghost: false,
+                ..p.clone()
+            })
+            .collect();
         lines.push(merge_runs(&cleaned));
     }
     lines
@@ -300,7 +407,11 @@ pub fn extract_runs(blocks: &[Block], start: Pos, end: Pos) -> Vec<Vec<Run>> {
 
 /// Inserts runs from `extract_runs` at `pos`, each with its own marks and link.
 pub fn insert_runs(blocks: &[Block], pos: Pos, lines: &[Vec<Run>]) -> BlockEdit {
-    let text = lines.iter().map(|l| l.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n");
+    let text = lines
+        .iter()
+        .map(|l| l.iter().map(|r| r.text.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
     let typed = insert_text(blocks, pos, &text);
     let mut made = typed.blocks;
     for (k, line) in lines.iter().enumerate() {
@@ -309,11 +420,21 @@ pub fn insert_runs(blocks: &[Block], pos: Pos, lines: &[Vec<Run>]) -> BlockEdit 
         for piece in line {
             let from = Pos::new(block, offset);
             let to = Pos::new(block, offset + piece.text.len());
-            made = map_range(&made, from, to, |r| Run { bold: piece.bold, italic: piece.italic, underline: piece.underline, code: piece.code, href: piece.href.clone(), ..r.clone() });
+            made = map_range(&made, from, to, |r| Run {
+                bold: piece.bold,
+                italic: piece.italic,
+                underline: piece.underline,
+                code: piece.code,
+                href: piece.href.clone(),
+                ..r.clone()
+            });
             offset = to.offset;
         }
     }
-    BlockEdit { blocks: made, caret: typed.caret }
+    BlockEdit {
+        blocks: made,
+        caret: typed.caret,
+    }
 }
 
 fn map_range(blocks: &[Block], start: Pos, end: Pos, change: impl Fn(&Run) -> Run) -> Vec<Block> {
@@ -321,19 +442,29 @@ fn map_range(blocks: &[Block], start: Pos, end: Pos, change: impl Fn(&Run) -> Ru
     for i in start.block..=end.block.min(blocks.len().saturating_sub(1)) {
         let block = &blocks[i];
         let from = if i == start.block { start.offset } else { 0 };
-        let to = if i == end.block { end.offset } else { block.len() };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            block.len()
+        };
         if to <= from {
             continue;
         }
         let (before, rest) = split_runs(&block.runs, from);
         let (inside, after) = split_runs(&rest, to - from);
-        out[i] = like(block, [before, inside.iter().map(&change).collect(), after].concat());
+        out[i] = like(
+            block,
+            [before, inside.iter().map(&change).collect(), after].concat(),
+        );
     }
     out
 }
 
 pub fn set_ghost(blocks: &[Block], start: Pos, end: Pos, on: bool) -> Vec<Block> {
-    map_range(blocks, start, end, |r| Run { ghost: on, ..r.clone() })
+    map_range(blocks, start, end, |r| Run {
+        ghost: on,
+        ..r.clone()
+    })
 }
 
 pub fn set_mark(blocks: &[Block], start: Pos, end: Pos, mark: Mark, on: bool) -> Vec<Block> {
@@ -345,7 +476,10 @@ pub fn set_mark(blocks: &[Block], start: Pos, end: Pos, mark: Mark, on: bool) ->
 }
 
 pub fn set_link(blocks: &[Block], start: Pos, end: Pos, href: Option<&str>) -> Vec<Block> {
-    map_range(blocks, start, end, |r| Run { href: href.filter(|h| !h.is_empty()).map(str::to_string), ..r.clone() })
+    map_range(blocks, start, end, |r| Run {
+        href: href.filter(|h| !h.is_empty()).map(str::to_string),
+        ..r.clone()
+    })
 }
 
 /// What a mark command acts on (the selection, or the word at a caret) and whether it sets
@@ -361,11 +495,20 @@ pub fn mark_plan(blocks: &[Block], start: Pos, end: Pos, mark: Mark) -> Option<(
         return None;
     }
     let mut all = true;
-    for i in start.block..=end.block {
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .take(end.block + 1)
+        .skip(start.block)
+    {
         let from = if i == start.block { start.offset } else { 0 };
-        let to = if i == end.block { end.offset } else { blocks[i].len() };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            block.len()
+        };
         let mut at = 0;
-        for piece in &blocks[i].runs {
+        for piece in &block.runs {
             let piece_end = at + piece.text.len();
             let lo = from.max(at).min(piece_end) - at;
             let hi = to.min(piece_end).max(at) - at;
@@ -382,8 +525,15 @@ fn toggle_kind(blocks: &[Block], from: usize, to: usize, kind: BlockKind) -> Vec
     let from = from.min(blocks.len() - 1);
     let to = to.min(blocks.len() - 1);
     let slice = &blocks[from..=to];
-    let non_blank: Vec<&Block> = slice.iter().filter(|b| b.kind != BlockKind::Blank).collect();
-    let targets: Vec<&Block> = if from == to || non_blank.is_empty() { slice.iter().collect() } else { non_blank.clone() };
+    let non_blank: Vec<&Block> = slice
+        .iter()
+        .filter(|b| b.kind != BlockKind::Blank)
+        .collect();
+    let targets: Vec<&Block> = if from == to || non_blank.is_empty() {
+        slice.iter().collect()
+    } else {
+        non_blank.clone()
+    };
     let already = targets.iter().all(|b| b.kind == kind);
     let mut out = blocks.to_vec();
     for i in from..=to {
@@ -409,36 +559,79 @@ pub fn toggle_block_kind(blocks: &[Block], from: usize, to: usize, kind: BlockKi
 
 // --- groups ----------------------------------------------------------------------------------
 
-pub fn wrap_inline(blocks: &[Block], index: usize, start: usize, end: usize, vid: &str) -> Vec<Block> {
-    map_range(blocks, Pos::new(index, start), Pos::new(index, end), |r| Run { vid: Some(vid.to_string()), ..r.clone() })
+pub fn wrap_inline(
+    blocks: &[Block],
+    index: usize,
+    start: usize,
+    end: usize,
+    vid: &str,
+) -> Vec<Block> {
+    map_range(blocks, Pos::new(index, start), Pos::new(index, end), |r| {
+        Run {
+            vid: Some(vid.to_string()),
+            ..r.clone()
+        }
+    })
 }
 
 pub fn set_block_group(blocks: &[Block], index: usize, vid: &str) -> Vec<Block> {
     let block = &blocks[index];
-    let mut made = like(block, block.runs.iter().map(|r| Run { vid: None, ..r.clone() }).collect());
+    let mut made = like(
+        block,
+        block
+            .runs
+            .iter()
+            .map(|r| Run {
+                vid: None,
+                ..r.clone()
+            })
+            .collect(),
+    );
     made.vid = Some(vid.to_string());
     replace(blocks, index, 1, vec![made])
 }
 
 pub fn clear_group(blocks: &[Block], vid: &str) -> Vec<Block> {
-    blocks.iter().map(|block| {
-        let marked = block.vid.as_deref() == Some(vid) || block.runs.iter().any(|r| r.vid.as_deref() == Some(vid));
-        if !marked {
-            return block.clone();
-        }
-        let runs = block.runs.iter().map(|r| if r.vid.as_deref() == Some(vid) { Run { vid: None, ..r.clone() } } else { r.clone() }).collect();
-        let mut cleared = like(block, runs);
-        if block.vid.as_deref() == Some(vid) {
-            cleared.vid = None;
-        }
-        cleared
-    }).collect()
+    blocks
+        .iter()
+        .map(|block| {
+            let marked = block.vid.as_deref() == Some(vid)
+                || block.runs.iter().any(|r| r.vid.as_deref() == Some(vid));
+            if !marked {
+                return block.clone();
+            }
+            let runs = block
+                .runs
+                .iter()
+                .map(|r| {
+                    if r.vid.as_deref() == Some(vid) {
+                        Run {
+                            vid: None,
+                            ..r.clone()
+                        }
+                    } else {
+                        r.clone()
+                    }
+                })
+                .collect();
+            let mut cleared = like(block, runs);
+            if block.vid.as_deref() == Some(vid) {
+                cleared.vid = None;
+            }
+            cleared
+        })
+        .collect()
 }
 
 pub fn locate_group(blocks: &[Block], vid: &str) -> Option<GroupPlace> {
     for (i, block) in blocks.iter().enumerate() {
         if block.vid.as_deref() == Some(vid) {
-            return Some(GroupPlace { block: i, start: 0, end: block.len(), whole: true });
+            return Some(GroupPlace {
+                block: i,
+                start: 0,
+                end: block.len(),
+                whole: true,
+            });
         }
         let mut at = 0;
         let mut start = None;
@@ -446,12 +639,22 @@ pub fn locate_group(blocks: &[Block], vid: &str) -> Option<GroupPlace> {
             if piece.vid.as_deref() == Some(vid) {
                 start.get_or_insert(at);
             } else if let Some(s) = start {
-                return Some(GroupPlace { block: i, start: s, end: at, whole: false });
+                return Some(GroupPlace {
+                    block: i,
+                    start: s,
+                    end: at,
+                    whole: false,
+                });
             }
             at += piece.text.len();
         }
         if let Some(s) = start {
-            return Some(GroupPlace { block: i, start: s, end: at, whole: false });
+            return Some(GroupPlace {
+                block: i,
+                start: s,
+                end: at,
+                whole: false,
+            });
         }
     }
     None
@@ -482,7 +685,9 @@ pub fn expand_to_groups(block: &Block, start: usize, end: usize) -> (usize, usiz
 }
 
 pub fn set_group_text(blocks: &[Block], vid: &str, text: &str) -> Vec<Block> {
-    let Some(place) = locate_group(blocks, vid) else { return blocks.to_vec() };
+    let Some(place) = locate_group(blocks, vid) else {
+        return blocks.to_vec();
+    };
     let block = &blocks[place.block];
     // The new text takes the inline marks and link of the group's first character.
     let style = |first: Option<&Run>| Run {
@@ -495,19 +700,40 @@ pub fn set_group_text(blocks: &[Block], vid: &str, text: &str) -> Vec<Block> {
         ..Run::default()
     };
     if place.whole {
-        return replace(blocks, place.block, 1, vec![like(block, vec![style(block.runs.first())])]);
+        return replace(
+            blocks,
+            place.block,
+            1,
+            vec![like(block, vec![style(block.runs.first())])],
+        );
     }
     let (before, rest) = split_runs(&block.runs, place.start);
     let (inside, after) = split_runs(&rest, place.end - place.start);
     let ghost = inside.iter().all(|r| r.ghost);
-    let shown = Run { vid: Some(vid.to_string()), ghost, ..style(inside.first()) };
-    replace(blocks, place.block, 1, vec![like(block, [before, vec![shown], after].concat())])
+    let shown = Run {
+        vid: Some(vid.to_string()),
+        ghost,
+        ..style(inside.first())
+    };
+    replace(
+        blocks,
+        place.block,
+        1,
+        vec![like(block, [before, vec![shown], after].concat())],
+    )
 }
 
 /// Shows `text` in group `vid`; for word groups `agree_article` fixes a preceding "a"/"an".
 /// Returns the blocks and where the shown text ends.
-pub fn show_variant(blocks: &[Block], vid: &str, text: &str, agree_article: bool) -> (Vec<Block>, Option<Pos>) {
-    let Some(place) = locate_group(blocks, vid) else { return (blocks.to_vec(), None) };
+pub fn show_variant(
+    blocks: &[Block],
+    vid: &str,
+    text: &str,
+    agree_article: bool,
+) -> (Vec<Block>, Option<Pos>) {
+    let Some(place) = locate_group(blocks, vid) else {
+        return (blocks.to_vec(), None);
+    };
     let mut shown = set_group_text(blocks, vid, text);
     let mut start = place.start;
     if agree_article && !place.whole {
@@ -521,8 +747,16 @@ pub fn show_variant(blocks: &[Block], vid: &str, text: &str, agree_article: bool
                 let (old, right) = split_runs(&rest, article.len());
                 if !old.iter().any(|r| r.vid.is_some()) {
                     let new_article = &agreed[from..agreed.len() - 1];
-                    let made = old.first().map(|r| r.with_text(new_article)).unwrap_or_else(|| Run::plain(new_article));
-                    shown = replace(&shown, place.block, 1, vec![like(&block, [left, vec![made], right].concat())]);
+                    let made = old
+                        .first()
+                        .map(|r| r.with_text(new_article))
+                        .unwrap_or_else(|| Run::plain(new_article));
+                    shown = replace(
+                        &shown,
+                        place.block,
+                        1,
+                        vec![like(&block, [left, vec![made], right].concat())],
+                    );
                     start = start + new_article.len() - article.len();
                 }
             }
@@ -539,7 +773,10 @@ pub fn carry_caret(position: Pos, was: GroupPlace, end: Pos, grew: isize) -> Pos
         return end;
     }
     if position.offset > was.end {
-        return Pos::new(position.block, (position.offset as isize + grew).max(0) as usize);
+        return Pos::new(
+            position.block,
+            (position.offset as isize + grew).max(0) as usize,
+        );
     }
     position
 }
@@ -554,7 +791,9 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
     for block in blocks {
         let mut block_vid = block.vid.clone();
         if let Some(v) = &block_vid {
-            let ok = groups.get(v).is_some_and(|g| g.scope == Scope::Paragraph) && !has(&seen, v) && !block.runs.is_empty();
+            let ok = groups.get(v).is_some_and(|g| g.scope == Scope::Paragraph)
+                && !has(&seen, v)
+                && !block.runs.is_empty();
             if !ok {
                 block_vid = None;
             }
@@ -566,7 +805,11 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
             if let Some(v) = &vid {
                 let continues = previous.as_deref() == Some(v.as_str());
                 let group = groups.get(v);
-                if block_vid.is_some() || group.is_none() || group.is_some_and(|g| g.scope == Scope::Paragraph) || (has(&seen, v) && !continues) {
+                if block_vid.is_some()
+                    || group.is_none()
+                    || group.is_some_and(|g| g.scope == Scope::Paragraph)
+                    || (has(&seen, v) && !continues)
+                {
                     vid = None;
                 }
             }
@@ -577,9 +820,16 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
                     None => seen.push((v.clone(), piece.text.clone())),
                 }
             }
-            runs.push(Run { vid, ..piece.clone() });
+            runs.push(Run {
+                vid,
+                ..piece.clone()
+            });
         }
-        let kind = if block.kind == BlockKind::Blank { BlockKind::P } else { block.kind };
+        let kind = if block.kind == BlockKind::Blank {
+            BlockKind::P
+        } else {
+            block.kind
+        };
         let mut cleaned = with_runs(kind, None, runs);
         if let Some(v) = block_vid {
             seen.push((v.clone(), cleaned.text()));
@@ -629,17 +879,31 @@ fn ghost_stretches(block: &Block) -> Vec<(usize, usize)> {
 pub fn ghost_plan(blocks: &[Block], start: Pos, end: Pos) -> Option<(bool, Vec<(Pos, Pos)>)> {
     let (mut start, mut end) = (start, end);
     if start == end
-        && let Some(word) = word_at(&blocks[start.block].text(), start.offset) {
-            end = Pos::new(start.block, word.end);
-            start = Pos::new(start.block, word.start);
-        }
+        && let Some(word) = word_at(&blocks[start.block].text(), start.offset)
+    {
+        end = Pos::new(start.block, word.end);
+        start = Pos::new(start.block, word.start);
+    }
     let caret = start == end;
     let mut touched = Vec::new();
-    for (i, block) in blocks.iter().enumerate().take(end.block + 1).skip(start.block) {
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .take(end.block + 1)
+        .skip(start.block)
+    {
         let from = if i == start.block { start.offset } else { 0 };
-        let to = if i == end.block { end.offset } else { usize::MAX };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            usize::MAX
+        };
         for (s, e) in ghost_stretches(block) {
-            let touches = if caret { s < from && from < e } else { s < to && e > from };
+            let touches = if caret {
+                s < from && from < e
+            } else {
+                s < to && e > from
+            };
             if touches {
                 touched.push((Pos::new(i, s), Pos::new(i, e)));
             }
@@ -673,9 +937,12 @@ fn inline_group_at(block: &Block, groups: &Groups, offset: usize) -> Option<Stri
     for piece in &block.runs {
         let end = at + piece.text.len();
         if let Some(v) = &piece.vid
-            && groups.contains(v) && at <= offset && offset <= end {
-                return Some(v.clone());
-            }
+            && groups.contains(v)
+            && at <= offset
+            && offset <= end
+        {
+            return Some(v.clone());
+        }
         at = end;
     }
     None
@@ -688,7 +955,9 @@ fn inline_group_over(block: &Block, groups: &Groups, start: usize, end: usize) -
         let piece_end = at + piece.text.len();
         if piece_end > start && at < end {
             match &piece.vid {
-                Some(v) if groups.contains(v) && found.as_ref().is_none_or(|f| f == v) => found = Some(v.clone()),
+                Some(v) if groups.contains(v) && found.as_ref().is_none_or(|f| f == v) => {
+                    found = Some(v.clone())
+                }
                 _ => return None,
             }
         }
@@ -698,7 +967,13 @@ fn inline_group_over(block: &Block, groups: &Groups, start: usize, end: usize) -
     (expand_to_groups(block, start, end) == (start, end)).then_some(found)
 }
 
-pub fn resolve_target(blocks: &[Block], groups: &Groups, start: Pos, end: Pos, scope: Option<Scope>) -> Option<Target> {
+pub fn resolve_target(
+    blocks: &[Block],
+    groups: &Groups,
+    start: Pos,
+    end: Pos,
+    scope: Option<Scope>,
+) -> Option<Target> {
     if start.block != end.block {
         return None;
     }
@@ -710,9 +985,23 @@ pub fn resolve_target(blocks: &[Block], groups: &Groups, start: Pos, end: Pos, s
     let text = block.text();
     let existing = |vid: &str| -> Option<Target> {
         let place = locate_group(blocks, vid)?;
-        Some(Target { vid: Some(vid.to_string()), scope: groups.get(vid)?.scope, block: index, start: place.start, end: place.end, text: text[place.start..place.end].to_string() })
+        Some(Target {
+            vid: Some(vid.to_string()),
+            scope: groups.get(vid)?.scope,
+            block: index,
+            start: place.start,
+            end: place.end,
+            text: text[place.start..place.end].to_string(),
+        })
     };
-    let fresh = |kind: Scope, s: usize, e: usize| Target { vid: None, scope: kind, block: index, start: s, end: e, text: text[s..e].to_string() };
+    let fresh = |kind: Scope, s: usize, e: usize| Target {
+        vid: None,
+        scope: kind,
+        block: index,
+        start: s,
+        end: e,
+        text: text[s..e].to_string(),
+    };
     let paragraph_group = block.vid.clone().filter(|v| groups.contains(v));
     if scope == Some(Scope::Paragraph) {
         return match paragraph_group {
@@ -725,12 +1014,17 @@ pub fn resolve_target(blocks: &[Block], groups: &Groups, start: Pos, end: Pos, s
     }
     let (mut from, mut to) = (start.offset, end.offset);
     if let Some(scope) = scope {
-        let around = if scope == Scope::Sentence { sentence_at(&text, from) } else { word_at(&text, from) }?;
+        let around = if scope == Scope::Sentence {
+            sentence_at(&text, from)
+        } else {
+            word_at(&text, from)
+        }?;
         let grown = expand_to_groups(block, around.start, around.end);
         if let Some(v) = inline_group_over(block, groups, grown.0, grown.1)
-            && groups.get(&v).is_some_and(|g| g.scope >= scope) {
-                return existing(&v);
-            }
+            && groups.get(&v).is_some_and(|g| g.scope >= scope)
+        {
+            return existing(&v);
+        }
         return Some(fresh(scope, grown.0, grown.1));
     }
     if from == to {
@@ -758,12 +1052,18 @@ pub fn resolve_target(blocks: &[Block], groups: &Groups, start: Pos, end: Pos, s
 
 /// The group under a caret. `on_character`: only a group whose text the caret stands in
 /// front of or inside counts (the block caret of Vim and the one Ctrl+N looks at).
-pub fn group_at_caret(blocks: &[Block], groups: &Groups, position: Pos, on_character: bool) -> Option<String> {
+pub fn group_at_caret(
+    blocks: &[Block],
+    groups: &Groups,
+    position: Pos,
+    on_character: bool,
+) -> Option<String> {
     let block = blocks.get(position.block)?;
     if let Some(v) = &block.vid
-        && groups.contains(v) {
-            return Some(v.clone());
-        }
+        && groups.contains(v)
+    {
+        return Some(v.clone());
+    }
     if !on_character {
         return inline_group_at(block, groups, position.offset);
     }
@@ -771,20 +1071,33 @@ pub fn group_at_caret(blocks: &[Block], groups: &Groups, position: Pos, on_chara
     for piece in &block.runs {
         let end = at + piece.text.len();
         if let Some(v) = &piece.vid
-            && groups.contains(v) && at <= position.offset && position.offset < end {
-                return Some(v.clone());
-            }
+            && groups.contains(v)
+            && at <= position.offset
+            && position.offset < end
+        {
+            return Some(v.clone());
+        }
         at = end;
     }
     None
 }
 
 /// The one multi-version group a selection picks out, or None when it touches none or several.
-pub fn group_for_selection(blocks: &[Block], groups: &Groups, start: Pos, end: Pos, cursor: Option<Pos>) -> Option<String> {
+pub fn group_for_selection(
+    blocks: &[Block],
+    groups: &Groups,
+    start: Pos,
+    end: Pos,
+    cursor: Option<Pos>,
+) -> Option<String> {
     if blocks.is_empty() {
         return None;
     }
-    let (start, end) = if end < start { (end, start) } else { (start, end) };
+    let (start, end) = if end < start {
+        (end, start)
+    } else {
+        (start, end)
+    };
     let to_block = end.block.min(blocks.len() - 1);
     if start.block > to_block {
         return None;
@@ -810,14 +1123,26 @@ pub fn group_for_selection(blocks: &[Block], groups: &Groups, start: Pos, end: P
         }
         list.len() > 1
     };
-    for (b, block) in blocks.iter().enumerate().take(to_block + 1).skip(start.block) {
+    for (b, block) in blocks
+        .iter()
+        .enumerate()
+        .take(to_block + 1)
+        .skip(start.block)
+    {
         let len = block.len();
         let bs = if b == start.block { start.offset } else { 0 };
-        let be = if b == end.block { end.offset.min(len) } else { len };
+        let be = if b == end.block {
+            end.offset.min(len)
+        } else {
+            len
+        };
         if let Some(v) = &block.vid
-            && groups.multi(Some(v)) && (len == 0 || be > bs) && add(v, &mut intersecting) {
-                return None;
-            }
+            && groups.multi(Some(v))
+            && (len == 0 || be > bs)
+            && add(v, &mut intersecting)
+        {
+            return None;
+        }
         if be <= bs {
             continue;
         }
@@ -825,13 +1150,21 @@ pub fn group_for_selection(blocks: &[Block], groups: &Groups, start: Pos, end: P
         for piece in &block.runs {
             let pe = at + piece.text.len();
             if let Some(v) = &piece.vid
-                && pe > bs && at < be && groups.multi(Some(v)) && add(v, &mut intersecting) {
-                    return None;
-                }
+                && pe > bs
+                && at < be
+                && groups.multi(Some(v))
+                && add(v, &mut intersecting)
+            {
+                return None;
+            }
             at = pe;
         }
     }
-    if intersecting.len() == 1 { intersecting.pop() } else { None }
+    if intersecting.len() == 1 {
+        intersecting.pop()
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -846,7 +1179,10 @@ mod tests {
     fn split_merge_and_delete() {
         let blocks = vec![p("Hello world")];
         let split = split_block(&blocks, Pos::new(0, 5));
-        assert_eq!(split.blocks.iter().map(Block::text).collect::<Vec<_>>(), vec!["Hello", " world"]);
+        assert_eq!(
+            split.blocks.iter().map(Block::text).collect::<Vec<_>>(),
+            vec!["Hello", " world"]
+        );
         let joined = merge_backward(&split.blocks, 1).unwrap();
         assert_eq!(joined.blocks, blocks);
         assert_eq!(joined.caret, Pos::new(0, 5));
@@ -856,7 +1192,13 @@ mod tests {
 
     #[test]
     fn insert_keeps_marks_inside_a_bold_run() {
-        let blocks = set_mark(&[p("abc")], Pos::new(0, 0), Pos::new(0, 3), Mark::Bold, true);
+        let blocks = set_mark(
+            &[p("abc")],
+            Pos::new(0, 0),
+            Pos::new(0, 3),
+            Mark::Bold,
+            true,
+        );
         let typed = insert_text(&blocks, Pos::new(0, 1), "X");
         assert!(typed.blocks[0].runs[0].bold && typed.blocks[0].text() == "aXbc");
     }

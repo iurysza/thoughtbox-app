@@ -1,3 +1,8 @@
+[workspace]
+members = [".", "crates/editor"]
+default-members = [".", "crates/editor"]
+exclude = ["refs", ".workers"]
+
 [package]
 name = "thoughtbox"
 version = "0.1.0"

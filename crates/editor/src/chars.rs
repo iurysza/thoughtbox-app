@@ -94,10 +94,18 @@ pub struct Grapheme<'a> {
 
 pub fn graphemes(text: &str) -> Vec<Grapheme<'_>> {
     let starts = grapheme_starts(text);
-    starts.iter().enumerate().map(|(i, &s)| {
-        let e = starts.get(i + 1).copied().unwrap_or(text.len());
-        Grapheme { start: s, end: e, text: &text[s..e] }
-    }).collect()
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let e = starts.get(i + 1).copied().unwrap_or(text.len());
+            Grapheme {
+                start: s,
+                end: e,
+                text: &text[s..e],
+            }
+        })
+        .collect()
 }
 
 /// The nearest char boundary at or before `at`.

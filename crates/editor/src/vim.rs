@@ -1,8 +1,8 @@
 //! Vim motions and edits on blocks (the original's `doc/vim.ts`). Offsets are UTF-8 bytes and
 //! steps go by grapheme.
 
-use crate::blocks::{delete_range, extract_runs, extract_text, insert_runs, insert_text, Pos};
-use crate::chars::{graphemes, is_space, is_vim_word, Grapheme};
+use crate::blocks::{Pos, delete_range, extract_runs, extract_text, insert_runs, insert_text};
+use crate::chars::{Grapheme, graphemes, is_space, is_vim_word};
 use crate::model::{Block, Groups, Run};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +101,11 @@ pub fn prev_grapheme_offset(text: &str, offset: usize, steps: usize) -> usize {
         return segs[segs.len().saturating_sub(n)].start;
     }
     let idx = index_at(&segs, offset);
-    let target = if segs[idx].start < offset { idx as isize - (n as isize - 1) } else { idx as isize - n as isize };
+    let target = if segs[idx].start < offset {
+        idx as isize - (n as isize - 1)
+    } else {
+        idx as isize - n as isize
+    };
     segs[target.max(0) as usize].start
 }
 
@@ -110,7 +114,10 @@ fn last_grapheme_start(text: &str) -> usize {
 }
 
 pub fn first_non_blank(text: &str) -> usize {
-    graphemes(text).iter().find(|g| char_class(Some(g.text)) != CharClass::Space).map_or(0, |g| g.start)
+    graphemes(text)
+        .iter()
+        .find(|g| char_class(Some(g.text)) != CharClass::Space)
+        .map_or(0, |g| g.start)
 }
 
 pub fn clamp_normal(blocks: &[Block], pos: Pos) -> Pos {
@@ -141,7 +148,11 @@ pub fn clamp_insert(blocks: &[Block], pos: Pos) -> Pos {
 
 fn col_of(text: &str, offset: usize) -> usize {
     let segs = graphemes(text);
-    if segs.is_empty() { 0 } else { index_at(&segs, offset) }
+    if segs.is_empty() {
+        0
+    } else {
+        index_at(&segs, offset)
+    }
 }
 
 fn offset_at_col(text: &str, col: GoalCol) -> usize {
@@ -171,9 +182,17 @@ fn step_word_forward(blocks: &[Block], pos: Pos) -> WordStep {
     };
     if segs.is_empty() {
         if pos.block < last {
-            return WordStep { pos: next_line(pos.block + 1), crossed_from: Some(pos.block), reached_eol: false };
+            return WordStep {
+                pos: next_line(pos.block + 1),
+                crossed_from: Some(pos.block),
+                reached_eol: false,
+            };
         }
-        return WordStep { pos: Pos::new(pos.block, 0), crossed_from: None, reached_eol: true };
+        return WordStep {
+            pos: Pos::new(pos.block, 0),
+            crossed_from: None,
+            reached_eol: true,
+        };
     }
     let mut i = index_at(&segs, pos.offset);
     let cls = char_class(Some(segs[i].text));
@@ -186,19 +205,35 @@ fn step_word_forward(blocks: &[Block], pos: Pos) -> WordStep {
         i += 1;
     }
     if i < segs.len() {
-        return WordStep { pos: Pos::new(pos.block, segs[i].start), crossed_from: None, reached_eol: false };
+        return WordStep {
+            pos: Pos::new(pos.block, segs[i].start),
+            crossed_from: None,
+            reached_eol: false,
+        };
     }
     if pos.block < last {
-        return WordStep { pos: next_line(pos.block + 1), crossed_from: Some(pos.block), reached_eol: false };
+        return WordStep {
+            pos: next_line(pos.block + 1),
+            crossed_from: Some(pos.block),
+            reached_eol: false,
+        };
     }
-    WordStep { pos: Pos::new(pos.block, segs[segs.len() - 1].start), crossed_from: None, reached_eol: true }
+    WordStep {
+        pos: Pos::new(pos.block, segs[segs.len() - 1].start),
+        crossed_from: None,
+        reached_eol: true,
+    }
 }
 
 fn step_word_backward(blocks: &[Block], pos: Pos) -> Pos {
     let mut block = pos.block;
     let mut text = blocks[block].text();
     let mut segs = graphemes(&text);
-    let mut i: isize = if segs.is_empty() { -1 } else { index_at(&segs, pos.offset) as isize - 1 };
+    let mut i: isize = if segs.is_empty() {
+        -1
+    } else {
+        index_at(&segs, pos.offset) as isize - 1
+    };
     while i >= 0 && char_class(Some(segs[i as usize].text)) == CharClass::Space {
         i -= 1;
     }
@@ -232,7 +267,11 @@ fn step_word_end(blocks: &[Block], pos: Pos) -> Pos {
     let mut block = pos.block;
     let mut text = blocks[block].text();
     let mut segs = graphemes(&text);
-    let mut i = if segs.is_empty() { 0 } else { index_at(&segs, pos.offset) + 1 };
+    let mut i = if segs.is_empty() {
+        0
+    } else {
+        index_at(&segs, pos.offset) + 1
+    };
     loop {
         while i < segs.len() && char_class(Some(segs[i].text)) == CharClass::Space {
             i += 1;
@@ -256,7 +295,13 @@ fn step_word_end(blocks: &[Block], pos: Pos) -> Pos {
 }
 
 /// Where a motion lands from `pos`, and the column to keep for vertical moves.
-pub fn apply_motion(blocks: &[Block], pos: Pos, motion: Motion, count: Option<usize>, goal: Option<GoalCol>) -> (Pos, GoalCol) {
+pub fn apply_motion(
+    blocks: &[Block],
+    pos: Pos,
+    motion: Motion,
+    count: Option<usize>,
+    goal: Option<GoalCol>,
+) -> (Pos, GoalCol) {
     let from = clamp_normal(blocks, pos);
     let n = count.unwrap_or(1).max(1);
     let last = blocks.len().saturating_sub(1);
@@ -277,8 +322,15 @@ pub fn apply_motion(blocks: &[Block], pos: Pos, motion: Motion, count: Option<us
         }
         Motion::Down | Motion::Up => {
             let want = goal.unwrap_or_else(|| Some(col_of(&text, from.offset)));
-            let block = if motion == Motion::Down { (from.block + n).min(last) } else { from.block.saturating_sub(n) };
-            (Pos::new(block, offset_at_col(&blocks[block].text(), want)), want)
+            let block = if motion == Motion::Down {
+                (from.block + n).min(last)
+            } else {
+                from.block.saturating_sub(n)
+            };
+            (
+                Pos::new(block, offset_at_col(&blocks[block].text(), want)),
+                want,
+            )
         }
         Motion::LineStart => (Pos::new(from.block, 0), Some(0)),
         Motion::FirstNonBlank => {
@@ -287,7 +339,10 @@ pub fn apply_motion(blocks: &[Block], pos: Pos, motion: Motion, count: Option<us
         }
         Motion::LineEnd => {
             let block = (from.block + n - 1).min(last);
-            (Pos::new(block, last_grapheme_start(&blocks[block].text())), None)
+            (
+                Pos::new(block, last_grapheme_start(&blocks[block].text())),
+                None,
+            )
         }
         Motion::WordForward => {
             let mut at = from;
@@ -323,32 +378,56 @@ pub fn apply_motion(blocks: &[Block], pos: Pos, motion: Motion, count: Option<us
 }
 
 /// The range an operator with `motion` covers, or None when it covers nothing.
-pub fn operator_range(blocks: &[Block], pos: Pos, motion: Motion, count: Option<usize>, op: Operator) -> Option<VimRange> {
+pub fn operator_range(
+    blocks: &[Block],
+    pos: Pos,
+    motion: Motion,
+    count: Option<usize>,
+    op: Operator,
+) -> Option<VimRange> {
     let from = clamp_normal(blocks, pos);
     let n = count.unwrap_or(1).max(1);
     let last = blocks.len().saturating_sub(1);
     let text = blocks[from.block].text();
     let ordered = |a: Pos, b: Pos| if b < a { (b, a) } else { (a, b) };
     match motion {
-        Motion::Down => Some(VimRange::Line { from: from.block, to: (from.block + n).min(last) }),
-        Motion::Up => Some(VimRange::Line { from: from.block.saturating_sub(n), to: from.block }),
+        Motion::Down => Some(VimRange::Line {
+            from: from.block,
+            to: (from.block + n).min(last),
+        }),
+        Motion::Up => Some(VimRange::Line {
+            from: from.block.saturating_sub(n),
+            to: from.block,
+        }),
         Motion::Top | Motion::Bottom => {
             let target = match (motion, count) {
                 (Motion::Top, c) => c.unwrap_or(1).saturating_sub(1).min(last),
                 (_, Some(c)) => c.saturating_sub(1).min(last),
                 _ => last,
             };
-            Some(VimRange::Line { from: from.block.min(target), to: from.block.max(target) })
+            Some(VimRange::Line {
+                from: from.block.min(target),
+                to: from.block.max(target),
+            })
         }
-        Motion::Left => (from.offset > 0).then(|| VimRange::Char { start: Pos::new(from.block, prev_grapheme_offset(&text, from.offset, n)), end: from }),
+        Motion::Left => (from.offset > 0).then(|| VimRange::Char {
+            start: Pos::new(from.block, prev_grapheme_offset(&text, from.offset, n)),
+            end: from,
+        }),
         Motion::Right => {
             if text.is_empty() {
                 return None;
             }
             let end = next_grapheme_offset(&text, from.offset, n);
-            (end > from.offset).then(|| VimRange::Char { start: from, end: Pos::new(from.block, end) })
+            (end > from.offset).then(|| VimRange::Char {
+                start: from,
+                end: Pos::new(from.block, end),
+            })
         }
-        Motion::LineStart => (from.offset > 0).then(|| VimRange::Char { start: Pos::new(from.block, 0), end: from }),
+        Motion::LineStart => (from.offset > 0).then(|| VimRange::Char {
+            start: Pos::new(from.block, 0),
+            end: from,
+        }),
         Motion::FirstNonBlank => {
             let target = Pos::new(from.block, first_non_blank(&text));
             if target == from {
@@ -364,21 +443,29 @@ pub fn operator_range(blocks: &[Block], pos: Pos, motion: Motion, count: Option<
         }
         Motion::WordBackward => {
             let (target, _) = apply_motion(blocks, from, Motion::WordBackward, Some(n), None);
-            (target != from).then_some(VimRange::Char { start: target, end: from })
+            (target != from).then_some(VimRange::Char {
+                start: target,
+                end: from,
+            })
         }
         Motion::WordEnd => {
             if text.is_empty() && from.block == last {
                 return None;
             }
             let (target, _) = apply_motion(blocks, from, Motion::WordEnd, Some(n), None);
-            let end = Pos::new(target.block, next_grapheme_offset(&blocks[target.block].text(), target.offset, 1));
+            let end = Pos::new(
+                target.block,
+                next_grapheme_offset(&blocks[target.block].text(), target.offset, 1),
+            );
             (end > from).then_some(VimRange::Char { start: from, end })
         }
         Motion::WordForward => {
             let segs = graphemes(&text);
             let seg = segs.get(index_at(&segs, from.offset));
             // `cw` on a word changes to its end, keeping trailing spaces (like `ce`).
-            if op == Operator::Change && seg.is_some_and(|g| char_class(Some(g.text)) != CharClass::Space) {
+            if op == Operator::Change
+                && seg.is_some_and(|g| char_class(Some(g.text)) != CharClass::Space)
+            {
                 let mut at = from;
                 for _ in 0..n - 1 {
                     at = step_word_forward(blocks, at).pos;
@@ -392,10 +479,16 @@ pub fn operator_range(blocks: &[Block], pos: Pos, motion: Motion, count: Option<
                     while end < at_segs.len() && char_class(Some(at_segs[end].text)) == cls {
                         end += 1;
                     }
-                    return Some(VimRange::Char { start: from, end: Pos::new(at.block, at_segs[end - 1].end) });
+                    return Some(VimRange::Char {
+                        start: from,
+                        end: Pos::new(at.block, at_segs[end - 1].end),
+                    });
                 }
                 let target = step_word_end(blocks, at);
-                let end = Pos::new(target.block, next_grapheme_offset(&blocks[target.block].text(), target.offset, 1));
+                let end = Pos::new(
+                    target.block,
+                    next_grapheme_offset(&blocks[target.block].text(), target.offset, 1),
+                );
                 return (end != from).then_some(VimRange::Char { start: from, end });
             }
             let mut at = from;
@@ -413,9 +506,15 @@ pub fn operator_range(blocks: &[Block], pos: Pos, motion: Motion, count: Option<
             // When the last step crosses onto a new line, stop at the end of the line it left.
             if let Some(prev) = step.crossed_from {
                 let end = Pos::new(prev, blocks[prev].len());
-                return Some(VimRange::Char { start: from, end: if end == from { at } else { end } });
+                return Some(VimRange::Char {
+                    start: from,
+                    end: if end == from { at } else { end },
+                });
             }
-            (at != from).then_some(VimRange::Char { start: from, end: at })
+            (at != from).then_some(VimRange::Char {
+                start: from,
+                end: at,
+            })
         }
     }
 }
@@ -424,12 +523,22 @@ pub fn visual_range(blocks: &[Block], anchor: Pos, cursor: Pos, linewise: bool) 
     let a = clamp_normal(blocks, anchor);
     let c = clamp_normal(blocks, cursor);
     if linewise {
-        return VimRange::Line { from: a.block.min(c.block), to: a.block.max(c.block) };
+        return VimRange::Line {
+            from: a.block.min(c.block),
+            to: a.block.max(c.block),
+        };
     }
     let (start, last) = if c < a { (c, a) } else { (a, c) };
     let text = blocks[last.block].text();
-    let end = if text.is_empty() { 0 } else { next_grapheme_offset(&text, last.offset, 1) };
-    VimRange::Char { start, end: Pos::new(last.block, end) }
+    let end = if text.is_empty() {
+        0
+    } else {
+        next_grapheme_offset(&text, last.offset, 1)
+    };
+    VimRange::Char {
+        start,
+        end: Pos::new(last.block, end),
+    }
 }
 
 pub fn range_span(blocks: &[Block], range: VimRange) -> (Pos, Pos) {
@@ -448,7 +557,10 @@ fn lines_of(blocks: &[Block], from: usize, to: usize, groups: Option<&Groups>) -
         let block = &blocks[b];
         saved.push(block.clone());
         if let Some(groups) = groups {
-            for v in std::iter::once(&block.vid).chain(block.runs.iter().map(|r| &r.vid)).flatten() {
+            for v in std::iter::once(&block.vid)
+                .chain(block.runs.iter().map(|r| &r.vid))
+                .flatten()
+            {
                 if let Some(g) = groups.get(v) {
                     saved_groups.insert(v.clone(), g.clone());
                 }
@@ -457,41 +569,84 @@ fn lines_of(blocks: &[Block], from: usize, to: usize, groups: Option<&Groups>) -
         runs.push(extract_runs(blocks, Pos::new(b, 0), Pos::new(b, block.len())).remove(0));
         texts.push(block.text());
     }
-    Register { text: texts.join("\n"), runs: Some(runs), linewise: true, blocks: Some(saved), groups: Some(saved_groups) }
+    Register {
+        text: texts.join("\n"),
+        runs: Some(runs),
+        linewise: true,
+        blocks: Some(saved),
+        groups: Some(saved_groups),
+    }
 }
 
 pub fn yank_range(blocks: &[Block], range: VimRange, groups: Option<&Groups>) -> Register {
     match range {
         VimRange::Line { from, to } => lines_of(blocks, from, to, groups),
-        VimRange::Char { start, end } => Register { text: extract_text(blocks, start, end), runs: Some(extract_runs(blocks, start, end)), linewise: false, blocks: None, groups: None },
+        VimRange::Char { start, end } => Register {
+            text: extract_text(blocks, start, end),
+            runs: Some(extract_runs(blocks, start, end)),
+            linewise: false,
+            blocks: None,
+            groups: None,
+        },
     }
 }
 
-pub fn delete_lines(blocks: &[Block], from: usize, to: usize, for_change: bool, groups: Option<&Groups>) -> VimEdit {
+pub fn delete_lines(
+    blocks: &[Block],
+    from: usize,
+    to: usize,
+    for_change: bool,
+    groups: Option<&Groups>,
+) -> VimEdit {
     let start = from.min(blocks.len() - 1);
     let end = to.clamp(start, blocks.len() - 1);
     let register = lines_of(blocks, start, end, groups);
     if for_change {
         let next = [&blocks[..start], &[Block::blank()], &blocks[end + 1..]].concat();
-        return VimEdit { blocks: next, caret: Pos::new(start, 0), register: Some(register) };
+        return VimEdit {
+            blocks: next,
+            caret: Pos::new(start, 0),
+            register: Some(register),
+        };
     }
     let remaining = [&blocks[..start], &blocks[end + 1..]].concat();
     if remaining.is_empty() {
-        return VimEdit { blocks: vec![Block::blank()], caret: Pos::default(), register: Some(register) };
+        return VimEdit {
+            blocks: vec![Block::blank()],
+            caret: Pos::default(),
+            register: Some(register),
+        };
     }
     let block = start.min(remaining.len() - 1);
     let caret = Pos::new(block, first_non_blank(&remaining[block].text()));
-    VimEdit { blocks: remaining, caret, register: Some(register) }
+    VimEdit {
+        blocks: remaining,
+        caret,
+        register: Some(register),
+    }
 }
 
-pub fn delete_motion_range(blocks: &[Block], range: VimRange, for_change: bool, groups: Option<&Groups>) -> VimEdit {
+pub fn delete_motion_range(
+    blocks: &[Block],
+    range: VimRange,
+    for_change: bool,
+    groups: Option<&Groups>,
+) -> VimEdit {
     match range {
         VimRange::Line { from, to } => delete_lines(blocks, from, to, for_change, groups),
         VimRange::Char { start, end } => {
             let register = yank_range(blocks, range, groups);
             let cut = delete_range(blocks, start, end);
-            let caret = if for_change { cut.caret } else { clamp_normal(&cut.blocks, cut.caret) };
-            VimEdit { blocks: cut.blocks, caret, register: Some(register) }
+            let caret = if for_change {
+                cut.caret
+            } else {
+                clamp_normal(&cut.blocks, cut.caret)
+            };
+            VimEdit {
+                blocks: cut.blocks,
+                caret,
+                register: Some(register),
+            }
         }
     }
 }
@@ -502,14 +657,24 @@ pub fn delete_chars(blocks: &[Block], pos: Pos, count: usize) -> Option<VimEdit>
     if text.is_empty() {
         return None;
     }
-    let end = Pos::new(from.block, next_grapheme_offset(&text, from.offset, count.max(1)));
-    Some(delete_motion_range(blocks, VimRange::Char { start: from, end }, false, None))
+    let end = Pos::new(
+        from.block,
+        next_grapheme_offset(&text, from.offset, count.max(1)),
+    );
+    Some(delete_motion_range(
+        blocks,
+        VimRange::Char { start: from, end },
+        false,
+        None,
+    ))
 }
 
 fn materialize(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups) -> Block {
     let mut copy = saved.clone();
     let take = |vid: &str, active: &mut Groups| -> bool {
-        let Some(g) = saved_groups.and_then(|s| s.get(vid)) else { return false };
+        let Some(g) = saved_groups.and_then(|s| s.get(vid)) else {
+            return false;
+        };
         if active.contains(vid) {
             return false;
         }
@@ -517,9 +682,10 @@ fn materialize(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups
         true
     };
     if let Some(v) = copy.vid.clone()
-        && !take(&v, active) {
-            copy.vid = None;
-        }
+        && !take(&v, active)
+    {
+        copy.vid = None;
+    }
     let mut claimed: Vec<String> = Vec::new();
     for run in copy.runs.iter_mut() {
         let Some(v) = run.vid.clone() else { continue };
@@ -534,7 +700,14 @@ fn materialize(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups
 
 /// `p` / `P`. Returns the blocks, the caret and, for linewise puts, the groups with any the
 /// register brought back.
-pub fn put_register(blocks: &[Block], pos: Pos, register: &Register, before: bool, count: usize, groups: &Groups) -> (Vec<Block>, Pos, Groups) {
+pub fn put_register(
+    blocks: &[Block],
+    pos: Pos,
+    register: &Register,
+    before: bool,
+    count: usize,
+    groups: &Groups,
+) -> (Vec<Block>, Pos, Groups) {
     let from = clamp_normal(blocks, pos);
     let n = count.max(1);
     if register.linewise {
@@ -542,10 +715,36 @@ pub fn put_register(blocks: &[Block], pos: Pos, register: &Register, before: boo
         let mut added = Vec::new();
         for _ in 0..n {
             match &register.blocks {
-                Some(saved) => added.extend(saved.iter().map(|b| materialize(b, register.groups.as_ref(), &mut next_groups))),
+                Some(saved) => added.extend(
+                    saved
+                        .iter()
+                        .map(|b| materialize(b, register.groups.as_ref(), &mut next_groups)),
+                ),
                 None => {
-                    let lines: Vec<Vec<Run>> = register.runs.clone().unwrap_or_else(|| register.text.split('\n').map(|l| if l.is_empty() { vec![] } else { vec![Run::plain(l)] }).collect());
-                    added.extend(lines.into_iter().map(|runs| if runs.is_empty() { Block::blank() } else { Block { kind: crate::model::BlockKind::P, vid: None, runs } }));
+                    let lines: Vec<Vec<Run>> = register.runs.clone().unwrap_or_else(|| {
+                        register
+                            .text
+                            .split('\n')
+                            .map(|l| {
+                                if l.is_empty() {
+                                    vec![]
+                                } else {
+                                    vec![Run::plain(l)]
+                                }
+                            })
+                            .collect()
+                    });
+                    added.extend(lines.into_iter().map(|runs| {
+                        if runs.is_empty() {
+                            Block::blank()
+                        } else {
+                            Block {
+                                kind: crate::model::BlockKind::P,
+                                vid: None,
+                                runs,
+                            }
+                        }
+                    }));
                 }
             }
         }
@@ -555,7 +754,11 @@ pub fn put_register(blocks: &[Block], pos: Pos, register: &Register, before: boo
         return (next, caret, next_groups);
     }
     let text = blocks[from.block].text();
-    let insert_at = if before || text.is_empty() { from } else { Pos::new(from.block, next_grapheme_offset(&text, from.offset, 1)) };
+    let insert_at = if before || text.is_empty() {
+        from
+    } else {
+        Pos::new(from.block, next_grapheme_offset(&text, from.offset, 1))
+    };
     let mut next = blocks.to_vec();
     let mut caret = insert_at;
     for _ in 0..n {
@@ -567,20 +770,34 @@ pub fn put_register(blocks: &[Block], pos: Pos, register: &Register, before: boo
         caret = placed.caret;
     }
     let dest = next[caret.block].text();
-    let land = if caret.offset > 0 { Pos::new(caret.block, prev_grapheme_offset(&dest, caret.offset, 1)) } else { caret };
+    let land = if caret.offset > 0 {
+        Pos::new(caret.block, prev_grapheme_offset(&dest, caret.offset, 1))
+    } else {
+        caret
+    };
     let caret = clamp_normal(&next, land);
     (next, caret, groups.clone())
 }
 
 pub fn open_line_below(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
     let from = clamp_normal(blocks, pos);
-    let next = [&blocks[..=from.block], &[Block::blank()], &blocks[from.block + 1..]].concat();
+    let next = [
+        &blocks[..=from.block],
+        &[Block::blank()],
+        &blocks[from.block + 1..],
+    ]
+    .concat();
     (next, Pos::new(from.block + 1, 0))
 }
 
 pub fn open_line_above(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
     let from = clamp_normal(blocks, pos);
-    let next = [&blocks[..from.block], &[Block::blank()], &blocks[from.block..]].concat();
+    let next = [
+        &blocks[..from.block],
+        &[Block::blank()],
+        &blocks[from.block..],
+    ]
+    .concat();
     (next, Pos::new(from.block, 0))
 }
 
@@ -591,7 +808,10 @@ mod tests {
     use crate::model::BlockKind;
 
     fn doc(lines: &[&str]) -> Vec<Block> {
-        lines.iter().map(|l| with_runs(BlockKind::P, None, vec![Run::plain(*l)])).collect()
+        lines
+            .iter()
+            .map(|l| with_runs(BlockKind::P, None, vec![Run::plain(*l)]))
+            .collect()
     }
 
     #[test]
@@ -603,7 +823,31 @@ mod tests {
         assert_eq!(p, Pos::new(1, 0));
         let (p, _) = apply_motion(&blocks, Pos::new(0, 4), Motion::WordEnd, None, None);
         assert_eq!(p, Pos::new(0, 6));
-        assert_eq!(operator_range(&blocks, Pos::new(0, 8), Motion::WordForward, None, Operator::Delete), Some(VimRange::Char { start: Pos::new(0, 8), end: Pos::new(0, 13) }));
-        assert_eq!(operator_range(&blocks, Pos::new(0, 0), Motion::WordForward, None, Operator::Change), Some(VimRange::Char { start: Pos::new(0, 0), end: Pos::new(0, 3) }));
+        assert_eq!(
+            operator_range(
+                &blocks,
+                Pos::new(0, 8),
+                Motion::WordForward,
+                None,
+                Operator::Delete
+            ),
+            Some(VimRange::Char {
+                start: Pos::new(0, 8),
+                end: Pos::new(0, 13)
+            })
+        );
+        assert_eq!(
+            operator_range(
+                &blocks,
+                Pos::new(0, 0),
+                Motion::WordForward,
+                None,
+                Operator::Change
+            ),
+            Some(VimRange::Char {
+                start: Pos::new(0, 0),
+                end: Pos::new(0, 3)
+            })
+        );
     }
 }

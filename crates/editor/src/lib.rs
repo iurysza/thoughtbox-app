@@ -31,5 +31,5 @@ pub mod vim;
 
 pub use blocks::{Pos, Target};
 pub use editor::{Editor, GroupSpan, Line, LineKind, Span, VimMode};
-pub use format::{parse, serialize, DocState, ParsedFile};
+pub use format::{DocState, ParsedFile, parse, serialize};
 pub use model::{Block, BlockKind, Groups, Run, Scope, VariantGroup};

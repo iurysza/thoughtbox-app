@@ -17,8 +17,17 @@ struct Style {
 }
 
 enum Node {
-    Text { text: String, style: Style },
-    Stars { count: usize, size: usize, can_open: bool, can_close: bool, style: Style },
+    Text {
+        text: String,
+        style: Style,
+    },
+    Stars {
+        count: usize,
+        size: usize,
+        can_open: bool,
+        can_close: bool,
+        style: Style,
+    },
 }
 
 /// The text as it reads: what is bold, italic, underlined, code or linked (spaces only
@@ -26,7 +35,11 @@ enum Node {
 pub fn reading_of(runs: &[Run]) -> String {
     let mut out = String::new();
     for run in runs {
-        let link = run.href.as_ref().map(|h| format!("\u{5}{h}\u{6}")).unwrap_or_default();
+        let link = run
+            .href
+            .as_ref()
+            .map(|h| format!("\u{5}{h}\u{6}"))
+            .unwrap_or_default();
         for ch in run.text.chars() {
             out.push(ch);
             if !is_space(ch) {
@@ -50,7 +63,11 @@ pub fn reading_of(runs: &[Run]) -> String {
 }
 
 fn same_style(a: &Run, b: &Run) -> bool {
-    a.bold == b.bold && a.italic == b.italic && a.underline == b.underline && a.code == b.code && a.href == b.href
+    a.bold == b.bold
+        && a.italic == b.italic
+        && a.underline == b.underline
+        && a.code == b.code
+        && a.href == b.href
 }
 
 fn merge(runs: &[Run]) -> Vec<Run> {
@@ -61,7 +78,15 @@ fn merge(runs: &[Run]) -> Vec<Run> {
         }
         match merged.last_mut() {
             Some(last) if same_style(last, run) => last.text.push_str(&run.text),
-            _ => merged.push(Run { text: run.text.clone(), bold: run.bold, italic: run.italic, underline: run.underline, code: run.code, href: run.href.clone(), ..Run::default() }),
+            _ => merged.push(Run {
+                text: run.text.clone(),
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+                code: run.code,
+                href: run.href.clone(),
+                ..Run::default()
+            }),
         }
     }
     merged
@@ -99,13 +124,24 @@ fn format_code_span(text: &str) -> String {
     }
     let fence = "`".repeat(longest + 1);
     let edge_tick = text.starts_with('`') || text.ends_with('`');
-    let padded = text.chars().count() >= 2 && text.starts_with(' ') && text.ends_with(' ') && text.chars().any(|c| c != ' ');
-    if edge_tick || padded { format!("{fence} {text} {fence}") } else { format!("{fence}{text}{fence}") }
+    let padded = text.chars().count() >= 2
+        && text.starts_with(' ')
+        && text.ends_with(' ')
+        && text.chars().any(|c| c != ' ');
+    if edge_tick || padded {
+        format!("{fence} {text} {fence}")
+    } else {
+        format!("{fence}{text}{fence}")
+    }
 }
 
 fn starts_ci(line: &[char], at: usize, tag: &str) -> bool {
     let tag: Vec<char> = tag.chars().collect();
-    at + tag.len() <= line.len() && line[at..at + tag.len()].iter().zip(&tag).all(|(a, b)| a.to_ascii_lowercase() == *b)
+    at + tag.len() <= line.len()
+        && line[at..at + tag.len()]
+            .iter()
+            .zip(&tag)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
 }
 
 fn has_closing_underline(line: &[char], from: usize) -> bool {
@@ -191,22 +227,36 @@ fn find_markdown_link_at(line: &[char], open: usize) -> Option<ParsedLink> {
     let cp = close_paren?;
     let raw: String = line[cb + 2..cp].iter().collect();
     let href = safe_href(&raw)?;
-    Some(ParsedLink { label: line[open + 1..cb].iter().collect(), href, end: cp + 1 })
+    Some(ParsedLink {
+        label: line[open + 1..cb].iter().collect(),
+        href,
+        end: cp + 1,
+    })
 }
 
 /// A line of Markdown read into runs. Markers that do not pair up stay as text.
 pub fn read_emphasis(text: &str) -> Vec<Run> {
     if !text.contains(['*', '`', '\\', '<', '[']) {
-        return if text.is_empty() { Vec::new() } else { vec![Run::plain(text)] };
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![Run::plain(text)]
+        };
     }
     let line: Vec<char> = text.chars().collect();
     let mut nodes: Vec<Node> = Vec::new();
     let mut buf = String::new();
     let mut underline_depth = 0usize;
-    let current = |depth: usize| Style { underline: depth > 0, ..Style::default() };
+    let current = |depth: usize| Style {
+        underline: depth > 0,
+        ..Style::default()
+    };
     let flush = |buf: &mut String, nodes: &mut Vec<Node>, depth: usize| {
         if !buf.is_empty() {
-            nodes.push(Node::Text { text: std::mem::take(buf), style: current(depth) });
+            nodes.push(Node::Text {
+                text: std::mem::take(buf),
+                style: current(depth),
+            });
         }
     };
     let mut i = 0;
@@ -218,22 +268,26 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
             continue;
         }
         if ch == '['
-            && let Some(link) = find_markdown_link_at(&line, i) {
-                flush(&mut buf, &mut nodes, underline_depth);
-                let outer = current(underline_depth);
-                for inner in read_emphasis(&link.label) {
-                    let style = Style {
-                        bold: inner.bold,
-                        italic: inner.italic,
-                        underline: outer.underline || inner.underline,
-                        code: inner.code,
-                        href: Some(link.href.clone()),
-                    };
-                    nodes.push(Node::Text { text: inner.text, style });
-                }
-                i = link.end;
-                continue;
+            && let Some(link) = find_markdown_link_at(&line, i)
+        {
+            flush(&mut buf, &mut nodes, underline_depth);
+            let outer = current(underline_depth);
+            for inner in read_emphasis(&link.label) {
+                let style = Style {
+                    bold: inner.bold,
+                    italic: inner.italic,
+                    underline: outer.underline || inner.underline,
+                    code: inner.code,
+                    href: Some(link.href.clone()),
+                };
+                nodes.push(Node::Text {
+                    text: inner.text,
+                    style,
+                });
             }
+            i = link.end;
+            continue;
+        }
         if ch == '<' {
             if starts_ci(&line, i, "<u>") && has_closing_underline(&line, i + 3) {
                 flush(&mut buf, &mut nodes, underline_depth);
@@ -257,10 +311,20 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
             if let Some(close) = find_closing_ticks(&line, tick_end, tick_len) {
                 flush(&mut buf, &mut nodes, underline_depth);
                 let mut raw: Vec<char> = line[tick_end..close].to_vec();
-                if raw.len() >= 2 && raw[0] == ' ' && raw[raw.len() - 1] == ' ' && raw.iter().any(|c| *c != ' ') {
+                if raw.len() >= 2
+                    && raw[0] == ' '
+                    && raw[raw.len() - 1] == ' '
+                    && raw.iter().any(|c| *c != ' ')
+                {
                     raw = raw[1..raw.len() - 1].to_vec();
                 }
-                nodes.push(Node::Text { text: raw.into_iter().collect(), style: Style { code: true, ..current(underline_depth) } });
+                nodes.push(Node::Text {
+                    text: raw.into_iter().collect(),
+                    style: Style {
+                        code: true,
+                        ..current(underline_depth)
+                    },
+                });
                 i = close + tick_len;
                 continue;
             }
@@ -280,16 +344,29 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
         flush(&mut buf, &mut nodes, underline_depth);
         let before = if i > 0 { line[i - 1] } else { ' ' };
         let after = line.get(j).copied().unwrap_or(' ');
-        let left = !is_space(after) && (!is_punctuation(after) || is_space(before) || is_punctuation(before));
-        let right = !is_space(before) && (!is_punctuation(before) || is_space(after) || is_punctuation(after));
-        nodes.push(Node::Stars { count: j - i, size: j - i, can_open: left, can_close: right, style: current(underline_depth) });
+        let left = !is_space(after)
+            && (!is_punctuation(after) || is_space(before) || is_punctuation(before));
+        let right = !is_space(before)
+            && (!is_punctuation(before) || is_space(after) || is_punctuation(after));
+        nodes.push(Node::Stars {
+            count: j - i,
+            size: j - i,
+            can_open: left,
+            can_close: right,
+            style: current(underline_depth),
+        });
         i = j;
     }
     flush(&mut buf, &mut nodes, underline_depth);
 
     for c in 0..nodes.len() {
         let (closer_size, closer_can_open) = match &nodes[c] {
-            Node::Stars { size, can_close: true, can_open, .. } => (*size, *can_open),
+            Node::Stars {
+                size,
+                can_close: true,
+                can_open,
+                ..
+            } => (*size, *can_open),
             _ => continue,
         };
         loop {
@@ -302,12 +379,22 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
             }
             let mut found = None;
             for o in (0..c).rev() {
-                if let Node::Stars { count, size, can_open: true, can_close, .. } = &nodes[o] {
+                if let Node::Stars {
+                    count,
+                    size,
+                    can_open: true,
+                    can_close,
+                    ..
+                } = &nodes[o]
+                {
                     if *count == 0 {
                         continue;
                     }
                     let both = *can_close || closer_can_open;
-                    if both && (size + closer_size) % 3 == 0 && !(size % 3 == 0 && closer_size % 3 == 0) {
+                    if both
+                        && (size + closer_size) % 3 == 0
+                        && !(size % 3 == 0 && closer_size % 3 == 0)
+                    {
                         continue;
                     }
                     found = Some(o);
@@ -319,14 +406,31 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
                 Node::Stars { count, .. } => *count,
                 _ => break,
             };
-            let used = if opener_count >= 2 && closer_count >= 2 { 2 } else { 1 };
+            let used = if opener_count >= 2 && closer_count >= 2 {
+                2
+            } else {
+                1
+            };
             for node in &mut nodes[o + 1..c] {
                 match node {
                     Node::Text { style, .. } => {
-                        if used == 2 { style.bold = true } else { style.italic = true }
+                        if used == 2 {
+                            style.bold = true
+                        } else {
+                            style.italic = true
+                        }
                     }
-                    Node::Stars { style, can_open, can_close, .. } => {
-                        if used == 2 { style.bold = true } else { style.italic = true }
+                    Node::Stars {
+                        style,
+                        can_open,
+                        can_close,
+                        ..
+                    } => {
+                        if used == 2 {
+                            style.bold = true
+                        } else {
+                            style.italic = true
+                        }
                         *can_open = false;
                         *can_close = false;
                     }
@@ -341,13 +445,24 @@ pub fn read_emphasis(text: &str) -> Vec<Run> {
         }
     }
 
-    let runs: Vec<Run> = nodes.into_iter().map(|node| {
-        let (text, style) = match node {
-            Node::Text { text, style } => (text, style),
-            Node::Stars { count, style, .. } => ("*".repeat(count), style),
-        };
-        Run { text, bold: style.bold, italic: style.italic, underline: style.underline, code: style.code, href: style.href, ..Run::default() }
-    }).collect();
+    let runs: Vec<Run> = nodes
+        .into_iter()
+        .map(|node| {
+            let (text, style) = match node {
+                Node::Text { text, style } => (text, style),
+                Node::Stars { count, style, .. } => ("*".repeat(count), style),
+            };
+            Run {
+                text,
+                bold: style.bold,
+                italic: style.italic,
+                underline: style.underline,
+                code: style.code,
+                href: style.href,
+                ..Run::default()
+            }
+        })
+        .collect();
     merge(&runs)
 }
 
@@ -376,7 +491,9 @@ fn flag_of(u: &Unit, flag: Flag) -> bool {
 }
 
 fn emit(units: &[Unit], escape: &dyn Fn(&Unit) -> String) -> String {
-    let is_sp = |u: &Unit| !u.is_code && u.raw.chars().next().is_some_and(is_space) && u.raw.chars().count() == 1;
+    let is_sp = |u: &Unit| {
+        !u.is_code && u.raw.chars().next().is_some_and(is_space) && u.raw.chars().count() == 1
+    };
     let stretches = |flag: Flag, part: &dyn Fn(usize) -> (isize, isize)| -> Vec<(usize, usize)> {
         let mut found = Vec::new();
         let mut i = 0;
@@ -403,7 +520,11 @@ fn emit(units: &[Unit], escape: &dyn Fn(&Unit) -> String) -> String {
         }
         found
     };
-    let find = |list: &[(usize, usize)], i: usize| list.iter().position(|&(s, e)| i >= s && i < e).map_or(-1, |p| p as isize);
+    let find = |list: &[(usize, usize)], i: usize| {
+        list.iter()
+            .position(|&(s, e)| i >= s && i < e)
+            .map_or(-1, |p| p as isize)
+    };
     let bold = stretches(Flag::Bold, &|_| (0, 0));
     let italic = stretches(Flag::Italic, &|i| (find(&bold, i), 0));
     let underline = stretches(Flag::Underline, &|i| (find(&bold, i), find(&italic, i)));
@@ -433,7 +554,8 @@ fn emit(units: &[Unit], escape: &dyn Fn(&Unit) -> String) -> String {
 }
 
 fn needs_writing(runs: &[Run]) -> bool {
-    runs.iter().any(|r| r.bold || r.italic || r.underline || r.code || r.text.contains(['*', '`', '[']))
+    runs.iter()
+        .any(|r| r.bold || r.italic || r.underline || r.code || r.text.contains(['*', '`', '[']))
 }
 
 fn write_unlinked(runs: &[Run], escape_brackets: bool) -> String {
@@ -444,33 +566,75 @@ fn write_unlinked(runs: &[Run], escape_brackets: bool) -> String {
     let mut units = Vec::new();
     for run in &merged {
         if run.code {
-            units.push(Unit { raw: format_code_span(&run.text), is_code: true, bold: run.bold, italic: run.italic, underline: run.underline });
+            units.push(Unit {
+                raw: format_code_span(&run.text),
+                is_code: true,
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+            });
         } else {
             for c in run.text.chars() {
-                units.push(Unit { raw: c.to_string(), is_code: false, bold: run.bold, italic: run.italic, underline: run.underline });
+                units.push(Unit {
+                    raw: c.to_string(),
+                    is_code: false,
+                    bold: run.bold,
+                    italic: run.italic,
+                    underline: run.underline,
+                });
             }
         }
     }
-    let bracket_safe = |u: &Unit| if escape_brackets && !u.is_code && (u.raw == "[" || u.raw == "]") { format!("\\{}", u.raw) } else { u.raw.clone() };
+    let bracket_safe = |u: &Unit| {
+        if escape_brackets && !u.is_code && (u.raw == "[" || u.raw == "]") {
+            format!("\\{}", u.raw)
+        } else {
+            u.raw.clone()
+        }
+    };
     let wanted = reading_of(&merged);
     let reads = |s: &str| reading_of(&read_emphasis(s)) == wanted;
     let raw = emit(&units, &bracket_safe);
     if reads(&raw) {
         return raw;
     }
-    let ticks = emit(&units, &|u| if !u.is_code && u.raw == "`" { "\\`".into() } else { bracket_safe(u) });
+    let ticks = emit(&units, &|u| {
+        if !u.is_code && u.raw == "`" {
+            "\\`".into()
+        } else {
+            bracket_safe(u)
+        }
+    });
     if reads(&ticks) {
         return ticks;
     }
-    let stars = emit(&units, &|u| if !u.is_code && u.raw == "*" { "\\*".into() } else { bracket_safe(u) });
+    let stars = emit(&units, &|u| {
+        if !u.is_code && u.raw == "*" {
+            "\\*".into()
+        } else {
+            bracket_safe(u)
+        }
+    });
     if reads(&stars) {
         return stars;
     }
-    let open = emit(&units, &|u| if !u.is_code && u.raw == "[" { "\\[".into() } else { bracket_safe(u) });
+    let open = emit(&units, &|u| {
+        if !u.is_code && u.raw == "[" {
+            "\\[".into()
+        } else {
+            bracket_safe(u)
+        }
+    });
     if reads(&open) {
         return open;
     }
-    emit(&units, &|u| if !u.is_code && matches!(u.raw.as_str(), "*" | "`" | "[" | "]") { format!("\\{}", u.raw) } else { u.raw.clone() })
+    emit(&units, &|u| {
+        if !u.is_code && matches!(u.raw.as_str(), "*" | "`" | "[" | "]") {
+            format!("\\{}", u.raw)
+        } else {
+            u.raw.clone()
+        }
+    })
 }
 
 fn encode_link_destination(href: &str) -> String {
@@ -487,7 +651,11 @@ fn encode_link_destination(href: &str) -> String {
             depth -= 1;
         }
     }
-    if balanced && depth == 0 { href.to_string() } else { href.replace('(', "%28").replace(')', "%29") }
+    if balanced && depth == 0 {
+        href.to_string()
+    } else {
+        href.replace('(', "%28").replace(')', "%29")
+    }
 }
 
 /// Runs written as one line of Markdown that reads back as the same runs.
@@ -511,8 +679,13 @@ pub fn write_emphasis(runs: &[Run]) -> String {
         match href {
             None => out.push_str(&write_unlinked(&list, false)),
             Some(href) => {
-                let stripped: Vec<Run> = list.into_iter().map(|r| Run { href: None, ..r }).collect();
-                out.push_str(&format!("[{}]({})", write_unlinked(&stripped, true), encode_link_destination(&href)));
+                let stripped: Vec<Run> =
+                    list.into_iter().map(|r| Run { href: None, ..r }).collect();
+                out.push_str(&format!(
+                    "[{}]({})",
+                    write_unlinked(&stripped, true),
+                    encode_link_destination(&href)
+                ));
             }
         }
     }
@@ -524,21 +697,40 @@ mod tests {
     use super::*;
 
     fn r(text: &str, bold: bool, italic: bool) -> Run {
-        Run { text: text.into(), bold, italic, ..Run::default() }
+        Run {
+            text: text.into(),
+            bold,
+            italic,
+            ..Run::default()
+        }
     }
 
     #[test]
     fn reads_and_writes_marks() {
-        assert_eq!(read_emphasis("A **bold** *move*"), vec![r("A ", false, false), r("bold", true, false), r(" ", false, false), r("move", false, true)]);
+        assert_eq!(
+            read_emphasis("A **bold** *move*"),
+            vec![
+                r("A ", false, false),
+                r("bold", true, false),
+                r(" ", false, false),
+                r("move", false, true)
+            ]
+        );
         assert_eq!(read_emphasis("5 * 3"), vec![Run::plain("5 * 3")]);
-        assert_eq!(write_emphasis(&[r("A ", false, false), r("bold", true, false)]), "A **bold**");
+        assert_eq!(
+            write_emphasis(&[r("A ", false, false), r("bold", true, false)]),
+            "A **bold**"
+        );
         assert_eq!(write_emphasis(&[Run::plain("a *b* c")]), "a \\*b\\* c");
         let code = read_emphasis("use `x*y` now");
         assert!(code[1].code && code[1].text == "x*y");
         let link = read_emphasis("see [the *site*](https://example.com) ok");
         assert_eq!(link[1].href.as_deref(), Some("https://example.com"));
         assert!(link[2].italic);
-        assert_eq!(write_emphasis(&link), "see [the *site*](https://example.com) ok");
+        assert_eq!(
+            write_emphasis(&link),
+            "see [the *site*](https://example.com) ok"
+        );
         let u = read_emphasis("<u>under</u> line");
         assert!(u[0].underline);
         assert_eq!(write_emphasis(&u), "<u>under</u> line");

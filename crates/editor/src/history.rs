@@ -13,7 +13,11 @@ pub struct History<S> {
 
 impl<S> Default for History<S> {
     fn default() -> Self {
-        History { undo: Vec::new(), redo: Vec::new(), group: None }
+        History {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            group: None,
+        }
     }
 }
 

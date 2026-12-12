@@ -27,7 +27,10 @@ fn words(text: &str) -> Vec<TextSpan> {
         while i < chars.len() && is_word_char(chars[i].1) {
             i += 1;
         }
-        while i + 1 < chars.len() && matches!(chars[i].1, '\'' | '’' | '-') && is_word_char(chars[i + 1].1) {
+        while i + 1 < chars.len()
+            && matches!(chars[i].1, '\'' | '’' | '-')
+            && is_word_char(chars[i + 1].1)
+        {
             i += 1;
             while i < chars.len() && is_word_char(chars[i].1) {
                 i += 1;
@@ -42,7 +45,9 @@ fn words(text: &str) -> Vec<TextSpan> {
 pub fn word_at(text: &str, offset: usize) -> Option<TextSpan> {
     let mut reach = offset;
     while reach > 0 && reach <= text.len() && text.is_char_boundary(reach) {
-        let Some(c) = text[..reach].chars().next_back() else { break };
+        let Some(c) = text[..reach].chars().next_back() else {
+            break;
+        };
         if is_space(c) || is_word_char(c) {
             break;
         }
@@ -59,7 +64,10 @@ pub fn word_at(text: &str, offset: usize) -> Option<TextSpan> {
     None
 }
 
-const ABBREVIATIONS: &[&str] = &["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "no", "inc", "ltd", "co", "fig", "gen", "gov", "sen", "rep", "mt"];
+const ABBREVIATIONS: &[&str] = &[
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "no", "inc", "ltd", "co", "fig",
+    "gen", "gov", "sen", "rep", "mt",
+];
 
 fn is_terminator(c: char) -> bool {
     matches!(c, '.' | '!' | '?' | '…')
@@ -70,7 +78,9 @@ fn is_closer(c: char) -> bool {
 
 fn opens_sentence(next: &str) -> bool {
     let rest = next.trim_start_matches(['"', '\'', '“', '‘', '(', '[']);
-    rest.chars().next().is_some_and(|c| c.is_uppercase() || (c.is_numeric() && !c.is_alphabetic()))
+    rest.chars()
+        .next()
+        .is_some_and(|c| c.is_uppercase() || (c.is_numeric() && !c.is_alphabetic()))
 }
 
 fn ends_sentence(text: &str, terminator_start: usize, terminator: &str) -> bool {
@@ -78,14 +88,20 @@ fn ends_sentence(text: &str, terminator_start: usize, terminator: &str) -> bool 
         return true;
     }
     let before = &text[..terminator_start];
-    let word_start = before.char_indices().rev().take_while(|(_, c)| is_letter_or_number(*c) || *c == '.').last().map(|(i, _)| i);
+    let word_start = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_letter_or_number(*c) || *c == '.')
+        .last()
+        .map(|(i, _)| i);
     let Some(ws) = word_start else { return true };
     let word = &before[ws..];
     let mut chars = word.chars();
     if let (Some(c), None) = (chars.next(), chars.next())
-        && c.is_uppercase() {
-            return false;
-        }
+        && c.is_uppercase()
+    {
+        return false;
+    }
     if word.contains('.') {
         return false;
     }
@@ -94,11 +110,19 @@ fn ends_sentence(text: &str, terminator_start: usize, terminator: &str) -> bool 
 
 pub fn sentences(text: &str) -> Vec<TextSpan> {
     let mut ranges = Vec::new();
-    let Some(mut start) = text.char_indices().find(|(_, c)| !is_space(*c)).map(|(i, _)| i) else { return ranges };
+    let Some(mut start) = text
+        .char_indices()
+        .find(|(_, c)| !is_space(*c))
+        .map(|(i, _)| i)
+    else {
+        return ranges;
+    };
     let mut search = start;
-    loop {
-        // The next terminator run at or after `search`.
-        let Some(m_start) = text[search..].char_indices().find(|(_, c)| is_terminator(*c)).map(|(i, _)| search + i) else { break };
+    while let Some(m_start) = text[search..]
+        .char_indices()
+        .find(|(_, c)| is_terminator(*c))
+        .map(|(i, _)| search + i)
+    {
         let mut end = m_start;
         for c in text[m_start..].chars() {
             if is_terminator(c) {
@@ -135,7 +159,10 @@ pub fn sentences(text: &str) -> Vec<TextSpan> {
         start = end + gap;
         search = start;
     }
-    ranges.push(TextSpan { start, end: trim_end(text).len() });
+    ranges.push(TextSpan {
+        start,
+        end: trim_end(text).len(),
+    });
     ranges
 }
 
@@ -160,22 +187,39 @@ pub fn scope_of_selection(text: &str, start: usize, end: usize) -> Scope {
         return Scope::Word;
     }
     let all = sentences(text);
-    let (Some(first), Some(last)) = (all.first(), all.last()) else { return Scope::Word };
+    let (Some(first), Some(last)) = (all.first(), all.last()) else {
+        return Scope::Word;
+    };
     if s == first.start && e == last.end {
-        return if all.len() > 1 { Scope::Paragraph } else { Scope::Sentence };
+        return if all.len() > 1 {
+            Scope::Paragraph
+        } else {
+            Scope::Sentence
+        };
     }
     let starts_one = all.iter().any(|r| r.start == s);
     let ends_one = all.iter().any(|r| r.end == e);
-    if starts_one && ends_one { Scope::Sentence } else { Scope::Word }
+    if starts_one && ends_one {
+        Scope::Sentence
+    } else {
+        Scope::Word
+    }
 }
 
 fn ascii_boundary_after(s: &str, prefix: &str) -> bool {
-    s.strip_prefix(prefix).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    s.strip_prefix(prefix)
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
 }
 
 /// "a" or "an" before `phrase`.
 pub fn article_for(phrase: &str) -> &'static str {
-    let Some(at) = phrase.char_indices().find(|(_, c)| is_letter_or_number(*c)).map(|(i, _)| i) else { return "a" };
+    let Some(at) = phrase
+        .char_indices()
+        .find(|(_, c)| is_letter_or_number(*c))
+        .map(|(i, _)| i)
+    else {
+        return "a";
+    };
     let first: &str = {
         let rest = &phrase[at..];
         let mut end = 0;
@@ -189,40 +233,78 @@ pub fn article_for(phrase: &str) -> &'static str {
         &rest[..end]
     };
     if first.starts_with(|c: char| c.is_ascii_digit()) {
-        let digits_follow = |p: &str| first.strip_prefix(p).is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()));
-        return if first.starts_with('8') || digits_follow("11") || digits_follow("18") { "an" } else { "a" };
+        let digits_follow = |p: &str| {
+            first
+                .strip_prefix(p)
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
+        };
+        return if first.starts_with('8') || digits_follow("11") || digits_follow("18") {
+            "an"
+        } else {
+            "a"
+        };
     }
-    let letters_end = first.char_indices().find(|(_, c)| !is_letter(*c)).map_or(first.len(), |(i, _)| i);
+    let letters_end = first
+        .char_indices()
+        .find(|(_, c)| !is_letter(*c))
+        .map_or(first.len(), |(i, _)| i);
     let letters = &first[..letters_end];
     let units = crate::chars::utf16_len(letters);
-    if units <= 5 && letters == letters.to_uppercase() && letters != letters.to_lowercase() && (units > 1 || crate::chars::utf16_len(first) == 1) {
-        return if letters.starts_with(|c| "AEFHILMNORSX".contains(c)) { "an" } else { "a" };
+    if units <= 5
+        && letters == letters.to_uppercase()
+        && letters != letters.to_lowercase()
+        && (units > 1 || crate::chars::utf16_len(first) == 1)
+    {
+        return if letters.starts_with(|c| "AEFHILMNORSX".contains(c)) {
+            "an"
+        } else {
+            "a"
+        };
     }
     let lower = first.to_lowercase();
-    if ["hour", "honest", "honor", "honour", "heir"].iter().any(|p| lower.starts_with(p)) {
+    if ["hour", "honest", "honor", "honour", "heir"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+    {
         return "an";
     }
     let consonant = (lower.starts_with("uni") && !lower[3..].starts_with(['n', 'm', 'd']))
-        || ["usa", "use", "usi", "usu", "ute", "uti", "uto", "ura", "ure", "uri", "uro", "ubi", "uk", "eu", "ewe"].iter().any(|p| lower.starts_with(p))
+        || [
+            "usa", "use", "usi", "usu", "ute", "uti", "uto", "ura", "ure", "uri", "uro", "ubi",
+            "uk", "eu", "ewe",
+        ]
+        .iter()
+        .any(|p| lower.starts_with(p))
         || ascii_boundary_after(&lower, "one")
         || ascii_boundary_after(&lower, "once");
     if consonant {
         return "a";
     }
-    if lower.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
+    if lower.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
 }
 
 /// The article ending `before` ("a " or "an "), as (start, text), if there is one.
 pub fn trailing_article(before: &str) -> Option<(usize, &str)> {
     let body = before.strip_suffix(' ')?;
-    let start = body.char_indices().rev().take_while(|(_, c)| is_letter_or_number(*c) || matches!(c, '\'' | '’')).last().map_or(body.len(), |(i, _)| i);
+    let start = body
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_letter_or_number(*c) || matches!(c, '\'' | '’'))
+        .last()
+        .map_or(body.len(), |(i, _)| i);
     let word = &body[start..];
     matches!(word, "a" | "an" | "A" | "An" | "AN").then_some((start, word))
 }
 
 /// `before` with its closing article made to agree with `variant`.
 pub fn fix_article(before: &str, variant: &str) -> String {
-    let Some((start, current)) = trailing_article(before) else { return before.to_string() };
+    let Some((start, current)) = trailing_article(before) else {
+        return before.to_string();
+    };
     let mut wanted = article_for(variant).to_string();
     if current == "AN" {
         wanted = wanted.to_uppercase();
@@ -241,7 +323,10 @@ mod tests {
 
     #[test]
     fn words_and_sentences() {
-        assert_eq!(word_at("don’t stop", 2), Some(TextSpan { start: 0, end: 7 }));
+        assert_eq!(
+            word_at("don’t stop", 2),
+            Some(TextSpan { start: 0, end: 7 })
+        );
         assert_eq!(word_at("hi, there", 3), Some(TextSpan { start: 0, end: 2 }));
         let s = sentences("One here. Two there! Mr. Smith left.");
         assert_eq!(s.len(), 3);

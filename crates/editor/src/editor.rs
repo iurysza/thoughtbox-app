@@ -9,7 +9,7 @@ use crate::chars::floor_boundary;
 use crate::format::{self, DocState};
 use crate::history::History;
 use crate::json::Json;
-use crate::model::{new_id, Block, BlockKind, Groups, Rng, Scope, VariantGroup};
+use crate::model::{Block, BlockKind, Groups, Rng, Scope, VariantGroup, new_id};
 use crate::vim::{self, GoalCol, Motion, Operator, Register, VimRange};
 
 /// How a line shows.
@@ -140,8 +140,23 @@ impl Editor {
     /// An editor holding plain `text`, one paragraph per line, caret at the end.
     pub fn new(text: String) -> Editor {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let blocks: Vec<Block> = normalized.split('\n').map(|l| if l.is_empty() { Block::blank() } else { blocks::with_runs(BlockKind::P, None, vec![crate::model::Run::plain(l)]) }).collect();
-        let mut editor = Editor::from_state(DocState { blocks, ..DocState::default() }, None);
+        let blocks: Vec<Block> = normalized
+            .split('\n')
+            .map(|l| {
+                if l.is_empty() {
+                    Block::blank()
+                } else {
+                    blocks::with_runs(BlockKind::P, None, vec![crate::model::Run::plain(l)])
+                }
+            })
+            .collect();
+        let mut editor = Editor::from_state(
+            DocState {
+                blocks,
+                ..DocState::default()
+            },
+            None,
+        );
         editor.select_end();
         editor
     }
@@ -194,7 +209,12 @@ impl Editor {
     }
 
     fn state(&self) -> DocState {
-        DocState { blocks: self.blocks.clone(), groups: self.groups.clone(), overflow: self.overflow.clone(), reviews: self.reviews.clone() }
+        DocState {
+            blocks: self.blocks.clone(),
+            groups: self.groups.clone(),
+            overflow: self.overflow.clone(),
+            reviews: self.reviews.clone(),
+        }
     }
 
     fn select_end(&mut self) {
@@ -228,13 +248,19 @@ impl Editor {
 
     fn line_text(&self, block: usize) -> &str {
         let start = self.starts[block];
-        let end = self.starts.get(block + 1).map_or(self.text.len(), |s| s - 1);
+        let end = self
+            .starts
+            .get(block + 1)
+            .map_or(self.text.len(), |s| s - 1);
         &self.text[start..end]
     }
 
     fn pos_of(&self, offset: usize) -> Pos {
         let offset = floor_boundary(&self.text, offset);
-        let block = self.starts.partition_point(|s| *s <= offset).saturating_sub(1);
+        let block = self
+            .starts
+            .partition_point(|s| *s <= offset)
+            .saturating_sub(1);
         self.clamp(Pos::new(block, offset - self.starts[block]))
     }
 
@@ -243,7 +269,11 @@ impl Editor {
     }
 
     fn ordered(&self) -> (Pos, Pos) {
-        if self.head < self.anchor { (self.head, self.anchor) } else { (self.anchor, self.head) }
+        if self.head < self.anchor {
+            (self.head, self.anchor)
+        } else {
+            (self.anchor, self.head)
+        }
     }
 
     fn now(&self) -> u64 {
@@ -303,20 +333,32 @@ impl Editor {
     /// One entry per line of `text()`.
     pub fn lines(&self) -> Vec<Line> {
         let mut number = 0;
-        self.blocks.iter().enumerate().map(|(i, block)| {
-            number = if block.kind == BlockKind::Ol { number + 1 } else { 0 };
-            let kind = match block.kind {
-                BlockKind::P => LineKind::Paragraph,
-                BlockKind::H(l) => LineKind::Heading(l),
-                BlockKind::Code => LineKind::Code,
-                BlockKind::Quote => LineKind::Quote,
-                BlockKind::Ul => LineKind::Bullet,
-                BlockKind::Ol => LineKind::Numbered(number),
-                BlockKind::Blank => LineKind::Blank,
-            };
-            let start = self.starts[i];
-            Line { range: start..start + block.len(), kind, group: block.vid.clone() }
-        }).collect()
+        self.blocks
+            .iter()
+            .enumerate()
+            .map(|(i, block)| {
+                number = if block.kind == BlockKind::Ol {
+                    number + 1
+                } else {
+                    0
+                };
+                let kind = match block.kind {
+                    BlockKind::P => LineKind::Paragraph,
+                    BlockKind::H(l) => LineKind::Heading(l),
+                    BlockKind::Code => LineKind::Code,
+                    BlockKind::Quote => LineKind::Quote,
+                    BlockKind::Ul => LineKind::Bullet,
+                    BlockKind::Ol => LineKind::Numbered(number),
+                    BlockKind::Blank => LineKind::Blank,
+                };
+                let start = self.starts[i];
+                Line {
+                    range: start..start + block.len(),
+                    kind,
+                    group: block.vid.clone(),
+                }
+            })
+            .collect()
     }
 
     /// Every run of text with its marks, in order.
@@ -326,7 +368,16 @@ impl Editor {
             let mut at = self.starts[i];
             for run in &block.runs {
                 let end = at + run.text.len();
-                spans.push(Span { range: at..end, bold: run.bold, italic: run.italic, underline: run.underline, code: run.code, ghost: run.ghost, href: run.href.clone(), group: run.vid.clone().or_else(|| block.vid.clone()) });
+                spans.push(Span {
+                    range: at..end,
+                    bold: run.bold,
+                    italic: run.italic,
+                    underline: run.underline,
+                    code: run.code,
+                    ghost: run.ghost,
+                    href: run.href.clone(),
+                    group: run.vid.clone().or_else(|| block.vid.clone()),
+                });
                 at = end;
             }
         }
@@ -338,19 +389,33 @@ impl Editor {
         let mut found: Vec<GroupSpan> = Vec::new();
         for (i, block) in self.blocks.iter().enumerate() {
             let mut ids: Vec<&String> = Vec::new();
-            for v in std::iter::once(&block.vid).chain(block.runs.iter().map(|r| &r.vid)).flatten() {
+            for v in std::iter::once(&block.vid)
+                .chain(block.runs.iter().map(|r| &r.vid))
+                .flatten()
+            {
                 if !ids.contains(&v) {
                     ids.push(v);
                 }
             }
             for id in ids {
-                let Some(group) = self.groups.get(id) else { continue };
+                let Some(group) = self.groups.get(id) else {
+                    continue;
+                };
                 if group.variants.len() < 2 || found.iter().any(|g| &g.id == id) {
                     continue;
                 }
-                let Some(place) = blocks::locate_group(&self.blocks, id) else { continue };
+                let Some(place) = blocks::locate_group(&self.blocks, id) else {
+                    continue;
+                };
                 let start = self.starts[i];
-                found.push(GroupSpan { id: id.clone(), range: start + place.start..start + place.end, scope: group.scope, variants: group.variants.len(), active: group.active, ai: group.is_ai(group.active) });
+                found.push(GroupSpan {
+                    id: id.clone(),
+                    range: start + place.start..start + place.end,
+                    scope: group.scope,
+                    variants: group.variants.len(),
+                    active: group.active,
+                    ai: group.is_ai(group.active),
+                });
             }
         }
         found
@@ -380,14 +445,26 @@ impl Editor {
     // --- changing --------------------------------------------------------------------------
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot { blocks: self.blocks.clone(), groups: self.groups.clone(), overflow: self.overflow.clone(), anchor: self.anchor, head: self.head }
+        Snapshot {
+            blocks: self.blocks.clone(),
+            groups: self.groups.clone(),
+            overflow: self.overflow.clone(),
+            anchor: self.anchor,
+            head: self.head,
+        }
     }
 
     fn change(&mut self, key: Option<&str>, record: bool, f: impl FnOnce(&mut Draft)) -> bool {
-        let mut draft = Draft { blocks: self.blocks.clone(), groups: self.groups.clone(), overflow: self.overflow.clone(), selection: None };
+        let mut draft = Draft {
+            blocks: self.blocks.clone(),
+            groups: self.groups.clone(),
+            overflow: self.overflow.clone(),
+            selection: None,
+        };
         f(&mut draft);
         let (blocks, groups) = blocks::normalize_blocks(&draft.blocks, &draft.groups);
-        let same = blocks == self.blocks && groups == self.groups && draft.overflow == self.overflow;
+        let same =
+            blocks == self.blocks && groups == self.groups && draft.overflow == self.overflow;
         if !same {
             if record {
                 let now = self.now();
@@ -425,9 +502,24 @@ impl Editor {
         match self.mode {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine if anchor != head => {
                 let text = self.blocks[head.block.max(anchor.block)].text();
-                let (s, e) = if head < anchor { (head, anchor) } else { (anchor, head) };
-                let last = Pos::new(e.block, vim::prev_grapheme_offset(&text, e.offset, 1).max(if e.block == s.block { s.offset } else { 0 }));
-                self.vim = VimState { anchor: s, cursor: last, ..VimState::default() };
+                let (s, e) = if head < anchor {
+                    (head, anchor)
+                } else {
+                    (anchor, head)
+                };
+                let last = Pos::new(
+                    e.block,
+                    vim::prev_grapheme_offset(&text, e.offset, 1).max(if e.block == s.block {
+                        s.offset
+                    } else {
+                        0
+                    }),
+                );
+                self.vim = VimState {
+                    anchor: s,
+                    cursor: last,
+                    ..VimState::default()
+                };
                 if self.mode == VimMode::Normal {
                     self.mode = VimMode::Visual;
                 }
@@ -454,7 +546,10 @@ impl Editor {
     /// A lone `\n` is Return. Refused (false) in Vim normal and visual mode, where keys are
     /// commands.
     pub fn insert(&mut self, text: &str) -> bool {
-        if matches!(self.mode, VimMode::Normal | VimMode::Visual | VimMode::VisualLine) {
+        if matches!(
+            self.mode,
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        ) {
             return false;
         }
         if text == "\n" || text == "\r\n" || text == "\r" {
@@ -463,13 +558,22 @@ impl Editor {
         if text.is_empty() {
             return self.delete_selection();
         }
-        let key = if text.contains(['\n', '\r']) { None } else { Some("type") };
+        let key = if text.contains(['\n', '\r']) {
+            None
+        } else {
+            Some("type")
+        };
         self.replace(text, key)
     }
 
     /// Pastes `text` over the selection: its own undo step.
     pub fn paste(&mut self, text: &str) -> bool {
-        if text.is_empty() || matches!(self.mode, VimMode::Normal | VimMode::Visual | VimMode::VisualLine) {
+        if text.is_empty()
+            || matches!(
+                self.mode,
+                VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+            )
+        {
             return false;
         }
         self.replace(text, None)
@@ -512,7 +616,10 @@ impl Editor {
         if start == end {
             return false;
         }
-        self.step(Some("delete"), Some(blocks::delete_range(&self.blocks, start, end)))
+        self.step(
+            Some("delete"),
+            Some(blocks::delete_range(&self.blocks, start, end)),
+        )
     }
 
     /// Backspace.
@@ -525,8 +632,14 @@ impl Editor {
             return self.step(None, blocks::merge_backward(&self.blocks, start.block));
         }
         let text = self.blocks[start.block].text();
-        let from = Pos::new(start.block, vim::prev_grapheme_offset(&text, start.offset, 1));
-        self.step(Some("delete"), Some(blocks::delete_range(&self.blocks, from, start)))
+        let from = Pos::new(
+            start.block,
+            vim::prev_grapheme_offset(&text, start.offset, 1),
+        );
+        self.step(
+            Some("delete"),
+            Some(blocks::delete_range(&self.blocks, from, start)),
+        )
     }
 
     /// Forward delete.
@@ -540,8 +653,14 @@ impl Editor {
             return self.step(None, blocks::merge_forward(&self.blocks, start.block));
         }
         let text = self.blocks[start.block].text();
-        let to = Pos::new(start.block, vim::next_grapheme_offset(&text, start.offset, 1));
-        self.step(Some("delete"), Some(blocks::delete_range(&self.blocks, start, to)))
+        let to = Pos::new(
+            start.block,
+            vim::next_grapheme_offset(&text, start.offset, 1),
+        );
+        self.step(
+            Some("delete"),
+            Some(blocks::delete_range(&self.blocks, start, to)),
+        )
     }
 
     /// The selected text, or None for a caret.
@@ -559,7 +678,11 @@ impl Editor {
 
     fn travel(&mut self, undo: bool) -> bool {
         let current = self.snapshot();
-        let entry = if undo { self.history.undo(current) } else { self.history.redo(current) };
+        let entry = if undo {
+            self.history.undo(current)
+        } else {
+            self.history.redo(current)
+        };
         let Some(state) = entry else { return false };
         self.blocks = state.blocks;
         self.groups = state.groups;
@@ -591,7 +714,9 @@ impl Editor {
 
     fn toggle_mark(&mut self, mark: Mark) -> bool {
         let (start, end) = self.ordered();
-        let Some((s, e, on)) = blocks::mark_plan(&self.blocks, start, end, mark) else { return false };
+        let Some((s, e, on)) = blocks::mark_plan(&self.blocks, start, end, mark) else {
+            return false;
+        };
         let (anchor, head) = (self.anchor, self.head);
         self.change(None, true, |d| {
             d.blocks = blocks::set_mark(&d.blocks, s, e, mark, on);
@@ -626,7 +751,10 @@ impl Editor {
             None => None,
         };
         if start == end {
-            let Some(word) = crate::text::word_at(&self.blocks[start.block].text(), start.offset) else { return false };
+            let Some(word) = crate::text::word_at(&self.blocks[start.block].text(), start.offset)
+            else {
+                return false;
+            };
             start.offset = word.start;
             end.offset = word.end;
         }
@@ -640,7 +768,9 @@ impl Editor {
     /// Ghosts the selection (or the word at the caret), or revives ghost text it touches.
     pub fn toggle_ghost(&mut self) -> bool {
         let (start, end) = self.ordered();
-        let Some((revive, ranges)) = blocks::ghost_plan(&self.blocks, start, end) else { return false };
+        let Some((revive, ranges)) = blocks::ghost_plan(&self.blocks, start, end) else {
+            return false;
+        };
         let (anchor, head) = (self.anchor, self.head);
         self.change(None, true, |d| {
             for (s, e) in ranges {
@@ -715,15 +845,24 @@ impl Editor {
         let mut swallows = false;
         for piece in &block.runs {
             let end = at + piece.text.len();
-            if piece.vid.is_some() && (target.scope == Scope::Paragraph || (end > target.start && at < target.end)) {
+            if piece.vid.is_some()
+                && (target.scope == Scope::Paragraph || (end > target.start && at < target.end))
+            {
                 swallows = true;
             }
             at = end;
         }
         let id = made.clone();
         self.change(None, swallows, |d| {
-            d.groups.insert(id.clone(), VariantGroup::new(target.scope, target.text.clone()));
-            d.blocks = if target.scope == Scope::Paragraph { blocks::set_block_group(&d.blocks, target.block, &id) } else { blocks::wrap_inline(&d.blocks, target.block, target.start, target.end, &id) };
+            d.groups.insert(
+                id.clone(),
+                VariantGroup::new(target.scope, target.text.clone()),
+            );
+            d.blocks = if target.scope == Scope::Paragraph {
+                blocks::set_block_group(&d.blocks, target.block, &id)
+            } else {
+                blocks::wrap_inline(&d.blocks, target.block, target.start, target.end, &id)
+            };
         });
         Some(made)
     }
@@ -735,13 +874,21 @@ impl Editor {
     }
 
     /// `add_variant` with control over the AI flag and whether the new version shows.
-    pub fn add_variant_with(&mut self, id: &str, text: &str, ai: bool, show: bool) -> Option<usize> {
+    pub fn add_variant_with(
+        &mut self,
+        id: &str,
+        text: &str,
+        ai: bool,
+        show: bool,
+    ) -> Option<usize> {
         let group = self.groups.get(id)?;
         let count = group.variants.len();
         let mut index = None;
         let key = format!("edit:{id}:{count}");
         self.change(Some(&key), true, |d| {
-            let Some(grown) = d.groups.get_mut(id) else { return };
+            let Some(grown) = d.groups.get_mut(id) else {
+                return;
+            };
             index = grown.add(text, ai);
             let Some(i) = index else { return };
             if !show {
@@ -764,7 +911,9 @@ impl Editor {
         let showing = index == group.active;
         let mut removed = None;
         self.change(None, true, |d| {
-            let Some(kept) = d.groups.get_mut(id) else { return };
+            let Some(kept) = d.groups.get_mut(id) else {
+                return;
+            };
             removed = kept.remove(index);
             if showing {
                 let shown = kept.shown().to_string();
@@ -779,15 +928,22 @@ impl Editor {
     /// document's state rather than an edit, so this is an undo step only when the swap would
     /// lose ghost text.
     pub fn activate(&mut self, id: &str, index: usize) -> bool {
-        let Some(group) = self.groups.get(id) else { return false };
+        let Some(group) = self.groups.get(id) else {
+            return false;
+        };
         if index >= group.variants.len() || index == group.active {
             return false;
         }
         let to = group.variants[index].clone();
         let agree = group.scope == Scope::Word;
-        let Some(was) = blocks::locate_group(&self.blocks, id) else { return false };
+        let Some(was) = blocks::locate_group(&self.blocks, id) else {
+            return false;
+        };
         let length = self.blocks[was.block].len();
-        let loses = self.blocks[was.block].runs.iter().any(|r| r.ghost && (was.whole || r.vid.as_deref() == Some(id)));
+        let loses = self.blocks[was.block]
+            .runs
+            .iter()
+            .any(|r| r.ghost && (was.whole || r.vid.as_deref() == Some(id)));
         let (anchor, head) = (self.anchor, self.head);
         self.change(None, loses, |d| {
             if let Some(g) = d.groups.get_mut(id) {
@@ -797,7 +953,10 @@ impl Editor {
             let grew = shown[was.block].len() as isize - length as isize;
             d.blocks = shown;
             if let Some(end) = end {
-                d.selection = Some((blocks::carry_caret(anchor, was, end, grew), blocks::carry_caret(head, was, end, grew)));
+                d.selection = Some((
+                    blocks::carry_caret(anchor, was, end, grew),
+                    blocks::carry_caret(head, was, end, grew),
+                ));
             }
         });
         true
@@ -807,8 +966,12 @@ impl Editor {
     /// caret or picked out by the selection, wrapping around. A caret moves to the end of the
     /// new text (to its start in Vim normal mode); a selection selects the new text.
     pub fn cycle(&mut self, delta: i32) -> bool {
-        let Some(vid) = self.stepped_group() else { return false };
-        let Some(group) = self.groups.get(&vid) else { return false };
+        let Some(vid) = self.stepped_group() else {
+            return false;
+        };
+        let Some(group) = self.groups.get(&vid) else {
+            return false;
+        };
         let count = group.variants.len() as i64;
         if count < 2 {
             return false;
@@ -818,13 +981,19 @@ impl Editor {
         if !self.activate(&vid, index) {
             return false;
         }
-        let Some(place) = blocks::locate_group(&self.blocks, &vid) else { return true };
+        let Some(place) = blocks::locate_group(&self.blocks, &vid) else {
+            return true;
+        };
         match self.mode {
             VimMode::Visual | VimMode::VisualLine => {
                 let text = self.blocks[place.block].text();
                 let last = vim::prev_grapheme_offset(&text, place.end, 1).max(place.start);
                 self.mode = VimMode::Visual;
-                self.vim = VimState { anchor: Pos::new(place.block, place.start), cursor: Pos::new(place.block, last), ..VimState::default() };
+                self.vim = VimState {
+                    anchor: Pos::new(place.block, place.start),
+                    cursor: Pos::new(place.block, last),
+                    ..VimState::default()
+                };
                 self.paint_visual();
             }
             VimMode::Normal => {
@@ -849,13 +1018,21 @@ impl Editor {
         match self.mode {
             VimMode::Visual | VimMode::VisualLine => {
                 let (s, e) = self.visual_span();
-                blocks::group_for_selection(&self.blocks, &self.groups, s, e, Some(vim::clamp_normal(&self.blocks, self.vim.cursor)))
+                blocks::group_for_selection(
+                    &self.blocks,
+                    &self.groups,
+                    s,
+                    e,
+                    Some(vim::clamp_normal(&self.blocks, self.vim.cursor)),
+                )
             }
-            VimMode::Normal => blocks::group_at_caret(&self.blocks, &self.groups, self.head, true).filter(|v| self.groups.multi(Some(v))),
+            VimMode::Normal => blocks::group_at_caret(&self.blocks, &self.groups, self.head, true)
+                .filter(|v| self.groups.multi(Some(v))),
             _ => {
                 let (s, e) = self.ordered();
                 if s == e {
-                    blocks::group_at_caret(&self.blocks, &self.groups, s, false).filter(|v| self.groups.multi(Some(v)))
+                    blocks::group_at_caret(&self.blocks, &self.groups, s, false)
+                        .filter(|v| self.groups.multi(Some(v)))
                 } else {
                     blocks::group_for_selection(&self.blocks, &self.groups, s, e, None)
                 }
@@ -898,13 +1075,22 @@ impl Editor {
 
     /// The text in the Vim register, and whether it is whole lines.
     pub fn vim_register(&self) -> Option<(&str, bool)> {
-        self.register.as_ref().map(|r| (r.text.as_str(), r.linewise))
+        self.register
+            .as_ref()
+            .map(|r| (r.text.as_str(), r.linewise))
     }
 
     fn enter_normal(&mut self, step_back: bool) {
         self.goal = None;
         let (s, e) = self.ordered();
-        let target = if step_back && s == e && s.offset > 0 { Pos::new(s.block, vim::prev_grapheme_offset(&self.blocks[s.block].text(), s.offset, 1)) } else { s };
+        let target = if step_back && s == e && s.offset > 0 {
+            Pos::new(
+                s.block,
+                vim::prev_grapheme_offset(&self.blocks[s.block].text(), s.offset, 1),
+            )
+        } else {
+            s
+        };
         let at = vim::clamp_normal(&self.blocks, target);
         self.anchor = at;
         self.head = at;
@@ -954,13 +1140,20 @@ impl Editor {
 
     fn current_pos(&self) -> Pos {
         match self.mode {
-            VimMode::Visual | VimMode::VisualLine => vim::clamp_normal(&self.blocks, self.vim.cursor),
+            VimMode::Visual | VimMode::VisualLine => {
+                vim::clamp_normal(&self.blocks, self.vim.cursor)
+            }
             _ => vim::clamp_normal(&self.blocks, self.ordered().0),
         }
     }
 
     fn visual_range(&self) -> VimRange {
-        vim::visual_range(&self.blocks, self.vim.anchor, self.vim.cursor, self.mode == VimMode::VisualLine)
+        vim::visual_range(
+            &self.blocks,
+            self.vim.anchor,
+            self.vim.cursor,
+            self.mode == VimMode::VisualLine,
+        )
     }
 
     fn visual_span(&self) -> (Pos, Pos) {
@@ -993,7 +1186,11 @@ impl Editor {
             return;
         }
         self.consume_count();
-        let wanted = if linewise { VimMode::VisualLine } else { VimMode::Visual };
+        let wanted = if linewise {
+            VimMode::VisualLine
+        } else {
+            VimMode::Visual
+        };
         match self.mode {
             m if m == wanted => self.exit_visual(true),
             VimMode::Visual | VimMode::VisualLine => {
@@ -1033,7 +1230,9 @@ impl Editor {
         if op == Operator::Yank {
             self.register = Some(vim::yank_range(&self.blocks, range, Some(&self.groups)));
             let start = match range {
-                VimRange::Line { from, .. } => Pos::new(from, vim::first_non_blank(&self.blocks[from].text())),
+                VimRange::Line { from, .. } => {
+                    Pos::new(from, vim::first_non_blank(&self.blocks[from].text()))
+                }
                 VimRange::Char { start, .. } => start,
             };
             let at = vim::clamp_normal(&self.blocks, start);
@@ -1054,7 +1253,13 @@ impl Editor {
         if matches!(self.mode, VimMode::Visual | VimMode::VisualLine) {
             let n = self.consume_count();
             let vertical = matches!(motion, Motion::Down | Motion::Up);
-            let (pos, goal) = vim::apply_motion(&self.blocks, self.current_pos(), motion, n, if vertical { self.goal } else { None });
+            let (pos, goal) = vim::apply_motion(
+                &self.blocks,
+                self.current_pos(),
+                motion,
+                n,
+                if vertical { self.goal } else { None },
+            );
             self.goal = Some(goal);
             self.vim.cursor = pos;
             self.paint_visual();
@@ -1069,7 +1274,13 @@ impl Editor {
         }
         let n = self.consume_count();
         let keep = matches!(motion, Motion::Down | Motion::Up);
-        let (moved, goal) = vim::apply_motion(&self.blocks, pos, motion, n, if keep { self.goal } else { None });
+        let (moved, goal) = vim::apply_motion(
+            &self.blocks,
+            pos,
+            motion,
+            n,
+            if keep { self.goal } else { None },
+        );
         self.goal = Some(goal);
         self.move_to(moved);
     }
@@ -1088,10 +1299,23 @@ impl Editor {
                 let pos = self.current_pos();
                 let to = (pos.block + n - 1).min(self.blocks.len() - 1);
                 if op == Operator::Yank {
-                    self.register = Some(vim::yank_range(&self.blocks, VimRange::Line { from: pos.block, to }, Some(&self.groups)));
+                    self.register = Some(vim::yank_range(
+                        &self.blocks,
+                        VimRange::Line {
+                            from: pos.block,
+                            to,
+                        },
+                        Some(&self.groups),
+                    ));
                 } else {
                     let for_change = op == Operator::Change;
-                    let edit = vim::delete_lines(&self.blocks, pos.block, to, for_change, Some(&self.groups));
+                    let edit = vim::delete_lines(
+                        &self.blocks,
+                        pos.block,
+                        to,
+                        for_change,
+                        Some(&self.groups),
+                    );
                     self.register = edit.register;
                     self.goal = None;
                     self.change_blocks(edit.blocks, edit.caret, None);
@@ -1165,9 +1389,14 @@ impl Editor {
             self.vim.pending_g = true;
             return true;
         }
-        let versions = (plain && (name == "Tab")) || (k.ctrl && !k.shift && (name == "n" || name == "p"));
+        let versions =
+            (plain && (name == "Tab")) || (k.ctrl && !k.shift && (name == "n" || name == "p"));
         if versions || (k.shift && name == "Tab" && !k.ctrl && !k.cmd) {
-            let delta = if name == "p" || (name == "Tab" && k.shift) { -1 } else { 1 };
+            let delta = if name == "p" || (name == "Tab" && k.shift) {
+                -1
+            } else {
+                1
+            };
             self.clear_pending();
             self.cycle(delta);
             return true;
@@ -1201,7 +1430,11 @@ impl Editor {
                         self.consume_count();
                         let pos = self.current_pos();
                         let text = self.blocks[pos.block].text();
-                        let offset = if text.is_empty() { 0 } else { vim::next_grapheme_offset(&text, pos.offset, 1) };
+                        let offset = if text.is_empty() {
+                            0
+                        } else {
+                            vim::next_grapheme_offset(&text, pos.offset, 1)
+                        };
                         self.enter_insert(Some(Pos::new(pos.block, offset)));
                     }
                 }
@@ -1223,26 +1456,39 @@ impl Editor {
                 }
                 "o" | "O" => {
                     if let Some((pos, _)) = self.run_edit() {
-                        let (blocks, caret) = if name == "o" { vim::open_line_below(&self.blocks, pos) } else { vim::open_line_above(&self.blocks, pos) };
+                        let (blocks, caret) = if name == "o" {
+                            vim::open_line_below(&self.blocks, pos)
+                        } else {
+                            vim::open_line_above(&self.blocks, pos)
+                        };
                         self.change_blocks(blocks, caret, None);
                         self.enter_insert(None);
                     }
                 }
                 "x" => {
                     if let Some((pos, n)) = self.run_edit()
-                        && let Some(edit) = vim::delete_chars(&self.blocks, pos, n) {
-                            self.register = edit.register;
-                            self.goal = None;
-                            self.change_blocks(edit.blocks, edit.caret, None);
-                        }
+                        && let Some(edit) = vim::delete_chars(&self.blocks, pos, n)
+                    {
+                        self.register = edit.register;
+                        self.goal = None;
+                        self.change_blocks(edit.blocks, edit.caret, None);
+                    }
                 }
                 "p" | "P" => {
                     if let Some((pos, n)) = self.run_edit()
-                        && let Some(register) = self.register.clone() {
-                            let (blocks, caret, groups) = vim::put_register(&self.blocks, pos, &register, name == "P", n, &self.groups);
-                            self.goal = None;
-                            self.change_blocks(blocks, caret, Some(groups));
-                        }
+                        && let Some(register) = self.register.clone()
+                    {
+                        let (blocks, caret, groups) = vim::put_register(
+                            &self.blocks,
+                            pos,
+                            &register,
+                            name == "P",
+                            n,
+                            &self.groups,
+                        );
+                        self.goal = None;
+                        self.change_blocks(blocks, caret, Some(groups));
+                    }
                 }
                 "u" => {
                     if let Some((_, n)) = self.run_edit() {
@@ -1287,7 +1533,11 @@ impl Editor {
         let cmd_or_ctrl = k.cmd || k.ctrl;
         match () {
             _ if cmd_or_ctrl && !k.alt && n == "z" => {
-                if k.shift { self.redo() } else { self.undo() };
+                if k.shift {
+                    self.redo()
+                } else {
+                    self.undo()
+                };
                 true
             }
             _ if k.ctrl && !k.shift && !k.alt && n == "/" => {
@@ -1349,13 +1599,30 @@ impl Editor {
         let target = match name {
             "Left" if !k.shift && s != e => s,
             "Right" if !k.shift && s != e => e,
-            "Left" if head.offset == 0 => Pos::new(head.block.saturating_sub(1), if head.block == 0 { 0 } else { self.blocks[head.block - 1].len() }),
+            "Left" if head.offset == 0 => Pos::new(
+                head.block.saturating_sub(1),
+                if head.block == 0 {
+                    0
+                } else {
+                    self.blocks[head.block - 1].len()
+                },
+            ),
             "Left" => Pos::new(head.block, vim::prev_grapheme_offset(&text, head.offset, 1)),
-            "Right" if head.offset >= text.len() => if head.block + 1 < self.blocks.len() { Pos::new(head.block + 1, 0) } else { head },
+            "Right" if head.offset >= text.len() => {
+                if head.block + 1 < self.blocks.len() {
+                    Pos::new(head.block + 1, 0)
+                } else {
+                    head
+                }
+            }
             "Right" => Pos::new(head.block, vim::next_grapheme_offset(&text, head.offset, 1)),
             "Up" | "Down" => {
                 let col = crate::chars::graphemes(&text[..head.offset]).len();
-                let block = if name == "Up" { head.block.checked_sub(1) } else { (head.block + 1 < self.blocks.len()).then_some(head.block + 1) };
+                let block = if name == "Up" {
+                    head.block.checked_sub(1)
+                } else {
+                    (head.block + 1 < self.blocks.len()).then_some(head.block + 1)
+                };
                 match block {
                     None if name == "Up" => Pos::new(0, 0),
                     None => Pos::new(head.block, text.len()),
@@ -1386,7 +1653,9 @@ impl Editor {
         let (k, name) = parse_chord(chord);
         let name = name.as_str();
         match self.mode {
-            VimMode::Normal | VimMode::Visual | VimMode::VisualLine => return self.normal_key(k, name),
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine => {
+                return self.normal_key(k, name);
+            }
             VimMode::Insert if name == "Escape" && !k.ctrl && !k.cmd => {
                 self.enter_normal(true);
                 return true;
@@ -1414,7 +1683,9 @@ impl Editor {
                 }
                 true
             }
-            "Left" | "Right" | "Up" | "Down" | "Home" | "End" if !k.ctrl && !k.cmd => self.move_caret(k, name),
+            "Left" | "Right" | "Up" | "Down" | "Home" | "End" if !k.ctrl && !k.cmd => {
+                self.move_caret(k, name)
+            }
             "Space" if plain => self.insert(" "),
             _ if plain && name.chars().count() == 1 => self.insert(name),
             _ => false,

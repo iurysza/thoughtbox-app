@@ -143,7 +143,10 @@ fn write(value: &Json, indent: Option<usize>, depth: usize, out: &mut String) {
 /// in numeric order, then the rest in insertion order.
 pub fn js_key_order<T>(pairs: Vec<(String, T)>) -> Vec<(String, T)> {
     let is_index = |k: &str| {
-        !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()) && (k == "0" || !k.starts_with('0')) && k.parse::<u64>().is_ok_and(|n| n < u32::MAX as u64)
+        !k.is_empty()
+            && k.bytes().all(|b| b.is_ascii_digit())
+            && (k == "0" || !k.starts_with('0'))
+            && k.parse::<u64>().is_ok_and(|n| n < u32::MAX as u64)
     };
     let (mut indices, rest): (Vec<_>, Vec<_>) = pairs.into_iter().partition(|(k, _)| is_index(k));
     indices.sort_by_key(|(k, _)| k.parse::<u64>().unwrap_or(0));
@@ -158,7 +161,10 @@ struct Reader<'a> {
 }
 
 pub fn parse(text: &str) -> Option<Json> {
-    let mut r = Reader { s: text.as_bytes(), i: 0 };
+    let mut r = Reader {
+        s: text.as_bytes(),
+        i: 0,
+    };
     r.ws();
     let v = r.value(0)?;
     r.ws();
@@ -268,7 +274,11 @@ impl Reader<'_> {
                 return None;
             }
         }
-        std::str::from_utf8(&self.s[start..self.i]).ok()?.parse::<f64>().ok().map(Json::Number)
+        std::str::from_utf8(&self.s[start..self.i])
+            .ok()?
+            .parse::<f64>()
+            .ok()
+            .map(Json::Number)
     }
     fn hex4(&mut self) -> Option<u32> {
         let h = std::str::from_utf8(self.s.get(self.i..self.i + 4)?).ok()?;
@@ -304,11 +314,15 @@ impl Reader<'_> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let hi = self.hex4()?;
-                            let code = if (0xD800..0xDC00).contains(&hi) && self.s[self.i..].starts_with(b"\\u") {
+                            let code = if (0xD800..0xDC00).contains(&hi)
+                                && self.s[self.i..].starts_with(b"\\u")
+                            {
                                 let save = self.i;
                                 self.i += 2;
                                 match self.hex4() {
-                                    Some(lo) if (0xDC00..0xE000).contains(&lo) => 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00),
+                                    Some(lo) if (0xDC00..0xE000).contains(&lo) => {
+                                        0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                                    }
                                     _ => {
                                         self.i = save;
                                         0xFFFD
@@ -348,8 +362,14 @@ mod tests {
         let text = r#"{"a":1,"b":[true,null,"x\"y\n"],"c":{"d":"é👍"}}"#;
         let v = parse(text).unwrap();
         assert_eq!(stringify(&v), text);
-        assert_eq!(stringify_pretty(&parse(r#"{"a":[1,2]}"#).unwrap(), 2), "{\n  \"a\": [\n    1,\n    2\n  ]\n}");
-        assert_eq!(parse(r#""\ud83d\udc4d""#).unwrap(), Json::String("👍".into()));
+        assert_eq!(
+            stringify_pretty(&parse(r#"{"a":[1,2]}"#).unwrap(), 2),
+            "{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+        );
+        assert_eq!(
+            parse(r#""\ud83d\udc4d""#).unwrap(),
+            Json::String("👍".into())
+        );
         assert!(parse("{\"a\":1,}").is_none());
     }
 }

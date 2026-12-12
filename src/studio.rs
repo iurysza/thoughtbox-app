@@ -40,6 +40,11 @@ pub struct Suggestion {
 pub enum Mode {
     Trim,
     Typos,
+    Weak,
+    Long,
+    Convoluted,
+    Tone,
+    Filler,
     Alternatives,
     Review,
 }
@@ -49,6 +54,11 @@ impl Mode {
         match mode.trim().to_ascii_lowercase().as_str() {
             "trim" => Some(Mode::Trim),
             "typos" | "typo" => Some(Mode::Typos),
+            "weak" => Some(Mode::Weak),
+            "long" => Some(Mode::Long),
+            "convoluted" => Some(Mode::Convoluted),
+            "tone" => Some(Mode::Tone),
+            "filler" | "hedges" => Some(Mode::Filler),
             "alternatives" | "alts" => Some(Mode::Alternatives),
             "review" => Some(Mode::Review),
             _ => None,
@@ -74,6 +84,11 @@ fn run(text: &str, mode: Mode, selection: Option<Range<usize>>) -> Vec<Suggestio
     match mode {
         Mode::Trim => trim(text, DEFAULT_TRIM_PERCENT, selection),
         Mode::Typos => typos(text, selection),
+        Mode::Weak => mark_weak(text, selection),
+        Mode::Long => mark_long(text, selection),
+        Mode::Convoluted => mark_convoluted(text, selection),
+        Mode::Tone => mark_tone(text, selection),
+        Mode::Filler => mark_filler(text, selection),
         Mode::Alternatives => match selection {
             Some(selection) => alternatives_at(text, selection),
             None => alternatives(text),
@@ -2249,6 +2264,233 @@ const REVIEW_RULES: [(&str, &str, &str); 18] = [
 ];
 
 // ---------------------------------------------------------------------------------------
+// Lab marking passes: weak, long, convoluted, tone, filler
+
+const FILLER_PHRASES: &[&str] = &[
+    "as a matter of fact",
+    "at the end of the day",
+    "in order to",
+    "it seems that",
+    "it is worth noting that",
+    "for all intents and purposes",
+    "in my view",
+    "in my opinion",
+    "kind of",
+    "sort of",
+    "i think",
+    "i guess",
+    "actually",
+    "basically",
+    "essentially",
+    "literally",
+    "really",
+    "quite",
+    "somewhat",
+    "perhaps",
+    "just",
+    "very",
+];
+
+const CONVOLUTED_PHRASES: &[&str] = &[
+    "with respect to",
+    "in terms of",
+    "in spite of the fact that",
+    "due to the fact that",
+    "for the purpose of",
+    "at this point in time",
+    "in the event that",
+    "utilize",
+    "facilitate",
+    "implementation of",
+];
+
+const TONE_OUTLIERS: &[(&str, &str)] = &[
+    ("utilize", "More formal than surrounding prose; try 'use'."),
+    ("leverage", "Corporate jargon; clashes with plain prose."),
+    ("synergy", "Corporate jargon; clashes with plain prose."),
+    ("paradigm", "Academic/corporate register clash."),
+    ("henceforth", "Archaic formal register."),
+    ("aforementioned", "Legalistic register."),
+    ("endeavor", "Formal register; try 'try'."),
+    ("moreover", "Formal transition; try 'also' or split."),
+    ("furthermore", "Formal transition; try 'also' or split."),
+    ("gonna", "Casual speech in written prose."),
+    ("wanna", "Casual speech in written prose."),
+    ("kinda", "Casual speech in written prose."),
+    ("lol", "Chat slang in written prose."),
+    ("super", "Casual intensifier."),
+    ("awesome", "Casual intensifier."),
+    ("stuff", "Vague casual noun."),
+];
+
+fn find_word_phrase(haystack: &str, phrase: &str) -> Vec<Range<usize>> {
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find(phrase) {
+        let start = from + rel;
+        let end = start + phrase.len();
+        if haystack.is_char_boundary(start) && haystack.is_char_boundary(end) {
+            let before_ok = haystack[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_wordish(c));
+            let after_ok = haystack[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !is_wordish(c));
+            if before_ok && after_ok {
+                out.push(start..end);
+            }
+        }
+        from = end;
+    }
+    out
+}
+
+/// Marks hedges and filler phrases inside offered body paragraphs.
+pub fn mark_filler(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
+    let scope = lab_scope(text, selection);
+    let paras = offered(text, scope.as_ref());
+    let mut out = Vec::new();
+    for p in paras {
+        let mut occupied: Vec<Range<usize>> = Vec::new();
+        for phrase in FILLER_PHRASES {
+            for r in find_word_phrase(p.text, phrase) {
+                let abs = p.start + r.start..p.start + r.end;
+                if occupied
+                    .iter()
+                    .any(|o| abs.start < o.end && o.start < abs.end)
+                {
+                    continue;
+                }
+                occupied.push(abs.clone());
+                out.push(Suggestion {
+                    range: abs,
+                    replacement: String::new(),
+                    reason: format!("Filler / hedge: \"{}\"", &p.text[r]),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|s| s.range.start);
+    out
+}
+
+/// Marks sentences that run long (24+ words, or 18+ words with 3+ commas/semicolons).
+pub fn mark_long(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
+    let scope = lab_scope(text, selection);
+    let paras = offered(text, scope.as_ref());
+    let mut out = Vec::new();
+    for p in paras {
+        for r in sentences(p.text) {
+            let s = &p.text[r.clone()];
+            let words = count_words(s);
+            let clauses = s.chars().filter(|&c| matches!(c, ',' | ';' | '—')).count();
+            if words >= 24 || (words >= 18 && clauses >= 3) {
+                out.push(Suggestion {
+                    range: p.start + r.start..p.start + r.end,
+                    replacement: s.to_string(),
+                    reason: format!("Long sentence ({words} words); consider splitting."),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Marks convoluted sentences (nested clauses, parentheticals, or heavy nominalizations).
+pub fn mark_convoluted(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
+    let scope = lab_scope(text, selection);
+    let paras = offered(text, scope.as_ref());
+    let mut out = Vec::new();
+    for p in paras {
+        for r in sentences(p.text) {
+            let s = &p.text[r.clone()];
+            let commas = s.chars().filter(|&c| c == ',').count();
+            let semis = s.chars().filter(|&c| c == ';').count();
+            let parens = s.chars().filter(|&c| c == '(').count();
+            let has_jargon = CONVOLUTED_PHRASES
+                .iter()
+                .any(|ph| !find_word_phrase(s, ph).is_empty());
+            if has_jargon || commas >= 3 || semis >= 1 || parens >= 1 {
+                out.push(Suggestion {
+                    range: p.start + r.start..p.start + r.end,
+                    replacement: s.to_string(),
+                    reason: "Convoluted phrasing; untangle into direct clauses.".into(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Marks weak, hedged, or repetitive sentences.
+pub fn mark_weak(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
+    let scope = lab_scope(text, selection);
+    let paras = offered(text, scope.as_ref());
+    let mut out = Vec::new();
+    let mut prev_words: HashSet<String> = HashSet::new();
+    for p in paras {
+        for r in sentences(p.text) {
+            let s = &p.text[r.clone()];
+            let lower = s.to_ascii_lowercase();
+            let words: Vec<String> = bare_words(s).into_iter().filter(|w| w.len() > 3).collect();
+            let filler_hits = FILLER_PHRASES
+                .iter()
+                .filter(|ph| !find_word_phrase(s, ph).is_empty())
+                .count();
+            let generic_lead = lower.starts_with("there is ")
+                || lower.starts_with("there are ")
+                || lower.starts_with("it is important")
+                || lower.starts_with("this is ");
+            let overlap = if words.is_empty() || prev_words.is_empty() {
+                0
+            } else {
+                words.iter().filter(|w| prev_words.contains(*w)).count()
+            };
+            let repetitive = !words.is_empty() && overlap * 2 >= words.len() && words.len() >= 4;
+            if filler_hits >= 2 || generic_lead || repetitive {
+                let reason = if repetitive {
+                    "Repeats earlier sentence; consider cutting."
+                } else if generic_lead {
+                    "Weak opener; lead with the real subject."
+                } else {
+                    "Hedged sentence; tighten or cut."
+                };
+                out.push(Suggestion {
+                    range: p.start + r.start..p.start + r.end,
+                    replacement: s.to_string(),
+                    reason: reason.into(),
+                });
+            }
+            prev_words = words.into_iter().collect();
+        }
+    }
+    out
+}
+
+/// Marks words that clash with the surrounding register / tone.
+pub fn mark_tone(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
+    let scope = lab_scope(text, selection);
+    let paras = offered(text, scope.as_ref());
+    let mut out = Vec::new();
+    for p in paras {
+        for &(word, why) in TONE_OUTLIERS {
+            for r in find_word_phrase(p.text, word) {
+                out.push(Suggestion {
+                    range: p.start + r.start..p.start + r.end,
+                    replacement: p.text[r].to_string(),
+                    reason: why.into(),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|s| s.range.start);
+    out
+}
+
+// ---------------------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -2952,5 +3194,29 @@ mod tests {
             list.iter()
                 .all(|s| s.replacement.is_empty() || s.replacement == "It")
         );
+    }
+
+    #[test]
+    fn lab_marking_passes_cover_filler_long_convoluted_weak_and_tone() {
+        let doc = "There is really basically a kind of slow sentence here. We must utilize synergy to build a sentence that keeps adding clause after clause, and even more extra words, until the reader finally loses the thread before the end of the thought. In terms of clarity, this sentence, although short, uses commas, clauses, and extras.";
+
+        let fillers = suggestions(doc, "filler");
+        assert!(fillers.iter().any(|s| &doc[s.range.clone()] == "really"));
+        assert!(fillers.iter().any(|s| &doc[s.range.clone()] == "kind of"));
+
+        let longs = suggestions(doc, "long");
+        assert_eq!(longs.len(), 1);
+        assert!(doc[longs[0].range.clone()].contains("loses the thread"));
+
+        let conv = suggestions(doc, "convoluted");
+        assert!(!conv.is_empty());
+
+        let weak = suggestions(doc, "weak");
+        assert!(!weak.is_empty());
+        assert!(doc[weak[0].range.clone()].starts_with("There is"));
+
+        let tone = suggestions(doc, "tone");
+        let tone_words: Vec<&str> = tone.iter().map(|s| &doc[s.range.clone()]).collect();
+        assert_eq!(tone_words, vec!["utilize", "synergy"]);
     }
 }

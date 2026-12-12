@@ -20,18 +20,35 @@ pub struct Run {
 
 impl Run {
     pub fn plain(text: impl Into<String>) -> Run {
-        Run { text: text.into(), ..Run::default() }
+        Run {
+            text: text.into(),
+            ..Run::default()
+        }
     }
     /// This run's marks on other text.
     pub fn with_text(&self, text: impl Into<String>) -> Run {
-        Run { text: text.into(), ..self.clone() }
+        Run {
+            text: text.into(),
+            ..self.clone()
+        }
     }
     pub fn same_marks(&self, other: &Run) -> bool {
-        self.vid == other.vid && self.href == other.href && self.ghost == other.ghost && self.bold == other.bold
-            && self.italic == other.italic && self.underline == other.underline && self.code == other.code
+        self.vid == other.vid
+            && self.href == other.href
+            && self.ghost == other.ghost
+            && self.bold == other.bold
+            && self.italic == other.italic
+            && self.underline == other.underline
+            && self.code == other.code
     }
     pub fn is_marked(&self) -> bool {
-        self.vid.is_some() || self.href.is_some() || self.ghost || self.bold || self.italic || self.underline || self.code
+        self.vid.is_some()
+            || self.href.is_some()
+            || self.ghost
+            || self.bold
+            || self.italic
+            || self.underline
+            || self.code
     }
 }
 
@@ -48,7 +65,10 @@ pub enum BlockKind {
 
 impl BlockKind {
     pub fn is_rich(self) -> bool {
-        matches!(self, BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol)
+        matches!(
+            self,
+            BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol
+        )
     }
 }
 
@@ -62,7 +82,11 @@ pub struct Block {
 
 impl Block {
     pub fn blank() -> Block {
-        Block { kind: BlockKind::Blank, vid: None, runs: Vec::new() }
+        Block {
+            kind: BlockKind::Blank,
+            vid: None,
+            runs: Vec::new(),
+        }
     }
     pub fn text(&self) -> String {
         self.runs.iter().map(|r| r.text.as_str()).collect()
@@ -112,7 +136,12 @@ pub struct VariantGroup {
 
 impl VariantGroup {
     pub fn new(scope: Scope, text: impl Into<String>) -> VariantGroup {
-        VariantGroup { scope, variants: vec![text.into()], active: 0, ai: Vec::new() }
+        VariantGroup {
+            scope,
+            variants: vec![text.into()],
+            active: 0,
+            ai: Vec::new(),
+        }
     }
 
     fn forget_ai(&mut self, text: &str) {
@@ -149,7 +178,9 @@ impl VariantGroup {
     }
 
     pub fn set_text(&mut self, index: usize, text: &str) {
-        let Some(previous) = self.variants.get(index).cloned() else { return };
+        let Some(previous) = self.variants.get(index).cloned() else {
+            return;
+        };
         if previous == text {
             return;
         }
@@ -166,7 +197,9 @@ impl VariantGroup {
     }
 
     pub fn is_ai(&self, index: usize) -> bool {
-        self.variants.get(index).is_some_and(|v| self.ai.contains(v))
+        self.variants
+            .get(index)
+            .is_some_and(|v| self.ai.contains(v))
     }
 
     pub fn shown(&self) -> &str {
@@ -174,19 +207,40 @@ impl VariantGroup {
     }
 
     pub fn tidy(&self) -> VariantGroup {
-        let ai = self.ai.iter().filter(|v| self.variants.contains(v)).cloned().collect();
-        VariantGroup { scope: self.scope, variants: self.variants.clone(), active: self.active, ai }
+        let ai = self
+            .ai
+            .iter()
+            .filter(|v| self.variants.contains(v))
+            .cloned()
+            .collect();
+        VariantGroup {
+            scope: self.scope,
+            variants: self.variants.clone(),
+            active: self.active,
+            ai,
+        }
     }
 
     pub fn to_json(&self) -> Json {
         let mut pairs = vec![
             ("scope".to_string(), Json::String(self.scope.name().into())),
-            ("variants".to_string(), Json::Array(self.variants.iter().map(|v| Json::String(v.clone())).collect())),
+            (
+                "variants".to_string(),
+                Json::Array(
+                    self.variants
+                        .iter()
+                        .map(|v| Json::String(v.clone()))
+                        .collect(),
+                ),
+            ),
             ("active".to_string(), Json::Number(self.active as f64)),
         ];
         let tidy = self.tidy();
         if !tidy.ai.is_empty() {
-            pairs.push(("ai".to_string(), Json::Array(tidy.ai.into_iter().map(Json::String).collect())));
+            pairs.push((
+                "ai".to_string(),
+                Json::Array(tidy.ai.into_iter().map(Json::String).collect()),
+            ));
         }
         Json::Object(pairs)
     }
@@ -196,7 +250,12 @@ impl VariantGroup {
         if !value.is_object() {
             return None;
         }
-        let strings = |v: &Json| -> Option<Vec<String>> { v.as_array()?.iter().map(|s| s.as_str().map(str::to_string)).collect() };
+        let strings = |v: &Json| -> Option<Vec<String>> {
+            v.as_array()?
+                .iter()
+                .map(|s| s.as_str().map(str::to_string))
+                .collect()
+        };
         let scope = Scope::from_name(value.get("scope")?.as_str()?)?;
         let variants = strings(value.get("variants")?)?;
         let ai = match value.get("ai") {
@@ -204,10 +263,19 @@ impl VariantGroup {
             Some(v) => strings(v)?,
         };
         let active = value.get("active")?.as_f64()?;
-        if variants.is_empty() || active < 0.0 || active.fract() != 0.0 || active as usize >= variants.len() {
+        if variants.is_empty()
+            || active < 0.0
+            || active.fract() != 0.0
+            || active as usize >= variants.len()
+        {
             return None;
         }
-        Some(VariantGroup { scope, variants, active: active as usize, ai })
+        Some(VariantGroup {
+            scope,
+            variants,
+            active: active as usize,
+            ai,
+        })
     }
 }
 
@@ -247,20 +315,38 @@ impl Groups {
     }
     /// Whether `id` is a group with more than one version.
     pub fn multi(&self, id: Option<&str>) -> bool {
-        id.and_then(|id| self.get(id)).is_some_and(|g| g.variants.len() > 1)
+        id.and_then(|id| self.get(id))
+            .is_some_and(|g| g.variants.len() > 1)
     }
 }
 
 /// Whether `value` can be a group id: a few lower-case letters and digits.
 pub fn is_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 16 && value.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-        && !matches!(value, "constructor" | "tostring" | "valueof" | "hasownproperty" | "isprototypeof" | "propertyisenumerable" | "tolocalestring")
+    !value.is_empty()
+        && value.len() <= 16
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        && !matches!(
+            value,
+            "constructor"
+                | "tostring"
+                | "valueof"
+                | "hasownproperty"
+                | "isprototypeof"
+                | "propertyisenumerable"
+                | "tolocalestring"
+        )
         && !matches!(value, "__proto__")
 }
 
 /// A new seven-character base-36 id from a source of random numbers in 0..1.
 pub fn new_id(random: &mut dyn FnMut() -> f64) -> String {
-    (0..7).map(|_| std::char::from_digit(((random() * 36.0).floor() as u32).min(35), 36).unwrap_or('0')).collect()
+    (0..7)
+        .map(|_| {
+            std::char::from_digit(((random() * 36.0).floor() as u32).min(35), 36).unwrap_or('0')
+        })
+        .collect()
 }
 
 /// A small, seedable random source (xorshift), so ids are reproducible in tests.
@@ -272,7 +358,10 @@ impl Rng {
         Rng(seed.max(1))
     }
     pub fn from_time() -> Rng {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9e37_79b9);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9e37_79b9);
         Rng::new(nanos ^ 0x2545_f491_4f6c_dd1d)
     }
     pub fn next_f64(&mut self) -> f64 {

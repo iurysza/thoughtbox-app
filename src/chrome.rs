@@ -61,7 +61,7 @@ pub const ICON_WIDE_WIDTH: f32 = 26.0;
 pub const ICON_WIDE_HEIGHT: f32 = 18.0;
 
 const ICON_STROKE_WIDTH: f32 = 1.72;
-const KAPPA: f32 = 0.552_284_75;
+const KAPPA: f32 = 0.552_284_8;
 
 // ---------------------------------------------------------------------------
 // Theme color constants (24-bit sRGB hex)
@@ -199,6 +199,41 @@ pub const fn theme(dark: bool) -> &'static ThemePalette {
         &WRITE_ON_DARK
     } else {
         &WRITE_ON_LIGHT
+    }
+}
+
+/// Builds a [`ThemePalette`] from any of the 12 bundled themes in `prefs`.
+pub fn palette_from_theme(t: &crate::prefs::Theme) -> ThemePalette {
+    let c = t.colors();
+    let dark = t.kind == crate::prefs::ThemeKind::Dark;
+    ThemePalette {
+        dark,
+        bg: c.bg,
+        text: c.text,
+        accent: c.accent,
+        sentence_dot: c.sentence_dot,
+        paragraph_dot: c.paragraph_dot,
+        lab: c.lab,
+        panel: c.panel,
+        popover: c.popover,
+        popover_edge: c.popover_edge,
+        edge: c.edge,
+        dim_icon: c.dim_icon,
+        dim_text: c.dim_text,
+        faint: c.faint,
+        faint_lit: c.faint_lit,
+        tip: c.tip,
+        lab_label: c.lab_label,
+        lab_dash: c.lab_dash,
+        hover: c.hover,
+        paragraph_bar: c.paragraph_bar,
+        ring: c.ring,
+        review: if dark { REVIEW_DARK } else { REVIEW_LIGHT },
+        review_ins: if dark {
+            REVIEW_INS_DARK
+        } else {
+            REVIEW_INS_LIGHT
+        },
     }
 }
 
@@ -365,19 +400,22 @@ pub fn toolbar(dark: bool, read: bool, words: usize) -> Div {
 
 /// Renders the full Thoughtbox chrome overlay for the given [`ChromeState`].
 pub fn chrome(state: &ChromeState) -> Div {
-    let palette = theme(state.dark);
+    chrome_with_palette(state, theme(state.dark))
+}
+
+/// Renders the full Thoughtbox chrome overlay using an explicit [`ThemePalette`].
+pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let scale = if state.ui_scale.is_finite() && state.ui_scale > 0.0 {
         state.ui_scale
     } else {
         1.0
     };
 
-    let mut root = div().absolute().inset_0().child(wordcount_el(
-        palette,
-        state.words,
-        state.chars,
-        scale,
-    ));
+    let mut root =
+        div()
+            .absolute()
+            .inset_0()
+            .child(wordcount_el(palette, state.words, state.chars, scale));
 
     if state.read {
         return root;
@@ -424,7 +462,11 @@ pub fn chrome(state: &ChromeState) -> Div {
         .child(share_button(dim_icon))
         .child(lab_button(lab_label_color, lab_dash_color))
         .child(alternates_button(alternates_color))
-        .child(review_button(review_color, palette, state.review_open_count))
+        .child(review_button(
+            review_color,
+            palette,
+            state.review_open_count,
+        ))
         .child(overflow_button(overflow_color))
 }
 
@@ -733,21 +775,33 @@ fn add_rounded_rect(pb: &mut PathBuilder, vb: ViewBox, x: f32, y: f32, w: f32, h
         vb.pt(x, y + h - r + k),
     );
     pb.line_to(vb.pt(x, y + r));
-    pb.cubic_bezier_to(
-        vb.pt(x + r, y),
-        vb.pt(x, y + r - k),
-        vb.pt(x + r - k, y),
-    );
+    pb.cubic_bezier_to(vb.pt(x + r, y), vb.pt(x, y + r - k), vb.pt(x + r - k, y));
     pb.close();
 }
 
 fn add_circle(pb: &mut PathBuilder, vb: ViewBox, cx: f32, cy: f32, r: f32) {
     let k = r * KAPPA;
     pb.move_to(vb.pt(cx + r, cy));
-    pb.cubic_bezier_to(vb.pt(cx, cy + r), vb.pt(cx + r, cy + k), vb.pt(cx + k, cy + r));
-    pb.cubic_bezier_to(vb.pt(cx - r, cy), vb.pt(cx - k, cy + r), vb.pt(cx - r, cy + k));
-    pb.cubic_bezier_to(vb.pt(cx, cy - r), vb.pt(cx - r, cy - k), vb.pt(cx - k, cy - r));
-    pb.cubic_bezier_to(vb.pt(cx + r, cy), vb.pt(cx + k, cy - r), vb.pt(cx + r, cy - k));
+    pb.cubic_bezier_to(
+        vb.pt(cx, cy + r),
+        vb.pt(cx + r, cy + k),
+        vb.pt(cx + k, cy + r),
+    );
+    pb.cubic_bezier_to(
+        vb.pt(cx - r, cy),
+        vb.pt(cx - k, cy + r),
+        vb.pt(cx - r, cy + k),
+    );
+    pb.cubic_bezier_to(
+        vb.pt(cx, cy - r),
+        vb.pt(cx - r, cy - k),
+        vb.pt(cx - k, cy - r),
+    );
+    pb.cubic_bezier_to(
+        vb.pt(cx + r, cy),
+        vb.pt(cx + k, cy - r),
+        vb.pt(cx + r, cy - k),
+    );
     pb.close();
 }
 
@@ -920,7 +974,10 @@ mod tests {
         assert_eq!(theme(false).tip, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.36));
         assert_eq!(theme(false).lab_label, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.62));
         assert_eq!(theme(false).lab_dash, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.38));
-        assert_eq!(theme(false).paragraph_bar, mix_hex(BG_LIGHT, PARAGRAPH_DOT_LIGHT, 0.6));
+        assert_eq!(
+            theme(false).paragraph_bar,
+            mix_hex(BG_LIGHT, PARAGRAPH_DOT_LIGHT, 0.6)
+        );
         assert_eq!(theme(false).ring, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.42));
     }
 
