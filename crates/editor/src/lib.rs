@@ -1,0 +1,35 @@
+//! The Thought Box document model and editor, in pure Rust.
+//!
+//! It follows the original Swift and TypeScript app (`thoughtbox-app`): the same blocks and
+//! runs, alternative groups, formatting, history, Vim bindings and the same saved file:
+//! Markdown, an optional `<!-- overflow -->` section and a trailing
+//! `<!-- write_on {...} -->` record. Offsets are UTF-8 bytes; convert at input boundaries.
+//!
+//! ```
+//! let mut editor = editor::Editor::new("It is a test.".to_string());
+//! editor.select(8..12);
+//! let id = editor.create_group().unwrap();
+//! editor.add_variant(&id, "trial");
+//! assert_eq!(editor.text(), "It is a trial.");
+//! assert!(editor.cycle(1));
+//! assert_eq!(editor.text(), "It is a test.");
+//! let file = editor.encode();
+//! assert_eq!(editor::Editor::decode(&file).text(), "It is a test.");
+//! ```
+
+pub mod blocks;
+pub mod chars;
+pub mod editor;
+pub mod emphasis;
+pub mod format;
+pub mod history;
+pub mod json;
+pub mod links;
+pub mod model;
+pub mod text;
+pub mod vim;
+
+pub use blocks::{Pos, Target};
+pub use editor::{Editor, GroupSpan, Line, LineKind, Span, VimMode};
+pub use format::{parse, serialize, DocState, ParsedFile};
+pub use model::{Block, BlockKind, Groups, Run, Scope, VariantGroup};

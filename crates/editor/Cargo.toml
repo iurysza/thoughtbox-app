@@ -1,0 +1,11 @@
+[package]
+name = "editor"
+version = "0.1.0"
+edition = "2024"
+description = "Pure Thought Box document model and editor: blocks, alternatives, formatting, history, Vim and the write_on file format"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

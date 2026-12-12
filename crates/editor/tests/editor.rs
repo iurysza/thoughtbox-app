@@ -1,0 +1,397 @@
+//! The editor API, end to end.
+
+use editor::{Editor, LineKind, VimMode};
+
+fn ed(text: &str) -> Editor {
+    let mut e = Editor::new(text.to_string());
+    e.set_time_ms(0);
+    e.set_seed(7);
+    e
+}
+
+#[test]
+fn new_text_and_caret_at_end() {
+    let e = ed("Hello\n\nWorld");
+    assert_eq!(e.text(), "Hello\n\nWorld");
+    assert_eq!(e.selection(), 12..12);
+    assert_eq!(e.lines()[1].kind, LineKind::Blank);
+    assert_eq!(e.encode(), "Hello\n\nWorld\n");
+}
+
+#[test]
+fn insert_replaces_the_selection_and_undo_redo_restore_it() {
+    let mut e = ed("Hello world");
+    e.select(6..11);
+    assert!(e.insert("there"));
+    assert_eq!(e.text(), "Hello there");
+    assert_eq!(e.selection(), 11..11);
+    assert!(e.undo());
+    assert_eq!(e.text(), "Hello world");
+    assert_eq!(e.selection(), 6..11);
+    assert!(e.redo());
+    assert_eq!(e.text(), "Hello there");
+    assert!(!e.redo());
+}
+
+#[test]
+fn typing_coalesces_in_bursts_and_breaks_on_a_new_place() {
+    let mut e = ed("");
+    e.insert("a");
+    e.set_time_ms(300);
+    e.insert("b");
+    e.set_time_ms(1500);
+    e.insert("c");
+    assert_eq!(e.text(), "abc");
+    e.undo();
+    assert_eq!(e.text(), "ab");
+    e.undo();
+    assert_eq!(e.text(), "");
+    e.redo();
+    e.redo();
+    e.select(0..0);
+    e.insert("X");
+    e.undo();
+    assert_eq!(e.text(), "abc");
+}
+
+#[test]
+fn return_backspace_and_delete() {
+    let mut e = ed("Hello world");
+    e.select(5..5);
+    e.insert("\n");
+    assert_eq!(e.text(), "Hello\n world");
+    assert_eq!(e.selection(), 6..6);
+    e.backspace();
+    assert_eq!(e.text(), "Hello world");
+    e.select(5..5);
+    e.delete_forward();
+    assert_eq!(e.text(), "Helloworld");
+    e.key("Backspace");
+    assert_eq!(e.text(), "Hellworld");
+    e.select(2..7);
+    e.key("Backspace");
+    assert_eq!(e.text(), "Held");
+}
+
+#[test]
+fn utf8_offsets_never_split_a_character() {
+    let mut e = ed("a👍🏽b é");
+    e.select(2..2);
+    assert_eq!(e.selection(), 1..1, "inside the emoji floors to its start");
+    e.select(1..9);
+    assert_eq!(e.copy().as_deref(), Some("👍🏽"));
+    e.select(9..9);
+    e.backspace();
+    assert_eq!(e.text(), "ab é");
+}
+
+#[test]
+fn headings_and_blocks_are_line_kinds_not_text() {
+    let mut e = ed("Title\nBody");
+    e.select(0..0);
+    e.toggle_heading(1);
+    assert_eq!(e.text(), "Title\nBody");
+    assert_eq!(e.lines()[0].kind, LineKind::Heading(1));
+    e.select(7..7);
+    e.toggle_numbered_list();
+    assert_eq!(e.lines()[1].kind, LineKind::Numbered(1));
+    assert_eq!(e.encode(), "# Title\n1. Body\n");
+    let back = Editor::decode(&e.encode());
+    assert_eq!(back.text(), "Title\nBody");
+    assert_eq!(back.lines()[0].kind, LineKind::Heading(1));
+    e.undo();
+    assert_eq!(e.lines()[1].kind, LineKind::Paragraph);
+}
+
+#[test]
+fn typed_hashes_stay_plain_and_are_escaped_on_save() {
+    let mut e = ed("");
+    e.insert("# not a heading");
+    assert_eq!(e.lines()[0].kind, LineKind::Paragraph);
+    assert_eq!(e.encode(), "\\# not a heading\n");
+    assert_eq!(Editor::decode(&e.encode()).text(), "# not a heading");
+}
+
+#[test]
+fn bold_italic_and_spans() {
+    let mut e = ed("make it bold now");
+    e.select(9..9);
+    assert!(e.toggle_bold());
+    let spans = e.spans();
+    let bold: Vec<_> = spans.iter().filter(|s| s.bold).map(|s| s.range.clone()).collect();
+    assert_eq!(bold, vec![8..12]);
+    e.select(0..4);
+    e.toggle_italic();
+    assert_eq!(e.encode(), "*make* it **bold** now\n");
+    e.select(8..12);
+    e.toggle_bold();
+    assert_eq!(e.encode(), "*make* it bold now\n");
+    e.key("Cmd+Z");
+    assert_eq!(e.encode(), "*make* it **bold** now\n");
+    let back = Editor::decode("A **b** and *i*\n");
+    assert!(back.spans().iter().any(|s| s.bold && s.range == (2..3)));
+    assert_eq!(back.text(), "A b and i");
+}
+
+#[test]
+fn typing_inside_bold_stays_bold() {
+    let mut e = Editor::decode("**bold**\n");
+    e.select(2..2);
+    e.insert("XY");
+    assert_eq!(e.encode(), "**boXYld**\n");
+}
+
+#[test]
+fn alternatives_create_add_cycle_and_save() {
+    let mut e = ed("It is a test of things.");
+    e.select(9..9);
+    let id = e.create_group().expect("group");
+    assert_eq!(e.encode(), "It is a test of things.\n", "a group of one is not saved");
+    assert_eq!(e.add_variant(&id, "trial"), Some(1));
+    assert_eq!(e.text(), "It is a trial of things.");
+    let alts = e.alternatives();
+    assert_eq!(alts.len(), 1);
+    assert_eq!(alts[0].range, 8..13);
+    assert_eq!((alts[0].variants, alts[0].active), (2, 1));
+    e.select(10..10);
+    assert!(e.cycle(1));
+    assert_eq!(e.text(), "It is a test of things.");
+    assert_eq!(e.selection(), 12..12, "the caret goes to the end of the new text");
+    assert!(e.cycle(-1));
+    assert_eq!(e.text(), "It is a trial of things.");
+    let file = e.encode();
+    assert!(file.starts_with("It is a trial of things.\n\n<!-- write_on {\"version\":1,"), "{file}");
+    let mut back = Editor::decode(&file);
+    assert_eq!(back.text(), "It is a trial of things.");
+    assert_eq!(back.alternatives()[0].range, 8..13);
+    back.select(9..9);
+    assert!(back.cycle(1));
+    assert_eq!(back.text(), "It is a test of things.");
+}
+
+#[test]
+fn cycling_a_word_group_fixes_the_article() {
+    let mut e = ed("It is a test.");
+    e.select(9..9);
+    let id = e.create_group().unwrap();
+    e.add_variant(&id, "idea");
+    assert_eq!(e.text(), "It is an idea.");
+    e.select(10..10);
+    e.cycle(1);
+    assert_eq!(e.text(), "It is a test.");
+}
+
+#[test]
+fn cycling_is_not_an_undo_step() {
+    let mut e = ed("one two");
+    e.select(0..3);
+    let id = e.create_group().unwrap();
+    e.add_variant(&id, "uno");
+    e.select(1..1);
+    e.cycle(1);
+    assert_eq!(e.text(), "one two");
+    e.undo();
+    assert_eq!(e.text(), "one two", "undo takes back the added version, not the swap");
+    assert!(e.alternatives().is_empty());
+}
+
+#[test]
+fn cycling_with_a_selection_selects_the_new_version() {
+    let mut e = ed("Whole paragraph. Two sentences.");
+    e.select(0..31);
+    let id = e.create_group().unwrap();
+    assert_eq!(e.target().unwrap().scope, editor::Scope::Paragraph);
+    e.add_variant(&id, "One.");
+    e.select(0..4);
+    assert!(e.cycle(1));
+    assert_eq!(e.text(), "Whole paragraph. Two sentences.");
+    assert_eq!(e.selection(), 0..31);
+    assert_eq!(e.lines()[0].group.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn ghost_and_revive() {
+    let mut e = ed("Keep this. Drop this.");
+    e.select(11..21);
+    assert!(e.toggle_ghost());
+    assert!(e.spans().iter().any(|s| s.ghost && s.range == (11..21)));
+    assert_eq!(e.markdown(), "Keep this.");
+    let file = e.encode();
+    assert!(file.contains("<span data-ghost>Drop this.</span>"));
+    assert_eq!(Editor::decode(&file).spans(), e.spans());
+    e.select(13..13);
+    e.key("Ctrl+/");
+    assert!(!e.spans().iter().any(|s| s.ghost));
+}
+
+#[test]
+fn overflow_round_trips() {
+    let mut e = ed("Body");
+    e.set_overflow("Spare.".into());
+    assert_eq!(e.encode(), "Body\n\n<!-- overflow -->\n\nSpare.\n");
+    assert_eq!(Editor::decode(&e.encode()).overflow(), "Spare.");
+}
+
+#[test]
+fn decode_reads_the_original_fixture() {
+    let file = "\n# Title here\n\nIt is a test of things.\n\n<!-- write_on {\"version\":1,\"html\":\"<p><br></p><p># <span data-vid=\\\"aaaaaa1\\\">Title here</span></p><p><br></p><p>It is a <span data-vid=\\\"bbbbbb2\\\">test</span> of things.</p>\",\"groups\":{\"aaaaaa1\":{\"scope\":\"sentence\",\"variants\":[\"Title here\",\"Other title\"],\"active\":0},\"bbbbbb2\":{\"scope\":\"word\",\"variants\":[\"test\",\"trial\"],\"active\":0,\"ai\":[\"trial\"]}}} -->\n";
+    let e = Editor::decode(file);
+    assert_eq!(e.text(), "\nTitle here\n\nIt is a test of things.");
+    assert_eq!(e.note(), None);
+    assert_eq!(e.lines()[1].kind, LineKind::Heading(1));
+    let alts = e.alternatives();
+    assert_eq!(alts.iter().map(|a| a.range.clone()).collect::<Vec<_>>(), vec![1..11, 21..25]);
+    assert_eq!(e.encode(), file);
+}
+
+#[test]
+fn keys_without_vim() {
+    let mut e = ed("");
+    for k in ["H", "i", "Space", "t", "h", "e", "r", "e"] {
+        assert!(e.key(k));
+    }
+    assert_eq!(e.text(), "Hi there");
+    e.key("Tab");
+    assert_eq!(e.text(), "Hi there\t");
+    e.key("Shift+Tab");
+    assert_eq!(e.text(), "Hi there\t");
+    e.key("Left");
+    e.key("Shift+Left");
+    assert_eq!(e.selection(), 7..8);
+    e.key("Ctrl+B");
+    assert!(e.spans().iter().any(|s| s.bold && s.range == (7..8)), "bold acts on the exact selection");
+}
+
+#[test]
+fn vim_normal_insert_and_operators() {
+    let mut e = ed("one two three\nfour five");
+    e.set_vim(true);
+    assert_eq!(e.vim_mode(), VimMode::Normal);
+    assert_eq!(e.selection(), 22..22, "the block caret sits on the last character");
+    assert!(!e.insert("x"), "keys are commands in normal mode");
+    for k in ["g", "g"] {
+        e.key(k);
+    }
+    assert_eq!(e.selection(), 0..0);
+    e.key("w");
+    assert_eq!(e.selection(), 4..4);
+    e.key("d");
+    e.key("w");
+    assert_eq!(e.text(), "one three\nfour five");
+    e.key("u");
+    assert_eq!(e.text(), "one two three\nfour five");
+    e.key("Ctrl+R");
+    assert_eq!(e.text(), "one three\nfour five");
+    e.key("2");
+    e.key("x");
+    assert_eq!(e.text(), "one ree\nfour five");
+    e.key("d");
+    e.key("d");
+    assert_eq!(e.text(), "four five");
+    assert_eq!(e.vim_register(), Some(("one ree", true)));
+    e.key("p");
+    assert_eq!(e.text(), "four five\none ree");
+    e.key("c");
+    e.key("w");
+    assert_eq!(e.vim_mode(), VimMode::Insert);
+    assert!(e.insert("two"));
+    assert_eq!(e.text(), "four five\ntwo ree");
+    e.key("Escape");
+    assert_eq!(e.vim_mode(), VimMode::Normal);
+    assert_eq!(e.selection(), 12..12, "Escape steps back onto the last typed character");
+    e.key("u");
+    assert_eq!(e.text(), "four five\n ree", "as in the original, the typing is its own step");
+    e.key("u");
+    assert_eq!(e.text(), "four five\none ree");
+    e.key("A");
+    e.insert("!");
+    e.key("Escape");
+    assert_eq!(e.text(), "four five\none ree!");
+    e.key("o");
+    e.insert("new");
+    e.key("Escape");
+    assert_eq!(e.text(), "four five\none ree!\nnew");
+    e.key("k");
+    e.key("y");
+    e.key("y");
+    e.key("P");
+    assert_eq!(e.text(), "four five\none ree!\none ree!\nnew");
+    e.key("I");
+    assert_eq!(e.selection(), 10..10);
+}
+
+#[test]
+fn vim_visual_mode() {
+    let mut e = ed("alpha beta gamma");
+    e.set_vim(true);
+    e.key("0");
+    e.key("v");
+    e.key("e");
+    assert_eq!(e.vim_mode(), VimMode::Visual);
+    assert_eq!(e.selection(), 0..5);
+    e.key("d");
+    assert_eq!(e.text(), " beta gamma");
+    assert_eq!(e.vim_mode(), VimMode::Normal);
+    e.key("V");
+    assert_eq!(e.selection(), 0..11);
+    e.key("y");
+    assert_eq!(e.vim_register(), Some((" beta gamma", true)));
+    e.key("v");
+    e.key("Escape");
+    assert_eq!(e.vim_mode(), VimMode::Normal);
+}
+
+#[test]
+fn vim_versions_keys_cycle_groups() {
+    let mut e = ed("say hello now");
+    e.select(5..5);
+    let id = e.create_group().unwrap();
+    e.add_variant(&id, "hi");
+    e.set_vim(true);
+    e.select(4..4);
+    assert!(e.key("Tab"));
+    assert_eq!(e.text(), "say hello now");
+    assert_eq!(e.selection(), 4..4, "the block caret rests on the group's first character");
+    e.key("Ctrl+N");
+    assert_eq!(e.text(), "say hi now");
+    e.key("v");
+    e.key("Shift+Tab");
+    assert_eq!(e.text(), "say hello now");
+    assert_eq!(e.selection(), 4..9, "visual mode reselects the shown version");
+    assert_eq!(e.vim_mode(), VimMode::Visual);
+}
+
+#[test]
+fn vim_counts_and_motions() {
+    let mut e = ed("a b c d e\nline two\nline three");
+    e.set_vim(true);
+    e.key("g");
+    e.key("g");
+    e.key("3");
+    e.key("w");
+    assert_eq!(e.selection(), 6..6);
+    e.key("$");
+    assert_eq!(e.selection(), 8..8);
+    e.key("j");
+    assert_eq!(e.selection(), 17..17, "the end-of-line column sticks");
+    e.key("G");
+    assert_eq!(e.selection(), 19..19);
+    e.key("d");
+    e.key("k");
+    assert_eq!(e.text(), "a b c d e");
+    e.key("0");
+    e.key("d");
+    e.key("$");
+    assert_eq!(e.text(), "");
+}
+
+#[test]
+fn paste_is_its_own_step_and_keeps_lines() {
+    let mut e = ed("ab");
+    e.select(1..1);
+    e.insert("x");
+    e.paste("1\n2");
+    assert_eq!(e.text(), "ax1\n2b");
+    e.undo();
+    assert_eq!(e.text(), "axb");
+}
