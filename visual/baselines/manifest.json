@@ -1,0 +1,417 @@
+{
+  "source_dir": "/Users/developer/dev/personal/tools/media-production/ai-artifacts/thoughtbox-features",
+  "clip_count": 37,
+  "reference_logical_size": {
+    "width": 1548,
+    "height": 976
+  },
+  "clip_pixel_size": {
+    "width": 1920,
+    "height": 1210
+  },
+  "clip_to_logical_scale": {
+    "x": 1.24031,
+    "y": 1.239754
+  },
+  "clips": [
+    {
+      "id": "01-read-mode",
+      "source_mp4": "01-read-mode.mp4",
+      "baseline_png": "01-read-mode.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.5,
+      "nb_frames": 255,
+      "sample_sec": 4.25
+    },
+    {
+      "id": "02-alternatives-pointer",
+      "source_mp4": "02-alternatives-pointer.mp4",
+      "baseline_png": "02-alternatives-pointer.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.566667,
+      "nb_frames": 257,
+      "sample_sec": 4.283
+    },
+    {
+      "id": "03-alternatives-caret",
+      "source_mp4": "03-alternatives-caret.mp4",
+      "baseline_png": "03-alternatives-caret.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 4.766667,
+      "nb_frames": 143,
+      "sample_sec": 2.383
+    },
+    {
+      "id": "04-alternatives-panel",
+      "source_mp4": "04-alternatives-panel.mp4",
+      "baseline_png": "04-alternatives-panel.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 14.166667,
+      "nb_frames": 425,
+      "sample_sec": 7.083
+    },
+    {
+      "id": "05-ai-alternatives",
+      "source_mp4": "05-ai-alternatives.mp4",
+      "baseline_png": "05-ai-alternatives.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 13.733333,
+      "nb_frames": 412,
+      "sample_sec": 6.867
+    },
+    {
+      "id": "06-alternative-marks",
+      "source_mp4": "06-alternative-marks.mp4",
+      "baseline_png": "06-alternative-marks.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 4.266667,
+      "nb_frames": 128,
+      "sample_sec": 2.133
+    },
+    {
+      "id": "07-ghost-text",
+      "source_mp4": "07-ghost-text.mp4",
+      "baseline_png": "07-ghost-text.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 5.4,
+      "nb_frames": 162,
+      "sample_sec": 2.7
+    },
+    {
+      "id": "08-overflow",
+      "source_mp4": "08-overflow.mp4",
+      "baseline_png": "08-overflow.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.633333,
+      "nb_frames": 199,
+      "sample_sec": 3.317
+    },
+    {
+      "id": "09-rich-formatting",
+      "source_mp4": "09-rich-formatting.mp4",
+      "baseline_png": "09-rich-formatting.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 22.5,
+      "nb_frames": 675,
+      "sample_sec": 11.25
+    },
+    {
+      "id": "10-links",
+      "source_mp4": "10-links.mp4",
+      "baseline_png": "10-links.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.166667,
+      "nb_frames": 245,
+      "sample_sec": 4.083
+    },
+    {
+      "id": "11-command-palette",
+      "source_mp4": "11-command-palette.mp4",
+      "baseline_png": "11-command-palette.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 9.4,
+      "nb_frames": 282,
+      "sample_sec": 4.7
+    },
+    {
+      "id": "12-shortcuts-card",
+      "source_mp4": "12-shortcuts-card.mp4",
+      "baseline_png": "12-shortcuts-card.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.2,
+      "nb_frames": 186,
+      "sample_sec": 3.1
+    },
+    {
+      "id": "13-vim-mode",
+      "source_mp4": "13-vim-mode.mp4",
+      "baseline_png": "13-vim-mode.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 14.633333,
+      "nb_frames": 439,
+      "sample_sec": 7.317
+    },
+    {
+      "id": "14-tab-in-text",
+      "source_mp4": "14-tab-in-text.mp4",
+      "baseline_png": "14-tab-in-text.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 4.266667,
+      "nb_frames": 128,
+      "sample_sec": 2.133
+    },
+    {
+      "id": "15-export",
+      "source_mp4": "15-export.mp4",
+      "baseline_png": "15-export.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.566667,
+      "nb_frames": 257,
+      "sample_sec": 4.283
+    },
+    {
+      "id": "16-share",
+      "source_mp4": "16-share.mp4",
+      "baseline_png": "16-share.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.533333,
+      "nb_frames": 196,
+      "sample_sec": 3.267
+    },
+    {
+      "id": "17-text-size",
+      "source_mp4": "17-text-size.mp4",
+      "baseline_png": "17-text-size.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 4.966667,
+      "nb_frames": 149,
+      "sample_sec": 2.483
+    },
+    {
+      "id": "18-review-sidebar",
+      "source_mp4": "18-review-sidebar.mp4",
+      "baseline_png": "18-review-sidebar.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 16.433008,
+      "nb_frames": 493,
+      "sample_sec": 8.217
+    },
+    {
+      "id": "19-lab-marks",
+      "source_mp4": "19-lab-marks.mp4",
+      "baseline_png": "19-lab-marks.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 12.633333,
+      "nb_frames": 379,
+      "sample_sec": 6.317
+    },
+    {
+      "id": "20-lab-trim",
+      "source_mp4": "20-lab-trim.mp4",
+      "baseline_png": "20-lab-trim.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 11.6,
+      "nb_frames": 348,
+      "sample_sec": 5.8
+    },
+    {
+      "id": "21-lab-walk-through",
+      "source_mp4": "21-lab-walk-through.mp4",
+      "baseline_png": "21-lab-walk-through.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 13.233333,
+      "nb_frames": 397,
+      "sample_sec": 6.617
+    },
+    {
+      "id": "22-lab-typos",
+      "source_mp4": "22-lab-typos.mp4",
+      "baseline_png": "22-lab-typos.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 10.433333,
+      "nb_frames": 313,
+      "sample_sec": 5.217
+    },
+    {
+      "id": "23-lab-scoped",
+      "source_mp4": "23-lab-scoped.mp4",
+      "baseline_png": "23-lab-scoped.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 11.266667,
+      "nb_frames": 338,
+      "sample_sec": 5.633
+    },
+    {
+      "id": "24-lab-vim",
+      "source_mp4": "24-lab-vim.mp4",
+      "baseline_png": "24-lab-vim.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 11.733333,
+      "nb_frames": 352,
+      "sample_sec": 5.867
+    },
+    {
+      "id": "25a-scan-beam",
+      "source_mp4": "25a-scan-beam.mp4",
+      "baseline_png": "25a-scan-beam.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.166667,
+      "nb_frames": 245,
+      "sample_sec": 4.083
+    },
+    {
+      "id": "25b-scan-liquid",
+      "source_mp4": "25b-scan-liquid.mp4",
+      "baseline_png": "25b-scan-liquid.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.233333,
+      "nb_frames": 247,
+      "sample_sec": 4.117
+    },
+    {
+      "id": "25c-scan-prism",
+      "source_mp4": "25c-scan-prism.mp4",
+      "baseline_png": "25c-scan-prism.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 8.266667,
+      "nb_frames": 248,
+      "sample_sec": 4.133
+    },
+    {
+      "id": "26-themes",
+      "source_mp4": "26-themes.mp4",
+      "baseline_png": "26-themes.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 18.566667,
+      "nb_frames": 557,
+      "sample_sec": 9.283
+    },
+    {
+      "id": "27-translucent",
+      "source_mp4": "27-translucent.mp4",
+      "baseline_png": "27-translucent.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.366667,
+      "nb_frames": 191,
+      "sample_sec": 3.183
+    },
+    {
+      "id": "28-text-width",
+      "source_mp4": "28-text-width.mp4",
+      "baseline_png": "28-text-width.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.2,
+      "nb_frames": 186,
+      "sample_sec": 3.1
+    },
+    {
+      "id": "29-ui-font-size",
+      "source_mp4": "29-ui-font-size.mp4",
+      "baseline_png": "29-ui-font-size.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 4.966667,
+      "nb_frames": 149,
+      "sample_sec": 2.483
+    },
+    {
+      "id": "30-sidebar-width",
+      "source_mp4": "30-sidebar-width.mp4",
+      "baseline_png": "30-sidebar-width.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 3.433333,
+      "nb_frames": 103,
+      "sample_sec": 1.717
+    },
+    {
+      "id": "31-font",
+      "source_mp4": "31-font.mp4",
+      "baseline_png": "31-font.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.2,
+      "nb_frames": 186,
+      "sample_sec": 3.1
+    },
+    {
+      "id": "32-settings-general",
+      "source_mp4": "32-settings-general.mp4",
+      "baseline_png": "32-settings-general.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 6.566667,
+      "nb_frames": 197,
+      "sample_sec": 3.283
+    },
+    {
+      "id": "33-settings-ai",
+      "source_mp4": "33-settings-ai.mp4",
+      "baseline_png": "33-settings-ai.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 2.433333,
+      "nb_frames": 73,
+      "sample_sec": 1.217
+    },
+    {
+      "id": "34-settings-shortcuts",
+      "source_mp4": "34-settings-shortcuts.mp4",
+      "baseline_png": "34-settings-shortcuts.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 11.433333,
+      "nb_frames": 343,
+      "sample_sec": 5.717
+    },
+    {
+      "id": "35-settings-appearance",
+      "source_mp4": "35-settings-appearance.mp4",
+      "baseline_png": "35-settings-appearance.png",
+      "width": 1920,
+      "height": 1210,
+      "duration_sec": 7.166667,
+      "nb_frames": 215,
+      "sample_sec": 3.583
+    }
+  ],
+  "state_frames": [
+    {
+      "id": "01-read-mode--read",
+      "source_mp4": "01-read-mode.mp4",
+      "baseline_png": "01-read-mode--read.png",
+      "width": 1920,
+      "height": 1210,
+      "sample_sec": 0.3,
+      "note": "Read mode: only text + word count"
+    },
+    {
+      "id": "01-read-mode--chrome",
+      "source_mp4": "01-read-mode.mp4",
+      "baseline_png": "01-read-mode--chrome.png",
+      "width": 1920,
+      "height": 1210,
+      "sample_sec": 7.8,
+      "note": "Full chrome visible in Write On dark"
+    },
+    {
+      "id": "26-themes--write-on-light",
+      "source_mp4": "26-themes.mp4",
+      "baseline_png": "26-themes--write-on-light.png",
+      "width": 1920,
+      "height": 1210,
+      "sample_sec": 11.5,
+      "note": "Full chrome visible in Write On Light"
+    }
+  ]
+}
