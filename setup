@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+ref=refs/quiet-md
+rev=41f1538856571da948bc8f3b1d80b4611db1cf5b
+if [ ! -d "$ref/.git" ]; then
+    gh repo clone s1dashu/quiet-md "$ref" -- --filter=blob:none --no-checkout
+    git -C "$ref" switch --detach "$rev"
+fi
+test "$(git -C "$ref" rev-parse HEAD)" = "$rev" || { echo "Expected Quiet MD $rev" >&2; exit 1; }
+# Rust 1.96 still gates Option::map_or_default.
+file="$ref/vendor/zed/crates/gpui_macos/src/window.rs"
+if grep -q '\.map_or_default(' "$file"; then
+    git -C "$ref" diff --quiet -- vendor/zed/crates/gpui_macos/src/window.rs || exit 1
+    perl -pi -e 's/\.map_or_default\(/.map_or_else(Default::default, /g' "$file"
+fi
