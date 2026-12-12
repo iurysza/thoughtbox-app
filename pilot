@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# pilot - one entry point for building, checking, testing and verifying Thought Box RS.
+# Mirrors the original app's ./pilot surface (check, test, test cli, build, verify, doctor)
+# for the Rust rebuild. Every gate runs the real thing; nothing is skipped silently.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT" || exit 2
+TOOLCHAIN="${PILOT_TOOLCHAIN:-1.96.1}"
+CARGO=(rustup run "$TOOLCHAIN" cargo)
+
+ROOT_HELP='pilot - build, check, test and verify Thought Box RS
+
+USAGE
+  ./pilot [global flags] <command> [args]
+
+COMMANDS
+  build [--release]        Build every binary (thoughtbox, writeon, writeon-host)
+  check [--only fmt|clippy] Static checks: rustfmt and clippy with warnings denied
+  test [filter]            Static checks + unit tests (--no-check to skip checks)
+  test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
+  test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
+  verify                   Full gate: check + build + unit + cli + smoke, evidence in
+                           build/results/verify/ (--evidence <dir>, --no-smoke)
+  doctor                   Check toolchain, sources, build freshness, running hosts
+
+GLOBAL FLAGS
+  -h, --help     Show help
+  -v, --verbose  Stream full tool output
+  -q, --quiet    Only print failures
+  --json         Machine-readable JSON result on stdout
+  --dry-run      Print the planned commands without running them
+  --no-color     Disable colour (also respects NO_COLOR)
+
+EXIT CODES
+  0 pass   1 check/test/build/gate failed   2 usage or missing prerequisite   130 interrupted
+'
+
+VERBOSE=0 QUIET=0 JSON=0 DRY=0 COLOR=1
+ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help) printf '%s' "$ROOT_HELP"; exit 0 ;;
+    -v|--verbose) VERBOSE=1 ;;
+    -q|--quiet) QUIET=1 ;;
+    --json) JSON=1 ;;
+    --dry-run) DRY=1 ;;
+    --no-color) COLOR=0 ;;
+    *) ARGS+=("$arg") ;;
+  esac
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+if [ "$JSON" = 1 ] || [ -n "${NO_COLOR:-}" ] || [ ! -t 2 ]; then COLOR=0; fi
+
+paint() { if [ "$COLOR" = 1 ]; then printf '\033[%sm%s\033[0m' "$1" "$2"; else printf '%s' "$2"; fi; }
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
+fmt_ms() { if [ "$1" -lt 1000 ]; then printf '%dms' "$1"; else printf '%d.%ds' $(($1 / 1000)) $((($1 % 1000) / 100)); fi; }
+info() { [ "$JSON" = 1 ] || [ "$QUIET" = 1 ] || printf '%s\n' "$*" >&2; }
+fail_msg() { [ "$JSON" = 1 ] || printf '%s %s\n' "$(paint 31 error:)" "$*" >&2; }
+
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; s=${s//$'\t'/\\t}
+  s=$(printf '%s' "$s" | LC_ALL=C tr -d '\000-\010\013\014\016-\037')
+  printf '"%s"' "$s"
+}
+
+trap 'printf "\n" >&2; exit 130' INT
+
+START=$(now_ms)
+STEPS_JSON=()
+FAILED=0
+LOG_DIR="${PILOT_LOG_DIR:-$ROOT/build/results/pilot}"
+TESTS_PASSED=0 TESTS_IGNORED=0
+
+# step <name> <cmd...>: runs a command, records name/ok/duration/detail, logs output.
+step() {
+  local name=$1; shift
+  local started ended ms ok detail log status
+  log="$LOG_DIR/${name//[^A-Za-z0-9_.-]/_}.log"
+  if [ "$DRY" = 1 ]; then
+    info "$(paint 36 '[dry-run]') $name: $*"
+    STEPS_JSON+=("{\"name\":$(json_str "$name"),\"ok\":null,\"dryRun\":true,\"command\":$(json_str "$*")}")
+    return 0
+  fi
+  mkdir -p "$LOG_DIR"
+  [ "$VERBOSE" = 1 ] && info "$(paint 36 '==>') $name: $*"
+  started=$(now_ms)
+  if [ "$VERBOSE" = 1 ] && [ "$JSON" = 0 ]; then
+    "$@" 2>&1 | tee "$log" >&2; status=${PIPESTATUS[0]}
+  else
+    "$@" >"$log" 2>&1; status=$?
+  fi
+  ended=$(now_ms); ms=$((ended - started))
+  detail=""
+  ok=true
+  [ "$status" -eq 0 ] || ok=false
+  if grep -q '^test result:' "$log" 2>/dev/null; then
+    local passed ignored failed
+    passed=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{s+=$1} END {print s+0}')
+    ignored=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) ignored.*/\1/' | awk '{s+=$1} END {print s+0}')
+    failed=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) failed.*/\1/' | awk '{s+=$1} END {print s+0}')
+    TESTS_PASSED=$((TESTS_PASSED + passed)); TESTS_IGNORED=$((TESTS_IGNORED + ignored))
+    detail="$passed passed, $failed failed, $ignored ignored"
+    # No false green: a test step that ran nothing is a failure, not a pass.
+    if [ "$ok" = true ] && [ "$passed" -eq 0 ]; then ok=false; detail="$detail (no tests ran)"; fi
+  elif [ "$ok" = false ] && [ -z "$detail" ]; then
+    detail="exit $status"
+  fi
+  STEPS_JSON+=("{\"name\":$(json_str "$name"),\"ok\":$ok,\"durationMs\":$ms,\"command\":$(json_str "$*"),\"detail\":$(json_str "$detail"),\"log\":$(json_str "$log")}")
+  if [ "$ok" = true ]; then
+    [ "$JSON" = 1 ] || [ "$QUIET" = 1 ] || printf '%s %s %s %s\n' "$(paint 32 ✓)" "$name" "$(paint 2 "$detail")" "$(paint 2 "($(fmt_ms "$ms"))")" >&2
+  else
+    FAILED=1
+    if [ "$JSON" = 0 ]; then
+      printf '%s %s %s %s\n' "$(paint 31 ✖)" "$name" "$detail" "$(paint 2 "($(fmt_ms "$ms"))")" >&2
+      [ "$VERBOSE" = 1 ] || tail -n 40 "$log" >&2
+    fi
+  fi
+  [ "$ok" = true ]
+}
+
+emit() {
+  local command=$1 summary=$2 extra=${3:-}
+  local ms=$(( $(now_ms) - START )) ok=true steps
+  [ "$FAILED" = 0 ] || ok=false
+  # A dry run proves nothing, so it never reports a pass.
+  local dry=false
+  [ "$DRY" = 0 ] || { ok=null; dry=true; }
+  steps=$(IFS=,; printf '%s' "${STEPS_JSON[*]+"${STEPS_JSON[*]}"}")
+  local payload="{\"ok\":$ok,\"command\":$(json_str "$command"),\"durationMs\":$ms,\"testsPassed\":$TESTS_PASSED,\"testsIgnored\":$TESTS_IGNORED,\"dryRun\":$dry${extra},\"steps\":[${steps}]}"
+  if [ "$JSON" = 1 ]; then
+    printf '%s\n' "$payload"
+  elif [ "$QUIET" = 0 ] || [ "$ok" = false ]; then
+    if [ "$ok" = null ]; then printf '%s %s: planned only, nothing ran\n' "$(paint 33 DRY-RUN)" "$summary"
+    elif [ "$ok" = true ]; then printf '%s %s in %s\n' "$(paint 32 PASS)" "$summary" "$(fmt_ms "$ms")"
+    else printf '%s %s in %s\n' "$(paint 31 FAIL)" "$summary" "$(fmt_ms "$ms")"; fi
+  fi
+  LAST_PAYLOAD=$payload
+  [ "$ok" != false ]
+}
+
+usage_error() { fail_msg "$1"; exit 2; }
+
+run_check() {
+  local only=${1:-}
+  case "$only" in ""|fmt|clippy) ;; *) usage_error "unknown --only '$only' (fmt|clippy)" ;; esac
+  if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -- --check; fi
+  if [ -z "$only" ] || [ "$only" = clippy ]; then step clippy "${CARGO[@]}" clippy --workspace --all-targets -- -D warnings; fi
+}
+
+cmd_check() {
+  local only=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --only) [ $# -ge 2 ] || usage_error "--only requires a value"; only=$2; shift 2 ;;
+      --only=*) only=${1#--only=}; shift ;;
+      *) usage_error "unexpected argument for check: $1" ;;
+    esac
+  done
+  run_check "$only"
+  emit check "check"
+}
+
+cmd_build() {
+  local profile=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --release) profile=(--release); shift ;;
+      *) usage_error "unexpected argument for build: $1" ;;
+    esac
+  done
+  step build "${CARGO[@]}" build --workspace --bins ${profile[@]+"${profile[@]}"}
+  emit build "build"
+}
+
+cmd_test() {
+  case "${1:-}" in
+    cli) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test cli: $1"
+      step cli "${CARGO[@]}" test --test cli; emit "test cli" "test cli"; return ;;
+    smoke) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test smoke: $1"
+      step smoke "${CARGO[@]}" test --test smoke; emit "test smoke" "test smoke"; return ;;
+  esac
+  local check=1 filter=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-check) check=0; shift ;;
+      -f|--filter) [ $# -ge 2 ] || usage_error "$1 requires a pattern"; filter=("$2"); shift 2 ;;
+      -*) usage_error "unknown option for test: $1" ;;
+      *) filter=("$1"); shift ;;
+    esac
+  done
+  if [ "$check" = 1 ]; then run_check ""; fi
+  step unit "${CARGO[@]}" test --workspace --bins -- ${filter[@]+"${filter[@]}"}
+  emit test "test${filter[*]+ ${filter[*]}}"
+}
+
+cmd_verify() {
+  local evidence="$ROOT/build/results/verify" smoke=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --evidence) [ $# -ge 2 ] || usage_error "--evidence requires a directory"; evidence=$2; shift 2 ;;
+      --no-smoke) smoke=0; shift ;;
+      *) usage_error "unexpected argument for verify: $1" ;;
+    esac
+  done
+  case "$evidence" in /*) ;; *) evidence="$PWD/$evidence" ;; esac
+  LOG_DIR="$evidence/logs"
+  [ "$DRY" = 1 ] || { mkdir -p "$LOG_DIR"; rm -f "$evidence/summary.json" "$evidence/smoke.png"; }
+
+  run_check ""
+  step build "${CARGO[@]}" build --workspace --bins
+  step unit "${CARGO[@]}" test --workspace --bins
+  step cli "${CARGO[@]}" test --test cli
+  local untested='[]'
+  if [ "$smoke" = 1 ]; then
+    step smoke env THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" "${CARGO[@]}" test --test smoke
+  else
+    untested='["smoke"]'
+    info "$(paint 33 'warn:') smoke render skipped (--no-smoke); verify reports it as untested"
+  fi
+  emit verify "verify -> $evidence" ",\"evidence\":$(json_str "$evidence"),\"untested\":$untested"
+  local code=$?
+  [ "$DRY" = 1 ] || printf '%s\n' "$LAST_PAYLOAD" >"$evidence/summary.json"
+  return $code
+}
+
+cmd_doctor() {
+  local missing=0
+  check_item() {
+    local name=$1; shift
+    if "$@" >/dev/null 2>&1; then info "$(paint 32 ✓) $name"; STEPS_JSON+=("{\"name\":$(json_str "$name"),\"ok\":true}")
+    else info "$(paint 31 ✖) $name"; STEPS_JSON+=("{\"name\":$(json_str "$name"),\"ok\":false}"); missing=1; fi
+  }
+  check_item "rustup toolchain $TOOLCHAIN" rustup run "$TOOLCHAIN" cargo --version
+  check_item "rustfmt" rustup run "$TOOLCHAIN" cargo fmt --version
+  check_item "clippy" rustup run "$TOOLCHAIN" cargo clippy --version
+  check_item "perl (step timing)" perl -e 1
+  check_item "Cargo.toml" test -f "$ROOT/Cargo.toml"
+  check_item "refs/quiet-md (GPUI source)" test -d "$ROOT/refs/quiet-md/vendor/zed/crates/gpui"
+  check_item "crates/editor" test -f "$ROOT/crates/editor/Cargo.toml"
+  local stale=0 bin
+  for bin in thoughtbox writeon writeon-host; do
+    if [ ! -x "$ROOT/target/debug/$bin" ]; then stale=1
+    elif [ -n "$(find "$ROOT/src" "$ROOT/Cargo.toml" -newer "$ROOT/target/debug/$bin" -print -quit 2>/dev/null)" ]; then stale=1; fi
+  done
+  if [ "$stale" = 0 ]; then info "$(paint 32 ✓) debug build is fresh"; else info "$(paint 33 '!') debug build is missing or older than src/ (run ./pilot build)"; fi
+  local hosts
+  hosts=$(pgrep -fl 'writeon-host' 2>/dev/null | grep -v pgrep || true)
+  if [ -n "$hosts" ]; then info "$(paint 33 '!') running writeon-host: $hosts"; else info "$(paint 32 ✓) no writeon-host running"; fi
+  FAILED=$missing
+  emit doctor "doctor" ",\"buildFresh\":$([ "$stale" = 0 ] && echo true || echo false)"
+  [ "$missing" = 0 ] || exit 2
+}
+
+[ $# -gt 0 ] || { printf '%s' "$ROOT_HELP"; exit 0; }
+command -v rustup >/dev/null 2>&1 || { fail_msg "rustup not found"; exit 2; }
+cmd=$1; shift
+case "$cmd" in
+  build) cmd_build "$@" ;;
+  check) cmd_check "$@" ;;
+  test) cmd_test "$@" ;;
+  verify) cmd_verify "$@" ;;
+  doctor) cmd_doctor "$@" ;;
+  *) usage_error "unknown command '$cmd' (run './pilot --help')" ;;
+esac
+exit $?
