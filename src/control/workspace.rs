@@ -70,7 +70,7 @@ impl Window {
     }
 
     pub fn blocks(&self) -> Vec<Block> {
-        doc::parse_blocks(self.editor.text())
+        doc::blocks(&self.editor)
     }
 
     /// File name, else the first heading, else "Untitled", as the original `displayTitle`.
@@ -80,7 +80,7 @@ impl Window {
         }
         self.blocks()
             .into_iter()
-            .find(|b| matches!(b.kind, doc::BlockKind::Heading(_)) && !b.text.trim().is_empty())
+            .find(|b| matches!(b.kind, editor::BlockKind::H(_)) && !b.text.trim().is_empty())
             .map_or_else(|| "Untitled".to_string(), |b| b.text.trim().to_string())
     }
 
@@ -127,8 +127,8 @@ impl Window {
         let blocks = self.blocks();
         let stats = doc::stats(&blocks);
         let mut out = Map::new();
-        out.insert("text".into(), json!(doc::serialize(&blocks, false)));
-        out.insert("markdown".into(), json!(doc::serialize(&blocks, true)));
+        out.insert("text".into(), json!(doc::serialize(&self.editor, false)));
+        out.insert("markdown".into(), json!(doc::serialize(&self.editor, true)));
         out.insert(
             "blocks".into(),
             Value::Array(

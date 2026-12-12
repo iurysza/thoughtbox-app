@@ -107,7 +107,8 @@ fn load(path: &Path) -> Result<(PathBuf, Editor), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut editor = Editor::new(text);
+    // The file is read in the app's own format (Markdown plus an optional write_on record).
+    let mut editor = Editor::decode(&text);
     editor.select(0..0);
     Ok((absolute, editor))
 }

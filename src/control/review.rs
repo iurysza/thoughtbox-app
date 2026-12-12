@@ -4,7 +4,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::doc::{Block, BlockKind, utf16_len, utf16_offset};
+use editor::BlockKind;
+
+use super::doc::{Block, utf16_len, utf16_offset};
 
 const CONTEXT_CHARS: usize = 24;
 
@@ -532,8 +534,12 @@ impl Counts {
 
 #[cfg(test)]
 mod tests {
-    use super::super::doc::parse_blocks;
+    use super::super::doc;
     use super::*;
+
+    fn parse_blocks(markdown: &str) -> Vec<Block> {
+        doc::blocks(&editor::Editor::decode(markdown))
+    }
 
     fn params(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap()

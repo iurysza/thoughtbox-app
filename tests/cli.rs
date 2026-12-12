@@ -271,11 +271,7 @@ fn read_review_batch_focus_resolve_delete_clear_and_errors() {
     assert_eq!(doc["ui"]["read"], true);
     assert_eq!(doc["ui"]["review"], false);
     let blocks = doc["blocks"].as_array().unwrap();
-    assert_eq!(
-        blocks.len(),
-        6,
-        "five lines plus the empty line after the final newline"
-    );
+    assert_eq!(blocks.len(), 5, "the final newline is not a block");
     assert_eq!(blocks[0]["kind"], "h");
     assert_eq!(blocks[0]["level"], 1);
     assert!(
