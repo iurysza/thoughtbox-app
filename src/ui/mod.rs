@@ -44,30 +44,14 @@ impl DrawerVisibility {
 /// Matches ANY configured global keybinding while focus is inside a sidebar field
 /// (`ORIGINAL-BEHAVIOUR.md` §2: global keymap only, never Vim; never drops or leaks
 /// global chords into the field).
-pub(crate) fn sidebar_global_command(
-    e: &gpui::KeyDownEvent,
-    prefs: &crate::prefs::Prefs,
-) -> Option<String> {
-    let m = e.keystroke.modifiers;
-    // Unmodified keys (including Vim Normal-mode letters) type literally into sidebar fields.
-    if !m.control && !m.platform && !m.alt {
-        return None;
-    }
-    let chord = crate::keystroke_to_chord(&e.keystroke)?;
-    // Standard single-field editing shortcuts remain local to TextField (Overflow routes
-    // Cmd+Z / Cmd+Shift+Z through UndoPolicy::DelegateToOwner so document history owns them).
-    if matches!(
-        chord.as_str(),
-        "Cmd+A" | "Cmd+C" | "Cmd+V" | "Cmd+X" | "Cmd+Z" | "Cmd+Shift+Z"
-    ) {
-        return None;
-    }
-    let cmd = prefs.keybindings.command_for(&chord)?;
-    // Overflow's own Ctrl+Return ("overflow.use") is handled by OverflowPanel directly.
-    if cmd == "overflow.use" {
-        return None;
-    }
-    Some(cmd.to_string())
+fn sidebar_input<'a>(
+    focus: crate::state::FocusTarget,
+    ks: &gpui::Keystroke,
+    prefs: &'a crate::prefs::Prefs,
+) -> crate::input_router::InputDecision<'a> {
+    let chord = crate::keystroke_to_chord(ks);
+    let cmd = crate::window_input::command_for(prefs, &chord);
+    crate::input_router::InputRouter::sidebar(focus, ks.into(), chord.as_deref(), cmd)
 }
 
 /// Frosted-glass backdrop blur radius (`web/styles/review.css:29-30`, `panels.css:27-28`).

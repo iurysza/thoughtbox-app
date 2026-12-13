@@ -270,19 +270,18 @@ impl Render for LabCardView {
                 .track_focus(&self.focus)
                 .key_context("LabCard")
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                    use crate::input_router::{InputDecision, InputRouter};
                     let ks = &e.keystroke;
-                    let plain =
-                        !ks.modifiers.platform && !ks.modifiers.control && !ks.modifiers.alt;
-                    let event = if ks.key == "escape" {
-                        Some(LabCardEvent::Escape)
-                    } else if let Some(kind) = plain.then(|| this.walk_key(&ks.key)).flatten() {
-                        Some(LabCardEvent::Action(kind))
-                    } else {
-                        crate::keystroke_to_chord(ks)
-                            .and_then(|c| {
-                                this.prefs.keybindings.command_for(&c).map(str::to_string)
-                            })
-                            .map(LabCardEvent::GlobalCommand)
+                    let chord = crate::keystroke_to_chord(ks);
+                    let cmd = crate::window_input::command_for(&this.prefs, &chord);
+                    let event = match InputRouter::lab_card(ks.into(), this.walk_key(&ks.key), cmd)
+                    {
+                        InputDecision::LabEscape => Some(LabCardEvent::Escape),
+                        InputDecision::LabAction(action) => Some(LabCardEvent::Action(action)),
+                        InputDecision::Command(cmd) => {
+                            Some(LabCardEvent::GlobalCommand(cmd.into()))
+                        }
+                        _ => None,
                     };
                     // Walking owns the keyboard: nothing reaches the editor or Vim.
                     w.prevent_default();

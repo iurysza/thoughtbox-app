@@ -439,26 +439,21 @@ impl Render for OverflowPanel {
                 }),
             )
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                let ks = &e.keystroke;
-                // Ctrl+Return moves the selected text (or enclosing paragraph) into the editor page.
-                if ks.key == "enter"
-                    && ks.modifiers.control
-                    && !ks.modifiers.platform
-                    && !ks.modifiers.alt
-                    && !ks.modifiers.shift
-                {
-                    let range = this.field.read(cx).selection();
-                    cx.emit(OverflowEvent::UseSelection(range));
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                // Escape NEVER closes Overflow (`ORIGINAL-BEHAVIOUR.md` §1, `OPEN-QUESTIONS-ANSWERED.md` §3).
-                if let Some(cmd) = super::sidebar_global_command(e, &this.props.prefs) {
-                    cx.emit(OverflowEvent::GlobalCommand(cmd));
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
+                use crate::input_router::InputDecision;
+                let event = match super::sidebar_input(
+                    crate::state::FocusTarget::OverflowField,
+                    &e.keystroke,
+                    &this.props.prefs,
+                ) {
+                    InputDecision::OverflowUse => {
+                        OverflowEvent::UseSelection(this.field.read(cx).selection())
+                    }
+                    InputDecision::Command(cmd) => OverflowEvent::GlobalCommand(cmd.into()),
+                    _ => return,
+                };
+                cx.emit(event);
+                w.prevent_default();
+                cx.stop_propagation();
             }))
             .into_any_element()
     }

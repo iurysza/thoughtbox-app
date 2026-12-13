@@ -1063,18 +1063,19 @@ impl Render for AlternativesPanel {
         .track_focus(&self.focus)
         .key_context("AlternativesDrawer")
         .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-            let key = e.keystroke.key.as_str();
-            if key == "escape" {
-                cx.emit(AlternativesEvent::Close);
-                w.prevent_default();
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(cmd) = super::sidebar_global_command(e, &this.props.prefs) {
-                cx.emit(AlternativesEvent::GlobalCommand(cmd));
-                w.prevent_default();
-                cx.stop_propagation();
-            }
+            use crate::input_router::InputDecision;
+            let event = match super::sidebar_input(
+                crate::state::FocusTarget::AlternativesRow(0),
+                &e.keystroke,
+                &this.props.prefs,
+            ) {
+                InputDecision::CloseAlternatives => AlternativesEvent::Close,
+                InputDecision::Command(cmd) => AlternativesEvent::GlobalCommand(cmd.into()),
+                _ => return,
+            };
+            cx.emit(event);
+            w.prevent_default();
+            cx.stop_propagation();
         }));
 
         div()

@@ -1,0 +1,392 @@
+use super::Direction::{Next, Previous};
+use super::InputDecision as D;
+use super::*;
+use crate::lab::{LabMenuKey, LabScopeChoice};
+
+const ESC: InputKey<'static> = plain("escape");
+const TAB: InputKey<'static> = plain("tab");
+const SHIFT_TAB: InputKey<'static> = InputKey { shift: true, ..TAB };
+const CMD_K: InputKey<'static> = InputKey {
+    cmd: true,
+    ..plain("k")
+};
+const CTRL_BRACKET: InputKey<'static> = InputKey {
+    ctrl: true,
+    ..plain("[")
+};
+const KEYS: [InputKey<'static>; 12] = [
+    ESC,
+    TAB,
+    SHIFT_TAB,
+    plain("enter"),
+    CMD_K,
+    plain("up"),
+    plain("down"),
+    plain("left"),
+    plain("right"),
+    plain("home"),
+    plain("end"),
+    plain("n"),
+];
+const MODES: [VimInput; 6] = [
+    vim(VimMode::Off),
+    vim(VimMode::Normal),
+    vim(VimMode::Insert),
+    vim(VimMode::Visual),
+    vim(VimMode::VisualLine),
+    VimInput {
+        mode: VimMode::Normal,
+        pending: true,
+    },
+];
+
+const LABS: [LabInput; 5] = [
+    LabInput::Idle,
+    LabInput::Scanning,
+    LabInput::Proposal {
+        family: LabFamily::Typos,
+        has_items: true,
+        caret_item: Some(3),
+    },
+    LabInput::Walking(LabFamily::Typos),
+    LabInput::Failed,
+];
+
+const fn plain(name: &str) -> InputKey<'_> {
+    InputKey {
+        name,
+        cmd: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+        function: false,
+    }
+}
+
+const fn vim(mode: VimMode) -> VimInput {
+    VimInput {
+        mode,
+        pending: false,
+    }
+}
+
+fn context(
+    overlay: Overlay,
+    vim: VimInput,
+    lab: LabInput,
+    key: InputKey<'static>,
+) -> InputContext<'static> {
+    let (focus, alternatives, lab_menu) = (
+        match overlay {
+            Overlay::Palette => FocusTarget::PaletteField,
+            Overlay::ThemePicker | Overlay::FontPicker => FocusTarget::PickerField,
+            Overlay::Link { .. } => FocusTarget::LinkField,
+            Overlay::None | Overlay::ContextMenu => FocusTarget::Editor,
+            _ => FocusTarget::OverlayCard,
+        },
+        false,
+        false,
+    );
+    InputContext {
+        overlay,
+        focus,
+        vim,
+        lab,
+        lab_menu,
+        alternatives,
+        composing: false,
+        key,
+        command: (key.name == "k" && key.cmd).then_some("lab"),
+    }
+}
+
+#[test]
+fn overlay_by_vim_lab_and_key_precedence_matrix() {
+    use D::*;
+    use MenuKey::{Activate, First, Last, Step};
+    const CARD: [D<'static>; 12] = [
+        CloseOverlay,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+    ];
+    const PICKER: [D<'static>; 12] = [
+        CloseOverlay,
+        Consume,
+        Consume,
+        Pass,
+        Consume,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+        Pass,
+    ];
+    let layers = [
+        (Overlay::Palette, PICKER),
+        (Overlay::ThemePicker, PICKER),
+        (Overlay::FontPicker, PICKER),
+        (Overlay::Shortcuts, CARD),
+        (Overlay::LabGuide, CARD),
+        (Overlay::Source, CARD),
+        (Overlay::Link { existing: true }, CARD),
+        (
+            Overlay::Share,
+            [
+                CloseOverlay,
+                Pass,
+                Pass,
+                Menu(Activate),
+                Pass,
+                Menu(Step(Previous)),
+                Menu(Step(Next)),
+                Pass,
+                Pass,
+                Menu(First),
+                Menu(Last),
+                Pass,
+            ],
+        ),
+        (
+            Overlay::ContextMenu,
+            [
+                CloseOverlay,
+                CloseContextAndPass,
+                CloseContextAndPass,
+                Menu(Activate),
+                CloseContextAndPass,
+                Menu(Step(Previous)),
+                Menu(Step(Next)),
+                CloseContextAndPass,
+                CloseContextAndPass,
+                CloseContextAndPass,
+                CloseContextAndPass,
+                CloseContextAndPass,
+            ],
+        ),
+    ];
+    for (overlay, expected) in layers {
+        for mode in MODES {
+            for lab in LABS {
+                for (key, expected) in KEYS.into_iter().zip(expected) {
+                    let ctx = context(overlay, mode, lab, key);
+                    let before_gpui = overlay == Overlay::ContextMenu;
+                    assert_eq!(
+                        InputRouter::intercept(ctx),
+                        if before_gpui { expected } else { Pass },
+                        "intercept: {ctx:?}"
+                    );
+                    if !before_gpui {
+                        assert_eq!(
+                            InputRouter::overlay(overlay, key, ctx.command),
+                            expected,
+                            "overlay capture: {ctx:?}"
+                        );
+                    }
+                    assert_eq!(
+                        InputRouter::bubble(ctx, None),
+                        Pass,
+                        "covered Lab must not react at the root: {ctx:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn editor_vim_lab_and_key_precedence_matrix() {
+    use D::*;
+    // Columns: Off, Normal, Insert, Visual, VisualLine, operator pending.
+    let modal = [Pass, Vim, Pass, Vim, Vim, Vim];
+    let editor = [
+        [Pass, Vim, Vim, Vim, Vim, Vim],
+        modal,
+        modal,
+        modal,
+        [Command("lab"); 6],
+        modal,
+        modal,
+        modal,
+        modal,
+        modal,
+        modal,
+        modal,
+    ];
+    let none = [Pass; 6];
+    let scanning_escape = [LabEscape, LabEscape, Pass, Pass, Pass, Pass];
+    let item = LabItem {
+        index: 3,
+        shift: false,
+    };
+    let walk = LabAction(CardActionKind::Walk);
+    let idle = [none; 12];
+    let scanning = [
+        scanning_escape,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+    ];
+    let proposal = [
+        scanning_escape,
+        none,
+        none,
+        [Pass, item, Pass, item, item, item],
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        none,
+        [walk, walk, Pass, walk, walk, walk],
+    ];
+    let walking = [
+        [LabEscape; 6],
+        [Consume; 6],
+        none,
+        [Consume; 6],
+        none,
+        [Consume; 6],
+        [Consume; 6],
+        [Consume; 6],
+        [Consume; 6],
+        [Consume; 6],
+        [Consume; 6],
+        [LabAction(CardActionKind::Step(WalkCommand::Next)); 6],
+    ];
+    for (lab, claims) in LABS
+        .into_iter()
+        .zip([idle, scanning, proposal, walking, scanning])
+    {
+        for (i, mode) in MODES.into_iter().enumerate() {
+            for ((key, before), local) in KEYS.into_iter().zip(claims).zip(editor) {
+                let ctx = context(Overlay::None, mode, lab, key);
+                assert_eq!(InputRouter::intercept(ctx), before[i], "intercept: {ctx:?}");
+                if before[i] == Pass {
+                    assert_eq!(
+                        InputRouter::editor(key, mode, false, ctx.command),
+                        local[i],
+                        "editor: {ctx:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn settings_lab_menu_and_sidebars_own_their_focused_keys() {
+    use D::*;
+    let shift_esc = InputKey { shift: true, ..ESC };
+    let ctrl_enter = InputKey {
+        ctrl: true,
+        ..plain("enter")
+    };
+    assert_eq!(InputRouter::settings(ESC, false, false), SettingsEscape);
+    assert_eq!(InputRouter::settings(CMD_K, true, true), Pass);
+    assert_eq!(
+        InputRouter::settings(InputKey { name: "f", ..CMD_K }, true, false),
+        SettingsFind
+    );
+    for key in [TAB, SHIFT_TAB] {
+        assert_eq!(InputRouter::settings(key, false, true), Consume);
+        assert_eq!(InputRouter::settings(key, false, false), Pass);
+    }
+    for (chord, command, expected) in [
+        ("Escape", None, LabMenuKey::Close),
+        ("Cmd+K", Some("lab"), LabMenuKey::Close),
+        ("Tab", None, LabMenuKey::Level(1)),
+        ("Shift+Tab", None, LabMenuKey::Level(-1)),
+        ("Return", None, LabMenuKey::Run),
+        ("Down", None, LabMenuKey::Row(1)),
+        ("Left", None, LabMenuKey::Scope(LabScopeChoice::Selection)),
+    ] {
+        assert_eq!(InputRouter::lab_menu(true, chord, command), expected);
+    }
+    assert_eq!(
+        InputRouter::sidebar(FocusTarget::AlternativesRow(2), shift_esc, None, None),
+        CloseAlternatives
+    );
+    assert_eq!(
+        InputRouter::sidebar(FocusTarget::OverflowField, ESC, None, None),
+        Pass
+    );
+    assert_eq!(
+        InputRouter::sidebar(
+            FocusTarget::OverflowField,
+            ctrl_enter,
+            None,
+            Some("overflow.use")
+        ),
+        OverflowUse
+    );
+    assert_eq!(
+        InputRouter::sidebar(
+            FocusTarget::OverflowField,
+            CMD_K,
+            Some("Cmd+K"),
+            Some("lab")
+        ),
+        Command("lab")
+    );
+    assert_eq!(
+        InputRouter::sidebar(
+            FocusTarget::OverflowField,
+            InputKey { name: "z", ..CMD_K },
+            Some("Cmd+Z"),
+            Some("undo")
+        ),
+        Pass
+    );
+    assert_eq!(TAB.tab_direction(), Some(Next));
+    assert_eq!(SHIFT_TAB.tab_direction(), Some(Previous));
+}
+
+#[test]
+fn escape_chain_preserves_ime_pending_and_focus_exceptions() {
+    use D::*;
+    let mut ctx = context(Overlay::None, vim(VimMode::Insert), LabInput::Idle, ESC);
+    ctx.alternatives = true;
+    assert_eq!(InputRouter::intercept(ctx), CloseAlternatives);
+    ctx.lab = LabInput::Scanning;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    ctx.lab_menu = true;
+    assert_eq!(InputRouter::bubble(ctx, None), CloseLabMenu);
+    ctx.lab_menu = false;
+    ctx.alternatives = false;
+    ctx.key = CTRL_BRACKET;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    assert_eq!(InputRouter::editor(ctx.key, ctx.vim, false, None), Vim);
+    ctx.vim = vim(VimMode::Normal);
+    ctx.key = ESC;
+    ctx.composing = true;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    assert_eq!(InputRouter::editor(ctx.key, ctx.vim, true, None), Pass);
+    ctx.composing = false;
+    ctx.focus = FocusTarget::OverflowField;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    assert_eq!(InputRouter::bubble(ctx, None), LabEscape);
+    assert_eq!(
+        InputRouter::lab_card(InputKey { shift: true, ..ESC }, None, None),
+        LabEscape
+    );
+}

@@ -281,30 +281,27 @@ impl SettingsWindow {
             if w.window_handle().window_id() != id {
                 return;
             }
-            let keystroke = &ev.keystroke;
-            let mods = keystroke.modifiers;
-            let escape = keystroke.key == "escape" && mods == Modifiers::none();
-            let find =
-                keystroke.key == "f" && mods.platform && !mods.shift && !mods.alt && !mods.control;
-            let tab = keystroke.key == "tab" && !mods.platform && !mods.control && !mods.alt;
-            if escape || find || tab {
-                let handled = this
-                    .update(cx, |this, cx| {
-                        if escape {
-                            this.escape(w, cx);
-                            true
-                        } else if find && this.section == Section::Shortcuts {
-                            this.shortcuts.update(cx, |page, cx| page.find(w, cx));
-                            true
-                        } else {
-                            tab && this.appearance.chooser_visible()
+            use crate::input_router::{InputDecision, InputRouter};
+            let handled = this
+                .update(cx, |this, cx| {
+                    match InputRouter::settings(
+                        (&ev.keystroke).into(),
+                        this.section == Section::Shortcuts,
+                        this.appearance.chooser_visible(),
+                    ) {
+                        InputDecision::SettingsEscape => this.escape(w, cx),
+                        InputDecision::SettingsFind => {
+                            this.shortcuts.update(cx, |page, cx| page.find(w, cx))
                         }
-                    })
-                    .unwrap_or(false);
-                if handled {
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
+                        InputDecision::Consume => {}
+                        _ => return false,
+                    }
+                    true
+                })
+                .unwrap_or(false);
+            if handled {
+                w.prevent_default();
+                cx.stop_propagation();
             }
         });
         let selection = cx.subscribe_in(&sidebar, w, |view, _, section: &Section, w, cx| {

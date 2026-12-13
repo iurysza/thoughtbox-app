@@ -290,32 +290,8 @@ impl Render for AppWindow {
                     }
                 }
             }))
-            // Window bubble phase: Esc closes open Alternatives even when focus is back in the
-            // editor (`web/src/features/panel.ts:480-484`), while NEVER closing Overflow/Review.
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                if let Some(action) = this.lab_walk_key(e, w, cx) {
-                    this.lab_card_action(action, w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                if e.keystroke.key == "escape" && !this.ui.overlay.is_open() {
-                    if this.ui.lab_menu.is_some() {
-                        this.close_lab_menu(w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    } else if this.ui.lab.is_open() {
-                        this.lab_escape(w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    } else if this.ui.left_drawer.is_some() {
-                        let fx = this.ui.close_alternatives();
-                        this.apply_effects(fx, w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }
+                this.bubble_input(&e.keystroke, w, cx);
             }))
             // Native macOS menu bar action dispatch.
             .on_action(cx.listener(|this, _: &menubar::AboutApp, _, cx| {
@@ -960,7 +936,7 @@ impl AppWindow {
         let target = cx.entity().downgrade();
         let keys: KeyHandler = Arc::new(move |e, w, cx| {
             if let Some(window) = target.upgrade() {
-                window.update(cx, |this, cx| this.handle_overlay_key(e, w, cx));
+                window.update(cx, |this, cx| this.handle_overlay_key(&e.keystroke, w, cx));
             }
         });
         let prefs = self.prefs.clone();

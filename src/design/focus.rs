@@ -6,6 +6,8 @@ use std::cell::Cell;
 
 use gpui::*;
 
+use crate::input_router::InputKey;
+
 thread_local! {
     static VISIBLE: Cell<bool> = const { Cell::new(false) };
     static EAT_UP: Cell<bool> = const { Cell::new(false) };
@@ -32,14 +34,10 @@ pub fn root<E: InteractiveElement>(e: E) -> E {
     })
     .capture_any_mouse_down(|_, window, _| set_visible(false, window))
     .on_key_down(|ev, window, cx| {
-        if ev.keystroke.key != "tab"
-            || ev.keystroke.modifiers.platform
-            || ev.keystroke.modifiers.control
-            || ev.keystroke.modifiers.alt
-        {
+        let Some(direction) = InputKey::from(&ev.keystroke).tab_direction() else {
             return;
-        }
-        step(!ev.keystroke.modifiers.shift, None, window, cx);
+        };
+        step(direction.forward(), None, window, cx);
         cx.stop_propagation();
     })
 }
@@ -83,14 +81,10 @@ pub fn step(forward: bool, scope: Option<&FocusHandle>, window: &mut Window, cx:
 pub fn trap<E: InteractiveElement>(e: E, scope: &FocusHandle) -> E {
     let s = scope.clone();
     e.track_focus(scope).on_key_down(move |ev, window, cx| {
-        if ev.keystroke.key != "tab"
-            || ev.keystroke.modifiers.platform
-            || ev.keystroke.modifiers.control
-            || ev.keystroke.modifiers.alt
-        {
+        let Some(direction) = InputKey::from(&ev.keystroke).tab_direction() else {
             return;
-        }
-        step(!ev.keystroke.modifiers.shift, Some(&s), window, cx);
+        };
+        step(direction.forward(), Some(&s), window, cx);
         cx.stop_propagation();
     })
 }

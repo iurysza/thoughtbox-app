@@ -62,10 +62,14 @@ impl ShortcutPage {
         // Escape and Cmd+F stay with the Settings root, which calls `escape` and `find`.
         let intercept = cx.intercept_keystrokes(move |ev, w, cx| {
             let ks = &ev.keystroke;
-            let m = ks.modifiers;
-            let root_escape = ks.key == "escape" && m == Modifiers::none();
-            let root_find = ks.key == "f" && m.platform && !m.shift && !m.alt && !m.control;
-            if ks.is_modifier_key() || root_escape || root_find {
+            use crate::input_router::{InputDecision, InputRouter};
+            let root_key = InputRouter::settings(ks.into(), true, false);
+            if ks.is_modifier_key()
+                || matches!(
+                    root_key,
+                    InputDecision::SettingsEscape | InputDecision::SettingsFind
+                )
+            {
                 return;
             }
             let id = w.window_handle().window_id();
@@ -207,8 +211,7 @@ impl ShortcutPage {
             return false;
         }
         if matches!(self.banner, Banner::Recording(_)) {
-            let m = ks.modifiers;
-            if ks.key == "escape" && !(m.control || m.platform || m.alt) {
+            if crate::input_router::InputRouter::shortcut_recording_cancel(ks.into()) {
                 self.banner = Banner::Idle;
                 cx.notify();
             } else if let Some(chord) = keystroke_to_chord(ks) {

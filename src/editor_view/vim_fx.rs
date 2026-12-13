@@ -261,26 +261,6 @@ pub(super) fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
     parts.join("+")
 }
 
-/// Chords that Vim Normal/Visual/VisualLine MUST own before global `prefs.keybindings`
-/// (`Ctrl+U`, `Ctrl+D`, `Ctrl+R`, `Ctrl+[`, `Tab`, `Shift+Tab`).
-/// In Insert mode and Vim OFF these return `false` so `Ctrl+U` still opens Export.
-pub(super) fn is_vim_priority_chord(ks: &Keystroke, mode: VimMode) -> bool {
-    if !matches!(
-        mode,
-        VimMode::Normal | VimMode::Visual | VimMode::VisualLine
-    ) {
-        return false;
-    }
-    let m = ks.modifiers;
-    if m.platform || m.alt {
-        return false;
-    }
-    if m.control && !m.shift {
-        return matches!(ks.key.as_str(), "u" | "d" | "r" | "[");
-    }
-    !m.control && ks.key == "tab"
-}
-
 /// Returns `Some(true)` for `Ctrl+D` (down), `Some(false)` for `Ctrl+U` (up).
 pub(super) fn half_page_scroll_dir(ks: &Keystroke) -> Option<bool> {
     let m = ks.modifiers;
@@ -451,37 +431,29 @@ impl EditorView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.marked.is_some() {
-            return;
-        }
         let vim_mode = self.doc.vim_mode();
-        let vim_priority = is_vim_priority_chord(&e.keystroke, vim_mode);
-
-        // Configurable Thought Box keybindings (Cmd+B, Ctrl+Shift+A, Cmd+K, etc.),
-        // yielded to Vim first for Normal/Visual chords (`Ctrl+U`, `Ctrl+D`, `Ctrl+R`, `Ctrl+[`, `Tab`, `Shift+Tab`).
-        if !vim_priority
-            && let Some(chord) = crate::keystroke_to_chord(&e.keystroke)
-            && let Some(command) = self
-                .opts
-                .prefs
-                .keybindings
-                .command_for(&chord)
-                .map(str::to_string)
-        {
-            self.hover = None;
-            self.hovered_link = None;
-            cx.emit(EditorViewEvent::InvokeCommand(command));
-            w.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
-        // Vim Normal / Visual / VisualLine (plus Escape / Ctrl+[ / Ctrl+W from Insert).
-        if vim_mode != VimMode::Off {
-            let vim_chord = keystroke_to_vim_chord(&e.keystroke);
-            let is_insert_vim_key = vim_mode == VimMode::Insert
-                && matches!(vim_chord.as_str(), "Escape" | "Ctrl+[" | "Ctrl+w");
-            if vim_mode != VimMode::Insert || is_insert_vim_key {
+        let vim = crate::input_router::VimInput {
+            mode: vim_mode,
+            pending: false,
+        };
+        let chord = crate::keystroke_to_chord(&e.keystroke);
+        let command = crate::window_input::command_for(&self.opts.prefs, &chord);
+        match crate::input_router::InputRouter::editor(
+            (&e.keystroke).into(),
+            vim,
+            self.marked.is_some(),
+            command,
+        ) {
+            crate::input_router::InputDecision::Command(command) => {
+                let command = command.to_owned();
+                self.hover = None;
+                self.hovered_link = None;
+                cx.emit(EditorViewEvent::InvokeCommand(command));
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            crate::input_router::InputDecision::Vim => {
+                let vim_chord = keystroke_to_vim_chord(&e.keystroke);
                 let half_page_dir = (vim_mode != VimMode::Insert)
                     .then(|| half_page_scroll_dir(&e.keystroke))
                     .flatten();
@@ -550,6 +522,7 @@ impl EditorView {
                 cx.stop_propagation();
                 cx.notify();
             }
+            _ => {}
         }
     }
 }

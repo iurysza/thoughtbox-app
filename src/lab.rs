@@ -431,21 +431,7 @@ impl LabMenu {
 
     /// Classifies a chord (`Cmd+K`, `Down`, `Ctrl+J`, ...) given the command it maps to.
     pub fn classify(&self, chord: &str, command: Option<&str>) -> LabMenuKey {
-        match chord {
-            "Escape" => LabMenuKey::Close,
-            "Down" | "Ctrl+J" => LabMenuKey::Row(1),
-            "Up" | "Ctrl+K" => LabMenuKey::Row(-1),
-            "Tab" => LabMenuKey::Level(1),
-            "Shift+Tab" => LabMenuKey::Level(-1),
-            "Left" if self.can_toggle_scope() => LabMenuKey::Scope(LabScopeChoice::Selection),
-            "Right" if self.can_toggle_scope() => LabMenuKey::Scope(LabScopeChoice::WholePiece),
-            "Return" => LabMenuKey::Run,
-            _ => match command {
-                Some("lab") => LabMenuKey::Close,
-                Some(cmd) if MENU_PASS_COMMANDS.contains(&cmd) => LabMenuKey::Pass,
-                _ => LabMenuKey::Block,
-            },
-        }
+        crate::input_router::InputRouter::lab_menu(self.can_toggle_scope(), chord, command)
     }
 }
 

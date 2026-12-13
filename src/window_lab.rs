@@ -499,136 +499,9 @@ impl AppWindow {
         }
     }
 
-    /// Capture-phase Lab key routing (`cx.intercept_keystrokes`): runs BEFORE GPUI action
-    /// bindings and BEFORE `EditorView` / Vim Normal mode so Lab proposal & walking keys
-    /// (`Cmd+Return`, `Shift+Cmd+Return`, `n`, `p`, `g`, `r`, `f`, `k`, `d`, `c`, `Esc`)
-    /// always fire the Lab card action instead of being swallowed by Vim.
-    pub(crate) fn handle_lab_keystroke(
-        &mut self,
-        ks: &Keystroke,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.ui.lab.is_open()
-            || self.ui.overlay.is_open()
-            || self.ui.lab_menu.is_some()
-            || self.ui.left_drawer.is_some()
-        {
-            return false;
-        }
-        let focus = self.current_focus_target(w, cx);
-        if !matches!(focus, FocusTarget::Editor | FocusTarget::LabCard) {
-            return false;
-        }
-        if self.editor.read(cx).has_marked_text() {
-            return false;
-        }
-
-        // Global Lab chords (`Cmd+Return` = lab.apply, `Shift+Cmd+Return` = lab.walk).
-        if let Some(chord) = crate::keystroke_to_chord(ks)
-            && let Some(cmd) = self.prefs.keybindings.command_for(&chord)
-        {
-            match cmd {
-                "lab.apply" => {
-                    if matches!(
-                        self.ui.lab.kind().map(LabKind::family),
-                        Some(LabFamily::Trim | LabFamily::Typos)
-                    ) && self.ui.lab.proposal().is_some()
-                    {
-                        self.lab_card_action(CardActionKind::ApplyAll, w, cx);
-                        return true;
-                    }
-                }
-                "lab.walk" => match self.ui.lab {
-                    LabPhase::Proposal(_) => {
-                        self.lab_card_action(CardActionKind::Walk, w, cx);
-                        return true;
-                    }
-                    LabPhase::Walking { .. } => {
-                        self.lab_card_action(CardActionKind::Step(WalkCommand::Next), w, cx);
-                        return true;
-                    }
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-
-        let (vim_mode, vim_has_pending) = self.editor.read_with(cx, |ed, _| {
-            (ed.doc().vim_mode(), !ed.doc().vim_pending().is_empty())
-        });
-        let m = ks.modifiers;
-        let is_esc_key = ks.key == "escape" && !m.platform && !m.control && !m.alt && !m.shift;
-        let is_ctrl_bracket = ks.key == "[" && m.control && !m.platform && !m.alt && !m.shift;
-
-        // When Vim is in Insert, Visual/VisualLine, or has a pending operator/count,
-        // Esc and Ctrl+[ belong to Vim first before dismissing Lab (outside active Walking).
-        if (is_esc_key || is_ctrl_bracket)
-            && !matches!(self.ui.lab, LabPhase::Walking { .. })
-            && (matches!(
-                vim_mode,
-                editor::VimMode::Insert | editor::VimMode::Visual | editor::VimMode::VisualLine
-            ) || vim_has_pending)
-        {
-            return false;
-        }
-
-        // Focused Lab item Enter / Shift+Enter in Vim Normal / Visual / VisualLine.
-        if matches!(
-            vim_mode,
-            editor::VimMode::Normal | editor::VimMode::Visual | editor::VimMode::VisualLine
-        ) && ks.key == "enter"
-            && !m.platform
-            && !m.control
-            && !m.alt
-            && let Some(idx) = self.lab_caret_item(cx)
-            && self.handle_focused_lab_item_enter(idx, m.shift, w, cx)
-        {
-            return true;
-        }
-
-        let plain = !m.platform && !m.control && !m.alt && !m.shift;
-        if !plain {
-            return false;
-        }
-
-        if ks.key == "escape" {
-            self.lab_escape(w, cx);
-            return true;
-        }
-
-        // NEVER steal plain `n` / `p` during Vim Insert mode.
-        if vim_mode == editor::VimMode::Insert && !matches!(self.ui.lab, LabPhase::Walking { .. }) {
-            return false;
-        }
-
-        match &self.ui.lab {
-            LabPhase::Proposal(p) if !p.items.is_empty() => match ks.key.as_str() {
-                "n" => {
-                    self.lab_card_action(CardActionKind::Walk, w, cx);
-                    true
-                }
-                "p" => {
-                    self.lab_card_action(CardActionKind::WalkLast, w, cx);
-                    true
-                }
-                _ => false,
-            },
-            LabPhase::Walking { proposal, .. } => {
-                let family = proposal.kind.family();
-                if let Some(cmd) = WalkCommand::from_key(&ks.key, family) {
-                    self.lab_card_action(CardActionKind::Step(cmd), w, cx);
-                }
-                // Walking owns plain keys so stray Vim/typing keys cannot clobber prose mid-walk.
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// `Enter` (dismiss mark / fix typo / toggle trim) and `Shift+Enter` (keep typo) on a
     /// focused Lab proposal item in Vim Normal / Visual / VisualLine mode.
-    fn handle_focused_lab_item_enter(
+    pub(crate) fn handle_focused_lab_item_enter(
         &mut self,
         idx: usize,
         shift: bool,
@@ -758,31 +631,6 @@ impl AppWindow {
             .into_iter()
             .next()?;
         Some((reason, anchor))
-    }
-
-    /// Walking keys reach the pass from wherever focus is in the page (`LAB_WALK` keymap).
-    pub(crate) fn lab_walk_key(
-        &self,
-        e: &KeyDownEvent,
-        w: &Window,
-        cx: &App,
-    ) -> Option<CardActionKind> {
-        if !matches!(self.ui.lab, LabPhase::Walking { .. })
-            || self.ui.overlay.is_open()
-            || self.ui.lab_menu.is_some()
-            || self.ui.left_drawer.is_some()
-        {
-            return None;
-        }
-        let focus = self.current_focus_target(w, cx);
-        if !matches!(focus, FocusTarget::Editor | FocusTarget::LabCard) {
-            return None;
-        }
-        let m = e.keystroke.modifiers;
-        if m.platform || m.control || m.alt {
-            return None;
-        }
-        self.lab_card_view.read(cx).walk_key(&e.keystroke.key)
     }
 
     /// Pushes the menu and card models into their entities and the paint view into the editor.

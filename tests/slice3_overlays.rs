@@ -2199,3 +2199,6 @@ fn pick_font_filters_applies_without_closing_syncs_siblings_and_supports_custom_
     assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
 }
+
+#[path = "support/input_precedence.rs"]
+mod input_precedence;

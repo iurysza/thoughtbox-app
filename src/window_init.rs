@@ -112,38 +112,7 @@ pub(crate) fn build_app_window(
                 return;
             }
             let Some(me) = me.upgrade() else { return };
-            let handled = me.update(cx, |this: &mut AppWindow, cx| {
-                if matches!(this.ui.overlay, ActiveOverlay::ContextMenu { .. }) {
-                    let key = KeyDownEvent {
-                        keystroke: ev.keystroke.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    };
-                    this.handle_overlay_key(&key, w, cx);
-                    false
-                } else if !this.ui.overlay.is_open()
-                    && this.ui.lab_menu.is_none()
-                    && !this.ui.lab.is_open()
-                    && this.ui.left_drawer.is_some()
-                    && this.current_focus_target(w, cx) == crate::state::FocusTarget::Editor
-                    && ev.keystroke.key == "escape"
-                    && !ev.keystroke.modifiers.control
-                    && !ev.keystroke.modifiers.platform
-                    && !ev.keystroke.modifiers.alt
-                    && !ev.keystroke.modifiers.shift
-                {
-                    let fx = this.ui.close_alternatives();
-                    this.apply_effects(fx, w, cx);
-                    cx.notify();
-                    true
-                } else {
-                    this.handle_lab_keystroke(&ev.keystroke, w, cx)
-                }
-            });
-            if handled {
-                w.prevent_default();
-                cx.stop_propagation();
-            }
+            me.update(cx, |this, cx| this.intercept_input(&ev.keystroke, w, cx));
         });
 
         let editor_sub = cx.subscribe_in(&editor, w, |win: &mut AppWindow, _, ev, w, cx| {
