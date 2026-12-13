@@ -60,11 +60,19 @@ pub(super) struct CachedDoc {
 pub enum EditorViewEvent {
     Edited,
     SelectionChanged,
-    ContextMenu { position: Point<Pixels> },
+    ContextMenu {
+        position: Point<Pixels>,
+    },
     InvokeCommand(String),
-    CycleTone { from: String, to: String },
+    CycleTone {
+        vid: String,
+        from: String,
+        to: String,
+    },
     ClickedWhilePanelOpen,
-    ClickedLabPassage { offset: usize },
+    ClickedLabPassage {
+        offset: usize,
+    },
     HoveredLinkChanged,
     OpenLink(String),
     HoveredReviewChanged(Option<String>),
@@ -911,32 +919,15 @@ impl EditorView {
             return false;
         }
         let saved = self.doc.selection();
-        let prev_text = self
-            .doc
-            .alternatives()
-            .into_iter()
-            .find(|g| g.range.start <= h && h < g.range.end)
-            .and_then(|g| {
-                self.doc
-                    .groups()
-                    .get(&g.id)
-                    .map(|gr| gr.shown().to_string())
-            });
         self.doc.select(h..h);
         if self.doc.cycle(delta) {
             let next_start = self.doc.selection().start;
             self.hover = Some(next_start);
-            if let Some(from) = prev_text
-                && let Some(g) = self
-                    .doc
-                    .alternatives()
-                    .into_iter()
-                    .find(|g| g.range.start <= next_start && next_start <= g.range.end)
-                && let Some(gr) = self.doc.groups().get(&g.id)
-            {
+            if let Some(cycle) = self.doc.take_last_cycle() {
                 cx.emit(EditorViewEvent::CycleTone {
-                    from,
-                    to: gr.shown().to_string(),
+                    vid: cycle.vid,
+                    from: cycle.from,
+                    to: cycle.to,
                 });
             }
             self.sync_list_len();

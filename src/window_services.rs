@@ -24,7 +24,11 @@ impl AppWindow {
             .map_or(0, |d| d.as_millis() as u64)
     }
 
-    pub(crate) fn play_cycle_tick(&mut self, from: String, to: &str) {
+    pub(crate) fn play_cycle_tick(&mut self, vid: &str, from: String, to: &str) {
+        if self.tone_vid.as_deref() != Some(vid) {
+            self.tone.end();
+            self.tone_vid = Some(vid.to_string());
+        }
         let tone = self.tone.change(from, &to.to_string(), Self::now_ms());
         self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
     }

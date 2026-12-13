@@ -36,7 +36,7 @@ pub mod vim;
 pub mod vim_ops;
 
 pub use blocks::{Pos, Target};
-pub use editor::{Editor, GroupSpan, Line, LineKind, Span, VimMode, YankEvent};
+pub use editor::{CycleEvent, Editor, GroupSpan, Line, LineKind, Span, VimMode, YankEvent};
 pub use format::{DocState, ParsedFile, parse, serialize};
 pub use model::{Block, BlockKind, Groups, Run, Scope, VariantGroup};
 pub use paste::{ClipboardPayload, CopiedSelection, ParsedPaste};

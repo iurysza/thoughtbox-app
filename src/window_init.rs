@@ -158,8 +158,8 @@ pub(crate) fn build_app_window(
                 EditorViewEvent::InvokeCommand(cmd) => {
                     win.run_command(cmd, w, cx);
                 }
-                EditorViewEvent::CycleTone { from, to } => {
-                    win.play_cycle_tick(from.clone(), to);
+                EditorViewEvent::CycleTone { vid, from, to } => {
+                    win.play_cycle_tick(vid, from.clone(), to);
                 }
                 EditorViewEvent::ClickedLabPassage { offset } => {
                     win.on_lab_passage_clicked(*offset, w, cx);
@@ -507,11 +507,15 @@ pub(crate) fn build_app_window(
                         }
                     }
                     AlternativesEvent::ActivateRow { vid, row } => {
-                        let variant_count = win.editor.update(cx, |ed, cx| {
-                            ed.doc_mut().activate(vid, *row);
+                        let (variant_count, cycled) = win.editor.update(cx, |ed, cx| {
+                            let cycled = ed.doc_mut().activate_cycle(vid, *row);
                             cx.notify();
-                            ed.doc().groups().get(vid).map_or(0, |g| g.variants.len())
+                            let count = ed.doc().groups().get(vid).map_or(0, |g| g.variants.len());
+                            (count, cycled)
                         });
+                        if let Some(cycle) = cycled {
+                            win.play_cycle_tick(&cycle.vid, cycle.from, &cycle.to);
+                        }
                         let draft_empty = win.alternatives_panel.read(cx).draft_buffer().is_empty();
                         if let Some(alt) = win.ui.active_alternatives_mut() {
                             alt.focused_row = *row;
@@ -566,7 +570,7 @@ pub(crate) fn build_app_window(
                                 .map_or(0, |g| g.variants.len());
                             let draft_empty =
                                 win.alternatives_panel.read(cx).draft_buffer().is_empty();
-                            if let Some(alt) = win.ui.active_alternatives_mut() {
+                            let cycled = if let Some(alt) = win.ui.active_alternatives_mut() {
                                 let row_count = variant_count + usize::from(alt.has_draft);
                                 let next = alt.step_row(*delta, row_count);
                                 if next < variant_count {
@@ -574,10 +578,18 @@ pub(crate) fn build_app_window(
                                         alt.has_draft = false;
                                     }
                                     win.editor.update(cx, |ed, cx| {
-                                        ed.doc_mut().activate(&vid, next);
+                                        let cycled = ed.doc_mut().activate_cycle(&vid, next);
                                         cx.notify();
-                                    });
+                                        cycled
+                                    })
+                                } else {
+                                    None
                                 }
+                            } else {
+                                None
+                            };
+                            if let Some(cycle) = cycled {
+                                win.play_cycle_tick(&cycle.vid, cycle.from, &cycle.to);
                             }
                             win.sync_alt_spot(cx);
                             win.sync_sidebar_props(cx);
@@ -979,6 +991,7 @@ pub(crate) fn build_app_window(
             theme_transition: crate::theme_transition::ThemeTransitionState::new(&loaded_prefs),
             sound: app.effects.sound_backend(loaded_prefs.sound),
             tone: sound::ToneSession::new(),
+            tone_vid: None,
             caret_enabled: initial_caret,
             message: String::new(),
             message_stamp: None,

@@ -10,7 +10,7 @@ use gpui::{ClipboardItem, Context, KeyDownEvent, Keystroke, Window, px};
 
 use super::selection::YankFlashPaint;
 use super::text::LayoutCache;
-use super::view::{CachedBlockSpan, EditorView, EditorViewEvent};
+use super::view::{CachedBlockSpan, CaretLead, EditorView, EditorViewEvent};
 use crate::anim::Easing;
 use crate::chrome::{ThemePalette, mix_hex};
 use crate::prefs::Motion;
@@ -516,6 +516,14 @@ impl EditorView {
                 self.anchor = None;
                 self.at_row_end = false;
                 let edited = self.doc.doc_revision() != rev_before;
+                if let Some(cycle) = self.doc.take_last_cycle() {
+                    self.caret_lead = CaretLead::KeyboardNav;
+                    cx.emit(EditorViewEvent::CycleTone {
+                        vid: cycle.vid,
+                        from: cycle.from,
+                        to: cycle.to,
+                    });
+                }
                 if edited {
                     self.sync_list_len();
                     cx.emit(EditorViewEvent::Edited);

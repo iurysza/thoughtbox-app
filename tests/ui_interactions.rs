@@ -4851,3 +4851,340 @@ fn cmd_c_and_cmd_v_round_trip_formatted_document_with_html_flavor(cx: &mut TestA
     draw_frames(&mut vcx, 1);
     assert_eq!(snap(&mut vcx, handle).markdown, initial);
 }
+
+#[gpui::test]
+fn vim_tab_and_shift_tab_play_cycle_sound_consistently(cx: &mut TestAppContext) {
+    // Build a document with word, sentence, and paragraph alternatives plus a plain paragraph.
+    let mut doc = editor::Editor::new(
+        "alpha plain.\nFirst sentence. Second plain.\nPara one.\nNo alts here.".to_string(),
+    );
+
+    // 1. Word group on "alpha" (3 variants, active = 0).
+    doc.select(0..5);
+    let word_vid = doc
+        .create_group_with_scope(editor::Scope::Word)
+        .expect("word group");
+    doc.add_variant(&word_vid, "beta").expect("add beta");
+    doc.add_variant(&word_vid, "gamma").expect("add gamma");
+    assert!(doc.activate(&word_vid, 0));
+
+    // 2. Sentence group on "First sentence." (2 variants, active = 0).
+    let first_start = doc.text().find("First").expect("First offset");
+    doc.select(first_start..first_start);
+    let sent_vid = doc
+        .create_group_with_scope(editor::Scope::Sentence)
+        .expect("sentence group");
+    doc.add_variant(&sent_vid, "Updated sentence.")
+        .expect("add sentence variant");
+    assert!(doc.activate(&sent_vid, 0));
+
+    // 3. Paragraph group on "Para one." (2 variants, active = 0).
+    let para_start = doc.text().find("Para").expect("Para offset");
+    doc.select(para_start..para_start);
+    let para_vid = doc
+        .create_group_with_scope(editor::Scope::Paragraph)
+        .expect("paragraph group");
+    doc.add_variant(&para_vid, "Para two.")
+        .expect("add paragraph variant");
+    assert!(doc.activate(&para_vid, 0));
+
+    let encoded = doc.encode();
+    let prefs = Prefs {
+        vim_mode: true,
+        sound: true,
+        sound_pack: thoughtbox::prefs::SoundPack::Classic,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &encoded, prefs);
+
+    let play_sounds = |vcx: &mut VisualTestContext| -> Vec<String> {
+        recorded_effects(vcx, handle)
+            .into_iter()
+            .filter_map(|e| match e {
+                OutsideEffect::PlaySound(name) => Some(name),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Start in Vim Normal mode on "alpha".
+    vcx.simulate_keystrokes("g g 0");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL")
+    );
+    assert!(play_sounds(&mut vcx).is_empty());
+
+    // Word group in Vim Normal: Tab -> beta (High), Tab -> gamma (High), Tab -> alpha (Low),
+    // Shift+Tab -> gamma (High), Tab -> alpha (Low).
+    let mut expected: Vec<String> = Vec::new();
+
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("beta plain."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Tab to non-home must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("gamma plain."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Tab to second non-home must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("alpha plain."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Tab wrapping back to home must play tick-low"
+    );
+
+    vcx.simulate_keystrokes("shift-tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("gamma plain."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Shift+Tab to non-home must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("alpha plain."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Tab returning to home must play tick-low"
+    );
+
+    // Plain word "plain" with NO alternatives: Tab and Shift+Tab must play nothing.
+    vcx.simulate_keystrokes("w");
+    draw_frames(&mut vcx, 1);
+    let md_before_plain = snap(&mut vcx, handle).markdown;
+    vcx.simulate_keystrokes("tab shift-tab");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, md_before_plain);
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Tab / Shift+Tab on text without alternatives must play no sound"
+    );
+
+    // Sentence alternative in Vim Normal: Tab -> Updated sentence. (High), Shift+Tab -> First sentence. (Low).
+    vcx.simulate_keystrokes("j 0");
+    draw_frames(&mut vcx, 1);
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .contains("Updated sentence.")
+    );
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Sentence Tab must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("shift-tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.contains("First sentence."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Sentence Shift+Tab back to home must play tick-low"
+    );
+
+    // Paragraph alternative in Vim Normal: Tab / Shift+Tab AND Ctrl+N / Ctrl+P.
+    vcx.simulate_keystrokes("j 0");
+    draw_frames(&mut vcx, 1);
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.contains("Para two."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Paragraph Tab must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("shift-tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.contains("Para one."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Paragraph Shift+Tab back to home must play tick-low"
+    );
+
+    vcx.simulate_keystrokes("ctrl-n");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.contains("Para two."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Paragraph Ctrl+N must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("ctrl-p");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.contains("Para one."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Paragraph Ctrl+P back to home must play tick-low"
+    );
+
+    // Plain paragraph with no alternatives: Tab, Shift+Tab, Ctrl+N, Ctrl+P play nothing.
+    vcx.simulate_keystrokes("j 0");
+    draw_frames(&mut vcx, 1);
+    let md_before_no_alt = snap(&mut vcx, handle).markdown;
+    vcx.simulate_keystrokes("tab shift-tab ctrl-n ctrl-p");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, md_before_no_alt);
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Cycling on a paragraph with no alternatives must play no sound"
+    );
+
+    // Vim Visual mode on "alpha": Tab -> beta (High), Shift+Tab -> alpha (Low).
+    vcx.simulate_keystrokes("g g 0 v e");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("VISUAL")
+    );
+
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("beta plain."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Visual Tab must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("shift-tab");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("alpha plain."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Visual Shift+Tab back to home must play tick-low"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 1);
+
+    // Alternatives panel Up/Down on "alpha": Down -> beta (High), Up -> alpha (Low), Up at top -> no-op.
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    draw_frames(&mut vcx, 2);
+    assert!(snap(&mut vcx, handle).left_drawer.is_some());
+
+    vcx.simulate_keystrokes("down");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("beta plain."));
+    expected.push("tick-high".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Alternatives panel Down must play tick-high"
+    );
+
+    vcx.simulate_keystrokes("up");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).markdown.starts_with("alpha plain."));
+    expected.push("tick-low".to_string());
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Alternatives panel Up back to home must play tick-low"
+    );
+
+    vcx.simulate_keystrokes("up");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        play_sounds(&mut vcx),
+        expected,
+        "Alternatives panel Up at top row (no-op) must play no sound"
+    );
+
+    // Hover + Right/Left arrows in non-Vim mode: Right -> beta (High), Left -> alpha (Low).
+    let (mut vcx_hover, handle_hover) = open_test_workspace_with_prefs(
+        cx,
+        &encoded,
+        Prefs {
+            vim_mode: false,
+            sound: true,
+            sound_pack: thoughtbox::prefs::SoundPack::Classic,
+            ..Prefs::default()
+        },
+    );
+    draw_frames(&mut vcx_hover, 2);
+    let line0 = snap(&mut vcx_hover, handle_hover).visible_lines[0];
+    vcx_hover.simulate_event(gpui::MouseMoveEvent {
+        position: point(
+            line0.origin.x + px(8.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx_hover, 1);
+
+    vcx_hover.simulate_keystrokes("right");
+    draw_frames(&mut vcx_hover, 1);
+    assert!(
+        snap(&mut vcx_hover, handle_hover)
+            .markdown
+            .starts_with("beta plain.")
+    );
+    let hover_sounds = |vcx: &mut VisualTestContext| -> Vec<String> {
+        recorded_effects(vcx, handle_hover)
+            .into_iter()
+            .filter_map(|e| match e {
+                OutsideEffect::PlaySound(name) => Some(name),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        hover_sounds(&mut vcx_hover),
+        vec!["tick-high".to_string()],
+        "Hover + Right arrow to non-home must play tick-high"
+    );
+
+    vcx_hover.simulate_keystrokes("left");
+    draw_frames(&mut vcx_hover, 1);
+    assert!(
+        snap(&mut vcx_hover, handle_hover)
+            .markdown
+            .starts_with("alpha plain.")
+    );
+    assert_eq!(
+        hover_sounds(&mut vcx_hover),
+        vec!["tick-high".to_string(), "tick-low".to_string()],
+        "Hover + Left arrow back to home must play tick-low"
+    );
+}

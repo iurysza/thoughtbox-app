@@ -167,6 +167,7 @@ pub struct AppWindow {
     pub(crate) theme_transition: crate::theme_transition::ThemeTransitionState,
     pub(crate) sound: sound::Sound,
     pub(crate) tone: sound::ToneSession<String>,
+    pub(crate) tone_vid: Option<String>,
     pub(crate) caret_enabled: bool,
     pub(crate) message: String,
     /// The status message on screen and when it appeared; it clears after `MESSAGE_TTL`.

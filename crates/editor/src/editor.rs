@@ -93,6 +93,14 @@ pub struct YankEvent {
     pub linewise: bool,
 }
 
+/// Recorded whenever an alternative group switches from one active variant to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CycleEvent {
+    pub vid: String,
+    pub from: String,
+    pub to: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Snapshot {
     pub(crate) blocks: Vec<Arc<Block>>,
@@ -168,6 +176,7 @@ pub struct Editor {
     doc_rev: u64,
     last_yank: Option<YankEvent>,
     pending_open_link: Option<String>,
+    pub(crate) last_cycle: Option<CycleEvent>,
 }
 
 impl Default for Editor {
@@ -261,6 +270,7 @@ impl Editor {
             doc_rev: 0,
             last_yank: None,
             pending_open_link: None,
+            last_cycle: None,
         };
         editor.refresh();
         editor
@@ -361,6 +371,11 @@ impl Editor {
     /// Takes the most recent `gd` open-link target URL, if any.
     pub fn take_open_link(&mut self) -> Option<String> {
         self.pending_open_link.take()
+    }
+
+    /// Takes the most recent alternative-cycling event (`cycle`), if any.
+    pub fn take_last_cycle(&mut self) -> Option<CycleEvent> {
+        self.last_cycle.take()
     }
 
     /// Link URL under the current Vim cursor (Normal / Visual) or caret, if any.
@@ -1452,6 +1467,7 @@ impl Editor {
     }
 
     fn key_in(&mut self, chord: &str, layout: Option<&mut dyn VimLayout>) -> bool {
+        self.last_cycle = None;
         let (k, name) = parse_chord(chord);
         let name = name.as_str();
         let is_escape = (name == "Escape" && !k.ctrl && !k.cmd && !k.alt)

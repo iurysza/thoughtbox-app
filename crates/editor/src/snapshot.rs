@@ -38,6 +38,7 @@ impl Editor {
             doc_rev: self.doc_rev,
             last_yank: self.last_yank.clone(),
             pending_open_link: self.pending_open_link.clone(),
+            last_cycle: self.last_cycle.clone(),
         }
     }
 

@@ -13,7 +13,7 @@ use crate::state::{
     ShareRow, SourceOverlayState,
 };
 use crate::ui::{context_menu, palette, share as share_menu};
-use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, updates};
+use crate::{AppWindow, keystroke_to_chord, open_document_window, share, updates};
 
 impl AppWindow {
     pub(crate) fn handle_panel_action(
@@ -384,29 +384,19 @@ impl AppWindow {
                     -1
                 };
                 let cycled = self.editor.update(cx, |ed, cx| {
-                    let from = ed.doc().target().map(|t| t.text);
-                    let ok = ed.doc_mut().cycle(delta);
-                    if ok {
-                        let to = ed.doc().target().map(|t| t.text);
+                    if ed.doc_mut().cycle(delta) {
+                        let cycle = ed.doc_mut().take_last_cycle();
                         ed.mark_keyboard_led();
                         ed.sync_list_len();
                         cx.notify();
-                        Some((from, to))
+                        Some(cycle)
                     } else {
                         None
                     }
                 });
-                if let Some((from, to)) = cycled {
-                    match (from, to) {
-                        (Some(f), Some(t)) => self.play_cycle_tick(f, &t),
-                        _ => {
-                            let tone = if delta > 0 {
-                                sound::Tone::High
-                            } else {
-                                sound::Tone::Low
-                            };
-                            self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
-                        }
+                if let Some(cycle) = cycled {
+                    if let Some(cycle) = cycle {
+                        self.play_cycle_tick(&cycle.vid, cycle.from, &cycle.to);
                     }
                     self.after_edit(cx);
                 }

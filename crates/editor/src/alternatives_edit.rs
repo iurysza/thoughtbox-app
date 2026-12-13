@@ -257,18 +257,21 @@ impl Editor {
     /// document's state rather than an edit, so this is an undo step only when the swap would
     /// lose ghost text.
     pub fn activate(&mut self, id: &str, index: usize) -> bool {
-        let Some(group) = self.groups.get(id) else {
-            return false;
-        };
+        self.activate_cycle(id, index).is_some()
+    }
+
+    /// Like [`Editor::activate`], returning the transitioned `(vid, from, to)` variants when
+    /// the active version actually changed.
+    pub fn activate_cycle(&mut self, id: &str, index: usize) -> Option<CycleEvent> {
+        let group = self.groups.get(id)?;
         if index >= group.variants.len() || index == group.active {
-            return false;
+            return None;
         }
+        let from = group.variants[group.active].clone();
         let to = group.variants[index].clone();
         let scope = group.scope;
         let agree = scope == Scope::Word;
-        let Some(was) = blocks::locate_group(&self.blocks, id) else {
-            return false;
-        };
+        let was = blocks::locate_group(&self.blocks, id)?;
         let length = self.blocks[was.block].len();
         let loses = self.blocks[was.block]
             .runs
@@ -301,13 +304,18 @@ impl Editor {
                 ));
             }
         });
-        true
+        Some(CycleEvent {
+            vid: id.to_string(),
+            from,
+            to,
+        })
     }
 
     /// Ctrl+N / Ctrl+P: shows the next (`delta` > 0) or previous version of the group at the
     /// caret or picked out by the selection, wrapping around. A caret moves to the end of the
     /// new text (to its start in Vim normal mode); a selection selects the new text.
     pub fn cycle(&mut self, delta: i32) -> bool {
+        self.last_cycle = None;
         let Some(vid) = self.stepped_group() else {
             return false;
         };
@@ -320,9 +328,10 @@ impl Editor {
         }
         let index = (group.active as i64 + delta as i64).rem_euclid(count) as usize;
         let selected = self.mode_has_selection();
-        if !self.activate(&vid, index) {
+        let Some(ev) = self.activate_cycle(&vid, index) else {
             return false;
-        }
+        };
+        self.last_cycle = Some(ev);
         let Some(place) = blocks::locate_group(&self.blocks, &vid) else {
             return true;
         };
