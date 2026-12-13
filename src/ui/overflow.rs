@@ -12,26 +12,12 @@ use std::time::Instant;
 use gpui::{prelude::*, *};
 
 use super::DrawerVisibility;
-use crate::chrome::{HAND_FONT, ThemePalette, hsla_hex_alpha};
+use crate::chrome::{HAND_FONT, ThemePalette};
 use crate::design::{
     dialog,
     motion::{DRAWER_IN, DRAWER_OUT, DRAWER_WIDTH, Easing, Tween},
     scroll::{Tone, paint_thumb},
 };
-
-/// Top and bottom smooth scroll fade height (logical px, scaled by `ui_scale`; matches
-/// `panels.css:324-337` fade mask so scrolled text dissolves gently instead of clipping hard).
-const SCROLL_FADE_TOP_PX: f32 = 30.0;
-const SCROLL_FADE_BOTTOM_PX: f32 = 30.0;
-/// Solid 2px cap at the clip edge so Retina subpixel glyphs never peek through at `y = 0`.
-const SCROLL_FADE_SOLID_PX: f32 = 2.0;
-/// Outer feather painted behind the header/footer chrome so even translucent glass windows
-/// (where desktop vibrancy can shift the panel tint by a few RGB steps) never show a hard seam.
-const SCROLL_FADE_OUTER_PX: f32 = 14.0;
-/// Scroll distances over which top/bottom fades ramp `0 -> 1` (unscrolled first/last lines stay crisp;
-/// full fade is reached before text touches the clip boundary given `pt = 11px`, `pb = 24px`).
-const SCROLL_FADE_TOP_RAMP_PX: f32 = 10.0;
-const SCROLL_FADE_BOTTOM_RAMP_PX: f32 = 12.0;
 
 /// Slim, airy translucent scrollbar metrics for Overflow (`4px` rounded pill inset from right edge).
 const SCROLLBAR_THUMB_W: f32 = 4.0;
@@ -168,6 +154,15 @@ impl OverflowPanel {
 
     pub fn focus_field(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.field.update(cx, |f, cx| f.focus_end(w, cx));
+    }
+
+    pub(crate) fn set_scroll_y(&self, y: f32, cx: &App) {
+        let f = self.field.read(cx);
+        let sel = f.selection();
+        self.followed.set(Some((sel.end, f.text().len())));
+        let max = f32::from(self.scroll.max_offset().y).max(0.0);
+        let clamped = y.max(0.0).min(max);
+        self.scroll.set_offset(point(px(0.0), px(-clamped)));
     }
 
     pub fn sync_props(&mut self, next: OverflowProps, cx: &mut Context<Self>) {
@@ -332,8 +327,6 @@ impl Render for OverflowPanel {
         // surface swallows wheel events so the page never scrolls underneath.
         let field_for_follow = self.field.clone();
         let scroll_for_follow = self.scroll.clone();
-        let scroll_for_fade = self.scroll.clone();
-        let fade_surface = blend_hex(palette.bg, palette.panel, panel_glass.a);
         let followed = self.followed.clone();
         let body = div()
             .flex_1()
@@ -353,22 +346,13 @@ impl Render for OverflowPanel {
                             .child(self.field.clone()),
                     ),
             )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, w, _| {
-                        paint_overflow_scroll_fade(
-                            bounds,
-                            &scroll_for_fade,
-                            fade_surface,
-                            scale,
-                            w,
-                        );
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(super::sidebar_fade::sidebar_scroll_fade(
+                &self.scroll,
+                palette,
+                self.props.prefs.translucent,
+                self.props.prefs.translucent_strength,
+                scale,
+            ))
             .child(self.scrollbar.render(&self.scroll, palette))
             .child(
                 canvas(
@@ -519,123 +503,6 @@ fn follow_caret(
     if (next_y - f32::from(off.y)).abs() > 0.5 {
         scroll.set_offset(point(off.x, px(next_y)));
         w.refresh();
-    }
-}
-
-/// Blends `fg` over `bg` at `alpha` (`0..=1`), matching the composited frosted panel backdrop
-/// (`panel_glass` over `palette.bg`) so scroll fades merge seamlessly in dark and light themes.
-fn blend_hex(bg: u32, fg: u32, alpha: f32) -> u32 {
-    let a = alpha.clamp(0.0, 1.0);
-    let ch = |shift: u32| -> u32 {
-        let b = ((bg >> shift) & 0xff) as f32;
-        let f = ((fg >> shift) & 0xff) as f32;
-        (b * (1.0 - a) + f * a).round().clamp(0.0, 255.0) as u32
-    };
-    (ch(16) << 16) | (ch(8) << 8) | ch(0)
-}
-
-/// Smoothstep easing `t^2 * (3 - 2t)` for zero-slope feathering at both ends of a fade band.
-fn smoothstep(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
-
-/// Returns `(top_strength, bottom_strength)` in `0.0..=1.0` for Overflow's scroll fade overlays.
-fn scroll_fade_strengths(scrolled_top: f32, max_scroll: f32) -> (f32, f32) {
-    let top = scrolled_top.max(0.0);
-    let max = max_scroll.max(0.0);
-    let remaining = (max - top).max(0.0);
-    let top_s = (top / SCROLL_FADE_TOP_RAMP_PX).clamp(0.0, 1.0);
-    let bottom_s = (remaining / SCROLL_FADE_BOTTOM_RAMP_PX).clamp(0.0, 1.0);
-    (top_s, bottom_s)
-}
-
-/// Paints smooth 1px-stepped top and bottom scroll fades over the Overflow scroll viewport.
-/// Uses a hitbox-free `canvas` so mouse clicks, wheel scrolling, and text selection pass through.
-fn paint_overflow_scroll_fade(
-    bounds: Bounds<Pixels>,
-    scroll: &ScrollHandle,
-    surface_hex: u32,
-    scale: f32,
-    w: &mut Window,
-) {
-    let view_h = f32::from(bounds.size.height);
-    if view_h <= 2.0 {
-        return;
-    }
-    let scrolled_top = (-f32::from(scroll.offset().y)).max(0.0);
-    let max_scroll = f32::from(scroll.max_offset().y).max(0.0);
-    let (top_s, bottom_s) = scroll_fade_strengths(scrolled_top, max_scroll);
-
-    let x = bounds.origin.x;
-    let width = bounds.size.width;
-    let top_y = f32::from(bounds.origin.y);
-    let bottom_y = f32::from(bounds.origin.y + bounds.size.height);
-    let max_band = (view_h * 0.25).floor().max(8.0);
-    let outer = (SCROLL_FADE_OUTER_PX * scale).round().max(4.0);
-    let outer_steps = outer as usize;
-
-    if top_s > 0.004 {
-        // Outer upward feather behind the header title eliminates any Mach-band seam on
-        // translucent glass windows while keeping the title crisp on top.
-        for i in 0..outer_steps {
-            let t = ((i + 1) as f32) / (outer_steps as f32);
-            let alpha = smoothstep(t) * top_s;
-            if alpha <= 0.002 {
-                continue;
-            }
-            w.paint_quad(fill(
-                Bounds::new(point(x, px(top_y - outer + i as f32)), size(width, px(1.0))),
-                hsla_hex_alpha(surface_hex, alpha),
-            ));
-        }
-
-        let band = (SCROLL_FADE_TOP_PX * scale).round().clamp(8.0, max_band);
-        let steps = band as usize;
-        let ramp_denom = (band - SCROLL_FADE_SOLID_PX).max(1.0);
-        for i in 0..steps {
-            let t = ((i as f32) - SCROLL_FADE_SOLID_PX + 1.0).max(0.0) / ramp_denom;
-            let alpha = (1.0 - smoothstep(t)) * top_s;
-            if alpha <= 0.002 {
-                continue;
-            }
-            w.paint_quad(fill(
-                Bounds::new(point(x, px(top_y + i as f32)), size(width, px(1.0))),
-                hsla_hex_alpha(surface_hex, alpha),
-            ));
-        }
-    }
-
-    if bottom_s > 0.004 {
-        let band = (SCROLL_FADE_BOTTOM_PX * scale).round().clamp(8.0, max_band);
-        let steps = band as usize;
-        let start_y = bottom_y - band;
-        let ramp_denom = (band - SCROLL_FADE_SOLID_PX).max(1.0);
-        for i in 0..steps {
-            let dist_from_bottom = (steps - 1 - i) as f32;
-            let t = (dist_from_bottom - SCROLL_FADE_SOLID_PX + 1.0).max(0.0) / ramp_denom;
-            let alpha = (1.0 - smoothstep(t)) * bottom_s;
-            if alpha <= 0.002 {
-                continue;
-            }
-            w.paint_quad(fill(
-                Bounds::new(point(x, px(start_y + i as f32)), size(width, px(1.0))),
-                hsla_hex_alpha(surface_hex, alpha),
-            ));
-        }
-
-        // Outer downward feather behind the footer hint eliminates any bottom seam on glass.
-        for i in 0..outer_steps {
-            let t = (i as f32) / (outer_steps as f32);
-            let alpha = (1.0 - smoothstep(t)) * bottom_s;
-            if alpha <= 0.002 {
-                continue;
-            }
-            w.paint_quad(fill(
-                Bounds::new(point(x, px(bottom_y + i as f32)), size(width, px(1.0))),
-                hsla_hex_alpha(surface_hex, alpha),
-            ));
-        }
     }
 }
 
@@ -816,36 +683,9 @@ impl OverflowScrollBar {
 
 #[cfg(test)]
 mod tests {
-    use super::{blend_hex, overflow_thumb_color, scroll_fade_strengths};
+    use super::overflow_thumb_color;
     use crate::chrome::palette_from_theme;
     use crate::prefs::theme_by_id;
-
-    #[test]
-    fn scroll_fade_strengths_ramp_cleanly_at_edges() {
-        // Short content: neither fade active.
-        assert_eq!(scroll_fade_strengths(0.0, 0.0), (0.0, 0.0));
-        // Long content at top: top fade off, bottom fade active.
-        assert_eq!(scroll_fade_strengths(0.0, 200.0), (0.0, 1.0));
-        // Mid-scroll: both fades fully active.
-        assert_eq!(scroll_fade_strengths(80.0, 200.0), (1.0, 1.0));
-        // At bottom: top fade active, bottom fade off.
-        assert_eq!(scroll_fade_strengths(200.0, 200.0), (1.0, 0.0));
-        // Partial ramp near top edge.
-        let (top_half, bottom_full) = scroll_fade_strengths(5.0, 200.0);
-        assert!((top_half - 0.5).abs() < 1e-4);
-        assert_eq!(bottom_full, 1.0);
-    }
-
-    #[test]
-    fn blend_hex_matches_dark_and_light_frosted_surfaces() {
-        let dark = palette_from_theme(theme_by_id("write-on"));
-        let dark_glass = dark.panel_glass_hsla(false, 0.0);
-        assert_eq!(blend_hex(dark.bg, dark.panel, dark_glass.a), 0x090e1f);
-
-        let light = palette_from_theme(theme_by_id("write-on-light"));
-        let light_glass = light.panel_glass_hsla(false, 0.0);
-        assert_eq!(blend_hex(light.bg, light.panel, light_glass.a), 0xf0eae2);
-    }
 
     #[test]
     fn overflow_thumb_color_is_soft_at_rest_and_brightens_on_hover_and_drag() {

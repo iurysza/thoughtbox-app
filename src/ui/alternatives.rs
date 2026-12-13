@@ -304,6 +304,12 @@ impl AlternativesPanel {
         self.field.update(cx, |f, cx| f.focus_end(w, cx));
     }
 
+    pub(crate) fn set_scroll_y(&self, y: f32) {
+        let max = f32::from(self.scroll.max_offset().y).max(0.0);
+        let clamped = y.max(0.0).min(max);
+        self.scroll.set_offset(point(px(0.0), px(-clamped)));
+    }
+
     pub fn sync_props(&mut self, next: AlternativesProps, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let instant = next.is_smoke;
@@ -1027,6 +1033,13 @@ impl Render for AlternativesPanel {
             .flex()
             .flex_col()
             .child(rows)
+            .child(super::sidebar_fade::sidebar_scroll_fade(
+                &self.scroll,
+                palette,
+                self.props.prefs.translucent,
+                self.props.prefs.translucent_strength,
+                scale,
+            ))
             .child(self.scrollbar.render(&self.scroll));
 
         // Footer hint (`panels.css #panel .hint`, bottom 70.5px, left 20px)

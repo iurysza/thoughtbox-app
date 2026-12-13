@@ -129,6 +129,12 @@ impl ReviewPanel {
         self.props.hovered_id.as_deref()
     }
 
+    pub(crate) fn set_scroll_y(&self, y: f32) {
+        let max = f32::from(self.scroll.max_offset().y).max(0.0);
+        let clamped = y.max(0.0).min(max);
+        self.scroll.set_offset(point(px(0.0), px(-clamped)));
+    }
+
     pub fn sync_props(&mut self, next: ReviewProps, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let instant = next.is_smoke;
@@ -959,6 +965,13 @@ impl Render for ReviewPanel {
             .flex()
             .flex_col()
             .child(body)
+            .child(super::sidebar_fade::sidebar_scroll_fade(
+                &self.scroll,
+                palette,
+                self.props.prefs.translucent,
+                self.props.prefs.translucent_strength,
+                scale,
+            ))
             .child(self.scrollbar.render(&self.scroll));
 
         let next_key = self

@@ -16,6 +16,7 @@ pub mod review;
 pub(crate) mod settings;
 pub(crate) mod share;
 pub(crate) mod shortcuts;
+pub(crate) mod sidebar_fade;
 
 pub use alternatives::{AlternativesEvent, AlternativesPanel, AlternativesProps};
 pub use overflow::{OverflowEvent, OverflowPanel, OverflowProps};
@@ -70,7 +71,7 @@ pub(crate) fn sidebar_global_command(
 
 /// Frosted-glass backdrop blur radius (`web/styles/review.css:29-30`, `panels.css:27-28`).
 const PANEL_BLUR_PX: f32 = 24.0;
-const PANEL_SATURATION: f32 = 1.25;
+pub(crate) const PANEL_SATURATION: f32 = 1.25;
 
 /// Paints a full-bleed native Metal frosted-glass backdrop (`blur(24px) saturate(1.25)`)
 /// behind an open sidebar drawer.

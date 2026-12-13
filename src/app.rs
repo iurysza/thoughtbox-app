@@ -921,6 +921,7 @@ pub fn run_cli() {
     let initial_scan_progress = opts.scan_progress;
     let initial_scan_reveal = opts.scan_reveal;
     let initial_scroll_y = opts.scroll_y;
+    let initial_sidebar_scroll_y = opts.sidebar_scroll_y;
     let initial_walk = opts.lab_walk;
     let initial_caret = !opts.no_caret;
     let bg_appearance = if loaded_prefs.translucent {
@@ -1036,6 +1037,37 @@ pub fn run_cli() {
                 })
             {
                 eprintln!("seed scroll failed: {err}");
+            }
+            if let Some(sidebar_y) = initial_sidebar_scroll_y
+                && let Err(err) = handle.update(cx, |root_view, w, cx| {
+                    if let Err(err) = w.render_offscreen(cx) {
+                        eprintln!("warmup offscreen render failed: {err}");
+                    }
+                    match root_view.downcast::<AppWindow>() {
+                        Ok(app_win) => {
+                            app_win.update(cx, |win, cx| {
+                                win.overflow_panel.update(cx, |p, cx| {
+                                    p.set_scroll_y(sidebar_y, cx);
+                                    cx.notify();
+                                });
+                                win.alternatives_panel.update(cx, |p, cx| {
+                                    p.set_scroll_y(sidebar_y);
+                                    cx.notify();
+                                });
+                                win.review_panel.update(cx, |p, cx| {
+                                    p.set_scroll_y(sidebar_y);
+                                    cx.notify();
+                                });
+                            });
+                        }
+                        Err(_) => {
+                            eprintln!("sidebar scroll skipped: window root is not AppWindow");
+                        }
+                    }
+                    w.refresh();
+                })
+            {
+                eprintln!("seed sidebar scroll failed: {err}");
             }
             if let Some(reveal_progress) = initial_scan_reveal
                 && let Err(err) = handle.update(cx, |root_view, w, cx| {
