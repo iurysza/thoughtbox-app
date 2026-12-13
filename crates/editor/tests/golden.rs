@@ -1,5 +1,5 @@
-//! Byte-for-byte parity with the original app's format code. `cases.json` comes from
-//! `tests/golden/generate.mjs`, which runs the original TypeScript.
+//! Static golden regression fixtures (`tests/golden/cases.json`) covering Markdown
+//! serialization, parsing, emphasis, Vim motions, alternative targets, and sentences.
 
 use editor::format::{
     DocState, blocks_to_html, html_to_blocks, parse, plain_text, readable, serialize,

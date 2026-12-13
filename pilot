@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# pilot - one entry point for building, checking, testing and verifying Thought Box RS.
-# Mirrors the original app's ./pilot surface (check, test, test cli, build, verify, doctor)
-# for the Rust rebuild. Every gate runs the real thing; nothing is skipped silently.
+# pilot - one entry point for building, checking, testing and verifying Thought Box.
+# Standalone native verification harness: every gate runs the real thing; nothing is skipped silently.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,16 +8,16 @@ cd "$ROOT" || exit 2
 TOOLCHAIN="${PILOT_TOOLCHAIN:-1.96.1}"
 CARGO=(rustup run "$TOOLCHAIN" cargo)
 
-ROOT_HELP='pilot - build, check, test and verify Thought Box RS
+ROOT_HELP='pilot - build, check, test and verify Thought Box
 
 USAGE
   ./pilot [global flags] <command> [args]
 
 COMMANDS
-  build [--release]        Build every binary (thoughtbox, writeon, writeon-host)
-  check [--only fmt|arch|dead-code|quiet-md|clippy] [--strict]
+  build [--release]        Build every binary (thoughtbox, writeon, writeon-host, pixel_diff)
+  check [--only fmt|arch|dead-code|quiet-md|selftests|clippy] [--strict]
                            Static checks: rustfmt, arch boundaries, dead_code ratchet,
-                           refs/quiet-md == base + patches/quiet-md, clippy
+                           refs/quiet-md == base + patches/quiet-md, verification self-tests, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
   test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
@@ -32,9 +31,11 @@ COMMANDS
   test lab_card            Headless GPUI Lab card tests (tests/lab_card.rs)
   test <stem>              Any other tests/<stem>.rs is discovered automatically
   test list                List every discovered integration test target (step, file, features)
-  verify                   Full gate: check + build + unit + editor + every tests/*.rs + parity + parity-exact,
-                           evidence in build/results/verify/ (--evidence <dir>, --no-smoke, --no-parity, --strict)
-  doctor                   Check toolchain, sources, build freshness, running hosts
+  visual [--update] [--no-capture] [--only <screen>] [--jobs <n>] [--list]
+                           Native offscreen visual golden regression gate (tests/visual_goldens/)
+  verify                   Full gate: check + build + unit + editor + every tests/*.rs + visual goldens,
+                           evidence in build/results/verify/ (--evidence <dir>, --no-smoke, --no-visual, --strict)
+  doctor                   Check toolchain, sources, quiet-md patches, visual goldens, build freshness, running hosts
 
 GLOBAL FLAGS
   -h, --help     Show help
@@ -224,7 +225,7 @@ run_test_target() {
 
 run_check() {
   local only=${1:-} strict=${2:-0}
-  case "$only" in ""|fmt|arch|dead-code|quiet-md|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|quiet-md|clippy)" ;; esac
+  case "$only" in ""|fmt|arch|dead-code|quiet-md|selftests|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|quiet-md|selftests|clippy)" ;; esac
   if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -p thoughtbox -p editor -- --check; fi
   if [ -z "$only" ] || [ "$only" = arch ]; then
     if [ "$strict" = 1 ]; then
@@ -244,6 +245,11 @@ run_check() {
     # The vendored GPUI/Metal edits live only in patches/quiet-md; refs/quiet-md must match them.
     step quiet-md-patches python3 "$ROOT/scripts/check_quiet_md_patches.py"
     step quiet-md-selftest python3 "$ROOT/scripts/test_check_quiet_md_patches.py"
+  fi
+  if [ -z "$only" ] || [ "$only" = selftests ]; then
+    step arch-selftest python3 "$ROOT/scripts/test_check_arch.py"
+    step test-floor-selftest python3 "$ROOT/scripts/test_check_test_floor.py"
+    step visual-selftest python3 "$ROOT/scripts/test_check_visual_goldens.py"
   fi
   if [ -z "$only" ] || [ "$only" = clippy ]; then
     # Lint both the default build and the test-support build, so feature-gated code and
@@ -315,14 +321,26 @@ cmd_test() {
   emit test "test${filter[*]+ ${filter[*]}}"
 }
 
+cmd_visual() {
+  local arg
+  for arg in "$@"; do
+    if [ "$arg" = "--list" ]; then
+      python3 "$ROOT/scripts/check_visual_goldens.py" --list
+      return $?
+    fi
+  done
+  step visual python3 "$ROOT/scripts/check_visual_goldens.py" "$@"
+  emit visual "visual"
+}
+
 cmd_verify() {
-  local evidence="$ROOT/build/results/verify" smoke=1 parity=1 strict=0
+  local evidence="$ROOT/build/results/verify" smoke=1 visual=1 strict=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --evidence) [ $# -ge 2 ] || usage_error "--evidence requires a directory"; evidence=$2; shift 2 ;;
       --no-smoke) smoke=0; shift ;;
-      --parity) parity=1; shift ;;
-      --no-parity) parity=0; shift ;;
+      --visual) visual=1; shift ;;
+      --no-visual) visual=0; shift ;;
       --strict) strict=1; shift ;;
       *) usage_error "unexpected argument for verify: $1" ;;
     esac
@@ -351,14 +369,13 @@ cmd_verify() {
     fi
     run_test_target "$name" "$stem" "$feat" </dev/null
   done
-  if [ "$parity" = 1 ]; then
-    step parity python3 "$ROOT/scripts/check_parity.py" --capture
-    if [ -f "$ROOT/scripts/parity_exact_budgets.json" ]; then
-      step parity-exact python3 "$ROOT/scripts/check_parity_exact.py" --capture-rs
-    fi
+  if [ "$visual" = 1 ]; then
+    step visual python3 "$ROOT/scripts/check_visual_goldens.py" \
+      --actual-dir "$evidence/visual-actual" \
+      --diff-dir "$evidence/visual-diffs"
   else
-    untested_items+=('"parity"' '"parity-exact"')
-    info "$(paint 33 'warn:') offscreen pixel parity skipped (--no-parity); verify reports it as untested"
+    untested_items+=('"visual"')
+    info "$(paint 33 'warn:') native visual golden check skipped (--no-visual); verify reports it as untested"
   fi
   local floor_args=(--total "$TESTS_PASSED" --ignored-total "$TESTS_IGNORED")
   local sc
@@ -390,13 +407,15 @@ cmd_doctor() {
   check_item "rustup toolchain $TOOLCHAIN" rustup run "$TOOLCHAIN" cargo --version
   check_item "rustfmt" rustup run "$TOOLCHAIN" cargo fmt --version
   check_item "clippy" rustup run "$TOOLCHAIN" cargo clippy --version
+  check_item "python3 (verification gates)" python3 --version
   check_item "perl (step timing)" perl -e 1
   check_item "Cargo.toml" test -f "$ROOT/Cargo.toml"
   check_item "refs/quiet-md (GPUI source)" test -d "$ROOT/refs/quiet-md/vendor/zed/crates/gpui"
   check_item "refs/quiet-md matches patches/quiet-md" python3 "$ROOT/scripts/check_quiet_md_patches.py"
+  check_item "tests/visual_goldens/manifest.json" test -f "$ROOT/tests/visual_goldens/manifest.json"
   check_item "crates/editor" test -f "$ROOT/crates/editor/Cargo.toml"
   local stale=0 bin
-  for bin in thoughtbox writeon writeon-host; do
+  for bin in thoughtbox writeon writeon-host pixel_diff; do
     if [ ! -x "$ROOT/target/debug/$bin" ]; then stale=1
     elif [ -n "$(find "$ROOT/src" "$ROOT/Cargo.toml" -newer "$ROOT/target/debug/$bin" -print -quit 2>/dev/null)" ]; then stale=1; fi
   done
@@ -416,6 +435,7 @@ case "$cmd" in
   build) cmd_build "$@" ;;
   check) cmd_check "$@" ;;
   test) cmd_test "$@" ;;
+  visual) cmd_visual "$@" ;;
   verify) cmd_verify "$@" ;;
   doctor) cmd_doctor "$@" ;;
   *) usage_error "unknown command '$cmd' (run './pilot --help')" ;;

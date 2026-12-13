@@ -704,8 +704,8 @@ pub(crate) fn build_app_window(
         };
         match initial_panel.as_deref() {
             Some("alternatives") => {
-                // `scripts/orig_baselines.js:50` targets the word group `"keeps"` (Word scope,
-                // 3 variants + empty draft row) when capturing `03-alternatives-3rows.png`.
+                // Target the first word-scope alternative group (`"keeps"` in `welcome.md`)
+                // so smoke captures open a populated multi-variant Alternatives sidebar.
                 let alts = editor.read(cx).doc().alternatives();
                 let vid = alts
                     .iter()
@@ -757,8 +757,8 @@ pub(crate) fn build_app_window(
             Some("overflow") => ui.right_drawer = RightDrawer::Overflow,
             Some("review") => ui.right_drawer = RightDrawer::Review,
             Some("palette") => {
-                // `orig_baselines.js:91` blurs the editor before `06-palette-empty.png` so no
-                // word is targeted; place the caret at `0..0` (leading blank block of `welcome.md`).
+                // Place the caret on the leading empty block so no word target biases the
+                // Command Palette rows in smoke captures.
                 editor.update(cx, |view, _| {
                     view.doc_mut().select(0..0);
                 });

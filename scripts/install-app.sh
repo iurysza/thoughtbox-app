@@ -7,7 +7,6 @@ cd "$ROOT"
 
 DEST="${1:-$HOME/Applications/Thought Box.app}"
 BIN="$ROOT/target/release/thoughtbox"
-ICON_SRC="/Applications/Thoughtbox.app/Contents/Resources/AppIcon.icns"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 VERSION="${VERSION:-0.1.0}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -31,11 +30,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/ThoughtBox"
 chmod +x "$APP/Contents/MacOS/ThoughtBox"
 
-if [ -f "$ROOT/assets/AppIcon.icns" ]; then
-  cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-elif [ -f "$ICON_SRC" ]; then
-  cp "$ICON_SRC" "$APP/Contents/Resources/AppIcon.icns"
+if [ ! -f "$ROOT/assets/AppIcon.icns" ]; then
+  echo "error: app icon missing at $ROOT/assets/AppIcon.icns" >&2
+  exit 1
 fi
+cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

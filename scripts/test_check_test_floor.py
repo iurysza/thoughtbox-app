@@ -1,14 +1,16 @@
+#!/usr/bin/env python3
 """Unit tests for scripts/check_test_floor.py."""
 
 from __future__ import annotations
 
-import unittest
-
 import json
+import sys
 import tempfile
+import unittest
 from pathlib import Path
 
-from scripts.check_test_floor import evaluate_floor, main, ratchet_floor
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts.check_test_floor import evaluate_floor, main, ratchet_floor  # noqa: E402
 
 
 class CheckTestFloorTests(unittest.TestCase):

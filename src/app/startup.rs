@@ -1,7 +1,7 @@
 //! Startup helpers: CLI launch option parsing (`LaunchOptions`, `parse_args`) and
 //! parallel warm-up for macOS Metal device, shader library, and render pipelines.
 //!
-//! Because Thought Box RS uses `gpui_apple/runtime_shaders` (so builds succeed on
+//! Because Thought Box uses `gpui_apple/runtime_shaders` (so builds succeed on
 //! CommandLineTools-only Macs without Xcode's `metal` compiler), the first `MetalRenderer::new`
 //! pays Metal device discovery, `newLibraryWithSource`, and 12 render pipeline compilations.
 //! Running this on a background thread at process entry overlaps it with main-thread Carbon TIS
@@ -384,7 +384,7 @@ pub(super) fn apply_cli_prefs(
         loaded_prefs.vim_mode = true;
     }
     if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
-        // The original exact-capture fixture forces Sound off unless `--sound` is requested.
+        // Smoke captures force Sound off unless `--sound` is explicitly requested.
         loaded_prefs.sound = opts.sound_on;
     }
     preview

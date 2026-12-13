@@ -739,7 +739,7 @@ pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
         .unwrap_or_default()
 }
 
-/// Runs the desktop Thought Box RS application (or headless `--smoke` PNG render).
+/// Runs the desktop Thought Box application (or headless `--smoke` PNG render).
 pub fn run_cli() {
     startup_trace::init();
     let opts = startup::parse_args();
@@ -781,8 +781,12 @@ pub fn run_cli() {
                     let _ = doc.key("i");
                 }
                 "visual" => {
-                    let _ = doc.key("v");
-                    let _ = doc.key("w");
+                    if let Some(pos) = doc.text().find("Most") {
+                        doc.select(pos..pos);
+                    }
+                    doc.key("v");
+                    doc.key("w");
+                    doc.key("e");
                 }
                 "visual-line" => {
                     if let Some(pos) = doc.text().find("Most") {
@@ -798,7 +802,7 @@ pub fn run_cli() {
                     doc.key("y");
                 }
                 "normal" if is_smoke => {
-                    // `scripts/orig_baselines.js:140`: click midpoint of `"Most"` in Vim Normal.
+                    // Place the block caret on `"Most"` in Vim Normal smoke captures.
                     if let Some(pos) = doc.text().find("Most") {
                         doc.select((pos + 2)..(pos + 2));
                     }

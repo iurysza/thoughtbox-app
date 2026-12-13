@@ -1,7 +1,6 @@
 # editor
 
-Pure Rust document model and editor for Thought Box RS. It follows the original app in
-`~/dev/oss/thoughtbox-app/web/src/doc/` and has no dependencies.
+Pure Rust document model and editor for Thought Box. Zero external dependencies.
 
 ## API
 
@@ -44,12 +43,11 @@ redo; an item whose text is gone is marked detached and re-attaches if the text 
 ## Checks
 
 ```sh
-rustup run 1.96.1 cargo test                          # unit, API, format, golden and fuzz tests
-EDITOR_FUZZ_SEEDS=600 rustup run 1.96.1 cargo test --release --test fuzz
-node tests/golden/generate.mjs                        # regenerate golden cases from the original
+env -u RUSTUP_TOOLCHAIN cargo +stable test            # unit, API, format, golden and fuzz tests
+EDITOR_FUZZ_SEEDS=600 env -u RUSTUP_TOOLCHAIN cargo +stable test --release --test fuzz
 ```
 
-`tests/golden/cases.json` holds what the original TypeScript returns for serialize, readable,
+`tests/golden/cases.json` holds static regression fixtures for serialize, readable,
 parse, emphasis, Vim motions and operator ranges, alternative targets and sentences.
 
 ## Where it differs from the original

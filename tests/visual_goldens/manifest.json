@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "comment": "Canonical native visual regression goldens for Thought Box. Update intentionally with ./pilot visual --update.",
+  "thresholds": {
+    "channel_tolerance": 2,
+    "max_diff_pixels": 0,
+    "max_diff_pct": 0.0,
+    "max_mae_255": 0.01,
+    "max_channel_diff": 2
+  },
+  "screens": {
+    "01-editor-dark": {
+      "file": "01-editor-dark.png",
+      "description": "Main editor in Edit mode (Write On Dark)",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 253586,
+      "sha256": "f0c8048f4facd853ec021b779958ee0b130c5e1dfcc8799008c95e5326596c03"
+    },
+    "02-editor-light": {
+      "file": "02-editor-light.png",
+      "description": "Main editor in Edit mode (Write On Light)",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 131828,
+      "sha256": "7b08b1e7b63a83cf1ba4ad4ef56caef7e8ad9430b51c58741ab35e5d3fcd2a73"
+    },
+    "03-read-mode": {
+      "file": "03-read-mode.png",
+      "description": "Main editor in Read mode (chrome hidden)",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 245055,
+      "sha256": "9c32a68d1560e17f873598a5b04bf2090897c2053392b41a2c18fe188c9f763d"
+    },
+    "04-rich-formatting": {
+      "file": "04-rich-formatting.png",
+      "description": "Rich formatting: headings, emphasis, code, links, quotes, lists, codeblock",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 126462,
+      "sha256": "7635ea0458dd8bacbe606ce2b7b9266ccbc9cd846d7f2c70559c892f5d8ec8df"
+    },
+    "05-selection-block": {
+      "file": "05-selection-block.png",
+      "description": "Whole-paragraph block selection frame and margin rail",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 230041,
+      "sha256": "8daafc85cf54fa78c3ab4f817be0b1f0c7c90405379fab72e5effd983c4ef721"
+    },
+    "06-vim-normal": {
+      "file": "06-vim-normal.png",
+      "description": "Vim Normal mode badge and concentric block caret",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 255110,
+      "sha256": "1771920a265e85d43f0b31577bd1096d6347c4830c4df5530cf24b852aa4f8e5"
+    },
+    "07-vim-visual": {
+      "file": "07-vim-visual.png",
+      "description": "Vim Visual mode badge and inline pill selection",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 256028,
+      "sha256": "4b9fecad015d056534ac2f18c1c4e288fa64e681c47632ab6989176e176add54"
+    },
+    "08-alternatives-sidebar": {
+      "file": "08-alternatives-sidebar.png",
+      "description": "Left Alternatives sidebar with populated word variants",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 230888,
+      "sha256": "d5173180ec851d7d27f9a2b2009a1641cb63d7d5a52df45c29c2bcf4e5d7ff63"
+    },
+    "09-review-sidebar": {
+      "file": "09-review-sidebar.png",
+      "description": "Right Review sidebar with inline highlights and comment/suggestion cards",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 302244,
+      "sha256": "82e5029e60057f41ade05b2796cc2ee4c50875f4b748186fdbc4b37b02938394"
+    },
+    "10-overflow-sidebar": {
+      "file": "10-overflow-sidebar.png",
+      "description": "Right Overflow scratchpad sidebar",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 295142,
+      "sha256": "d9384bb6cf51c08bf5974023ab71e2a11a27aaf9f974e0680b64fded1647cde8"
+    },
+    "11-command-palette": {
+      "file": "11-command-palette.png",
+      "description": "Command Palette overlay with shortcut badges",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 236437,
+      "sha256": "841f2f9e14d67741bda38b33920357f4afcf09e999440b0d28a0316a2896405d"
+    },
+    "12-pick-theme": {
+      "file": "12-pick-theme.png",
+      "description": "Searchable Pick Theme quick picker with studio Aa swatches",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 222227,
+      "sha256": "2aac94b265b584d6dc37febb06722de61f7b4a470f9a2a5c7e12d9a8c27331b0"
+    },
+    "13-pick-font": {
+      "file": "13-pick-font.png",
+      "description": "Searchable Pick Font quick picker",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 223766,
+      "sha256": "23df40064f9632b9451d0c71021eaa6f35f87db7cd5f9fdbc1e1600cb3db9d08"
+    },
+    "14-shortcuts-card": {
+      "file": "14-shortcuts-card.png",
+      "description": "Grouped Keyboard Shortcuts card",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 236777,
+      "sha256": "4214b8735af438a42760a39d6cc7a7acc168181bcce6b4fd9c173f70bc469ec5"
+    },
+    "15-link-popover": {
+      "file": "15-link-popover.png",
+      "description": "Inline Link URL editor popover",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 140869,
+      "sha256": "a531c1c0d9dd2c090491ecca780e46a967916189ab45c7e34d9728fe4f7657ec"
+    },
+    "16-share-popover": {
+      "file": "16-share-popover.png",
+      "description": "Minimal 2-row Share popover",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 264832,
+      "sha256": "4c1e5b9cbb0a76849f5a5ed79dc41a2fef589f23ae29c7b921c5da42605fc0b7"
+    },
+    "17-lab-menu": {
+      "file": "17-lab-menu.png",
+      "description": "The Lab pass picker menu",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 255191,
+      "sha256": "20a8f7131b3cc3a99e23c732751de7055e1c6eb548c2e543f6d66cf7ddf66199"
+    },
+    "18-lab-typos-proposal": {
+      "file": "18-lab-typos-proposal.png",
+      "description": "The Lab Typos pass with hover proposal tooltip",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 153036,
+      "sha256": "50e127a2ba90a9ea7d0f8d3bd1c994fb3f0126498b51295ae4fe4fd6c1e9a1b4"
+    },
+    "19-lab-trim-walk": {
+      "file": "19-lab-trim-walk.png",
+      "description": "The Lab Trim pass walking card",
+      "logical_size": "1280x800",
+      "width": 1280,
+      "height": 800,
+      "bytes": 223267,
+      "sha256": "1d4f33033e64296c271c37236bee64b4ffca418665d43c5cb491365cf7311d33"
+    },
+    "20-settings-general": {
+      "file": "20-settings-general.png",
+      "description": "Native Settings window: General tab",
+      "logical_size": "780x520",
+      "width": 780,
+      "height": 520,
+      "bytes": 127077,
+      "sha256": "000d691eb5a10945e2c22c679d1f9836fdc90d97365b17111ddb978f85def227"
+    },
+    "21-settings-appearance": {
+      "file": "21-settings-appearance.png",
+      "description": "Native Settings window: Appearance tab",
+      "logical_size": "780x520",
+      "width": 780,
+      "height": 520,
+      "bytes": 115568,
+      "sha256": "5e9271450e7904231ea03a7dc10a020b016470ac9a312d9d414b05353d473716"
+    },
+    "22-settings-ai": {
+      "file": "22-settings-ai.png",
+      "description": "Native Settings window: AI tab",
+      "logical_size": "780x520",
+      "width": 780,
+      "height": 520,
+      "bytes": 99264,
+      "sha256": "4f89ed5909a8ab5806b4251afd828de5951c649bed08b31dbe5b8f1184ccd212"
+    },
+    "23-settings-shortcuts": {
+      "file": "23-settings-shortcuts.png",
+      "description": "Native Settings window: Shortcuts tab",
+      "logical_size": "780x520",
+      "width": 780,
+      "height": 520,
+      "bytes": 103038,
+      "sha256": "02ce9772ad21ccc55a23bb82a92047ef79fbc6ac273d2e43417d265a2b0b918d"
+    }
+  }
+}

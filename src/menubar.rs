@@ -1,4 +1,4 @@
-//! Native macOS menu bar mirroring `refs/original/Sources/WriteOn/MainMenu.swift`.
+//! Native macOS menu bar for Thought Box.
 //!
 //! Uses GPUI's `Menu` / `MenuItem` API so macOS renders the authentic top menu bar
 //! (Thought Box, File, Edit, Format, View, Tools, Window, Help) and dispatches every

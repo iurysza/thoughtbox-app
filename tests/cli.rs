@@ -1,6 +1,5 @@
-//! writeon CLI + control-socket integration tests, ported from the original
-//! `scripts/test-cli-review.sh`. Each test starts a real `writeon-host` on a real socket in a
-//! fresh directory under the target dir and drives it with the real `writeon` binary.
+//! writeon CLI + control-socket integration tests. Each test starts a real `writeon-host`
+//! on a real Unix socket in an isolated scratch directory and drives it with the real `writeon` binary.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -20,13 +19,21 @@ const DRAFT: &str = "# CLI Integration Draft\n\nThis clear opening feels very go
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// A fresh directory under `target/tmp`, short enough for a Unix socket path.
+/// A fresh scratch directory guaranteed to leave enough room for a macOS Unix domain socket
+/// (`sun_path` <= 103 bytes) even when running inside a deeply nested git worktree.
 fn scratch() -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+    let tag = format!(
         "c{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
-    ));
+    );
+    let target_candidate = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&tag);
+    // Reserve space for `/control.sock.lock` (18 bytes) inside the directory.
+    let dir = if target_candidate.as_os_str().len() + 20 <= 103 {
+        target_candidate
+    } else {
+        PathBuf::from("/tmp").join(format!("tb-{tag}"))
+    };
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
