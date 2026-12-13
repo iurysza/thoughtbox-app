@@ -15,7 +15,10 @@ use crate::text_field::{TextField, TextFieldEvent};
 
 use super::SettingsWindow;
 use super::key_file;
-use super::widgets::{Look, button, card, row, toggle};
+use super::widgets::{
+    ButtonVariant, CONTROL_HEIGHT, Look, RADIUS_CARD, RADIUS_CONTROL, action_button, card,
+    card_divider, card_surface, section_heading, setting_row, text_input_shell, toggle_switch,
+};
 
 /// Group order of `keys/catalog.ts`.
 const GROUPS: [&str; 8] = [
@@ -586,25 +589,27 @@ impl ShortcutPage {
             look,
             "Vim",
             vec![
-                row(
+                setting_row(
                     look,
                     "Vim mode",
                     "Modal editing with Normal, Insert, and Visual modes.",
-                    toggle(
+                    toggle_switch(
                         look,
                         "settings-vim-mode",
                         prefs.vim_mode,
+                        true,
                         cx.listener(|page, _, _, cx| page.commit(cx, |p| p.vim_mode = !p.vim_mode)),
                     ),
                 ),
-                row(
+                setting_row(
                     look,
                     "Move by wrapped lines",
                     "Move with j and k by visual line instead of paragraph.",
-                    toggle(
+                    toggle_switch(
                         look,
                         "settings-vim-wrapped-lines",
                         prefs.vim_wrapped_lines,
+                        true,
                         cx.listener(|page, _, _, cx| {
                             page.commit(cx, |p| p.vim_wrapped_lines = !p.vim_wrapped_lines);
                         }),
@@ -625,18 +630,22 @@ impl ShortcutPage {
                 .flex()
                 .gap(px(6.))
                 .child(
-                    button(
+                    action_button(
                         look,
                         "shortcut-conflict-cancel",
+                        ButtonVariant::Secondary,
+                        true,
                         "Cancel",
                         cx.listener(|page, _, w, cx| page.cancel_conflict(w, cx)),
                     )
                     .debug_selector(|| "shortcut-conflict-cancel".into()),
                 )
                 .child(
-                    button(
+                    action_button(
                         look,
                         "shortcut-conflict-replace",
+                        ButtonVariant::Primary,
+                        true,
                         "Replace",
                         cx.listener(|page, _, w, cx| page.replace_conflict(w, cx)),
                     )
@@ -644,9 +653,11 @@ impl ShortcutPage {
                 )
         } else {
             div().flex().child(
-                button(
+                action_button(
                     look,
                     "shortcuts-notice-dismiss",
+                    ButtonVariant::Secondary,
+                    true,
                     "Dismiss",
                     cx.listener(|page, _, _, cx| {
                         page.banner = Banner::Idle;
@@ -664,7 +675,7 @@ impl ShortcutPage {
                 .gap(px(12.))
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(9.))
+                .rounded(px(RADIUS_CARD))
                 .border_1()
                 .border_color(if conflict { look.accent } else { look.edge })
                 .bg(look.card)
@@ -685,41 +696,48 @@ impl ShortcutPage {
         let recording = self.banner == Banner::Recording(command);
         let selected = focused && self.selected == Some(command);
         let multi = !recording && entry.keys.len() > 1;
-        let edge = if recording || selected {
+        let edge = if recording {
             look.accent
+        } else if selected {
+            look.accent.opacity(0.75)
         } else if entry.custom {
-            look.accent.opacity(0.5)
+            look.accent.opacity(0.45)
         } else {
-            look.edge
+            look.control_edge
         };
         let recorder = if multi {
             let pill_border = if entry.custom {
-                look.accent.opacity(0.5)
+                look.accent.opacity(0.45)
             } else {
-                look.edge
+                look.control_edge
             };
             let style = keycap::PillStyle {
                 font_size: 12.5,
                 min_width: 34.0,
-                height: 24.0,
+                height: CONTROL_HEIGHT,
                 pad_x: 9.0,
-                radius: 6.0,
+                radius: RADIUS_CONTROL,
                 token_gap: 2.0,
                 fg: look.text,
-                bg: look.selected,
+                bg: look.control_bg,
                 border: pill_border,
             };
             div()
                 .id(format!("shortcut-record-{command}"))
                 .debug_selector(|| format!("shortcut-record-{command}"))
                 .min_w(px(108.))
-                .h(px(26.))
+                .h(px(CONTROL_HEIGHT))
                 .px(px(2.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(7.))
-                .when(selected, |d| d.border_2().border_color(look.accent))
+                .rounded(px(RADIUS_CONTROL))
+                .border_1()
+                .border_color(if selected {
+                    look.accent.opacity(0.75)
+                } else {
+                    transparent_black()
+                })
                 .cursor_pointer()
                 .child(keycap::multi_chord_pills(
                     &entry.keys,
@@ -749,48 +767,53 @@ impl ShortcutPage {
                 .id(format!("shortcut-record-{command}"))
                 .debug_selector(|| format!("shortcut-record-{command}"))
                 .min_w(px(108.))
-                .h(px(24.))
+                .h(px(CONTROL_HEIGHT))
                 .px(px(10.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(RADIUS_CONTROL))
                 .bg(if recording {
                     look.accent.opacity(0.16)
                 } else {
-                    look.selected
+                    look.control_bg
                 })
                 .border_1()
-                .when(recording || selected, |d| d.border_2())
                 .border_color(edge)
+                .when(!recording, |d| {
+                    d.hover(move |s| {
+                        s.bg(look.control_hover_bg)
+                            .border_color(look.control_hover_edge)
+                    })
+                })
                 .cursor_pointer()
                 .child(content)
                 .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)))
         };
         let can_clear = !must_keep(command) && !entry.keys.is_empty();
-        let clear = button(
+        let clear = action_button(
             look,
             format!("shortcut-clear-{command}"),
+            ButtonVariant::IconSquare,
+            can_clear,
             "×",
             cx.listener(move |page, _, _, cx| page.clear(command, cx)),
         )
-        .debug_selector(|| format!("shortcut-clear-{command}"))
-        .w(px(24.))
-        .when(!can_clear, |d| d.opacity(0.4));
-        let reset = button(
+        .debug_selector(|| format!("shortcut-clear-{command}"));
+        let reset = action_button(
             look,
             format!("shortcut-reset-{command}"),
+            ButtonVariant::IconSquare,
+            entry.custom,
             "↺",
             cx.listener(move |page, _, _, cx| page.reset(command, cx)),
         )
-        .debug_selector(|| format!("shortcut-reset-{command}"))
-        .w(px(24.))
-        .when(!entry.custom, |d| d.opacity(0.4));
+        .debug_selector(|| format!("shortcut-reset-{command}"));
         div()
             .flex()
             .items_center()
             .gap(px(12.))
-            .min_h(px(36.))
+            .min_h(px(40.))
             .px(px(14.))
             .py(px(6.))
             .child(div().flex_1().min_w_0().child(label(command).to_owned()))
@@ -816,14 +839,7 @@ impl ShortcutPage {
         let focused = self.focus.is_focused(w);
         let groups = visible(&prefs.keybindings, &self.query);
         let any_custom = !prefs.keybindings.keys.is_empty();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .rounded(px(11.))
-            .bg(look.card)
-            .border_1()
-            .border_color(look.edge);
+        let mut list = card_surface(look);
         if groups.is_empty() {
             list = list.child(
                 div()
@@ -836,7 +852,7 @@ impl ShortcutPage {
         }
         for (index, (group, entries)) in groups.iter().enumerate() {
             if index != 0 {
-                list = list.child(div().h(px(1.)).bg(look.edge));
+                list = list.child(div().h(px(1.)).bg(look.divider));
             }
             list = list.child(
                 div()
@@ -850,19 +866,20 @@ impl ShortcutPage {
             );
             for (at, entry) in entries.iter().enumerate() {
                 if at != 0 {
-                    list = list.child(div().mx(px(14.)).h(px(1.)).bg(look.edge));
+                    list = list.child(card_divider(look));
                 }
                 list = list.child(self.command_row(entry, look, focused, cx));
             }
         }
-        let reset_all = button(
+        let reset_all = action_button(
             look,
             "shortcuts-reset-all",
+            ButtonVariant::Secondary,
+            any_custom,
             "Reset All",
             cx.listener(|page, _, _, cx| page.reset_all(cx)),
         )
-        .debug_selector(|| "shortcuts-reset-all".into())
-        .when(!any_custom, |d| d.opacity(0.4));
+        .debug_selector(|| "shortcuts-reset-all".into());
         div()
             .id("shortcuts-editor")
             .track_focus(&self.focus)
@@ -877,32 +894,14 @@ impl ShortcutPage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .min_h(px(24.))
-                    .pl(px(10.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("App Shortcuts"),
-                    )
+                    .min_h(px(CONTROL_HEIGHT))
+                    .child(section_heading(look, "App Shortcuts"))
                     .child(reset_all),
             )
             .child(
-                div()
+                text_input_shell(look, self.search_focused(w, cx), self.search.clone())
                     .id("shortcuts-search")
-                    .debug_selector(|| "shortcuts-search".into())
-                    .h(px(28.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.))
-                    .bg(look.card)
-                    .border_1()
-                    .border_color(if self.search_focused(w, cx) {
-                        look.accent
-                    } else {
-                        look.edge
-                    })
-                    .child(div().flex_1().min_w_0().child(self.search.clone())),
+                    .debug_selector(|| "shortcuts-search".into()),
             )
             .children(self.banner_view(look, cx))
             .child(list)
@@ -915,13 +914,15 @@ impl ShortcutPage {
             look,
             "Configuration",
             vec![
-                row(
+                setting_row(
                     look,
                     "keybindings.json",
                     "Edits above save here automatically. Manual edits reload live.",
-                    button(
+                    action_button(
                         look,
                         "shortcuts-reveal",
+                        ButtonVariant::Secondary,
+                        true,
                         "Reveal in Finder",
                         cx.listener(move |page, _, _, cx| {
                             if page.shared.is_live() {
@@ -961,7 +962,7 @@ impl Render for ShortcutPage {
         div()
             .flex()
             .flex_col()
-            .gap(px(22.))
+            .gap(px(20.))
             .w_full()
             .child(self.vim_card(&prefs, look, cx))
             .child(self.editor(&prefs, look, w, cx))

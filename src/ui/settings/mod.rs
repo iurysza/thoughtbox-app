@@ -13,12 +13,13 @@ use gpui::{prelude::*, *};
 
 use crate::anim::{Easing, Tween};
 use crate::app::SharedApp;
-use crate::design::motion;
+use crate::chrome::palette_from_theme;
+use crate::design::{self, motion};
 use crate::menubar;
 use crate::prefs::Prefs;
 
 use self::shortcuts::ShortcutPage;
-use self::widgets::Look;
+use self::widgets::{Look, nav_item};
 
 pub(crate) fn ai_config(prefs: &Prefs) -> crate::ai_client::AiConfig {
     ai::config(prefs)
@@ -104,12 +105,24 @@ pub(crate) fn smoke(
     shared: SharedApp,
     section: Section,
     scroll_y: f32,
+    open_menu: Option<&str>,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
     let handle = build(shared, section, None, false, cx)?;
-    if scroll_y > 0.0 {
+    if scroll_y > 0.0 || open_menu.is_some() {
+        let menu_name = open_menu.map(str::to_owned);
         handle.update(cx, |view, _, cx| {
-            view.scroll.set_offset(point(px(0.), px(-scroll_y)));
+            if scroll_y > 0.0 {
+                view.scroll.set_offset(point(px(0.), px(-scroll_y)));
+            }
+            if let Some(name) = menu_name.as_deref() {
+                match section {
+                    Section::Appearance => view.appearance.open_smoke_menu(name),
+                    Section::General => view.general.open_smoke_menu(name),
+                    Section::Ai => view.ai.open_smoke_menu(name),
+                    Section::Shortcuts => {}
+                }
+            }
             cx.notify();
         })?;
     }
@@ -177,6 +190,7 @@ impl SettingsWindow {
             focus: cx.focus_handle().tab_stop(true),
             shared: shared.clone(),
             selected: section,
+            keyboard_focus: false,
         });
         w.set_window_title("Settings");
         sidebar.read(cx).focus.clone().focus(w, cx);
@@ -337,18 +351,23 @@ impl Render for SettingsWindow {
             .lock()
             .map(|prefs| prefs.clone())
             .unwrap_or_default();
-        let look = Look::new(prefs.current_theme());
+        let theme = prefs.current_theme();
+        design::set_palette(palette_from_theme(theme));
+        let look = Look::new(theme);
+        self.general.sync_theme(&prefs, look, cx);
+        self.ai.sync_theme(&prefs, look, cx);
+        self.appearance.sync_theme(&prefs, look, cx);
         let now = cx.background_executor().now();
         if self.fade.is_active_at(now) && !cx.reduce_motion() {
             w.request_animation_frame();
         }
         let page = match self.section {
-            Section::General => general::render(self, &prefs, look, cx).into_any_element(),
+            Section::General => general::render(self, &prefs, look, w, cx).into_any_element(),
             Section::Appearance => appearance::render(self, &prefs, look, cx).into_any_element(),
-            Section::Ai => ai::render(self, &prefs, look, cx).into_any_element(),
+            Section::Ai => ai::render(self, &prefs, look, w, cx).into_any_element(),
             Section::Shortcuts => self.shortcuts.clone().into_any_element(),
         };
-        let sheet = appearance::sheet(self, look, cx);
+        let sheet = appearance::sheet(self, look, w, cx);
         let reduce_motion = cx.reduce_motion();
         let progress = if reduce_motion {
             1.
@@ -418,16 +437,27 @@ struct Sidebar {
     focus: FocusHandle,
     shared: SharedApp,
     selected: Section,
+    keyboard_focus: bool,
 }
 
 impl EventEmitter<Section> for Sidebar {}
 
 impl Sidebar {
-    fn select(&mut self, next: Section, w: &mut Window, cx: &mut Context<Self>) {
+    fn select(
+        &mut self,
+        next: Section,
+        via_keyboard: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed_focus_mode = self.keyboard_focus != via_keyboard;
+        self.keyboard_focus = via_keyboard;
         self.focus.focus(w, cx);
         if self.selected != next {
             self.selected = next;
             cx.emit(next);
+            cx.notify();
+        } else if changed_focus_mode {
             cx.notify();
         }
     }
@@ -435,7 +465,10 @@ impl Sidebar {
 
 impl Render for Sidebar {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus_ring = !self.shared.is_smoke && self.focus.is_focused(w) && w.is_window_active();
+        let keyboard_ring = !self.shared.is_smoke
+            && self.keyboard_focus
+            && self.focus.is_focused(w)
+            && w.is_window_active();
         let prefs = self
             .shared
             .prefs
@@ -470,36 +503,20 @@ impl Render for Sidebar {
                     "end" | "pagedown" => Section::Shortcuts,
                     _ => return,
                 };
-                this.select(next, w, cx);
+                this.select(next, true, w, cx);
                 w.prevent_default();
                 cx.stop_propagation();
             }))
             .children(Section::ALL.into_iter().map(|section| {
-                div()
-                    .id(section.title())
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .when(section == self.selected, |d| {
-                        d.bg(look.selected).when(focus_ring, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .inset(px(1.))
-                                    .rounded(px(6.))
-                                    .border_2()
-                                    .border_color(look.accent),
-                            )
-                        })
-                    })
-                    .relative()
-                    .cursor_pointer()
-                    .child(icons::tile(section))
-                    .child(section.title())
-                    .on_click(cx.listener(move |this, _, w, cx| this.select(section, w, cx)))
+                nav_item(
+                    look,
+                    section.title(),
+                    icons::tile(section),
+                    section.title(),
+                    section == self.selected,
+                    keyboard_ring,
+                    cx.listener(move |this, _, w, cx| this.select(section, false, w, cx)),
+                )
             }))
     }
 }

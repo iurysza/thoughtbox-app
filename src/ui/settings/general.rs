@@ -8,21 +8,22 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
-use super::widgets::{Look, button, card, row, toggle};
+use super::widgets::{
+    ButtonVariant, FIELD_WIDTH, Look, SelectItem, action_button, card, select, setting_row,
+    text_input_shell, toggle_switch,
+};
 use crate::app::SharedApp;
+use crate::chrome::palette_from_theme;
 use crate::prefs::{Prefs, ScanSound, SoundPack, TypingSound};
 use crate::share::{self, ObsidianVault};
 use crate::sound::{Sound, Tone};
 use crate::text_field::{TextField, TextFieldEvent};
 
-/// Width of fields and popups (`fieldWidth`, :1115).
-pub(super) const FIELD_WIDTH: f32 = 230.0;
 /// `AppSettings.defaultObsidianSubfolder`.
 pub(super) const DEFAULT_SUBFOLDER: &str = "thoughtbox";
 const CLI_TIMEOUT: Duration = Duration::from_secs(3);
@@ -239,6 +240,7 @@ pub(super) struct GeneralPage {
     menu: GeneralMenu,
     sound: Sound,
     subfolder: Entity<TextField>,
+    theme_id: &'static str,
     _events: [Subscription; 2],
 }
 
@@ -276,11 +278,40 @@ impl GeneralPage {
             menu: GeneralMenu::Closed,
             sound: shared.effects.sound_backend(prefs.sound),
             subfolder,
+            theme_id: "",
             _events: [changed, left],
         };
         page.lookups += 1;
         spawn_discovery(shared.is_live(), page.lookups, cx);
         page
+    }
+
+    pub(super) fn sync_theme(
+        &mut self,
+        prefs: &Prefs,
+        look: Look,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        let theme = prefs.current_theme();
+        if self.theme_id == theme.id {
+            return;
+        }
+        self.theme_id = theme.id;
+        let palette = palette_from_theme(theme);
+        self.subfolder.update(cx, |f, cx| {
+            f.apply_palette(&palette, ".SystemUIFont", 13.0, 16.0, look.text, look.note);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn open_smoke_menu(&mut self, name: &str) {
+        self.menu = match name {
+            "vault" => GeneralMenu::Vault,
+            "sound-pack" => GeneralMenu::SoundPack,
+            "scan-sound" => GeneralMenu::ScanSound,
+            "typing-sound" => GeneralMenu::TypingSound,
+            _ => GeneralMenu::Closed,
+        };
     }
 
     /// Esc: closes any open popup. Returns whether Esc was taken.
@@ -449,147 +480,6 @@ fn pick_vault(view: &mut SettingsWindow, vault: &ObsidianVault, cx: &mut Context
 }
 
 // ---------------------------------------------------------------------------
-// Popup menu (shared with the AI page)
-// ---------------------------------------------------------------------------
-
-type Pick = Rc<dyn Fn(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>)>;
-
-pub(super) enum MenuItem {
-    Choice {
-        label: SharedString,
-        selected: bool,
-        pick: Pick,
-    },
-    Separator,
-}
-
-impl MenuItem {
-    pub(super) fn choice(
-        label: impl Into<SharedString>,
-        selected: bool,
-        pick: impl Fn(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
-    ) -> Self {
-        Self::Choice {
-            label: label.into(),
-            selected,
-            pick: Rc::new(pick),
-        }
-    }
-}
-
-/// An `NSPopUpButton` look-alike. `set_open` flips the page's open flag.
-pub(super) fn popup(
-    look: Look,
-    id: &'static str,
-    title: SharedString,
-    open: bool,
-    items: Vec<MenuItem>,
-    set_open: impl Fn(&mut SettingsWindow, bool) + Clone + 'static,
-    cx: &mut Context<SettingsWindow>,
-) -> Div {
-    let opener = set_open.clone();
-    let trigger = div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .w(px(FIELD_WIDTH))
-        .h(px(24.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.pill_edge)
-        .bg(if look.dark {
-            look.selected
-        } else {
-            look.pill_bg
-        })
-        .hover(move |d| d.border_color(look.accent))
-        .cursor_pointer()
-        .text_size(px(13.0))
-        .text_color(look.text)
-        .child(div().flex_1().min_w_0().truncate().child(title))
-        .child(div().text_color(look.note).child("⌄"))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            opener(this, true);
-            cx.notify();
-        }));
-    let mut wrap = div().flex().flex_col().child(trigger);
-    if open {
-        let closer = set_open.clone();
-        let mut list = div()
-            .id(SharedString::from(format!("{id}-menu")))
-            .w(px(FIELD_WIDTH))
-            .max_h(px(320.0))
-            .overflow_y_scroll()
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(look.edge)
-            .bg(look.card)
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                closer(this, false);
-                cx.notify();
-            }));
-        for (i, item) in items.into_iter().enumerate() {
-            list = list.child(match item {
-                MenuItem::Separator => div().id(("sep", i)).my(px(4.0)).h(px(1.0)).bg(look.edge),
-                MenuItem::Choice {
-                    label,
-                    selected,
-                    pick,
-                } => {
-                    let closer = set_open.clone();
-                    div()
-                        .id(SharedString::from(format!("{id}-item-{i}")))
-                        .debug_selector(move || format!("{id}-item-{i}"))
-                        .mx(px(4.0))
-                        .px(px(8.0))
-                        .h(px(24.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .rounded(px(4.0))
-                        .text_size(px(13.0))
-                        .text_color(look.text)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(look.selected))
-                        .child(div().w(px(12.0)).when(selected, |d| d.child("✓")))
-                        .child(div().truncate().child(label))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
-                            closer(this, false);
-                            pick(this, w, cx);
-                            cx.notify();
-                        }))
-                }
-            });
-        }
-        wrap = wrap.child(
-            deferred(anchored().snap_to_window_with_margin(px(8.0)).child(list)).with_priority(1),
-        );
-    }
-    wrap
-}
-
-/// A one-line text field in the settings style.
-pub(super) fn field(look: Look, input: &Entity<TextField>) -> Div {
-    div()
-        .w(px(FIELD_WIDTH))
-        .h(px(24.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.edge)
-        .bg(look.ground)
-        .child(input.clone())
-}
-
-// ---------------------------------------------------------------------------
 // Render
 // ---------------------------------------------------------------------------
 
@@ -597,26 +487,24 @@ pub(super) fn render(
     view: &SettingsWindow,
     prefs: &Prefs,
     look: Look,
+    w: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(22.0))
+        .gap(px(20.0))
         .child(sound_card(view, prefs, look, cx))
-        .child(sharing_card(view, prefs, look, cx))
+        .child(sharing_card(view, prefs, look, w, cx))
         .child(card(
             look,
             "Updates",
-            vec![row(
+            vec![setting_row(
                 look,
                 "Check for updates automatically",
                 SOURCE_BUILD,
                 // No updater runs in a source build, so the switch is off and inert.
-                toggle(look, "general-updates", false, |_, _, _| {})
-                    .bg(look.note.opacity(0.09))
-                    .opacity(0.55)
-                    .cursor_default(),
+                toggle_switch(look, "general-updates", false, false, |_, _, _| {}),
             )],
         ))
 }
@@ -628,14 +516,15 @@ fn sound_card(
     cx: &mut Context<SettingsWindow>,
 ) -> Div {
     let page = &view.general;
-    let mut rows = vec![row(
+    let mut rows = vec![setting_row(
         look,
         "Play sounds",
         "Sound effects for cycling alternatives, ghosting, and The Lab.",
-        toggle(
+        toggle_switch(
             look,
             "general-sound",
             prefs.sound,
+            true,
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 let mut enabled = false;
                 this.change(cx, |p| {
@@ -653,13 +542,13 @@ fn sound_card(
     )];
 
     if prefs.sound {
-        let pack_items: Vec<MenuItem> = SoundPack::ALL
+        let pack_items: Vec<SelectItem<SettingsWindow>> = SoundPack::ALL
             .into_iter()
             .map(|pack| {
-                MenuItem::choice(
+                SelectItem::choice(
                     pack.label(),
                     prefs.sound_pack == pack,
-                    move |this, _, cx| {
+                    move |this: &mut SettingsWindow, _, cx| {
                         this.change(cx, |p| p.sound_pack = pack);
                         let next = snapshot(this);
                         this.shared
@@ -672,17 +561,17 @@ fn sound_card(
                 )
             })
             .collect();
-        rows.push(row(
+        rows.push(setting_row(
             look,
             "Sound pack",
             "Alternative cycling, ghosting, and revive sounds.",
-            popup(
+            select(
                 look,
                 "general-sound-pack",
                 prefs.sound_pack.label().into(),
                 page.menu == GeneralMenu::SoundPack,
                 pack_items,
-                |this, open| {
+                |this, open, _| {
                     this.general.menu = if open {
                         GeneralMenu::SoundPack
                     } else {
@@ -698,7 +587,7 @@ fn sound_card(
             prefs,
             "general-scan-sound",
             page.menu == GeneralMenu::ScanSound,
-            |this, open| {
+            |this, open, _| {
                 this.general.menu = if open {
                     GeneralMenu::ScanSound
                 } else {
@@ -711,12 +600,12 @@ fn sound_card(
         let mut typing_items = Vec::new();
         for (i, typing) in TypingSound::ALL.into_iter().enumerate() {
             if i == 1 {
-                typing_items.push(MenuItem::Separator);
+                typing_items.push(SelectItem::Separator);
             }
-            typing_items.push(MenuItem::choice(
+            typing_items.push(SelectItem::choice(
                 typing.label(),
                 prefs.typing_sound == typing,
-                move |this, _, cx| {
+                move |this: &mut SettingsWindow, _, cx| {
                     this.change(cx, |p| p.typing_sound = typing);
                     let next = snapshot(this);
                     this.shared
@@ -726,17 +615,17 @@ fn sound_card(
                 },
             ));
         }
-        rows.push(row(
+        rows.push(setting_row(
             look,
             "Typing sound",
             "Keystroke feedback while writing in the editor.",
-            popup(
+            select(
                 look,
                 "general-typing-sound",
                 prefs.typing_sound.label().into(),
                 page.menu == GeneralMenu::TypingSound,
                 typing_items,
-                |this, open| {
+                |this, open, _| {
                     this.general.menu = if open {
                         GeneralMenu::TypingSound
                     } else {
@@ -757,18 +646,18 @@ pub(super) fn scan_sound_row(
     prefs: &Prefs,
     id: &'static str,
     open: bool,
-    set_open: impl Fn(&mut SettingsWindow, bool) + Clone + 'static,
+    set_open: impl Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>) + Clone + 'static,
     cx: &mut Context<SettingsWindow>,
 ) -> Div {
     let mut scan_items = Vec::new();
     for scan in ScanSound::ALL {
         if scan == ScanSound::Off {
-            scan_items.push(MenuItem::Separator);
+            scan_items.push(SelectItem::Separator);
         }
-        scan_items.push(MenuItem::choice(
+        scan_items.push(SelectItem::choice(
             scan.label(),
             prefs.scan_sound == scan,
-            move |this, _, cx| {
+            move |this: &mut SettingsWindow, _, cx| {
                 this.change(cx, |p| p.scan_sound = scan);
                 let next = snapshot(this);
                 this.shared
@@ -796,11 +685,11 @@ pub(super) fn scan_sound_row(
         _ if prefs.sound => "Ambient loop and reveal chime while The Lab scans.".into(),
         _ => "Sounds are turned off in General.".into(),
     };
-    row(
+    setting_row(
         look,
         "Scan beam sound",
         scan_note,
-        popup(
+        select(
             look,
             id,
             prefs.scan_sound.label().into(),
@@ -816,6 +705,7 @@ fn sharing_card(
     view: &SettingsWindow,
     prefs: &Prefs,
     look: Look,
+    w: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Div {
     let page = &view.general;
@@ -828,53 +718,57 @@ fn sharing_card(
     let show_fallback = prefs.share_obsidian && vaults.is_empty() && !looking;
 
     let mut rows = vec![
-        row(
+        setting_row(
             look,
             "Threads",
             "Show Threads in the Share menu.",
-            toggle(
+            toggle_switch(
                 look,
                 "general-threads",
                 prefs.share_threads,
+                true,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.change(cx, |p| p.share_threads = !p.share_threads)
                 }),
             ),
         ),
-        row(
+        setting_row(
             look,
             "LinkedIn",
             "Show LinkedIn in the Share menu.",
-            toggle(
+            toggle_switch(
                 look,
                 "general-linkedin",
                 prefs.share_linkedin,
+                true,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.change(cx, |p| p.share_linkedin = !p.share_linkedin)
                 }),
             ),
         ),
-        row(
+        setting_row(
             look,
             "Runaway LinkedIn button",
             "Show the gag LinkedIn toolbar button that dodges the pointer.",
-            toggle(
+            toggle_switch(
                 look,
                 "general-linkedin-joke",
                 prefs.linkedin_joke,
+                true,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.change(cx, |p| p.linkedin_joke = !p.linkedin_joke)
                 }),
             ),
         ),
-        row(
+        setting_row(
             look,
             "Obsidian",
             "Show Obsidian in the Share menu.",
-            toggle(
+            toggle_switch(
                 look,
                 "general-obsidian",
                 prefs.share_obsidian,
+                true,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     let mut on = false;
                     this.change(cx, |p| {
@@ -891,14 +785,14 @@ fn sharing_card(
     ];
 
     if show_vault {
-        let mut items: Vec<MenuItem> = vaults
+        let mut items: Vec<SelectItem<SettingsWindow>> = vaults
             .iter()
             .map(|vault| {
                 let picked = vault.clone();
-                MenuItem::choice(
+                SelectItem::choice(
                     vault.name.clone(),
                     matched == Some(vault),
-                    move |this, _, cx| pick_vault(this, &picked, cx),
+                    move |this: &mut SettingsWindow, _, cx| pick_vault(this, &picked, cx),
                 )
             })
             .collect();
@@ -908,11 +802,11 @@ fn sharing_card(
                 .unwrap_or_else(|| shortened(f))
         });
         if let Some(label) = &custom_label {
-            items.push(MenuItem::Separator);
-            items.push(MenuItem::choice(label.clone(), true, |_, _, _| {}));
+            items.push(SelectItem::Separator);
+            items.push(SelectItem::choice(label.clone(), true, |_, _, _| {}));
         }
-        items.push(MenuItem::Separator);
-        items.push(MenuItem::choice(
+        items.push(SelectItem::Separator);
+        items.push(SelectItem::choice(
             "Custom Folder…",
             false,
             |this, _, cx| choose_folder(this, cx),
@@ -927,17 +821,17 @@ fn sharing_card(
             || "Detected automatically via the Obsidian CLI.".to_string(),
             shortened,
         );
-        rows.push(row(
+        rows.push(setting_row(
             look,
             "Obsidian vault",
             note,
-            popup(
+            select(
                 look,
                 "general-vault",
                 title,
                 page.menu == GeneralMenu::Vault,
                 items,
-                |this, open| {
+                |this, open, _| {
                     this.general.menu = if open {
                         GeneralMenu::Vault
                     } else {
@@ -949,11 +843,12 @@ fn sharing_card(
         ));
     }
     if has_subfolder {
-        rows.push(row(
+        let focused = page.subfolder.read(cx).focus_handle().is_focused(w);
+        rows.push(setting_row(
             look,
             "Subfolder",
             "Folder inside the vault. Leave blank for vault root.",
-            field(look, &page.subfolder),
+            text_input_shell(look, focused, page.subfolder.clone()).w(px(FIELD_WIDTH)),
         ));
     }
     if show_fallback {
@@ -975,9 +870,11 @@ fn sharing_card(
             .items_center()
             .gap(px(6.0))
             .when(folder.is_some(), |d| {
-                d.child(button(
+                d.child(action_button(
                     look,
                     "general-obsidian-clear",
+                    ButtonVariant::Secondary,
+                    true,
                     "Clear",
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.change(cx, |p| p.obsidian_folder = None);
@@ -985,13 +882,15 @@ fn sharing_card(
                     }),
                 ))
             })
-            .child(button(
+            .child(action_button(
                 look,
                 "general-obsidian-choose",
+                ButtonVariant::Secondary,
+                true,
                 "Choose…",
                 cx.listener(|this, _: &ClickEvent, _, cx| choose_folder(this, cx)),
             ));
-        rows.push(row(look, "Obsidian folder", note, controls));
+        rows.push(setting_row(look, "Obsidian folder", note, controls));
     }
     card(look, "Sharing", rows)
 }

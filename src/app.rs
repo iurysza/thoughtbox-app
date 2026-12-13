@@ -824,6 +824,7 @@ pub fn run_cli() {
     let initial_palette_query = opts.palette_query;
     let section = opts.settings_tab.unwrap_or_default();
     let settings_scroll = opts.settings_scroll;
+    let settings_menu = opts.settings_menu;
     let settings_smoke = is_smoke
         && matches!(
             initial_panel.as_deref(),
@@ -868,7 +869,13 @@ pub fn run_cli() {
         metal_prewarm.wait_ready();
         startup_trace::mark("open_window_enter");
         let result = if settings_smoke {
-            settings::smoke(shared_app, section, settings_scroll, cx)
+            settings::smoke(
+                shared_app,
+                section,
+                settings_scroll,
+                settings_menu.as_deref(),
+                cx,
+            )
         } else {
             cx.open_window(
                 WindowOptions {

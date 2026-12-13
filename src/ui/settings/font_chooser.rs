@@ -4,14 +4,17 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, div, px,
-    uniform_list,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 
 use super::SettingsWindow;
-use super::widgets::Look;
+use super::widgets::{
+    ButtonVariant, Look, RADIUS_CARD, RADIUS_CONTROL, RADIUS_INNER, action_button, text_input_shell,
+};
+use crate::chrome::palette_from_theme;
+use crate::prefs::Prefs;
 use crate::text_field::{TextField, TextFieldEvent};
 
 const CHOOSER_WIDTH: f32 = 440.0;
@@ -26,11 +29,33 @@ pub(super) enum Chooser {
 
 pub(super) struct FontSearch {
     field: Entity<TextField>,
+    theme_id: &'static str,
     all: Rc<[SharedString]>,
     listed: Rc<[SharedString]>,
     picked: Option<usize>,
     scroll: UniformListScrollHandle,
     _events: Subscription,
+}
+
+pub(super) fn sync_theme(
+    chooser: &mut Chooser,
+    prefs: &Prefs,
+    look: Look,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let Chooser::Open(search) = chooser else {
+        return;
+    };
+    let theme = prefs.current_theme();
+    if search.theme_id == theme.id {
+        return;
+    }
+    search.theme_id = theme.id;
+    let palette = palette_from_theme(theme);
+    search.field.update(cx, |f, cx| {
+        f.apply_palette(&palette, ".SystemUIFont", 13.0, 16.0, look.text, look.note);
+        cx.notify();
+    });
 }
 
 impl FontSearch {
@@ -135,6 +160,7 @@ pub(super) fn open_chooser(
     field.update(cx, |f, cx| f.focus_end(window, cx));
     *this.appearance.chooser_mut() = Chooser::Open(FontSearch {
         field,
+        theme_id: "",
         listed: installed.clone(),
         all: installed,
         picked,
@@ -159,6 +185,7 @@ fn choose_font(
 pub(super) fn sheet(
     view: &SettingsWindow,
     look: Look,
+    w: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let Chooser::Open(search) = view.appearance.chooser() else {
@@ -182,8 +209,10 @@ pub(super) fn sheet(
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
-                    .rounded(px(5.0))
+                    .rounded(px(RADIUS_INNER))
                     .when(here, |d| d.bg(look.selected))
+                    .when(!here, |d| d.hover(move |s| s.bg(look.hover_surface)))
+                    .cursor_pointer()
                     .child(
                         div()
                             .flex_1()
@@ -221,6 +250,7 @@ pub(super) fn sheet(
     .size_full();
 
     let can_choose = search.picked.is_some();
+    let field_focused = search.field.read(cx).focus_handle().is_focused(w);
     let field = search.field.clone();
     let panel = div()
         .id("font-chooser")
@@ -232,10 +262,10 @@ pub(super) fn sheet(
         .px(px(20.0))
         .pt(px(18.0))
         .pb(px(18.0))
-        .rounded(px(10.0))
+        .rounded(px(RADIUS_CARD))
         .border_1()
-        .border_color(look.edge)
-        .bg(look.ground)
+        .border_color(look.popover_edge)
+        .bg(look.popover_bg)
         .shadow_lg()
         .child(
             div()
@@ -244,24 +274,13 @@ pub(super) fn sheet(
                 .text_color(look.text)
                 .child("Choose Font"),
         )
-        .child(
-            div()
-                .h(px(28.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(look.edge)
-                .bg(look.card)
-                .child(field),
-        )
+        .child(text_input_shell(look, field_focused, field))
         .child(
             div()
                 .relative()
                 .h(px(CHOOSER_LIST_HEIGHT))
                 .p(px(4.0))
-                .rounded(px(6.0))
+                .rounded(px(RADIUS_CONTROL))
                 .border_1()
                 .border_color(look.edge)
                 .bg(look.card)
@@ -284,25 +303,25 @@ pub(super) fn sheet(
             div()
                 .flex()
                 .justify_end()
-                .gap(px(10.0))
-                .child(sheet_button(
+                .gap(px(8.0))
+                .child(action_button(
                     look,
                     "font-chooser-cancel",
-                    "Cancel",
+                    ButtonVariant::Secondary,
                     true,
-                    false,
+                    "Cancel",
                     cx.listener(|this, _: &ClickEvent, window, cx| {
                         *this.appearance.chooser_mut() = Chooser::Closed;
                         this.sidebar.read(cx).focus.clone().focus(window, cx);
                         cx.notify();
                     }),
                 ))
-                .child(sheet_button(
+                .child(action_button(
                     look,
                     "font-chooser-choose",
-                    "Choose",
+                    ButtonVariant::Primary,
                     can_choose,
-                    true,
+                    "Choose",
                     cx.listener(|this, _: &ClickEvent, window, cx| {
                         let Chooser::Open(search) = this.appearance.chooser() else {
                             return;
@@ -327,33 +346,4 @@ pub(super) fn sheet(
             .child(panel)
             .into_any_element(),
     )
-}
-
-fn sheet_button(
-    look: Look,
-    id: impl Into<ElementId>,
-    text: &'static str,
-    enabled: bool,
-    primary: bool,
-    action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let fill: Hsla = if primary { look.accent } else { look.card };
-    let base = div()
-        .id(id.into())
-        .h(px(24.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.edge)
-        .bg(fill)
-        .text_size(px(13.0))
-        .text_color(if primary { look.ground } else { look.text })
-        .child(text);
-    if enabled {
-        base.cursor_pointer().on_click(action)
-    } else {
-        base.opacity(0.45)
-    }
 }

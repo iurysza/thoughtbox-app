@@ -7,15 +7,17 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, BoxShadow, ClickEvent, Context, Div, DragMoveEvent, Empty,
-    FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, anchored,
-    canvas, deferred, div, point, px, relative, rgba,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, InteractiveElement,
+    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    px,
 };
 
 use super::SettingsWindow;
 use super::font_chooser::{self, Chooser, installed_fonts, open_chooser};
-use super::widgets::{Look, card, row, segmented as segmented_with};
+use super::widgets::{
+    Look, RADIUS_POPOVER, SelectItem, card, check_icon, segmented_control, select, setting_row,
+    slider as slider_widget, toggle_switch,
+};
 use crate::chrome::hsla_hex;
 use crate::prefs::{
     Appearance, DEFAULT_FONT, DEFAULT_FONT_SIZE, FONTS, LARGEST_FONT_SIZE, Prefs, SIDEBAR_WIDTHS,
@@ -23,8 +25,6 @@ use crate::prefs::{
     UI_SCALES, WIDTH_LABELS, WIDTHS, theme_by_id,
 };
 
-/// Width of popups and the slider (`fieldWidth`, :1115).
-const FIELD_WIDTH: f32 = 230.0;
 const GRID_COLUMNS: usize = 2;
 const TILE_HEIGHT: f32 = 40.0;
 const TILE_GAP: f32 = 8.0;
@@ -74,6 +74,25 @@ impl AppearancePage {
 
     pub(super) fn set_installed(&mut self, installed: Rc<[SharedString]>) {
         self.installed = installed;
+    }
+
+    pub(super) fn sync_theme(
+        &mut self,
+        prefs: &Prefs,
+        look: Look,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        font_chooser::sync_theme(&mut self.chooser, prefs, look, cx);
+    }
+
+    pub(super) fn open_smoke_menu(&mut self, name: &str) {
+        self.menu = match name {
+            "font" => Menu::Font,
+            "text-size" => Menu::TextSize,
+            "text-width" => Menu::TextWidth,
+            "scan-sound" => Menu::ScanSound,
+            _ => Menu::Closed,
+        };
     }
 
     /// Esc: closes the font sheet, else an open popup. Returns whether Esc was taken.
@@ -161,30 +180,40 @@ pub(super) fn render(
     div()
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(px(20.0))
         .child(theme_card(page, prefs, look, cx))
         .child(card(
             look,
             "Window",
             vec![
-                row(
+                setting_row(
                     look,
                     "Translucent background",
                     "Show blurred content behind the window.",
-                    super::widgets::toggle(
+                    toggle_switch(
                         look,
                         "appearance-translucent",
                         prefs.translucent,
+                        true,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.change(cx, |p| p.translucent = !p.translucent);
                         }),
                     ),
                 ),
-                row(
+                setting_row(
                     look,
                     "Strength",
                     "Controls transparency while keeping text readable.",
-                    slider(page, prefs, look, cx),
+                    slider_widget(
+                        look,
+                        "appearance-strength",
+                        prefs.translucent_strength,
+                        prefs.translucent,
+                        page.track.clone(),
+                        page.shown_strength.clone(),
+                        |this, value, cx| this.change(cx, |p| p.translucent_strength = value),
+                        cx,
+                    ),
                 ),
             ],
         ))
@@ -192,7 +221,7 @@ pub(super) fn render(
             look,
             "Interface",
             vec![
-                row(
+                setting_row(
                     look,
                     "UI font size",
                     "Scales cards, menus, sidebars, and tooltips. Leaves editor text unchanged.",
@@ -205,7 +234,7 @@ pub(super) fn render(
                         cx,
                     ),
                 ),
-                row(
+                setting_row(
                     look,
                     "Sidebar width",
                     "Width of the Alternatives, Overflow, and Review sidebars.",
@@ -244,7 +273,7 @@ fn lab_card(
         look,
         "The Lab",
         vec![
-            row(
+            setting_row(
                 look,
                 "Scan style",
                 "Visual effect for the Lab reading beam.",
@@ -257,7 +286,7 @@ fn lab_card(
                     cx,
                 ),
             ),
-            row(
+            setting_row(
                 look,
                 "Scan glow",
                 "Brightness of the reading beam highlight.",
@@ -274,7 +303,7 @@ fn lab_card(
                     cx,
                 ),
             ),
-            row(
+            setting_row(
                 look,
                 "Scan speed",
                 "How fast the reading beam sweeps across text.",
@@ -296,7 +325,7 @@ fn lab_card(
                 prefs,
                 "appearance-scan-sound",
                 page.menu == Menu::ScanSound,
-                |this, open| {
+                |this, open, _| {
                     this.appearance.menu = if open { Menu::ScanSound } else { Menu::Closed };
                 },
                 cx,
@@ -322,11 +351,11 @@ fn theme_card(
     let colors = div()
         .flex()
         .flex_col()
-        .child(row(
+        .child(setting_row(
             look,
             "Colors",
             note,
-            segmented_with(
+            segmented_control(
                 look,
                 "appearance-theme-list",
                 &["Light", "Dark"],
@@ -355,11 +384,11 @@ fn theme_card(
         look,
         "Theme",
         vec![
-            row(
+            setting_row(
                 look,
                 "Theme",
                 "Choose Light, Dark, or follow macOS.",
-                segmented_with(
+                segmented_control(
                     look,
                     "appearance-theme-mode",
                     &["Light", "Dark", "System"],
@@ -436,10 +465,20 @@ fn theme_tile(
         .items_center()
         .gap(px(16.0))
         .px(px(12.0))
-        .rounded(px(8.0))
+        .rounded(px(RADIUS_POPOVER))
         .border_1()
-        .border_color(if chosen { look.accent } else { look.edge })
+        .border_color(if chosen {
+            look.accent
+        } else {
+            look.control_edge
+        })
         .bg(if chosen { look.selected } else { look.card })
+        .when(!chosen, |d| {
+            d.hover(move |s| {
+                s.bg(look.hover_surface)
+                    .border_color(look.control_hover_edge)
+            })
+        })
         .cursor_pointer()
         .child(swatch)
         .child(
@@ -447,20 +486,12 @@ fn theme_tile(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .text_color(look.text)
-                .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
+                .font_weight(FontWeight::MEDIUM)
                 .child(theme.name),
         )
-        .when(chosen, |d| {
-            d.child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(look.text)
-                    .child("✓"),
-            )
-        })
+        .when(chosen, |d| d.child(check_icon(look.text)))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             let theme = theme_by_id(id);
             this.change(cx, |p| match theme.kind {
@@ -468,26 +499,6 @@ fn theme_tile(
                 ThemeKind::Dark => p.dark_theme = id.to_string(),
             });
         }))
-}
-
-enum MenuItem {
-    Choice {
-        label: SharedString,
-        selected: bool,
-        /// Draws the label in this family (the font popup shows each font in itself).
-        sample: Option<SharedString>,
-        pick: Pick,
-    },
-    Separator,
-}
-
-#[derive(Clone)]
-enum Pick {
-    Font(SharedString),
-    /// Carries the current font so the sheet opens on it.
-    OtherFont(SharedString),
-    TextSize(f32),
-    TextWidth(f32),
 }
 
 fn text_card(
@@ -504,7 +515,7 @@ fn text_card(
         format!("{chosen} is not installed on this Mac. Using {DEFAULT_FONT} until it returns.")
     };
 
-    let mut font_items = Vec::new();
+    let mut font_items: Vec<SelectItem<SettingsWindow>> = Vec::new();
     let mut kind = None;
     for name in FONTS
         .iter()
@@ -513,61 +524,70 @@ fn text_card(
     {
         let this_kind = font_meta(name).0;
         if kind.is_some_and(|k| k != this_kind) {
-            font_items.push(MenuItem::Separator);
+            font_items.push(SelectItem::Separator);
         }
         kind = Some(this_kind);
-        font_items.push(MenuItem::Choice {
-            label: name.into(),
-            selected: name == chosen,
-            sample: Some(name.into()),
-            pick: Pick::Font(name.into()),
-        });
+        font_items.push(SelectItem::font_choice(
+            name,
+            name == chosen,
+            Some(name.into()),
+            move |this: &mut SettingsWindow, _, cx| this.change(cx, |p| p.set_font(name)),
+        ));
     }
     if !FONTS.contains(&chosen) || !here {
-        font_items.push(MenuItem::Separator);
-        font_items.push(MenuItem::Choice {
-            label: if here {
-                chosen.to_string().into()
+        let current = SharedString::from(chosen.to_string());
+        let picked = current.clone();
+        font_items.push(SelectItem::Separator);
+        font_items.push(SelectItem::font_choice(
+            if here {
+                current.clone()
             } else {
                 format!("{chosen} (missing)").into()
             },
-            selected: true,
-            sample: here.then(|| chosen.to_string().into()),
-            pick: Pick::Font(chosen.to_string().into()),
-        });
+            true,
+            here.then_some(current),
+            move |this: &mut SettingsWindow, _, cx| this.change(cx, |p| p.set_font(&picked)),
+        ));
     }
-    font_items.push(MenuItem::Separator);
-    font_items.push(MenuItem::Choice {
-        label: "Other…".into(),
-        selected: false,
-        sample: None,
-        pick: Pick::OtherFont(chosen.to_string().into()),
-    });
+    let other_current = SharedString::from(chosen.to_string());
+    font_items.push(SelectItem::Separator);
+    font_items.push(SelectItem::choice(
+        "Other…",
+        false,
+        move |this: &mut SettingsWindow, window, cx| {
+            open_chooser(this, other_current.clone(), window, cx)
+        },
+    ));
     let font_title: SharedString = if here {
         chosen.to_string().into()
     } else {
         format!("{chosen} (missing)").into()
     };
 
-    let size_items = text_sizes()
-        .map(|size| MenuItem::Choice {
-            label: size_title(size).into(),
-            selected: (size - prefs.font_size).abs() < 0.5,
-            sample: None,
-            pick: Pick::TextSize(size),
+    let size_items: Vec<SelectItem<SettingsWindow>> = text_sizes()
+        .map(|size| {
+            SelectItem::choice(
+                size_title(size),
+                (size - prefs.font_size).abs() < 0.5,
+                move |this: &mut SettingsWindow, _, cx| this.change(cx, |p| p.font_size = size),
+            )
         })
         .collect();
 
     let width_at = nearest(prefs.width, WIDTHS);
-    let width_items = WIDTHS
+    let width_items: Vec<SelectItem<SettingsWindow>> = WIDTHS
         .iter()
         .zip(WIDTH_LABELS)
         .enumerate()
-        .map(|(i, (width, label))| MenuItem::Choice {
-            label: (*label).into(),
-            selected: i == width_at,
-            sample: None,
-            pick: Pick::TextWidth(*width),
+        .map(|(i, (width, label))| {
+            let width = *width;
+            SelectItem::choice(
+                *label,
+                i == width_at,
+                move |this: &mut SettingsWindow, _, cx| {
+                    this.change(cx, |p| p.width = width);
+                },
+            )
         })
         .collect();
 
@@ -575,46 +595,68 @@ fn text_card(
         look,
         "Text",
         vec![
-            row(
+            setting_row(
                 look,
                 "Font",
                 font_note,
-                popup(page, Menu::Font, font_title, font_items, look, cx),
+                select(
+                    look,
+                    "appearance-font",
+                    font_title,
+                    page.menu == Menu::Font,
+                    font_items,
+                    |this, open, cx| {
+                        if open {
+                            this.appearance.installed = installed_fonts(cx);
+                            this.appearance.menu = Menu::Font;
+                        } else {
+                            this.appearance.menu = Menu::Closed;
+                        }
+                    },
+                    cx,
+                ),
             ),
-            row(
+            setting_row(
                 look,
                 "Text size",
                 "Document font size in pixels. Also in View ▸ Larger/Smaller Text.",
-                popup(
-                    page,
-                    Menu::TextSize,
-                    size_title(prefs.font_size).into(),
-                    size_items,
+                select(
                     look,
+                    "appearance-text-size",
+                    size_title(prefs.font_size).into(),
+                    page.menu == Menu::TextSize,
+                    size_items,
+                    |this, open, _| {
+                        this.appearance.menu = if open { Menu::TextSize } else { Menu::Closed };
+                    },
                     cx,
                 ),
             ),
-            row(
+            setting_row(
                 look,
                 "Text width",
                 "Maximum writing column width. Adapts to narrower windows.",
-                popup(
-                    page,
-                    Menu::TextWidth,
-                    WIDTH_LABELS[width_at].into(),
-                    width_items,
+                select(
                     look,
+                    "appearance-text-width",
+                    WIDTH_LABELS[width_at].into(),
+                    page.menu == Menu::TextWidth,
+                    width_items,
+                    |this, open, _| {
+                        this.appearance.menu = if open { Menu::TextWidth } else { Menu::Closed };
+                    },
                     cx,
                 ),
             ),
-            row(
+            setting_row(
                 look,
                 "Highlight current line",
                 "Subtly shade the active line with a left margin indicator.",
-                super::widgets::toggle(
+                toggle_switch(
                     look,
                     "appearance-highlight-current-line",
                     prefs.highlight_current_line,
+                    true,
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.change(cx, |p| {
                             p.highlight_current_line = !p.highlight_current_line;
@@ -623,14 +665,15 @@ fn text_card(
                 )
                 .debug_selector(|| "appearance-highlight-current-line".into()),
             ),
-            row(
+            setting_row(
                 look,
                 "Blinking cursor",
                 "Pulse the text cursor while idle.",
-                super::widgets::toggle(
+                toggle_switch(
                     look,
                     "appearance-blink-caret",
                     prefs.blink_caret,
+                    true,
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.change(cx, |p| {
                             p.blink_caret = !p.blink_caret;
@@ -643,236 +686,6 @@ fn text_card(
     )
 }
 
-fn apply_pick(
-    this: &mut SettingsWindow,
-    pick: Pick,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindow>,
-) {
-    this.appearance.menu = Menu::Closed;
-    match pick {
-        Pick::Font(name) => this.change(cx, |p| p.set_font(&name)),
-        Pick::OtherFont(current) => open_chooser(this, current, window, cx),
-        Pick::TextSize(size) => this.change(cx, |p| p.font_size = size),
-        Pick::TextWidth(width) => this.change(cx, |p| p.width = width),
-    }
-    cx.notify();
-}
-
-fn popup(
-    page: &AppearancePage,
-    which: Menu,
-    title: SharedString,
-    items: Vec<MenuItem>,
-    look: Look,
-    cx: &mut Context<SettingsWindow>,
-) -> Div {
-    let open = page.menu == which;
-    let key = match which {
-        Menu::Font => "font",
-        Menu::TextSize => "text-size",
-        Menu::TextWidth => "text-width",
-        Menu::ScanSound => "scan-sound",
-        Menu::Closed => "closed",
-    };
-    let trigger = div()
-        .id(SharedString::from(format!("appearance-{key}")))
-        .w(px(FIELD_WIDTH))
-        .h(px(24.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .justify_between()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.pill_edge)
-        .bg(if look.dark {
-            look.selected
-        } else {
-            look.pill_bg
-        })
-        .hover(move |d| d.border_color(look.accent))
-        .cursor_pointer()
-        .text_size(px(13.0))
-        .text_color(look.text)
-        .child(div().flex_1().min_w_0().truncate().child(title))
-        .child(div().text_color(look.note).child("⌄"))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if which == Menu::Font {
-                this.appearance.installed = installed_fonts(cx);
-            }
-            this.appearance.menu = which;
-            cx.notify();
-        }));
-
-    let mut wrap = div().flex().flex_col().child(trigger);
-    if open {
-        let mut list = div()
-            .id(SharedString::from(format!("appearance-{key}-menu")))
-            .w(px(FIELD_WIDTH))
-            .max_h(px(320.0))
-            .overflow_y_scroll()
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(look.edge)
-            .bg(look.card)
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.appearance.menu = Menu::Closed;
-                cx.notify();
-            }));
-        for (i, item) in items.into_iter().enumerate() {
-            list = list.child(match item {
-                MenuItem::Separator => div().id(("sep", i)).my(px(4.0)).h(px(1.0)).bg(look.edge),
-                MenuItem::Choice {
-                    label,
-                    selected,
-                    sample,
-                    pick,
-                } => div()
-                    .id(("item", i))
-                    .mx(px(4.0))
-                    .px(px(8.0))
-                    .h(px(24.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(4.0))
-                    .text_size(px(13.0))
-                    .text_color(look.text)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(look.selected))
-                    .child(div().w(px(12.0)).when(selected, |d| d.child("✓")))
-                    .child(
-                        div()
-                            .truncate()
-                            .when_some(sample, |d, family| d.font_family(family))
-                            .child(label),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        apply_pick(this, pick.clone(), window, cx);
-                    })),
-            });
-        }
-        wrap = wrap.child(
-            deferred(anchored().snap_to_window_with_margin(px(8.0)).child(list)).with_priority(1),
-        );
-    }
-    wrap
-}
-
-struct StrengthDrag;
-
-struct DragGhost;
-
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
-const SLIDER_KNOB: f32 = 16.0;
-
-fn strength_at(x: Pixels, track: Bounds<Pixels>) -> f32 {
-    let travel = f32::from(track.size.width) - SLIDER_KNOB;
-    if travel <= 0.0 {
-        return 0.0;
-    }
-    let rel = f32::from(x - track.origin.x) - SLIDER_KNOB * 0.5;
-    ((rel / travel).clamp(0.0, 1.0) * 100.0).round()
-}
-
-fn slider(
-    page: &AppearancePage,
-    prefs: &Prefs,
-    look: Look,
-    cx: &mut Context<SettingsWindow>,
-) -> Stateful<Div> {
-    let enabled = prefs.translucent;
-    let fraction = prefs.translucent_strength.clamp(0.0, 100.0) / 100.0;
-    let track = page.track.clone();
-    page.shown_strength.set(prefs.translucent_strength);
-    let shown = page.shown_strength.clone();
-    let knob = SLIDER_KNOB;
-    let knob_shadow = vec![BoxShadow {
-        color: rgba(if look.dark { 0x00000055 } else { 0x00000028 }).into(),
-        offset: point(px(0.0), px(1.0)),
-        blur_radius: px(2.5),
-        spread_radius: px(0.0),
-        inset: false,
-    }];
-    let base = div()
-        .id("appearance-strength")
-        .relative()
-        .w(px(FIELD_WIDTH))
-        .h(px(knob))
-        .flex()
-        .items_center()
-        .when(!enabled, |d| d.opacity(0.45))
-        .child(
-            canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(4.0))
-                .rounded_full()
-                .bg(if look.dark {
-                    look.note.opacity(0.22)
-                } else {
-                    look.edge
-                })
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(fraction))
-                        .rounded_full()
-                        .bg(if enabled {
-                            look.accent
-                        } else {
-                            look.note.opacity(0.45)
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left(px((FIELD_WIDTH - knob) * fraction))
-                .size(px(knob))
-                .rounded_full()
-                .bg(look.knob)
-                .border_1()
-                .border_color(look.knob_edge)
-                .shadow(knob_shadow),
-        );
-    if !enabled {
-        return base;
-    }
-    let bounds = page.track.clone();
-    base.cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                let value = strength_at(e.position.x, bounds.get());
-                this.change(cx, |p| p.translucent_strength = value);
-            }),
-        )
-        .on_drag(StrengthDrag, |_, _, _, cx| cx.new(|_| DragGhost))
-        .on_drag_move(
-            cx.listener(move |this, e: &DragMoveEvent<StrengthDrag>, _, cx| {
-                let value = strength_at(e.event.position.x, e.bounds);
-                if (value - shown.get()).abs() >= 1.0 {
-                    shown.set(value);
-                    this.change(cx, |p| p.translucent_strength = value);
-                }
-            }),
-        )
-}
-
 fn segmented(
     look: Look,
     id: &'static str,
@@ -881,7 +694,7 @@ fn segmented(
     set: fn(&mut Prefs, usize),
     cx: &mut Context<SettingsWindow>,
 ) -> Stateful<Div> {
-    segmented_with(
+    segmented_control(
         look,
         id,
         labels,
@@ -894,7 +707,8 @@ fn segmented(
 pub(super) fn sheet(
     view: &SettingsWindow,
     look: Look,
+    w: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
-    font_chooser::sheet(view, look, cx)
+    font_chooser::sheet(view, look, w, cx)
 }

@@ -12,13 +12,17 @@ use std::process::{Command, Stdio};
 use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
-use super::general::{FIELD_WIDTH, MenuItem, closed, field, finish, popup};
-use super::widgets::{Look, button, card, row};
+use super::general::{closed, finish};
+use super::widgets::{
+    ButtonVariant, FIELD_WIDTH, Look, SelectItem, action_button, card, chevron_down_icon, select,
+    select_menu, setting_row, text_input_shell,
+};
 use crate::ai_client::{
     self, AiConfig, DEFAULT_GATEWAY, DEFAULT_GATEWAY_MODEL, DEFAULT_KEYCHAIN_ACCOUNT, KeySource,
     Keychain, NoKeychain, ORIGINAL_KEYCHAIN_SERVICE, Provider, Route, SystemKeychain, Wire,
 };
 use crate::app::SharedApp;
+use crate::chrome::palette_from_theme;
 use crate::menubar;
 use crate::prefs::Prefs;
 use crate::text_field::{TextField, TextFieldEvent};
@@ -111,6 +115,10 @@ impl KeyInput {
             self.value.extend(text.chars().filter(|c| !c.is_control()));
             cx.notify();
         }
+    }
+
+    fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 }
 
@@ -315,6 +323,7 @@ pub(super) struct AiPage {
     key: Entity<KeyInput>,
     address: Entity<TextField>,
     model: Entity<TextField>,
+    theme_id: &'static str,
     menu: Menu,
     report: KeyReport,
     models: Vec<String>,
@@ -378,6 +387,7 @@ impl AiPage {
             key,
             address,
             model,
+            theme_id: "",
             menu: Menu::Closed,
             report: KeyReport::pending(),
             models: Vec::new(),
@@ -386,6 +396,34 @@ impl AiPage {
             listings: 0,
             _events: events,
         }
+    }
+
+    pub(super) fn sync_theme(
+        &mut self,
+        prefs: &Prefs,
+        look: Look,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        let theme = prefs.current_theme();
+        if self.theme_id == theme.id {
+            return;
+        }
+        self.theme_id = theme.id;
+        let palette = palette_from_theme(theme);
+        for field in [&self.address, &self.model] {
+            field.update(cx, |f, cx| {
+                f.apply_palette(&palette, ".SystemUIFont", 13.0, 16.0, look.text, look.note);
+                cx.notify();
+            });
+        }
+    }
+
+    pub(super) fn open_smoke_menu(&mut self, name: &str) {
+        self.menu = match name {
+            "format" => Menu::Format,
+            "model" => Menu::Model,
+            _ => Menu::Closed,
+        };
     }
 
     /// Esc: closes an open popup. Returns whether Esc was taken.
@@ -582,18 +620,19 @@ pub(super) fn render(
     view: &SettingsWindow,
     prefs: &Prefs,
     look: Look,
+    w: &Window,
     cx: &mut Context<SettingsWindow>,
 ) -> Div {
     let page = &view.ai;
     let chosen = prefs.ai_format.as_deref().and_then(Wire::named);
     let automatic = format!("Automatic: {}", wire_title(page.report.automatic));
-    let mut formats = vec![MenuItem::choice(
+    let mut formats = vec![SelectItem::choice(
         automatic.clone(),
         chosen.is_none(),
         |this, _, cx| save_format(this, None, cx),
     )];
     for wire in [Wire::OpenAi, Wire::Anthropic] {
-        formats.push(MenuItem::choice(
+        formats.push(SelectItem::choice(
             wire_title(wire),
             chosen == Some(wire),
             move |this, _, cx| save_format(this, Some(wire), cx),
@@ -603,54 +642,44 @@ pub(super) fn render(
         .map_or(automatic, |w| wire_title(w).to_string())
         .into();
 
-    let key_field = div()
-        .w(px(FIELD_WIDTH))
-        .h(px(24.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.edge)
-        .bg(look.ground)
-        .child(page.key.clone());
+    let key_focused = page.key.read(cx).focus_handle().is_focused(w);
+    let address_focused = page.address.read(cx).focus_handle().is_focused(w);
+    let key_field = text_input_shell(look, key_focused, page.key.clone()).w(px(FIELD_WIDTH));
     let key_line = div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(px(10.0))
-        .px(px(13.0))
-        .pb(px(10.0))
+        .px(px(14.0))
+        .pb(px(11.0))
         .text_size(px(11.0))
         .text_color(look.note)
         .child(div().flex_1().min_w_0().child(page.report.note.clone()))
         .when(page.report.saved_here, |d| {
-            d.child(button(
+            d.child(action_button(
                 look,
                 "ai-remove-key",
+                ButtonVariant::Destructive,
+                true,
                 "Remove Key",
                 cx.listener(|this, _: &ClickEvent, _, cx| forget_key(this, cx)),
             ))
         });
 
-    let model_control = div()
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(field(look, &page.model).w(px(FIELD_WIDTH - 28.0)))
-        .child(model_menu(view, look, cx));
-
-    let test_button = button(
+    let show_key_line = !page.report.note.is_empty() || page.report.saved_here;
+    let testing = matches!(page.connection, Connection::Testing);
+    let test_button = action_button(
         look,
         "ai-test",
+        ButtonVariant::Secondary,
+        !testing,
         "Test",
         cx.listener(|this, _: &ClickEvent, _, cx| test_connection(this, cx)),
-    )
-    .when(matches!(page.connection, Connection::Testing), |d| {
-        d.opacity(0.5).cursor_default()
-    });
+    );
 
     div()
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(px(20.0))
         .child(card(
             look,
             "Service",
@@ -658,38 +687,41 @@ pub(super) fn render(
                 div()
                     .flex()
                     .flex_col()
-                    .child(row(
+                    .child(setting_row(
                         look,
                         "API key",
                         "Stored in your keychain and never displayed again.",
                         key_field,
                     ))
-                    .child(key_line),
-                row(
+                    .when(show_key_line, |d| d.child(key_line)),
+                setting_row(
                     look,
                     "Address",
                     "API base URL. Leave blank for the default.",
-                    field(look, &page.address),
+                    text_input_shell(look, address_focused, page.address.clone())
+                        .w(px(FIELD_WIDTH)),
                 ),
-                row(
+                setting_row(
                     look,
                     "Format",
                     "API protocol for requests.",
-                    popup(
+                    select(
                         look,
                         "ai-format",
                         format_title,
                         page.menu == Menu::Format,
                         formats,
-                        |this, open| this.ai.menu = if open { Menu::Format } else { Menu::Closed },
+                        |this, open, _| {
+                            this.ai.menu = if open { Menu::Format } else { Menu::Closed };
+                        },
                         cx,
                     ),
                 ),
-                row(
+                setting_row(
                     look,
                     "Model",
                     "Type a model ID or pick one from the service.",
-                    model_control,
+                    model_combo(view, look, w, cx),
                 ),
             ],
         ))
@@ -700,7 +732,7 @@ pub(super) fn render(
                 div()
                     .flex()
                     .flex_col()
-                    .child(row(
+                    .child(setting_row(
                         look,
                         "Test connection",
                         "Verify the API key, address, format, and model.",
@@ -709,8 +741,8 @@ pub(super) fn render(
                     .when_some(page.connection.note(), |d, note| {
                         d.child(
                             div()
-                                .px(px(13.0))
-                                .pb(px(10.0))
+                                .px(px(14.0))
+                                .pb(px(11.0))
                                 .text_size(px(11.0))
                                 .text_color(look.note)
                                 .child(note.to_owned()),
@@ -720,75 +752,58 @@ pub(super) fn render(
         ))
 }
 
-/// The combo box's list of the service's models.
-fn model_menu(view: &SettingsWindow, look: Look, cx: &mut Context<SettingsWindow>) -> Div {
+/// The combo box's input + list of the service's models using shared Settings kit primitives.
+fn model_combo(
+    view: &SettingsWindow,
+    look: Look,
+    w: &Window,
+    cx: &mut Context<SettingsWindow>,
+) -> Div {
     let page = &view.ai;
     let none = page.models.is_empty();
-    let chevron = div()
-        .id("ai-model-list")
-        .size(px(24.0))
+    let model_focused = page.model.read(cx).focus_handle().is_focused(w);
+    let trigger_row = div()
+        .w(px(FIELD_WIDTH))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look.edge)
-        .bg(look.card)
-        .text_color(look.note)
-        .child("⌄")
-        .when(none, |d| d.opacity(0.4))
-        .when(!none, |d| {
-            d.cursor_pointer()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.ai.menu = Menu::Model;
-                    cx.notify();
-                }))
-        });
-    let mut wrap = div().flex().flex_col().items_end().child(chevron);
+        .gap(px(4.0))
+        .child(
+            text_input_shell(look, model_focused, page.model.clone())
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(action_button(
+            look,
+            "ai-model-list",
+            ButtonVariant::IconSquare,
+            !none,
+            chevron_down_icon(look.note),
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.ai.menu = Menu::Model;
+                cx.notify();
+            }),
+        ));
+    let mut wrap = div().flex().flex_col().child(trigger_row);
     if page.menu == Menu::Model && !none {
         let typed = page.model.read(cx).text().to_string();
-        let mut list = div()
-            .id("ai-model-menu")
-            .w(px(FIELD_WIDTH))
-            .max_h(px(15.0 * 24.0 + 8.0))
-            .overflow_y_scroll()
-            .py(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(look.edge)
-            .bg(look.card)
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.ai.menu = Menu::Closed;
-                cx.notify();
-            }));
-        for (i, name) in page.models.iter().enumerate() {
-            let picked = name.clone();
-            list = list.child(
-                div()
-                    .id(("model", i))
-                    .mx(px(4.0))
-                    .px(px(8.0))
-                    .h(px(24.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(4.0))
-                    .text_size(px(13.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(look.selected))
-                    .child(div().w(px(12.0)).when(*name == typed, |d| d.child("✓")))
-                    .child(div().truncate().child(name.clone()))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.ai.menu = Menu::Closed;
-                        pick_model(this, picked.clone(), cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        wrap = wrap.child(
-            deferred(anchored().snap_to_window_with_margin(px(8.0)).child(list)).with_priority(1),
-        );
+        let items: Vec<SelectItem<SettingsWindow>> = page
+            .models
+            .iter()
+            .map(|name| {
+                let picked = name.clone();
+                SelectItem::choice(name.clone(), *name == typed, move |this, _, cx| {
+                    pick_model(this, picked.clone(), cx);
+                })
+            })
+            .collect();
+        wrap = wrap.child(select_menu(
+            look,
+            "ai-model",
+            FIELD_WIDTH,
+            items,
+            |this, _| this.ai.menu = Menu::Closed,
+            cx,
+        ));
     }
     wrap
 }

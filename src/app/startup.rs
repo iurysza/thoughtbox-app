@@ -108,6 +108,7 @@ pub(super) struct LaunchOptions {
     pub select: Option<SmokeSelection>,
     pub settings_tab: Option<Section>,
     pub settings_scroll: f32,
+    pub settings_menu: Option<String>,
     pub vim: Option<String>,
     pub lab_mode: Option<String>,
     pub lab_scan: bool,
@@ -143,6 +144,7 @@ impl Default for LaunchOptions {
             select: None,
             settings_tab: None,
             settings_scroll: 0.0,
+            settings_menu: None,
             vim: None,
             lab_mode: None,
             lab_scan: false,
@@ -238,6 +240,9 @@ pub(super) fn parse_args() -> LaunchOptions {
             }
             "--settings-scroll" => {
                 opts.settings_scroll = parse_f32_arg(&mut args, "--settings-scroll").max(0.0);
+            }
+            "--settings-menu" => {
+                opts.settings_menu = Some(next_arg(&mut args, "--settings-menu"));
             }
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
