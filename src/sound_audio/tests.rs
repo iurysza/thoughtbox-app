@@ -121,11 +121,11 @@ mod suite {
         );
         assert_eq!(
             StudioAsset::for_ghost(SoundPack::Classic),
-            StudioAsset::ClassicThump
+            StudioAsset::ClassicGhost
         );
         assert_eq!(
             StudioAsset::for_revive(SoundPack::Classic),
-            StudioAsset::ClassicThump
+            StudioAsset::ClassicRevive
         );
 
         let (mech_hi, hi_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::High);
@@ -454,5 +454,162 @@ mod suite {
             }
             assert!(reveal_blocks > 10, "{label} reveal ended too abruptly");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mechanical_ghost_is_exact_clean_reverse_of_revive_and_old_asset_is_removed() {
+        assert!(
+            StudioAsset::GhostPaperBrush.embedded_m4a().is_none(),
+            "GhostPaperBrush must be derived from RevivePaperBrush, not embedded separately"
+        );
+        assert!(
+            StudioAsset::RevivePaperBrush.embedded_m4a().is_some(),
+            "RevivePaperBrush must remain embedded"
+        );
+        let ghost_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/sounds/ghost_paper_brush.m4a");
+        assert!(
+            !ghost_file.exists(),
+            "old bad ghost_paper_brush.m4a asset must be deleted"
+        );
+
+        let revive = decode_asset(StudioAsset::RevivePaperBrush).expect("revive decodes");
+        let ghost = decode_asset(StudioAsset::GhostPaperBrush).expect("ghost reverses revive");
+        let n = revive.frames();
+        assert_eq!(
+            ghost.frames(),
+            n,
+            "ghost and revive must have identical length"
+        );
+        assert!(n >= 10_000, "unexpectedly short mechanical clip: {n}");
+        assert!(ghost.samples.iter().all(|s| s.is_finite()));
+        assert!(revive.samples.iter().all(|s| s.is_finite()));
+
+        // Strict click-free zero-edge fade on reversed Ghost clip.
+        assert_eq!(ghost.samples[0], 0.0, "ghost left frame 0 must be 0.0");
+        assert_eq!(ghost.samples[1], 0.0, "ghost right frame 0 must be 0.0");
+        assert_eq!(
+            ghost.samples[(n - 1) * 2],
+            0.0,
+            "ghost left final frame must be 0.0"
+        );
+        assert_eq!(
+            ghost.samples[(n - 1) * 2 + 1],
+            0.0,
+            "ghost right final frame must be 0.0"
+        );
+
+        // Near-zero DC offset on both channels.
+        for (label, clip) in [("revive", &revive), ("ghost", &ghost)] {
+            let mut sum_l = 0.0_f64;
+            let mut sum_r = 0.0_f64;
+            for f in clip.samples.as_chunks::<2>().0 {
+                sum_l += f64::from(f[0]);
+                sum_r += f64::from(f[1]);
+            }
+            let dc_l = (sum_l / n as f64).abs();
+            let dc_r = (sum_r / n as f64).abs();
+            assert!(
+                dc_l < 1e-4 && dc_r < 1e-4,
+                "{label} DC offset too high: L={dc_l:.2e} R={dc_r:.2e}"
+            );
+        }
+
+        // Exact frame-by-frame reverse symmetry across the full interior outside the 3ms edge fade.
+        let margin = REVERSE_EDGE_FADE_FRAMES;
+        for i in margin..(n - margin) {
+            let rev_i = n - 1 - i;
+            assert!(
+                (ghost.samples[i * 2] - revive.samples[rev_i * 2]).abs() < 1e-5,
+                "left channel mismatch at frame {i}"
+            );
+            assert!(
+                (ghost.samples[i * 2 + 1] - revive.samples[rev_i * 2 + 1]).abs() < 1e-5,
+                "right channel mismatch at frame {i}"
+            );
+        }
+
+        // Mirrored bucket RMS energy across 12 coarse buckets.
+        let buckets = 12usize;
+        let step = n / buckets;
+        let bucket_rms = |clip: &PcmClip, b: usize| -> f32 {
+            let slice = &clip.samples[(b * step * 2)..((b + 1) * step * 2)];
+            (slice.iter().map(|x| x * x).sum::<f32>() / slice.len() as f32).sqrt()
+        };
+        for b in 0..buckets {
+            let g_rms = bucket_rms(&ghost, b);
+            let r_rms = bucket_rms(&revive, buckets - 1 - b);
+            assert!(
+                (g_rms - r_rms).abs() < 0.01,
+                "mirrored envelope bucket {b} diverged: ghost={g_rms:.4} revive={r_rms:.4}"
+            );
+        }
+    }
+
+    #[test]
+    fn classic_ghost_and_revive_decode_cleanly_with_mirrored_direction() {
+        let ghost = decode_asset(StudioAsset::ClassicGhost).expect("classic ghost decodes");
+        let revive = decode_asset(StudioAsset::ClassicRevive).expect("classic revive decodes");
+        let n = ghost.frames();
+        assert_eq!(revive.frames(), n);
+        assert_ne!(ghost.samples, revive.samples);
+
+        for (label, clip) in [("classic_ghost", &ghost), ("classic_revive", &revive)] {
+            assert!(clip.samples.iter().all(|s| s.is_finite()));
+            let peak = clip.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.08 && peak <= 0.45, "{label} peak={peak}");
+            assert_eq!(clip.samples[0], 0.0);
+            assert_eq!(clip.samples[(n - 1) * 2], 0.0);
+            let dc = (clip.samples.iter().map(|&s| f64::from(s)).sum::<f64>()
+                / clip.samples.len() as f64)
+                .abs();
+            assert!(dc < 1e-4, "{label} DC={dc:.2e}");
+        }
+
+        let centroid = |clip: &PcmClip| -> f64 {
+            let mut w = 0.0_f64;
+            let mut e_tot = 0.0_f64;
+            let denom = (n - 1) as f64;
+            for i in 0..n {
+                let s = f64::from(clip.samples[i * 2]);
+                let e = s * s;
+                w += (i as f64 / denom) * e;
+                e_tot += e;
+            }
+            w / e_tot.max(1e-12)
+        };
+        let cg = centroid(&ghost);
+        let cr = centroid(&revive);
+        assert!(
+            cg < 0.46 && cr > 0.52,
+            "expected mirrored centroids, got ghost={cg:.3} revive={cr:.3}"
+        );
+    }
+
+    #[test]
+    fn sound_assets_directory_has_zero_unused_files() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .expect("assets/sounds exists")
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![
+                "beam_airy_silk_loop.m4a",
+                "beam_airy_silk_reveal.m4a",
+                "beam_prism_crystal_loop.m4a",
+                "beam_prism_crystal_reveal.m4a",
+                "beam_tactile_scanner_loop.m4a",
+                "beam_tactile_scanner_reveal.m4a",
+                "beam_warm_filament_loop.m4a",
+                "beam_warm_filament_reveal.m4a",
+                "cycle_mech_tick.wav",
+                "revive_paper_brush.m4a",
+            ]
+        );
     }
 }

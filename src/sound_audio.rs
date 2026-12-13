@@ -22,6 +22,8 @@ pub const BED_FADE_IN_FRAMES: usize = (MIXER_RATE as usize * 250) / 1000;
 pub const BED_FADE_OUT_FRAMES: usize = (MIXER_RATE as usize * 300) / 1000;
 /// Short 20 ms wrap-around seam smooth applied to decoded AAC loop beds.
 const LOOP_SEAM_FRAMES: usize = (MIXER_RATE as usize * 20) / 1000;
+/// Subtle 3 ms raised-cosine edge micro-fade applied when reversing one-shot clips.
+pub const REVERSE_EDGE_FADE_FRAMES: usize = (MIXER_RATE as usize * 3) / 1000;
 /// Maximum simultaneous one-shot voices before stealing the oldest voice.
 const MAX_VOICES: usize = 24;
 /// Maximum simultaneously fading-out loop beds during rapid Settings switching.
@@ -29,13 +31,14 @@ const MAX_RETIRING_BEDS: usize = 4;
 /// Auto-pause the hardware queue after this much continuous silence.
 const IDLE_PAUSE_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Every sound clip the mixer can play: classic synthesis plus 11 embedded studio assets.
+/// Every sound clip the mixer can play: classic synthesis plus 10 embedded studio assets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StudioAsset {
     ClassicTickHigh,
     ClassicTickLow,
     ClassicBoom,
-    ClassicThump,
+    ClassicGhost,
+    ClassicRevive,
     CycleMechTick,
     GhostPaperBrush,
     RevivePaperBrush,
@@ -68,7 +71,7 @@ impl StudioAsset {
     /// Resolves a ghost (dismiss) sound for `pack`.
     pub const fn for_ghost(pack: SoundPack) -> Self {
         match pack {
-            SoundPack::Classic => Self::ClassicThump,
+            SoundPack::Classic => Self::ClassicGhost,
             SoundPack::Mechanical => Self::GhostPaperBrush,
         }
     }
@@ -76,7 +79,7 @@ impl StudioAsset {
     /// Resolves a revive (restore) sound for `pack`.
     pub const fn for_revive(pack: SoundPack) -> Self {
         match pack {
-            SoundPack::Classic => Self::ClassicThump,
+            SoundPack::Classic => Self::ClassicRevive,
             SoundPack::Mechanical => Self::RevivePaperBrush,
         }
     }
@@ -106,7 +109,8 @@ impl StudioAsset {
             SoundName::TickHigh => Self::ClassicTickHigh,
             SoundName::TickLow => Self::ClassicTickLow,
             SoundName::Boom => Self::ClassicBoom,
-            SoundName::Thump => Self::ClassicThump,
+            SoundName::Ghost => Self::ClassicGhost,
+            SoundName::Revive => Self::ClassicRevive,
         }
     }
 
@@ -149,7 +153,6 @@ impl StudioAsset {
             Self::RevealTactileScanner => {
                 include_bytes!("../assets/sounds/beam_tactile_scanner_reveal.m4a")
             }
-            Self::GhostPaperBrush => include_bytes!("../assets/sounds/ghost_paper_brush.m4a"),
             Self::RevivePaperBrush => include_bytes!("../assets/sounds/revive_paper_brush.m4a"),
             _ => return None,
         })
@@ -305,6 +308,32 @@ pub fn seam_smooth_loop(clip: &mut PcmClip, crossfade_frames: usize) {
     }
 }
 
+/// Reverses stereo frames `[L, R]` in place, removes residual DC offset, and applies a
+/// raised-cosine edge micro-fade so frame `0` and the final frame are strictly click-free.
+pub fn reverse_stereo_clip(mut clip: PcmClip, edge_fade_frames: usize) -> PcmClip {
+    let n = clip.frames();
+    if n == 0 {
+        return clip;
+    }
+    for i in 0..(n / 2) {
+        let j = n - 1 - i;
+        clip.samples.swap(i * 2, j * 2);
+        clip.samples.swap(i * 2 + 1, j * 2 + 1);
+    }
+    remove_dc_offset(&mut clip);
+    let window = edge_fade_frames.min(n / 4);
+    for i in 0..window {
+        let g = raised_cosine(i as f32 / window as f32);
+        let h = i * 2;
+        clip.samples[h] *= g;
+        clip.samples[h + 1] *= g;
+        let t = (n - 1 - i) * 2;
+        clip.samples[t] *= g;
+        clip.samples[t + 1] *= g;
+    }
+    clip
+}
+
 /// Decodes any [`StudioAsset`] into stereo 48 kHz PCM.
 pub fn decode_asset(asset: StudioAsset) -> Option<PcmClip> {
     match asset {
@@ -315,7 +344,12 @@ pub fn decode_asset(asset: StudioAsset) -> Option<PcmClip> {
             Some(PcmClip::from_mono(&render_classic(SoundName::TickLow)))
         }
         StudioAsset::ClassicBoom => Some(PcmClip::from_mono(&render_classic(SoundName::Boom))),
-        StudioAsset::ClassicThump => Some(PcmClip::from_mono(&render_classic(SoundName::Thump))),
+        StudioAsset::ClassicGhost => Some(PcmClip::from_mono(&render_classic(SoundName::Ghost))),
+        StudioAsset::ClassicRevive => Some(PcmClip::from_mono(&render_classic(SoundName::Revive))),
+        StudioAsset::GhostPaperBrush => {
+            let revive = decode_asset(StudioAsset::RevivePaperBrush)?;
+            Some(reverse_stereo_clip(revive, REVERSE_EDGE_FADE_FRAMES))
+        }
         other => {
             if let Some(wav_bytes) = other.embedded_wav() {
                 decode_wav_pcm16_to_stereo(wav_bytes)
@@ -324,6 +358,8 @@ pub fn decode_asset(asset: StudioAsset) -> Option<PcmClip> {
                 if other.is_loop_bed() {
                     remove_dc_offset(&mut clip);
                     seam_smooth_loop(&mut clip, LOOP_SEAM_FRAMES);
+                    remove_dc_offset(&mut clip);
+                } else if other == StudioAsset::RevivePaperBrush {
                     remove_dc_offset(&mut clip);
                 }
                 Some(clip)

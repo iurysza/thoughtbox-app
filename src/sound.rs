@@ -1,14 +1,13 @@
-//! Sound effects: the tick as alternatives change, the boom and the thump.
+//! Sound effects: the tick as alternatives change, the boom, and the smooth ghost/revive pair.
 //!
 //! Ported from the original Write On (`web/src/fx/sound.ts`, `web/src/doc/tone.ts`).
 //!
 //! - [`ToneSession`] decides whether a change of variant ticks high or low. Within a
 //!   burst of changes the tick is low only when the text comes back to the variant the
 //!   burst began on (its home). A pause longer than the idle time starts a new burst.
-//! - [`render`] synthesises each sound in pure Rust, following the original's Web Audio
-//!   graphs: a triangle blip for the ticks, a falling sine with band-passed noise for the
-//!   boom, a noise swell cut by a low sine for the thump. [`wav`] wraps the samples in a
-//!   16-bit mono WAV file.
+//! - [`render`] synthesises each classic sound in pure Rust: a triangle blip for the ticks,
+//!   a falling sine with band-passed noise for the boom, and a symmetrical soft-felt air
+//!   and warm-harmonic brush pair for ghost/revive. [`wav`] wraps samples in a 16-bit mono WAV.
 //! - [`Sound`] plays both classic synthesized effects and embedded studio sound packs
 //!   through a persistent native macOS AudioToolbox low-latency mixer, off the calling
 //!   thread, only when sound is enabled. Under `cargo test`, with `THOUGHTBOX_SILENT` or
@@ -152,18 +151,20 @@ pub enum SoundName {
     TickHigh,
     TickLow,
     Boom,
-    Thump,
+    Ghost,
+    Revive,
 }
 
 impl SoundName {
-    pub const ALL: [SoundName; 4] = [
+    pub const ALL: [SoundName; 5] = [
         SoundName::TickHigh,
         SoundName::TickLow,
         SoundName::Boom,
-        SoundName::Thump,
+        SoundName::Ghost,
+        SoundName::Revive,
     ];
 
-    /// The original's names: `tick-high`, `tick-low`, `boom`, `thump`.
+    /// Classic sound names: `tick-high`, `tick-low`, `boom`, `ghost`, `revive`.
     pub fn parse(name: &str) -> Option<SoundName> {
         SoundName::ALL.into_iter().find(|s| s.as_str() == name)
     }
@@ -182,7 +183,8 @@ impl SoundName {
             SoundName::TickHigh => "tick-high",
             SoundName::TickLow => "tick-low",
             SoundName::Boom => "boom",
-            SoundName::Thump => "thump",
+            SoundName::Ghost => "ghost",
+            SoundName::Revive => "revive",
         }
     }
 
@@ -190,7 +192,8 @@ impl SoundName {
     pub fn seconds(self) -> f64 {
         match self {
             SoundName::TickHigh | SoundName::TickLow => 0.05,
-            SoundName::Boom | SoundName::Thump => 0.7,
+            SoundName::Boom => 0.7,
+            SoundName::Ghost | SoundName::Revive => 0.19,
         }
     }
 
@@ -214,7 +217,8 @@ pub fn render(name: SoundName) -> Vec<f32> {
         SoundName::TickHigh => tick(1900.0, frames),
         SoundName::TickLow => tick(1500.0, frames),
         SoundName::Boom => boom(frames, &mut Noise::new(0x5EED_B00B)),
-        SoundName::Thump => thump(frames, &mut Noise::new(0x7407_1E55)),
+        SoundName::Ghost => velvet_brush(frames, BrushDirection::GhostOut, 0xC1A5_51D2),
+        SoundName::Revive => velvet_brush(frames, BrushDirection::ReviveIn, 0xC1A5_51D3),
     };
     samples.into_iter().map(|s| s as f32).collect()
 }
@@ -348,42 +352,148 @@ fn boom(frames: usize, noise: &mut Noise) -> Vec<f64> {
     out
 }
 
-fn thump(frames: usize, noise: &mut Noise) -> Vec<f64> {
-    let cut = 0.14;
-    let mut out = vec![0.0; frames];
+#[derive(Clone, Copy)]
+enum BrushDirection {
+    /// Smoothly tuck a word away: warm D/G felt-harmonic roll dimming decisively into silence.
+    GhostOut,
+    /// Smoothly bring a word back: mirror upward felt-harmonic bloom with a feather-soft settle.
+    ReviveIn,
+}
 
-    // The rush: noise between 1 and 3 kHz swelling until the cut.
-    let mut band = Band::new(1000.0, 3000.0);
-    for (i, sample) in out.iter_mut().enumerate() {
-        let t = time(i);
-        if t >= cut + 0.01 {
-            break;
-        }
-        let level = if t < cut {
-            exponential(t, 0.0, 0.005, cut, 0.5)
-        } else {
-            0.0
-        };
-        *sample += level * band.next(noise.signed());
+/// Smooth asymmetric silk bell with zero-slope start and end.
+fn silk_env(u: f64, peak_u: f64, decay_pow: f64) -> f64 {
+    if u <= 0.0 || u >= 1.0 {
+        return 0.0;
+    }
+    if u < peak_u {
+        let x = u / peak_u;
+        (0.5 * std::f64::consts::PI * x).sin().powi(2)
+    } else {
+        let x = (u - peak_u) / (1.0 - peak_u);
+        (0.5 * std::f64::consts::PI * x).cos().powf(decay_pow)
+    }
+}
+
+/// Smooth `sin^2` sub-window active on `[start, end]`, zero outside.
+fn sub_window(u: f64, start: f64, end: f64) -> f64 {
+    if u <= start || u >= end {
+        return 0.0;
+    }
+    let x = (u - start) / (end - start);
+    (std::f64::consts::PI * x).sin().powi(2)
+}
+
+/// Synthesises the Classic pack's calm, warm, tactile Ghost <-> Revive pair:
+/// overlapping static quartal/fifth felt-harmonics in the warm D/G register (`D5/A4` <-> `G4/D4`,
+/// zero pitch bend) layered with a feather-light wide silk air halo (non-resonant 1-pole filters,
+/// zero low-mid noise mud).
+fn velvet_brush(frames: usize, direction: BrushDirection, seed: u64) -> Vec<f64> {
+    if frames < 2 {
+        return vec![0.0; frames];
+    }
+    const HI_MAIN: f64 = 587.33; // D5
+    const HI_FIFTH: f64 = 440.0; // A4
+    const LO_MAIN: f64 = 392.0; // G4
+    const LO_WARM: f64 = 293.66; // D4
+    const AIR_HP_HZ: f64 = 1250.0;
+    const TONE_GAIN: f64 = 0.19;
+    const AIR_GAIN: f64 = 0.032;
+
+    let is_revive = matches!(direction, BrushDirection::ReviveIn);
+    let mut noise = Noise::new(seed);
+    let mut hp = OnePoleHp::default();
+    let mut lp1 = OnePoleLp::default();
+    let mut lp2 = OnePoleLp::default();
+
+    // Prime the high-pass filter so frame 0 has zero cold-start transient.
+    for _ in 0..128 {
+        hp.next(noise.gaussian(), AIR_HP_HZ);
     }
 
-    // The thud at the cut: 98 Hz.
+    let mut out = vec![0.0_f64; frames];
+    let denom = (frames - 1) as f64;
+    let rate = f64::from(RATE);
+
     for (i, sample) in out.iter_mut().enumerate() {
-        let t = time(i);
-        if t < cut {
-            continue;
-        }
-        if t >= cut + 0.5 {
-            break;
-        }
-        let level = if t < cut + 0.003 {
-            linear(t, cut, 0.0, cut + 0.003, 0.93)
+        let u = i as f64 / denom;
+        let t = i as f64 / rate;
+
+        // Ghost blooms gently early and tucks away decisively; Revive swells and settles softly.
+        let master = if is_revive {
+            silk_env(u, 0.62, 2.0)
         } else {
-            decay(t, cut + 0.003, 0.93, 0.055)
+            silk_env(u, 0.32, 2.6)
         };
-        *sample += level * sine(98.0 * (t - cut));
+
+        let hi_voice = 0.62 * sine(HI_MAIN * t) + 0.38 * sine(HI_FIFTH * t);
+        let lo_voice = 0.68 * sine(LO_MAIN * t) + 0.32 * sine(LO_WARM * t);
+
+        let harm = if is_revive {
+            let w_first = sub_window(u, 0.04, 0.68);
+            let w_second = sub_window(u, 0.22, 1.0);
+            // Gentle upper-harmonic warmth on Revive's crest gives clear directional lift.
+            let sheen =
+                w_second * (0.13 * sine(HI_MAIN * 2.0 * t) + 0.06 * sine(HI_FIFTH * 2.0 * t));
+            w_first * lo_voice + w_second * hi_voice + sheen
+        } else {
+            let w_first = sub_window(u, 0.0, 0.58);
+            let w_second = sub_window(u, 0.14, 0.94);
+            // Ghost rolls off upper harmonics early so the tail dissolves purely into warmth.
+            let sheen = w_first * 0.04 * sine(HI_MAIN * 2.0 * t);
+            w_first * hi_voice + w_second * lo_voice + sheen
+        };
+
+        // Feather-light wide silk air halo (1250 Hz HP eliminates low-mid boxiness completely).
+        let glide = 0.5 * (1.0 - (std::f64::consts::PI * u).cos());
+        let lp_hz = if is_revive {
+            1350.0 * (3900.0_f64 / 1350.0).powf(glide)
+        } else {
+            3000.0 * (1150.0_f64 / 3000.0).powf(glide)
+        };
+        let x = hp.next(noise.gaussian(), AIR_HP_HZ);
+        let air = lp2.next(lp1.next(x, lp_hz), lp_hz * 1.2);
+
+        *sample = master * (TONE_GAIN * harm + AIR_GAIN * air);
+    }
+
+    let dc = out.iter().sum::<f64>() / frames as f64;
+    for s in &mut out {
+        *s -= dc;
+    }
+    let edge = ((RATE as usize * 6) / 1000).min(frames / 4);
+    for i in 0..edge {
+        let g = 0.5 * (1.0 - (std::f64::consts::PI * i as f64 / edge as f64).cos());
+        out[i] *= g;
+        out[frames - 1 - i] *= g;
     }
     out
+}
+
+/// Non-resonant 1-pole smoothing low-pass filter (6 dB/oct, zero resonance).
+#[derive(Default)]
+struct OnePoleLp {
+    y: f64,
+}
+
+impl OnePoleLp {
+    fn next(&mut self, x: f64, cutoff_hz: f64) -> f64 {
+        let clamped = cutoff_hz.clamp(20.0, f64::from(RATE) * 0.42);
+        let a = 1.0 - (-std::f64::consts::TAU * clamped / f64::from(RATE)).exp();
+        self.y += a * (x - self.y);
+        self.y
+    }
+}
+
+/// Non-resonant 1-pole high-pass filter derived from [`OnePoleLp`].
+#[derive(Default)]
+struct OnePoleHp {
+    lp: OnePoleLp,
+}
+
+impl OnePoleHp {
+    fn next(&mut self, x: f64, cutoff_hz: f64) -> f64 {
+        x - self.lp.next(x, cutoff_hz)
+    }
 }
 
 /// A small deterministic noise source (xorshift64*).
@@ -406,6 +516,12 @@ impl Noise {
     /// Uniform in -1..1, as `Math.random() * 2 - 1`.
     fn signed(&mut self) -> f64 {
         self.unit() * 2.0 - 1.0
+    }
+
+    /// Smooth CLT Gaussian approximation (mean 0, std ~1) for silky, non-grainy air texture.
+    fn gaussian(&mut self) -> f64 {
+        let sum = self.unit() + self.unit() + self.unit() + self.unit() + self.unit() + self.unit();
+        (sum - 3.0) * std::f64::consts::SQRT_2
     }
 }
 
@@ -549,7 +665,8 @@ impl Sound {
                 StudioAsset::ClassicTickHigh,
                 StudioAsset::ClassicTickLow,
                 StudioAsset::ClassicBoom,
-                StudioAsset::ClassicThump,
+                StudioAsset::ClassicGhost,
+                StudioAsset::ClassicRevive,
             ]);
         }
         ready
@@ -561,10 +678,6 @@ impl Sound {
 
     pub fn boom(&self) -> Played {
         self.play(SoundName::Boom)
-    }
-
-    pub fn thump(&self) -> Played {
-        self.play(SoundName::Thump)
     }
 
     /// Plays `name` on the low-latency mixer and returns at once.
@@ -886,7 +999,8 @@ mod tests {
         assert_eq!(render(SoundName::TickHigh).len(), 2400);
         assert_eq!(render(SoundName::TickLow).len(), 2400);
         assert_eq!(render(SoundName::Boom).len(), 33_600);
-        assert_eq!(render(SoundName::Thump).len(), 33_600);
+        assert_eq!(render(SoundName::Ghost).len(), 9_120);
+        assert_eq!(render(SoundName::Revive).len(), 9_120);
         for name in SoundName::ALL {
             let a = render(name);
             assert_eq!(a, render(name), "{name} is deterministic");
@@ -921,19 +1035,59 @@ mod tests {
         assert!(peak_in(&boom, 0.65, 0.7) < 1e-3, "stopped at 650 ms");
     }
 
+    fn energy_centroid(samples: &[f32]) -> f64 {
+        let mut weighted = 0.0_f64;
+        let mut total = 0.0_f64;
+        let denom = (samples.len().saturating_sub(1)).max(1) as f64;
+        for (i, &s) in samples.iter().enumerate() {
+            let e = f64::from(s) * f64::from(s);
+            weighted += (i as f64 / denom) * e;
+            total += e;
+        }
+        weighted / total.max(1e-12)
+    }
+
     #[test]
-    fn the_thump_swells_then_hits_at_the_cut() {
-        let thump = render(SoundName::Thump);
-        assert!(peak_in(&thump, 0.0, 0.02) < 0.05, "starts quiet");
+    fn classic_ghost_and_revive_are_smooth_symmetrical_and_zero_dc() {
+        let ghost = render(SoundName::Ghost);
+        let revive = render(SoundName::Revive);
+        assert_eq!(ghost.len(), revive.len());
+        assert_ne!(ghost, revive, "ghost and revive must be distinct");
+
+        for (label, samples) in [("ghost", &ghost), ("revive", &revive)] {
+            assert_eq!(samples[0], 0.0, "{label} starts silently");
+            assert_eq!(samples[samples.len() - 1], 0.0, "{label} ends silently");
+            let p = peak(samples);
+            assert!((0.08..=0.45).contains(&p), "{label} peak={p} out of range");
+            let dc =
+                (samples.iter().map(|&s| f64::from(s)).sum::<f64>() / samples.len() as f64).abs();
+            assert!(dc < 1e-4, "{label} DC offset too high: {dc:.2e}");
+        }
+
+        let c_ghost = energy_centroid(&ghost);
+        let c_revive = energy_centroid(&revive);
         assert!(
-            peak_in(&thump, 0.10, 0.14) > peak_in(&thump, 0.0, 0.04),
-            "the rush swells"
+            c_ghost < 0.46,
+            "ghost blooms early and glides out: {c_ghost:.3}"
         );
-        assert!(peak_in(&thump, 0.14, 0.16) > 0.6, "the thud at the cut");
-        assert!(peak_in(&thump, 0.64, 0.7) < 0.01, "faded by the end");
-        // The thud alone, after the rush stops: 98 Hz.
-        let hz = crossings(&thump, 0.16, 0.30) / 2.0;
-        assert!((hz - 98.0).abs() < 10.0, "thud at 98 Hz, got {hz}");
+        assert!(
+            c_revive > 0.52,
+            "revive swells in and settles softly: {c_revive:.3}"
+        );
+        assert!(
+            ((c_ghost + c_revive) - 1.0).abs() < 0.12,
+            "ghost ({c_ghost:.3}) and revive ({c_revive:.3}) should mirror around 0.5"
+        );
+
+        // Ghost dims downward in frequency; Revive brightens upward.
+        assert!(
+            crossings(&ghost, 0.02, 0.07) > crossings(&ghost, 0.11, 0.16),
+            "ghost should glide downward in brightness"
+        );
+        assert!(
+            crossings(&revive, 0.11, 0.16) > crossings(&revive, 0.02, 0.07),
+            "revive should glide upward in brightness"
+        );
     }
 
     #[test]
@@ -1001,7 +1155,8 @@ mod tests {
         assert_eq!(on.stop_scan_bed(), Played::Silent);
 
         let mut muted = Sound::with_output(false, Output::AudioQueue);
-        assert_eq!(muted.thump(), Played::Muted);
+        assert_eq!(muted.play_ghost(SoundPack::Classic), Played::Muted);
+        assert_eq!(muted.play_revive(SoundPack::Classic), Played::Muted);
         assert_eq!(muted.prepare(), Played::Muted);
         assert_eq!(
             muted.play_cycle(SoundPack::Mechanical, Tone::Low),

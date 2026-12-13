@@ -206,7 +206,7 @@ impl EffectsPort {
                 #[cfg(feature = "test-support")]
                 {
                     let name = match prefs.sound_pack {
-                        crate::prefs::SoundPack::Classic => "thump",
+                        crate::prefs::SoundPack::Classic => "ghost",
                         crate::prefs::SoundPack::Mechanical => "ghost-paper",
                     };
                     self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
@@ -227,7 +227,7 @@ impl EffectsPort {
                 #[cfg(feature = "test-support")]
                 {
                     let name = match prefs.sound_pack {
-                        crate::prefs::SoundPack::Classic => "thump",
+                        crate::prefs::SoundPack::Classic => "revive",
                         crate::prefs::SoundPack::Mechanical => "revive-paper",
                     };
                     self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
