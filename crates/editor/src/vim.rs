@@ -4,6 +4,7 @@
 use crate::blocks::{Pos, delete_range, extract_runs, extract_text, insert_runs, insert_text};
 use crate::chars::{Grapheme, graphemes, is_space, is_vim_word};
 use crate::model::{Block, Groups, Run};
+use crate::vim_ops::{materialize_block, restore_nested_groups};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
@@ -620,20 +621,15 @@ fn lines_of(blocks: &[Block], from: usize, to: usize, groups: Option<&Groups>) -
             {
                 if let Some(g) = groups.get(v) {
                     saved_groups.insert(v.clone(), g.clone());
-                    for (_, inner_runs) in &g.saved_runs {
-                        for r in inner_runs {
-                            for iv in [&r.sentence_vid, &r.vid].into_iter().flatten() {
-                                if let Some(ig) = groups.get(iv) {
-                                    saved_groups.insert(iv.clone(), ig.clone());
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
         runs.push(extract_runs(blocks, Pos::new(b, 0), Pos::new(b, block.len())).remove(0));
         texts.push(block.text());
+    }
+    if let Some(groups) = groups {
+        let visible = saved_groups.iter().map(|(id, _)| id.to_owned()).collect();
+        restore_nested_groups(visible, groups, &mut saved_groups);
     }
     Register {
         text: texts.join("\n"),
@@ -735,43 +731,6 @@ pub fn delete_chars(blocks: &[Block], pos: Pos, count: usize) -> Option<VimEdit>
     ))
 }
 
-fn materialize(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups) -> Block {
-    let mut copy = saved.clone();
-    let take = |vid: &str, active: &mut Groups| -> bool {
-        let Some(g) = saved_groups.and_then(|s| s.get(vid)) else {
-            return false;
-        };
-        if active.contains(vid) {
-            return false;
-        }
-        active.insert(vid.to_string(), g.clone());
-        true
-    };
-    if let Some(v) = copy.vid.clone()
-        && !take(&v, active)
-    {
-        copy.vid = None;
-    }
-    let mut claimed: Vec<String> = Vec::new();
-    for run in copy.runs.iter_mut() {
-        if let Some(v) = run.sentence_vid.clone() {
-            if claimed.contains(&v) || take(&v, active) {
-                claimed.push(v);
-            } else {
-                run.sentence_vid = None;
-            }
-        }
-        if let Some(v) = run.vid.clone() {
-            if claimed.contains(&v) || take(&v, active) {
-                claimed.push(v);
-            } else {
-                run.vid = None;
-            }
-        }
-    }
-    copy
-}
-
 /// `p` / `P`. Returns the blocks, the caret and, for linewise puts, the groups with any the
 /// register brought back.
 pub fn put_register(
@@ -792,7 +751,7 @@ pub fn put_register(
                 Some(saved) => added.extend(
                     saved
                         .iter()
-                        .map(|b| materialize(b, register.groups.as_ref(), &mut next_groups)),
+                        .map(|b| materialize_block(b, register.groups.as_ref(), &mut next_groups)),
                 ),
                 None => {
                     let lines: Vec<Vec<Run>> = register.runs.clone().unwrap_or_else(|| {

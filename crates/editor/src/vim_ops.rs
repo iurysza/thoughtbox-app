@@ -775,39 +775,61 @@ fn register_to_blocks(register: &Register, active: &mut Groups) -> Vec<Block> {
         .collect()
 }
 
-fn materialize_block(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups) -> Block {
-    let mut copy = saved.clone();
-    let take = |vid: &str, active: &mut Groups| -> bool {
-        let Some(g) = saved_groups.and_then(|s| s.get(vid)) else {
-            return false;
+/// Keep IDs referenced by inactive runs as well as IDs visible in the copied block.
+pub(crate) fn restore_nested_groups(
+    mut pending: Vec<String>,
+    source: &Groups,
+    target: &mut Groups,
+) {
+    while let Some(id) = pending.pop() {
+        let Some(group) = source.get(&id) else {
+            continue;
         };
-        if active.contains(vid) {
-            return false;
+        for (_, runs) in &group.saved_runs {
+            for id in runs
+                .iter()
+                .flat_map(|run| [&run.vid, &run.sentence_vid])
+                .flatten()
+            {
+                if !target.contains(id)
+                    && let Some(nested) = source.get(id)
+                {
+                    target.insert(id.clone(), nested.clone());
+                    pending.push(id.clone());
+                }
+            }
         }
-        active.insert(vid.to_string(), g.clone());
-        true
-    };
-    if let Some(v) = copy.vid.clone()
-        && !take(&v, active)
-    {
-        copy.vid = None;
     }
-    let mut claimed: Vec<String> = Vec::new();
-    for run in copy.runs.iter_mut() {
-        if let Some(v) = run.sentence_vid.clone() {
-            if claimed.contains(&v) || take(&v, active) {
-                claimed.push(v);
-            } else {
-                run.sentence_vid = None;
-            }
+}
+
+pub(crate) fn materialize_block(
+    saved: &Block,
+    source: Option<&Groups>,
+    active: &mut Groups,
+) -> Block {
+    let mut copy = saved.clone();
+    let mut claimed = Vec::new();
+    let mut take = |reference: &mut Option<String>| {
+        let Some(id) = reference.as_ref() else { return };
+        if claimed.contains(id) {
+            return;
         }
-        if let Some(v) = run.vid.clone() {
-            if claimed.contains(&v) || take(&v, active) {
-                claimed.push(v);
-            } else {
-                run.vid = None;
-            }
+        if let Some(group) = source.and_then(|groups| groups.get(id))
+            && !active.contains(id)
+        {
+            active.insert(id.clone(), group.clone());
+            claimed.push(id.clone());
+        } else {
+            *reference = None;
         }
+    };
+    take(&mut copy.vid);
+    for run in &mut copy.runs {
+        take(&mut run.sentence_vid);
+        take(&mut run.vid);
+    }
+    if let Some(source) = source {
+        restore_nested_groups(claimed, source, active);
     }
     copy
 }
