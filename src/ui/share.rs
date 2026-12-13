@@ -13,10 +13,8 @@ use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
 use crate::design::keycap;
 use crate::panels::{PanelAction, PanelCallback};
 use crate::prefs::Prefs;
-use crate::share::{ShareMenuItem, SharePlatform, XShareSummary, menu_items};
+use crate::share::{ShareMenuItem, SharePlatform, XShareCheck, menu_items};
 use crate::state::ShareRow;
-
-pub(crate) const TWITTER_THREAD_ROW_ID: &str = "twitter-thread";
 
 #[cfg(feature = "test-support")]
 pub(crate) type ControlBounds = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
@@ -25,7 +23,6 @@ pub(crate) struct ShareProps {
     pub palette: ThemePalette,
     pub prefs: Prefs,
     pub rows: Vec<ShareRow>,
-    pub x_notice: Option<String>,
     pub selected: usize,
     pub on_action: PanelCallback,
 }
@@ -56,48 +53,40 @@ fn command_and_label(item: ShareMenuItem) -> (&'static str, &'static str) {
     }
 }
 
-/// The rows the popover shows, in order. When the piece exceeds X's direct web-intent
-/// limit, the Twitter row switches to `Copy & Open X (⌘V)` and adds `Copy as Thread (N posts)`
-/// so long writing never opens a broken blank X dialog.
-pub(crate) fn rows(prefs: &Prefs, x_summary: &XShareSummary) -> Vec<ShareRow> {
-    let has_text = x_summary.has_text();
-    let x_over_limit = has_text && !x_summary.fits_intent;
-    let mut out = Vec::new();
-    for item in menu_items(
+/// The rows the popover shows, in order. Twitter is disabled with a calm inline
+/// `"Too long"` reason when the piece exceeds X's post/URL limit, keeping the exact
+/// original row layout without adding extra rows or banners.
+pub(crate) fn rows(prefs: &Prefs, x_check: &XShareCheck) -> Vec<ShareRow> {
+    let has_text = x_check.has_text();
+    menu_items(
         prefs.share_threads,
         prefs.share_linkedin,
         prefs.share_obsidian,
-    ) {
-        let (command, default_label) = command_and_label(item);
-        let label = if item == ShareMenuItem::Platform(SharePlatform::Twitter) && x_over_limit {
-            "Copy & Open X (\u{2318}V)".to_string()
-        } else {
-            default_label.to_string()
+    )
+    .into_iter()
+    .map(|item| {
+        let (command, label) = command_and_label(item);
+        let is_twitter = item == ShareMenuItem::Platform(SharePlatform::Twitter);
+        let enabled = match item {
+            ShareMenuItem::Export => true,
+            ShareMenuItem::Platform(SharePlatform::Twitter) => x_check.fits,
+            _ => has_text,
         };
-        out.push(ShareRow {
+        let detail = (is_twitter && x_check.is_too_long()).then(|| "Too long".to_string());
+        ShareRow {
             id: item.id().to_string(),
-            label,
+            label: label.to_string(),
             keys: prefs
                 .keybindings
                 .keys_for(command)
                 .into_iter()
                 .next()
                 .unwrap_or_default(),
-            enabled: item == ShareMenuItem::Export || has_text,
-        });
-        if item == ShareMenuItem::Platform(SharePlatform::Twitter)
-            && x_over_limit
-            && x_summary.thread_posts > 1
-        {
-            out.push(ShareRow {
-                id: TWITTER_THREAD_ROW_ID.to_string(),
-                label: format!("Copy as Thread ({} posts)", x_summary.thread_posts),
-                keys: String::new(),
-                enabled: true,
-            });
+            enabled,
+            detail,
         }
-    }
-    out
+    })
+    .collect()
 }
 
 fn row_action(row: &ShareRow) -> PanelAction {
@@ -124,10 +113,6 @@ const LINKEDIN_RECT_PATH: &str = "M-4.94 -7.59H4.94A2.65 2.65 0 0 1 7.59 -4.94V4
 const LINKEDIN_DOT_PATH: &str = "M-2.77 -3.72A.8 .8 0 1 1 -4.37 -3.72A.8 .8 0 1 1 -2.77 -3.72Z";
 const LINKEDIN_LETTERS_PATH: &str =
     "M-3.58 -1.07V3.65M-.24 -1.07V3.65M-.24 1.06A2.13 2.13 0 0 1 4.02 1.06V3.65";
-const THREAD_TOP_DOT_PATH: &str = "M-3.9 -4.2A1.6 1.6 0 1 1 -7.1 -4.2A1.6 1.6 0 1 1 -3.9 -4.2Z";
-const THREAD_BOT_DOT_PATH: &str = "M-3.9 4.2A1.6 1.6 0 1 1 -7.1 4.2A1.6 1.6 0 1 1 -3.9 4.2Z";
-const THREAD_STEM_PATH: &str = "M-5.5 -1.4V1.4";
-const THREAD_LINES_PATH: &str = "M-1.2 -5.0H6.6M-1.2 -2.2H4.2M-1.2 3.0H6.6M-1.2 5.8H3.4";
 
 /// `stroke-width: 1.72` in viewBox units.
 const ICON_STROKE: f32 = 1.72;
@@ -142,16 +127,6 @@ enum Paint {
 fn icon(id: &str) -> (f32, f32, &'static [(&'static str, Paint)]) {
     match id {
         "twitter" => (0.0, 24.0, &[(TWITTER_BIRD_PATH, Paint::Solid)]),
-        TWITTER_THREAD_ROW_ID => (
-            -10.0,
-            20.0,
-            &[
-                (THREAD_TOP_DOT_PATH, Paint::Solid),
-                (THREAD_BOT_DOT_PATH, Paint::Solid),
-                (THREAD_STEM_PATH, Paint::Line),
-                (THREAD_LINES_PATH, Paint::Line),
-            ],
-        ),
         "threads" => (0.0, 24.0, &[(THREADS_PATH, Paint::Solid)]),
         "obsidian" => (
             0.0,
@@ -411,13 +386,13 @@ impl Render for Share {
             palette,
             prefs,
             rows,
-            x_notice,
             selected,
             on_action,
         } = p;
         let scale = ui_scale(prefs);
         let row_lit = palette.row_lit_hsla();
         let off_text = hsla_hex_alpha(palette.text, 0.3);
+        let off_detail = hsla_hex_alpha(palette.text, 0.36);
         let off_keys = hsla_hex_alpha(palette.text, 0.18);
 
         let row_el = |i: usize, row: &ShareRow| {
@@ -461,7 +436,18 @@ impl Render for Share {
                         .child(icon_view(row.id.clone(), icon_color, 15.0 * scale))
                         .child(row.label.clone()),
                 )
-                .when(!row.keys.is_empty(), |d| {
+                .when_some(row.detail.as_ref(), |d, detail| {
+                    d.child(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_size(px(11.5 * scale))
+                            .line_height(px(32.0 * scale))
+                            .text_color(off_detail)
+                            .whitespace_nowrap()
+                            .child(detail.clone()),
+                    )
+                })
+                .when(row.detail.is_none() && !row.keys.is_empty(), |d| {
                     d.child(keycap::inline(&row.keys, keys_color, 12.0 * scale))
                 });
             #[cfg(feature = "test-support")]
@@ -474,42 +460,6 @@ impl Render for Share {
         };
 
         let mut menu = div().flex().flex_col();
-        if let Some(notice) = x_notice {
-            menu = menu
-                .child(
-                    div()
-                        .px(px(10.0))
-                        .pt(px(5.0))
-                        .pb(px(6.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded(px(3.0))
-                                .bg(palette.review_hsla()),
-                        )
-                        .child(
-                            div()
-                                .font_family(MONO_FONT)
-                                .text_size(px(11.0 * scale))
-                                .line_height(px(15.0 * scale))
-                                .text_color(palette.dim_text_hsla())
-                                .whitespace_nowrap()
-                                .child(notice.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .mb(px(4.0))
-                        .mx(px(6.0))
-                        .h(px(1.0))
-                        .bg(palette.card_divider_hsla()),
-                );
-        }
         let export_at = rows.iter().position(|r| r.id == ShareMenuItem::Export.id());
         for (i, row) in rows.iter().enumerate() {
             if Some(i) == export_at {
@@ -569,44 +519,30 @@ mod tests {
 
     #[test]
     fn defaults_show_twitter_and_export_only() {
-        let short = crate::share::x_share_summary("Short calm note.");
+        let short = crate::share::x_share_check("Short calm note.");
         let r = rows(&Prefs::default(), &short);
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
         assert_eq!(r[0].keys, "Ctrl+Shift+P");
+        assert_eq!(r[0].detail, None);
         assert_eq!(r[1].label, "Export…");
         assert_eq!(r[1].keys, "Ctrl+U");
+        assert_eq!(r[1].detail, None);
         assert!(r.iter().all(|r| r.enabled));
     }
 
     #[test]
-    fn over_limit_doc_shows_copy_and_thread_actions() {
-        let long = crate::share::x_share_summary(&"Calm writing takes time. ".repeat(40));
-        assert!(!long.fits_intent);
-        assert!(long.thread_posts > 1);
+    fn over_limit_doc_keeps_two_rows_with_twitter_disabled_and_too_long_detail() {
+        let long = crate::share::x_share_check(&"Calm writing takes time. ".repeat(40));
+        assert!(long.is_too_long());
         let r = rows(&Prefs::default(), &long);
-        assert_eq!(ids(&r), ["twitter", "twitter-thread", "export"]);
-        assert_eq!(r[0].label, "Copy & Open X (\u{2318}V)");
-        assert_eq!(r[0].keys, "Ctrl+Shift+P");
-        assert_eq!(
-            r[1].label,
-            format!("Copy as Thread ({} posts)", long.thread_posts)
-        );
-        assert_eq!(row_action(&r[0]), PanelAction::ShareTo("twitter".into()));
-        assert_eq!(
-            row_action(&r[1]),
-            PanelAction::ShareTo("twitter-thread".into())
-        );
-
-        // Single-post oversized URL omits the thread row (only Copy & Open X).
-        let single_over = XShareSummary {
-            weighted_chars: 220,
-            fits_intent: false,
-            thread_posts: 1,
-        };
-        let r2 = rows(&Prefs::default(), &single_over);
-        assert_eq!(ids(&r2), ["twitter", "export"]);
-        assert_eq!(r2[0].label, "Copy & Open X (\u{2318}V)");
+        assert_eq!(ids(&r), ["twitter", "export"]);
+        assert_eq!(r[0].label, "Twitter");
+        assert!(!r[0].enabled);
+        assert_eq!(r[0].detail.as_deref(), Some("Too long"));
+        assert_eq!(r[1].label, "Export…");
+        assert!(r[1].enabled);
+        assert_eq!(r[1].detail, None);
     }
 
     #[test]
@@ -617,7 +553,7 @@ mod tests {
             share_obsidian: true,
             ..Prefs::default()
         };
-        let empty = crate::share::x_share_summary("");
+        let empty = crate::share::x_share_check("");
         let r = rows(&prefs, &empty);
         assert_eq!(
             ids(&r),
@@ -627,6 +563,7 @@ mod tests {
             r.iter().map(|r| r.enabled).collect::<Vec<_>>(),
             [false, false, false, false, true]
         );
+        assert!(r.iter().all(|r| r.detail.is_none()));
         assert_eq!(row_action(&r[4]), PanelAction::RunCommand("source".into()));
         assert_eq!(row_action(&r[1]), PanelAction::ShareTo("threads".into()));
         assert_eq!(

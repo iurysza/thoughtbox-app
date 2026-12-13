@@ -105,24 +105,7 @@ impl AppWindow {
                 }
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
-                if target.eq_ignore_ascii_case(share_menu::TWITTER_THREAD_ROW_ID) {
-                    let posts = share::split_x_thread(&plain);
-                    let count = posts.len();
-                    self.write_clipboard(share::format_x_thread(&posts), None, cx);
-                    let notice = if count <= 1 {
-                        "Copied post for X \u{00B7} press \u{2318}V".to_string()
-                    } else {
-                        format!("Copied {count}-post X thread \u{00B7} paste into X")
-                    };
-                    let now = cx.background_executor().now();
-                    self.tooltip.say(
-                        crate::chrome::ChromeControl::Share,
-                        &notice,
-                        std::time::Duration::from_secs(5),
-                        now,
-                    );
-                    self.message = notice;
-                } else if target.eq_ignore_ascii_case("obsidian") {
+                if target.eq_ignore_ascii_case("obsidian") {
                     let md = self.editor.read(cx).doc().markdown();
                     let title = self
                         .storage
@@ -167,8 +150,18 @@ impl AppWindow {
                             let now = cx.background_executor().now();
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
+                                notice,
+                                std::time::Duration::from_secs(4),
+                                now,
+                            );
+                            self.message = notice.to_string();
+                        }
+                        share::ShareAction::TooLong { notice } => {
+                            let now = cx.background_executor().now();
+                            self.tooltip.say(
+                                crate::chrome::ChromeControl::Share,
                                 &notice,
-                                std::time::Duration::from_secs(5),
+                                std::time::Duration::from_secs(4),
                                 now,
                             );
                             self.message = notice;
@@ -861,17 +854,13 @@ impl AppWindow {
         editor::format::plain_text(doc.blocks(), true, false, false)
     }
 
-    pub(crate) fn share_summary(&self, cx: &App) -> share::XShareSummary {
-        share::x_share_summary(&self.share_plain_text(cx))
+    pub(crate) fn share_check(&self, cx: &App) -> share::XShareCheck {
+        share::x_share_check(&self.share_plain_text(cx))
     }
 
     pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
-        let summary = self.share_summary(cx);
-        share_menu::rows(&self.prefs, &summary)
-    }
-
-    pub(crate) fn share_notice(&self, cx: &App) -> Option<String> {
-        self.share_summary(cx).over_limit_notice()
+        let check = self.share_check(cx);
+        share_menu::rows(&self.prefs, &check)
     }
 
     fn write_clipboard(&self, text: String, html: Option<String>, cx: &mut App) {

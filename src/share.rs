@@ -1,5 +1,5 @@
-//! Sharing a piece: compose links for X (Twitter), Threads and LinkedIn, a weighted X
-//! thread splitter, and export to an Obsidian vault.
+//! Sharing a piece: compose links for X (Twitter), Threads and LinkedIn, and export
+//! to an Obsidian vault.
 //!
 //! Pure string/file helpers only; opening links and the clipboard stay in the shell.
 
@@ -21,13 +21,11 @@ pub const TOO_LONG: &str = "Too long to fill in: it is on the clipboard, ready t
 #[path = "share_x.rs"]
 mod x;
 
-pub use x::{X_POST_LIMIT, format_x_thread, split_x_thread, x_weighted_len};
+pub use x::{X_POST_LIMIT, x_weighted_len};
 
 /// Maximum safe encoded URL length for `https://x.com/intent/post?text=...`.
 /// Beyond this, X's intent endpoint / redirect chain drops `text=` and opens blank.
 pub const X_INTENT_MAX_URL_BYTES: usize = 2_000;
-/// Clean X composer URL opened when long content is copied to the clipboard for pasting (`⌘V`).
-pub const X_COMPOSE_URL: &str = "https://x.com/compose/post";
 
 /// Formats a count with en-US thousands separators (`1420` -> `"1,420"`).
 pub fn format_grouped(n: usize) -> String {
@@ -90,14 +88,6 @@ impl SharePlatform {
         }
     }
 
-    /// Clean composer page opened when text is too long for a prefilled web intent URL.
-    pub fn compose_fallback(self) -> &'static str {
-        match self {
-            SharePlatform::Twitter => X_COMPOSE_URL,
-            SharePlatform::Threads | SharePlatform::LinkedIn => self.compose(),
-        }
-    }
-
     /// What joins the compose address and `text=`.
     pub fn separator(self) -> char {
         match self {
@@ -120,59 +110,43 @@ pub struct ShareUrl {
     pub fits: bool,
 }
 
-/// Live X-sharing assessment of a piece, used by the Share popover and `post` command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XShareSummary {
+/// Live X-sharing fit check for a piece, used by the Share popover, Command Palette,
+/// and `post` command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct XShareCheck {
     /// Weighted character count under X's counting rules (URLs = 23, CJK/emoji = 2).
     pub weighted_chars: usize,
-    /// True when the piece fits cleanly inside a direct `x.com/intent/post?text=...` URL.
-    pub fits_intent: bool,
-    /// Number of posts when split into an X thread (`0` if empty, `1` if single post).
-    pub thread_posts: usize,
+    /// True when non-empty and within both X's 280 weighted-char post limit and safe URL length.
+    pub fits: bool,
 }
 
-impl XShareSummary {
+impl XShareCheck {
     pub fn has_text(&self) -> bool {
         self.weighted_chars > 0
     }
 
-    /// Calm status note shown in the Share popover when direct X intent links would break.
-    pub fn over_limit_notice(&self) -> Option<String> {
-        if !self.has_text() || self.fits_intent {
-            return None;
-        }
-        Some(format!(
-            "{} chars \u{00B7} too long for direct X link",
-            format_grouped(self.weighted_chars)
-        ))
+    pub fn is_too_long(&self) -> bool {
+        self.has_text() && !self.fits
     }
 }
 
-/// Summarizes how `text` behaves when sharing to X.
-pub fn x_share_summary(text: &str) -> XShareSummary {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return XShareSummary {
+/// Checks whether `text` fits in a direct X web-intent post.
+pub fn x_share_check(text: &str) -> XShareCheck {
+    if text.trim().is_empty() {
+        return XShareCheck {
             weighted_chars: 0,
-            fits_intent: false,
-            thread_posts: 0,
+            fits: false,
         };
     }
-    let weighted_chars = x_weighted_len(trimmed);
-    let url = build_share_url(SharePlatform::Twitter, trimmed);
-    let thread_posts = if url.fits {
-        1
-    } else {
-        split_x_thread(trimmed).len()
-    };
-    XShareSummary {
+    let weighted_chars = x_weighted_len(text);
+    let fits = build_share_url(SharePlatform::Twitter, text).fits;
+    XShareCheck {
         weighted_chars,
-        fits_intent: url.fits,
-        thread_posts,
+        fits,
     }
 }
 
-/// The compose link for `text`, or the clean compose page when the text is too long.
+/// The compose link for `text`, or the bare compose page when the text is too long.
 pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
     let filled = format!(
         "{}{}text={}",
@@ -192,7 +166,7 @@ pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
         url: if fits {
             filled
         } else {
-            platform.compose_fallback().to_string()
+            platform.compose().to_string()
         },
         fits,
     }
@@ -203,31 +177,45 @@ pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
 pub enum ShareAction {
     /// Open the link; the text is in it.
     Open { url: String },
-    /// Put the text on the clipboard, open the clean compose page and say so.
+    /// Put the text on the clipboard, open the bare compose page and say so
+    /// (Threads, LinkedIn).
     CopyThenOpen {
         text: String,
         url: String,
-        notice: String,
+        notice: &'static str,
     },
+    /// Refuse to open a broken empty composer or touch the clipboard (X over limit).
+    TooLong { notice: String },
 }
 
-/// The original's `postTo`, upgraded with safe X intent limits and clear feedback.
+/// Decides how to post `text` to `platform`.
+///
+/// X refuses over-limit posts cleanly with a calm status note instead of opening a
+/// broken empty composer or hijacking the clipboard.
 pub fn post_action(platform: SharePlatform, text: &str) -> ShareAction {
     let ShareUrl { url, fits } = build_share_url(platform, text);
     if fits {
         ShareAction::Open { url }
     } else {
-        let notice = match platform {
-            SharePlatform::Twitter => format!(
-                "Copied {} chars \u{00B7} press \u{2318}V in X",
-                format_grouped(x_weighted_len(text))
-            ),
-            SharePlatform::Threads | SharePlatform::LinkedIn => TOO_LONG.to_string(),
-        };
-        ShareAction::CopyThenOpen {
-            text: text.to_string(),
-            url,
-            notice,
+        match platform {
+            SharePlatform::Twitter => {
+                let weighted = x_weighted_len(text);
+                let notice = if weighted > X_POST_LIMIT {
+                    format!(
+                        "Too long for X ({} / {} chars)",
+                        format_grouped(weighted),
+                        X_POST_LIMIT
+                    )
+                } else {
+                    "Too long for X".to_string()
+                };
+                ShareAction::TooLong { notice }
+            }
+            SharePlatform::Threads | SharePlatform::LinkedIn => ShareAction::CopyThenOpen {
+                text: text.to_string(),
+                url,
+                notice: TOO_LONG,
+            },
         }
     }
 }
@@ -281,14 +269,6 @@ pub fn encode_uri_component(text: &str) -> String {
         }
     }
     out
-}
-
-/// Splits `text` into posts of at most `limit` characters, breaking at paragraphs, then
-/// lines, sentences, words, and only as a last resort inside a word. With `numbered`,
-/// each post of a thread ends in ` 1/3` and the mark counts toward the limit. Text that
-/// fits in one post comes back whole and unnumbered.
-pub fn split_thread(text: &str, limit: usize, numbered: bool) -> Vec<String> {
-    x::split_thread_with(text, limit, numbered, |s| s.chars().count())
 }
 
 // ---------------------------------------------------------------------------------------

@@ -920,6 +920,7 @@ pub struct ShareRow {
     pub label: String,
     pub keys: String,
     pub enabled: bool,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

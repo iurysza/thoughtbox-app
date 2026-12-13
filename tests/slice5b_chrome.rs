@@ -409,7 +409,7 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     // Trigger real Share "too long" status note via Ctrl+Shift+P: survives Read Mode & Share menu.
     vcx.simulate_keystrokes("ctrl-shift-p");
     vcx.run_until_parked();
-    let expected_note = "Copied 4,499 chars \u{00B7} press \u{2318}V in X";
+    let expected_note = "Too long for X (4,499 / 280 chars)";
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
         Some(expected_note)

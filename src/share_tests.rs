@@ -77,13 +77,13 @@ mod tests {
         assert!(res.url.starts_with("https://x.com/intent/post?text="));
         assert!(res.url.len() <= X_INTENT_MAX_URL_BYTES);
 
-        // 281 ASCII chars exceeds X post limit -> clean compose fallback, NEVER oversized intent.
+        // 281 ASCII chars exceeds X post limit -> does not fit.
         let over = "a".repeat(X_POST_LIMIT + 1);
         let res_over = build_share_url(SharePlatform::Twitter, &over);
         assert_eq!(
             res_over,
             ShareUrl {
-                url: X_COMPOSE_URL.into(),
+                url: SharePlatform::Twitter.compose().into(),
                 fits: false,
             }
         );
@@ -94,7 +94,7 @@ mod tests {
         assert!(!build_share_url(SharePlatform::Twitter, &cjk_over).fits);
         assert_eq!(
             build_share_url(SharePlatform::Twitter, &cjk_over).url,
-            X_COMPOSE_URL
+            SharePlatform::Twitter.compose()
         );
 
         // 140 CJK chars = 280 weighted chars, encoded length = 31 + 140*9 = 1291 <= 2000 -> fits!
@@ -110,20 +110,20 @@ mod tests {
             !emoji_res.fits,
             "oversized encoded URL must never be emitted even when weighted len <= 280"
         );
-        assert_eq!(emoji_res.url, X_COMPOSE_URL);
+        assert_eq!(emoji_res.url, SharePlatform::Twitter.compose());
         assert!(emoji_res.url.len() <= X_INTENT_MAX_URL_BYTES);
 
-        // Very long URLs: 12 URLs = 276 weighted chars, but encoded length > 2000 bytes!
+        // Very long URLs: 11 URLs = 263 weighted chars, but encoded length > 2000 bytes!
         let huge_url = format!("https://example.com/{}", "x".repeat(200));
         let many_urls = [huge_url.as_str(); 11].join(" ");
         assert!(x_weighted_len(&many_urls) <= X_POST_LIMIT);
         let urls_res = build_share_url(SharePlatform::Twitter, &many_urls);
         assert!(!urls_res.fits);
-        assert_eq!(urls_res.url, X_COMPOSE_URL);
+        assert_eq!(urls_res.url, SharePlatform::Twitter.compose());
     }
 
     #[test]
-    fn falls_back_to_clean_compose_page_when_too_long() {
+    fn post_action_refuses_over_limit_x_without_opening_or_copying() {
         for platform in [SharePlatform::Threads, SharePlatform::LinkedIn] {
             let over_chars = "a".repeat(MOST_CHARACTERS + 1);
             assert_eq!(
@@ -141,16 +141,24 @@ mod tests {
             assert!(build_share_url(platform, &exactly).fits);
         }
 
-        // Twitter long post copies to clipboard and opens x.com/compose/post with char count.
+        // Twitter long post refuses cleanly with a calm TooLong notice (no URL, no clipboard).
         let long = "b".repeat(1420);
         assert_eq!(
             post_action(SharePlatform::Twitter, &long),
-            ShareAction::CopyThenOpen {
-                text: long,
-                url: X_COMPOSE_URL.into(),
-                notice: "Copied 1,420 chars \u{00B7} press \u{2318}V in X".into(),
+            ShareAction::TooLong {
+                notice: "Too long for X (1,420 / 280 chars)".into(),
             }
         );
+
+        // Oversized URL under 280 weighted chars still refuses cleanly without contradicting 280.
+        let emoji_heavy = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(100);
+        assert_eq!(
+            post_action(SharePlatform::Twitter, &emoji_heavy),
+            ShareAction::TooLong {
+                notice: "Too long for X".into(),
+            }
+        );
+
         assert_eq!(
             post_action(SharePlatform::Threads, "hi"),
             ShareAction::Open {
@@ -160,98 +168,24 @@ mod tests {
     }
 
     #[test]
-    fn x_share_summary_reports_fit_thread_count_and_notice() {
-        let empty = x_share_summary("   ");
+    fn x_share_check_reports_empty_short_and_over_limit() {
+        let empty = x_share_check("   ");
         assert_eq!(empty.weighted_chars, 0);
-        assert!(!empty.fits_intent);
-        assert_eq!(empty.thread_posts, 0);
-        assert_eq!(empty.over_limit_notice(), None);
+        assert!(!empty.has_text());
+        assert!(!empty.fits);
+        assert!(!empty.is_too_long());
 
-        let short = x_share_summary("Calm notes from a morning run.");
-        assert!(short.fits_intent);
-        assert_eq!(short.thread_posts, 1);
-        assert_eq!(short.over_limit_notice(), None);
+        let short = x_share_check("Calm notes from a morning run.");
+        assert!(short.has_text());
+        assert!(short.fits);
+        assert!(!short.is_too_long());
 
         let long_body = ["Calm notes from a quiet morning run across Berlin."; 25].join(" ");
-        let long = x_share_summary(&long_body);
-        assert!(!long.fits_intent);
+        let long = x_share_check(&long_body);
+        assert!(long.has_text());
+        assert!(!long.fits);
+        assert!(long.is_too_long());
         assert!(long.weighted_chars > X_POST_LIMIT);
-        assert!(long.thread_posts >= 4);
-        assert_eq!(
-            long.over_limit_notice(),
-            Some(format!(
-                "{} chars \u{00B7} too long for direct X link",
-                format_grouped(long.weighted_chars)
-            ))
-        );
-    }
-
-    #[test]
-    fn split_x_thread_never_exceeds_280_weighted_and_preserves_word_boundaries() {
-        let short = "Short calm note.";
-        assert_eq!(split_x_thread(short), vec![short]);
-
-        let essay = [
-            "First paragraph introduces a calm idea about writing tools that remember drafts instead of erasing them.",
-            "Second paragraph explores why writers hesitate when editing in place. Keeping variants nearby lowers the friction of trying a sharper sentence. You can compare phrasing side by side without losing rhythm.",
-            "Third paragraph includes a link https://example.com/articles/thoughtbox-writing-tools-and-calm-software and some Unicode \u{65E5}\u{672C}\u{8A9E} \u{1F680} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} to verify X weighted counting stays strictly within 280.",
-            "Fourth paragraph closes the thought with clear sentences that should never be sliced in the middle of a word when split into numbered thread posts.",
-        ]
-        .join("\n\n");
-
-        let posts = split_x_thread(&essay);
-        assert!(
-            posts.len() >= 2,
-            "expected multi-post thread, got {posts:?}"
-        );
-        let n = posts.len();
-        for (i, post) in posts.iter().enumerate() {
-            assert!(
-                x_weighted_len(post) <= X_POST_LIMIT,
-                "post {} exceeded 280 weighted chars ({}): {post:?}",
-                i + 1,
-                x_weighted_len(post)
-            );
-            assert!(
-                post.ends_with(&format!(" {}/{n}", i + 1)),
-                "expected numbering suffix on post {}: {post:?}",
-                i + 1
-            );
-        }
-
-        // Every word in the original essay appears intact in the split thread (no mid-word splits).
-        let orig_words: Vec<&str> = essay.split_whitespace().collect();
-        let thread_words: Vec<&str> = posts
-            .iter()
-            .flat_map(|p| p.rsplit_once(' ').unwrap().0.split_whitespace())
-            .collect();
-        assert_eq!(thread_words, orig_words);
-
-        // Formatted thread separates posts cleanly with `---`.
-        let formatted = format_x_thread(&posts);
-        assert_eq!(formatted.matches("\n\n---\n\n").count(), n - 1);
-    }
-
-    #[test]
-    fn split_x_thread_handles_ten_plus_posts_and_cjk_heavy_text() {
-        let many = ["Writing clearly takes patience and honest revision."; 60].join(" ");
-        let posts = split_x_thread(&many);
-        assert!(
-            posts.len() >= 10,
-            "expected >=10 posts, got {}",
-            posts.len()
-        );
-        let n = posts.len();
-        for (i, post) in posts.iter().enumerate() {
-            assert!(x_weighted_len(post) <= X_POST_LIMIT);
-            assert!(post.ends_with(&format!(" {}/{n}", i + 1)));
-        }
-
-        // CJK text where 200 chars = 400 weighted chars must split into 2 posts <= 280 weighted.
-        let cjk = "\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{6587}\u{7AE0}\u{3002} ".repeat(25);
-        let cjk_posts = split_x_thread(&cjk);
-        assert!(cjk_posts.len() >= 2);
-        assert!(cjk_posts.iter().all(|p| x_weighted_len(p) <= X_POST_LIMIT));
     }
 
     #[test]
@@ -289,78 +223,6 @@ mod tests {
             ids(menu_items(false, true, false)),
             ["twitter", "linkedin", "export"]
         );
-    }
-
-    #[test]
-    fn short_text_is_one_post() {
-        assert_eq!(split_thread("  Just this.  ", 280, true), ["Just this."]);
-        assert!(split_thread("   ", 280, true).is_empty());
-        assert!(split_thread("x", 0, false).is_empty());
-    }
-
-    #[test]
-    fn threads_break_at_paragraphs_then_sentences_then_words() {
-        let text = "First paragraph is short.\n\nSecond one has two sentences. Here is the other one!\n\nThird.";
-        let posts = split_thread(text, 40, false);
-        assert_eq!(
-            posts,
-            [
-                "First paragraph is short.",
-                "Second one has two sentences.",
-                "Here is the other one!\n\nThird."
-            ]
-        );
-        let words = split_thread(
-            "one two three four five six seven eight nine ten",
-            15,
-            false,
-        );
-        assert_eq!(
-            words,
-            ["one two three", "four five six", "seven eight", "nine ten"]
-        );
-        assert!(words.iter().all(|p| p.chars().count() <= 15));
-        let long_word = split_thread("aaaaaaaaaaaaaaaaaaaaaaaaa b", 10, false);
-        assert_eq!(long_word, ["aaaaaaaaaa", "aaaaaaaaaa", "aaaaa b"]);
-    }
-
-    #[test]
-    fn numbered_threads_fit_with_their_marks() {
-        let text = "word ".repeat(200);
-        for limit in [30, 60, 280] {
-            let posts = split_thread(&text, limit, true);
-            let n = posts.len();
-            assert!(n > 1);
-            for (i, post) in posts.iter().enumerate() {
-                assert!(post.chars().count() <= limit, "{post:?} over {limit}");
-                assert!(post.ends_with(&format!(" {}/{n}", i + 1)), "{post:?}");
-            }
-            let joined: Vec<&str> = posts
-                .iter()
-                .flat_map(|p| p.rsplit_once(' ').unwrap().0.split_whitespace())
-                .collect();
-            assert_eq!(joined.len(), 200, "no words lost or added at {limit}");
-        }
-        // Ten or more posts widen the mark.
-        let posts = split_thread(&"ab ".repeat(40), 12, true);
-        assert!(posts.len() >= 10);
-        assert!(posts.iter().all(|p| p.chars().count() <= 12), "{posts:?}");
-        assert!(posts[0].ends_with(&format!(" 1/{}", posts.len())));
-    }
-
-    #[test]
-    fn sentences_keep_their_closing_marks() {
-        assert_eq!(
-            x::sentences("He said \u{201C}stop.\u{201D} Then (quietly.) it ended... Done"),
-            [
-                "He said \u{201C}stop.\u{201D}",
-                "Then (quietly.)",
-                "it ended...",
-                "Done"
-            ]
-        );
-        assert_eq!(x::sentences("v1.2 is out"), ["v1.2 is out"]);
-        assert_eq!(x::paragraphs("a\nb\n\n \n\nc  \n"), ["a\nb", "c"]);
     }
 
     #[test]

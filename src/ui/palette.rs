@@ -336,6 +336,10 @@ pub(crate) fn command_enabled(
         "review.next" | "review.previous" | "review.apply" | "review.resolve" => review_count > 0,
         "use" => overflow_focused,
         "lab.apply" | "lab.walk" => lab.is_open(),
+        "post" => {
+            let plain = editor::format::plain_text(doc.blocks(), true, false, false);
+            crate::share::x_share_check(&plain).fits
+        }
         _ => true,
     }
 }
@@ -800,5 +804,19 @@ mod tests {
         // Sub-word selection inside an already-ghosted word still enables 'ghost' (to revive).
         doc.select(2..6);
         assert!(command_enabled("ghost", &doc, 0, &lab, false));
+    }
+
+    #[test]
+    fn post_command_is_disabled_when_empty_or_too_long_for_x() {
+        let lab = LabPhase::Closed;
+
+        let empty = Editor::new(String::new());
+        assert!(!command_enabled("post", &empty, 0, &lab, false));
+
+        let short = Editor::new("Short calm note.".into());
+        assert!(command_enabled("post", &short, 0, &lab, false));
+
+        let long = Editor::new("a".repeat(281));
+        assert!(!command_enabled("post", &long, 0, &lab, false));
     }
 }

@@ -1725,7 +1725,9 @@ fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn share_post_shortcut_on_long_doc_copies_and_opens_clean_x_compose(cx: &mut TestAppContext) {
+fn share_post_shortcut_on_long_doc_shows_too_long_note_without_side_effects(
+    cx: &mut TestAppContext,
+) {
     let mut prefs = Prefs::default();
     prefs.sound = false;
     prefs.typing_sound = thoughtbox::prefs::TypingSound::Off;
@@ -1733,31 +1735,20 @@ fn share_post_shortcut_on_long_doc_copies_and_opens_clean_x_compose(cx: &mut Tes
     assert!(body.chars().count() > 280);
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &body, prefs);
 
-    // Direct `Ctrl+Shift+P` on a long doc must NEVER emit an oversized `/intent/post?text=...`.
+    // Direct `Ctrl+Shift+P` on a long doc must NEVER open X or mutate the clipboard.
     vcx.simulate_keystrokes("ctrl-shift-p");
 
     let effects = recorded_effects(&mut vcx, handle);
-    match effects.as_slice() {
-        [
-            OutsideEffect::WriteClipboard(text),
-            OutsideEffect::OpenUrl(url),
-        ] => {
-            assert_eq!(text, &body, "long piece must be copied to clipboard");
-            assert_eq!(
-                url, "https://x.com/compose/post",
-                "long piece must open clean X compose URL instead of broken intent link"
-            );
-        }
-        other => panic!("expected WriteClipboard then OpenUrl(compose), got {other:?}"),
-    }
-    let after = snap(&mut vcx, handle);
     assert!(
-        after
-            .status_message
-            .as_deref()
-            .is_some_and(|m| m.contains("Copied") && m.contains("\u{2318}V in X")),
-        "expected paste guidance status message, got {:?}",
-        after.status_message
+        effects.is_empty(),
+        "over-limit X post must not open a URL or touch the clipboard, got {effects:?}"
+    );
+    let after = snap(&mut vcx, handle);
+    let expected = format!("Too long for X ({} / 280 chars)", body.chars().count());
+    assert_eq!(after.status_message.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        after.chrome.tooltip_text.as_deref(),
+        Some(expected.as_str())
     );
 }
 

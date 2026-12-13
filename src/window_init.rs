@@ -744,7 +744,14 @@ pub(crate) fn build_app_window(
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
             Some("lab-guide") => ui.overlay = ActiveOverlay::LabGuide,
             Some("source") => ui.overlay = ActiveOverlay::Source(SourceOverlayState::default()),
-            Some("share") => ui.overlay = ActiveOverlay::Share { selected: 0 },
+            Some("share") => {
+                let plain =
+                    editor::format::plain_text(editor.read(cx).doc().blocks(), true, false, false);
+                let rows =
+                    crate::ui::share::rows(&loaded_prefs, &crate::share::x_share_check(&plain));
+                let selected = rows.iter().position(|r| r.enabled).unwrap_or(0);
+                ui.overlay = ActiveOverlay::Share { selected };
+            }
             // The link fixture opens the actual link once the editor has been laid out.
             Some("link") => {
                 editor.update(cx, |view, _| {
