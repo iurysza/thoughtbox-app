@@ -10,8 +10,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use editor::{Line, VimMode};
-use gpui::{Bounds, ContentMask, Hsla, PathBuilder, Pixels, Window, fill, point, px, size};
+use gpui::{
+    Bounds, ContentMask, Corners, Edges, Hsla, PathBuilder, Pixels, Window, fill, point, px, size,
+};
 
+use super::inline_pill::EnclosingPill;
 use super::metrics;
 use super::selection::byte_to_block_pos;
 use super::text::{LayoutCache, Row};
@@ -154,6 +157,127 @@ pub(super) fn should_paint_current_line(
         && !matches!(vim_mode, VimMode::Visual | VimMode::VisualLine)
 }
 
+/// Computed bounds and corner radii for the Vim Normal/Visual block caret.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BlockCaretGeometry {
+    pub bounds: Bounds<Pixels>,
+    pub corners: Corners<Pixels>,
+}
+
+const STANDALONE_BLOCK_CARET_RADIUS_PX: f32 = 1.5;
+const BLOCK_CARET_ACCENT_H_PX: f32 = 1.5;
+
+fn concentric_caret_radius(outer_r: Pixels, inset: f32, max_r: f32) -> Pixels {
+    let r = f32::from(outer_r);
+    if r <= 0.5 {
+        px(0.0)
+    } else {
+        px((r - inset).max(2.0_f32.min(r)).min(max_r))
+    }
+}
+
+/// Finds the enclosing inline pill (if any) containing the raw block-caret bounds.
+pub(super) fn find_enclosing_pill(
+    raw: Bounds<Pixels>,
+    pills: &[EnclosingPill],
+) -> Option<EnclosingPill> {
+    let raw_l = f32::from(raw.left());
+    let raw_r = f32::from(raw.right());
+    let cy = f32::from(raw.top() + raw.size.height * 0.5);
+    pills.iter().copied().find(|p| {
+        let pl = f32::from(p.bounds.left());
+        let pr = f32::from(p.bounds.right());
+        let pt = f32::from(p.bounds.top());
+        let pb = f32::from(p.bounds.bottom());
+        cy >= pt && cy <= pb && raw_r > pl + 0.5 && raw_l < pr - 0.5
+    })
+}
+
+/// Computes Vim block-caret bounds and corner radii, nesting cleanly inside an enclosing inline
+/// selection/Lab pill when present:
+/// - Matches the pill's inner vertical height (`inset = pill.border_width`) so there is no uneven
+///   top/bottom sliver gap.
+/// - Snaps flush to the pill's inner left/right edge when touching that edge (within `pad_x`),
+///   using concentric corner radii (`(pill_radius - inset).max(2.0)`) on the outer touching corners.
+/// - Uses square (`0.0`) inner corners where flush against straight horizontal pill borders so no
+///   tiny dark corner notch appears.
+/// - Leaves standalone block carets (no enclosing pill) crisp with `1.5px` rounding.
+pub(super) fn compute_block_caret_geometry(
+    raw: Bounds<Pixels>,
+    enclosing: Option<EnclosingPill>,
+) -> BlockCaretGeometry {
+    let Some(pill) = enclosing else {
+        return BlockCaretGeometry {
+            bounds: raw,
+            corners: Corners::all(px(STANDALONE_BLOCK_CARET_RADIUS_PX)),
+        };
+    };
+
+    let raw_l = f32::from(raw.left());
+    let raw_r = f32::from(raw.right());
+    let pl = f32::from(pill.bounds.left());
+    let pr = f32::from(pill.bounds.right());
+    let pt = f32::from(pill.bounds.top());
+    let pb = f32::from(pill.bounds.bottom());
+
+    let inset = pill.border_width.max(0.0);
+    let inner_l = pl + inset;
+    let inner_r = (pr - inset).max(inner_l + 2.0);
+    let inner_t = pt + inset;
+    let inner_b = (pb - inset).max(inner_t + 4.0);
+
+    let edge_tol = metrics::SELECTION_PILL_PAD_X_PX + 1.25;
+    let touches_left = (raw_l - pl) <= edge_tol;
+    let touches_right = (pr - raw_r) <= edge_tol;
+
+    let mut left = if touches_left {
+        inner_l
+    } else {
+        raw_l.clamp(inner_l, inner_r)
+    };
+    let mut right = if touches_right {
+        inner_r
+    } else {
+        raw_r.clamp(left, inner_r)
+    };
+    if right - left < 2.0 {
+        right = (left + 2.0).min(inner_r);
+        left = (right - 2.0).max(inner_l);
+    }
+
+    let w = (right - left).max(1.0);
+    let h = (inner_b - inner_t).max(4.0);
+    let max_r = (w.min(h) * 0.5).max(0.0);
+
+    let corners = Corners {
+        top_left: if touches_left {
+            concentric_caret_radius(pill.corners.top_left, inset, max_r)
+        } else {
+            px(0.0)
+        },
+        top_right: if touches_right {
+            concentric_caret_radius(pill.corners.top_right, inset, max_r)
+        } else {
+            px(0.0)
+        },
+        bottom_right: if touches_right {
+            concentric_caret_radius(pill.corners.bottom_right, inset, max_r)
+        } else {
+            px(0.0)
+        },
+        bottom_left: if touches_left {
+            concentric_caret_radius(pill.corners.bottom_left, inset, max_r)
+        } else {
+            px(0.0)
+        },
+    };
+
+    BlockCaretGeometry {
+        bounds: Bounds::new(point(px(left), px(inner_t)), size(px(w), px(h))),
+        corners,
+    }
+}
+
 /// Paints the Vim Normal/Visual block caret behind the active glyph (`web/styles/editor.css:457`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_block_caret(
@@ -165,6 +289,8 @@ pub(super) fn paint_block_caret(
     lh: Pixels,
     spec: &super::text::TextSpec,
     layout: &super::text::TextLayout,
+    enclosing_pills: &[EnclosingPill],
+    fallback_pills: &[EnclosingPill],
     window: &mut Window,
 ) {
     let p = if text.is_empty() {
@@ -194,17 +320,21 @@ pub(super) fn paint_block_caret(
     } else {
         px(spec.size * 0.6)
     };
+    let raw = Bounds::new(point(p.x, top), size(w, caret_h));
+    let enclosing = find_enclosing_pill(raw, enclosing_pills)
+        .or_else(|| find_enclosing_pill(raw, fallback_pills));
+    let geom = compute_block_caret_geometry(raw, enclosing);
     window.paint_quad(
-        fill(
-            Bounds::new(point(p.x, top), size(w, caret_h)),
-            spec.block_caret_color.opacity(caret_alpha),
-        )
-        .corner_radii(px(1.5)),
+        fill(geom.bounds, spec.block_caret_color.opacity(caret_alpha))
+            .corner_radii(geom.corners)
+            .border_widths(Edges {
+                top: px(0.0),
+                right: px(0.0),
+                bottom: px(BLOCK_CARET_ACCENT_H_PX),
+                left: px(0.0),
+            })
+            .border_color(spec.selection_rail.opacity(caret_alpha)),
     );
-    window.paint_quad(fill(
-        Bounds::new(point(p.x, top + caret_h - px(1.5)), size(w, px(1.5))),
-        spec.selection_rail.opacity(caret_alpha),
-    ));
 }
 
 /// Paints the non-Vim / Insert line caret over text.
@@ -628,5 +758,103 @@ mod tests {
         assert_eq!(c_wo_glass.band.l, 0.0);
         assert_eq!(c_mocha.band.l, 0.0);
         assert!(c_light.band.a > 0.03 && c_light.band.a < 0.1);
+    }
+
+    #[test]
+    fn block_caret_nests_flush_inside_enclosing_pill_with_concentric_corners() {
+        let pill = EnclosingPill {
+            bounds: Bounds::new(point(px(197.0), px(104.3)), size(px(66.0), px(27.4))),
+            corners: Corners::all(px(5.0)),
+            border_width: 1.0,
+        };
+
+        // 1. Standalone caret (no enclosing pill): preserves raw bounds and 1.5px rounding.
+        let raw_mid = Bounds::new(point(px(220.0), px(105.8)), size(px(10.0), px(24.4)));
+        let standalone = compute_block_caret_geometry(raw_mid, None);
+        assert_eq!(standalone.bounds, raw_mid);
+        assert_eq!(standalone.corners, Corners::all(px(1.5)));
+
+        // 2. Left-edge char (x = 200.0, 3px inside pill left = 197.0): snaps flush to inner_l (198.0),
+        //    matches inner vertical span (105.3..130.7), concentric 4px left corners, 0px right corners.
+        let raw_left = Bounds::new(point(px(200.0), px(105.8)), size(px(12.0), px(24.4)));
+        let left_geom = compute_block_caret_geometry(raw_left, Some(pill));
+        assert!((f32::from(left_geom.bounds.left()) - 198.0).abs() < 1e-4);
+        assert!((f32::from(left_geom.bounds.right()) - 212.0).abs() < 1e-4);
+        assert!((f32::from(left_geom.bounds.top()) - 105.3).abs() < 1e-4);
+        assert!((f32::from(left_geom.bounds.bottom()) - 130.7).abs() < 1e-4);
+        assert_eq!(
+            left_geom.corners,
+            Corners {
+                top_left: px(4.0),
+                top_right: px(0.0),
+                bottom_right: px(0.0),
+                bottom_left: px(4.0),
+            }
+        );
+
+        // 3. Right-edge char (x = 250.0..260.0, 3px inside pill right = 263.0): snaps flush to inner_r (262.0),
+        //    concentric 4px right corners, 0px left corners.
+        let raw_right = Bounds::new(point(px(250.0), px(105.8)), size(px(10.0), px(24.4)));
+        let right_geom = compute_block_caret_geometry(raw_right, Some(pill));
+        assert!((f32::from(right_geom.bounds.left()) - 250.0).abs() < 1e-4);
+        assert!((f32::from(right_geom.bounds.right()) - 262.0).abs() < 1e-4);
+        assert_eq!(
+            right_geom.corners,
+            Corners {
+                top_left: px(0.0),
+                top_right: px(4.0),
+                bottom_right: px(4.0),
+                bottom_left: px(0.0),
+            }
+        );
+
+        // 4. Middle char (neither edge within pad_x): keeps glyph width, aligns inner_t..inner_b, 0px corners.
+        let mid_geom = compute_block_caret_geometry(raw_mid, Some(pill));
+        assert!((f32::from(mid_geom.bounds.left()) - 220.0).abs() < 1e-4);
+        assert!((f32::from(mid_geom.bounds.right()) - 230.0).abs() < 1e-4);
+        assert!((f32::from(mid_geom.bounds.top()) - 105.3).abs() < 1e-4);
+        assert!((f32::from(mid_geom.bounds.bottom()) - 130.7).abs() < 1e-4);
+        assert_eq!(mid_geom.corners, Corners::all(px(0.0)));
+
+        // 5. Single-character pill (touches BOTH left and right): fills entire inner cavity with all 4 concentric corners.
+        let single_pill = EnclosingPill {
+            bounds: Bounds::new(point(px(197.0), px(104.3)), size(px(16.0), px(27.4))),
+            corners: Corners::all(px(5.0)),
+            border_width: 1.0,
+        };
+        let raw_one = Bounds::new(point(px(200.0), px(105.8)), size(px(10.0), px(24.4)));
+        let one_geom = compute_block_caret_geometry(raw_one, Some(single_pill));
+        assert!((f32::from(one_geom.bounds.left()) - 198.0).abs() < 1e-4);
+        assert!((f32::from(one_geom.bounds.right()) - 212.0).abs() < 1e-4);
+        assert_eq!(one_geom.corners, Corners::all(px(4.0)));
+
+        // 6. Multiline borderless pill with flush top seam (top corners 0, bottom corners 4): preserves seam squareness.
+        let multi_pill = EnclosingPill {
+            bounds: Bounds::new(point(px(197.0), px(136.0)), size(px(80.0), px(33.0))),
+            corners: Corners {
+                top_left: px(0.0),
+                top_right: px(0.0),
+                bottom_right: px(4.0),
+                bottom_left: px(4.0),
+            },
+            border_width: 0.0,
+        };
+        let raw_multi_r = Bounds::new(point(px(264.0), px(141.0)), size(px(10.0), px(24.4)));
+        let multi_geom = compute_block_caret_geometry(raw_multi_r, Some(multi_pill));
+        assert!((f32::from(multi_geom.bounds.right()) - 277.0).abs() < 1e-4);
+        assert_eq!(
+            multi_geom.corners,
+            Corners {
+                top_left: px(0.0),
+                top_right: px(0.0),
+                bottom_right: px(4.0),
+                bottom_left: px(0.0),
+            }
+        );
+
+        // 7. find_enclosing_pill matches overlapping pill and ignores distant pills.
+        assert_eq!(find_enclosing_pill(raw_right, &[pill]), Some(pill));
+        let outside = Bounds::new(point(px(400.0), px(105.8)), size(px(10.0), px(24.4)));
+        assert_eq!(find_enclosing_pill(outside, &[pill]), None);
     }
 }

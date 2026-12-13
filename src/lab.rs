@@ -549,6 +549,7 @@ impl LabProposal {
     /// - Trim: the item's reason if non-empty.
     pub fn item_reason(&self, idx: usize) -> Option<String> {
         let item = self.items.get(idx)?;
+        let reason = item.suggestion.reason.trim();
         match self.kind.family() {
             LabFamily::Typos => {
                 let under = self
@@ -556,15 +557,28 @@ impl LabProposal {
                     .get(item.suggestion.range.clone())
                     .unwrap_or_default();
                 let mut line = format!("{under} \u{2192} {}", item.suggestion.replacement);
-                if !item.suggestion.reason.is_empty() {
+                if !reason.is_empty() {
                     line.push_str(" \u{b7} ");
-                    line.push_str(&item.suggestion.reason);
+                    line.push_str(reason);
                 }
                 Some(line)
             }
-            LabFamily::Marks | LabFamily::Trim => {
-                (!item.suggestion.reason.is_empty()).then(|| item.suggestion.reason.clone())
-            }
+            LabFamily::Marks | LabFamily::Trim => (!reason.is_empty()).then(|| reason.to_string()),
+        }
+    }
+
+    /// Concise floating hint tooltip text for item `idx`.
+    ///
+    /// Shows ONLY the mark's `reason` so the floating tooltip stays uncluttered. When `reason` is
+    /// empty, falls back to [`Self::item_reason`] (e.g. `"<original> → <replacement>"` for Typos)
+    /// so a tooltip with no prose explanation is never blank.
+    pub fn item_tooltip(&self, idx: usize) -> Option<String> {
+        let item = self.items.get(idx)?;
+        let reason = item.suggestion.reason.trim();
+        if !reason.is_empty() {
+            Some(reason.to_string())
+        } else {
+            self.item_reason(idx)
         }
     }
 

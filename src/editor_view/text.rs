@@ -380,12 +380,20 @@ impl TextSpec {
     }
 }
 
+/// Whether a block-local Lab mark slice stays within one block or continues across blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabMarkSpan {
+    SingleBlock,
+    MultiBlock,
+}
+
 /// Inline Lab mark painted behind/under intact text (`web/styles/lab.css:442-475`).
 #[derive(Clone, Debug)]
 pub struct LabMark {
     pub range: Range<usize>,
     pub wash: Option<Hsla>,
     pub underline: Option<Hsla>,
+    pub span: LabMarkSpan,
 }
 
 /// Styled run input for `RichTextElement` (block-local byte range).
@@ -422,6 +430,7 @@ pub struct RichTextElement {
     pub lab_marks: Vec<LabMark>,
     pub lab_trim_ranges: Vec<Range<usize>>,
     pub lab_reveal: crate::lab_scan::LabRevealState,
+    pub(super) enclosing_pills: Option<Rc<RefCell<Vec<super::inline_pill::EnclosingPill>>>>,
     pub heading_level: u8,
     pub hscroll_state: Option<Rc<Cell<Pixels>>>,
     pub shaped_cache: Option<ShapedBlockCache>,
@@ -483,6 +492,7 @@ impl RichTextElement {
             lab_marks: Vec::new(),
             lab_trim_ranges: Vec::new(),
             lab_reveal: crate::lab_scan::LabRevealState::Settled,
+            enclosing_pills: None,
             heading_level: 0,
             hscroll_state: None,
             shaped_cache: None,
@@ -990,69 +1000,43 @@ impl Element for RichTextElement {
                 &self.review_flashes,
             );
 
-            // 3. UNDERLAY: Lab suggestion wash (`lab.css:472-475`, active walk item only).
-            for lm in &self.lab_marks {
-                let Some(wash) = lm.wash else {
-                    continue;
-                };
-                for r in layout.rects_for(lm.range.clone()) {
-                    let t = self
-                        .lab_reveal
-                        .reveal_t_for_row(f32::from(r.origin.y), f32::from(r.bottom()));
-                    if t <= 0.001 {
-                        continue;
-                    }
-                    let pill = Bounds::new(
-                        point(r.origin.x - px(1.0), r.origin.y + px(2.0)),
-                        size(
-                            r.size.width + px(2.0),
-                            (r.size.height - px(4.0)).max(px(12.0)),
-                        ),
-                    );
-                    window.paint_quad(fill(pill, wash.opacity(t)).corner_radii(px(3.0)));
-                }
-            }
+            // 3. UNDERLAY: Lab suggestion wash (`lab.css:472-475`, active walk item only),
+            // sharing the exact inline pill geometry of word/inline selections.
+            let lab_wash_pills = super::inline_pill::paint_lab_washes(
+                &self.lab_marks,
+                layout,
+                lh,
+                self.spec.size,
+                self.lab_reveal,
+                window,
+            );
 
             // 4. UNDERLAY: Inline selection pills for standalone `RichTextElement` text fields
             // (`EditorView` paints document-wide selection once in `selection::paint_editor_selection`).
-            if let Some(sel) = &self.selection {
-                if self.text.is_empty() {
-                    let pill = Bounds::new(
-                        point(bounds.left(), bounds.top() + px(3.0)),
-                        size(px(8.0), (lh - px(6.0)).max(px(10.0))),
-                    );
-                    window.paint_quad(fill(pill, self.spec.selection_pill).corner_radii(px(3.0)));
-                } else {
-                    let glyph_h = (self.spec.size * metrics::CARET_HEIGHT_RATIO).min(f32::from(lh));
-                    let raw: Vec<super::selection::RawLineRect> = layout
-                        .rects_for(sel.clone())
-                        .into_iter()
-                        .map(|r| {
-                            let raw_top = f32::from(r.origin.y) + (f32::from(lh) - glyph_h) * 0.5;
-                            super::selection::RawLineRect {
-                                left: f32::from(r.origin.x),
-                                right: f32::from(r.origin.x + r.size.width),
-                                top: raw_top,
-                                bottom: raw_top + glyph_h,
-                            }
-                        })
-                        .collect();
-                    let merged = super::selection::merge_line_rects(&raw);
-                    let pill_layout = super::selection::layout_inline_pills(&merged, false);
-                    super::selection::paint_inline_pill_layout(
-                        &pill_layout,
-                        self.spec.selection_pill,
-                        self.spec.selection_edge,
-                        window,
-                    );
-                }
-            }
+            let local_sel_pills = self.selection.as_ref().map_or_else(Vec::new, |sel| {
+                super::inline_pill::paint_standalone_selection(
+                    self.text.is_empty(),
+                    sel,
+                    bounds,
+                    layout,
+                    lh,
+                    self.spec.size,
+                    self.spec.selection_pill,
+                    self.spec.selection_edge,
+                    window,
+                )
+            });
 
-            // 5. UNDERLAY: Vim block caret behind glyph (measured glyph advance width).
+            // 5. UNDERLAY: Vim block caret behind glyph (nests flush inside enclosing inline pill).
             if self.block_caret
                 && self.caret_alpha > 0.01
                 && let Some(c) = self.caret
             {
+                let shared_pills = self.enclosing_pills.as_ref().map(|p| p.borrow());
+                let primary_pills: &[super::inline_pill::EnclosingPill] = match &shared_pills {
+                    Some(p) if !p.is_empty() => p.as_slice(),
+                    _ => &local_sel_pills,
+                };
                 super::current_line::paint_block_caret(
                     &self.text,
                     c,
@@ -1062,6 +1046,8 @@ impl Element for RichTextElement {
                     lh,
                     &self.spec,
                     layout,
+                    primary_pills,
+                    &lab_wash_pills,
                     window,
                 );
             }
@@ -1106,28 +1092,16 @@ impl Element for RichTextElement {
                 }
             }
 
-            // 7. OVERLAY: Lab underline marks (`web/styles/lab.css:457-462`).
-            for lm in &self.lab_marks {
-                let Some(ul_col) = lm.underline else {
-                    continue;
-                };
-                for r in layout.rects_for(lm.range.clone()) {
-                    let t = self
-                        .lab_reveal
-                        .reveal_t_for_row(f32::from(r.origin.y), f32::from(r.bottom()));
-                    if t <= 0.001 {
-                        continue;
-                    }
-                    let ul_y = r.origin.y + r.size.height * 0.84;
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(r.origin.x, ul_y),
-                            size(r.size.width, px(metrics::LAB_UNDERLINE_THICKNESS_PX)),
-                        ),
-                        ul_col.opacity(t),
-                    ));
-                }
-            }
+            // 7. OVERLAY: Lab underline marks (`web/styles/lab.css:457-462`), tucked cleanly
+            // along the inner bottom edge of the shared inline pill.
+            super::inline_pill::paint_lab_underlines(
+                &self.lab_marks,
+                layout,
+                lh,
+                self.spec.size,
+                self.lab_reveal,
+                window,
+            );
 
             // 8. OVERLAY: Thought Box alternative underlines, paragraph gutter bar & variant dots.
             if !self.alts.is_empty() {

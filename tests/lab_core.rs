@@ -275,7 +275,7 @@ fn marks_walk_next_prev_dismiss_and_reason() {
             .iter()
             .map(|a| a.label)
             .collect::<Vec<_>>(),
-        vec!["Dismiss", "Next", "Prev", "Done"]
+        vec!["Dismiss", "Prev", "Next", "Done"]
     );
 
     assert_eq!(
@@ -341,6 +341,68 @@ fn trim_and_typos_support_prev_and_walk_last() {
     assert_eq!(typos.step(), Some((1, 2)));
     assert_eq!(typos.decide(WalkCommand::Next), LabEffect::Reveal(4..7));
     assert_eq!(typos.step(), Some((2, 2)));
+
+    // Verify Prev [P] precedes Next [N] on Trim and Typos walk cards as well.
+    let trim_labels: Vec<_> = LabCardModel::from_phase(&trim)
+        .unwrap()
+        .actions
+        .iter()
+        .map(|a| a.label)
+        .collect();
+    assert_eq!(trim_labels, vec!["Ghost", "Revive", "Prev", "Next", "Done"]);
+    let typos_labels: Vec<_> = LabCardModel::from_phase(&typos)
+        .unwrap()
+        .actions
+        .iter()
+        .map(|a| a.label)
+        .collect();
+    assert_eq!(typos_labels, vec!["Fix", "Keep", "Prev", "Next", "Done"]);
+}
+
+#[test]
+fn lab_tooltip_shows_only_reason_and_falls_back_when_empty() {
+    let text = "what My goal wasn't to predict teh future.".to_string();
+    let prop = LabProposal::new(
+        LabKind::Typos,
+        None,
+        vec![
+            Suggestion {
+                range: 0..12,
+                replacement: "My goal".into(),
+                reason: "  Stray word 'what' at start of sentence.  ".into(),
+            },
+            Suggestion {
+                range: 31..34,
+                replacement: "the".into(),
+                reason: "   ".into(),
+            },
+        ],
+        text,
+    );
+
+    // Floating tooltip shows ONLY the trimmed reason (no `original → replacement · ` prefix).
+    assert_eq!(
+        prop.item_tooltip(0).as_deref(),
+        Some("Stray word 'what' at start of sentence.")
+    );
+    // Card summary keeps the diff + trimmed reason preview.
+    assert_eq!(
+        prop.item_reason(0).as_deref(),
+        Some("what My goal \u{2192} My goal \u{b7} Stray word 'what' at start of sentence.")
+    );
+    // Empty/whitespace reason falls back cleanly to the short fix summary (never blank).
+    assert_eq!(prop.item_tooltip(1).as_deref(), Some("teh \u{2192} the"));
+    assert_eq!(prop.item_tooltip(99), None);
+
+    // Marks pass: returns trimmed reason, or None when empty.
+    let marks = LabProposal::new(
+        LabKind::Filler,
+        None,
+        vec![mark_sug(0..4, "Filler word"), mark_sug(5..7, "")],
+        "just it".into(),
+    );
+    assert_eq!(marks.item_tooltip(0).as_deref(), Some("Filler word"));
+    assert_eq!(marks.item_tooltip(1), None);
 }
 
 #[test]

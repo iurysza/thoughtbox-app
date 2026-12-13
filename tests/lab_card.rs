@@ -393,7 +393,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         other => panic!("expected Trim Proposal, got {other:?}"),
     }
 
-    // Typos click-to-keep: clicking a Typo mark keeps the original (drops the typo).
+    // Typos click-to-keep & reason-only floating tooltip:
     let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence today.", false);
     start_offline(&mut vcx, handle, LabKind::Typos);
     let typo_count = match &snap(&mut vcx, handle).lab {
@@ -401,6 +401,22 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         other => panic!("expected Typos Proposal, got {other:?}"),
     };
     assert!(typo_count >= 2, "expected >= 2 typos, got {typo_count}");
+    // Walking a Typo shows ONLY the reason in the floating tooltip while the card keeps diff + reason.
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let typo_walk = snap(&mut vcx, handle);
+    assert_eq!(
+        typo_walk.lab_tooltip.as_deref(),
+        Some("Misspelled."),
+        "floating Typo tooltip must show ONLY the reason"
+    );
+    assert_eq!(
+        typo_walk.lab_card_hint.as_deref(),
+        Some("teh \u{2192} the \u{b7} Misspelled."),
+        "bottom Lab card keeps the concise diff + reason summary"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
     let typo0_bounds = handle
         .update(&mut vcx, |ws, _, cx| {
             test_support::lab_mark_bounds(ws, 0, cx)

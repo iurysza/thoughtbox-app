@@ -20,7 +20,8 @@ use super::review_fx::{
 use super::scan::{measure_text_bounds, paint_scan_shader};
 use super::selection::{EditorSelectionPaint, SelectionColors, paint_editor_selection};
 use super::text::{
-    AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, RichTextElement, TextSpec,
+    AltMark, HoverTint, LabMark, LabMarkSpan, ParagraphAltMark, ParagraphReviewMark,
+    RichTextElement, TextSpec,
 };
 use super::view::{CaretLead, DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
@@ -189,6 +190,7 @@ impl EditorView {
             el.caret_row_end = !block_caret && self.at_row_end;
             el.caret_alpha = ctx.caret_alpha;
             el.block_caret = block_caret;
+            el.enclosing_pills = block_caret.then(|| self.painted_inline_pills.clone());
         }
 
         // IME marked range
@@ -360,6 +362,11 @@ impl EditorView {
                     range: lo..hi,
                     wash,
                     underline,
+                    span: if sug.range.start < start || sug.range.end > block_end {
+                        LabMarkSpan::MultiBlock
+                    } else {
+                        LabMarkSpan::SingleBlock
+                    },
                 });
             }
         }
@@ -458,6 +465,7 @@ impl Render for EditorView {
             self.current_line_geom.set(None);
         }
         self.block_selection_geom.set(None);
+        self.painted_inline_pills.borrow_mut().clear();
 
         let now = cx.background_executor().now();
         self.step_smooth_scroll(now, w);
@@ -606,6 +614,7 @@ impl Render for EditorView {
             lines: doc_lines.clone(),
             cache: self.cache.clone(),
             block_selection_out: self.block_selection_geom.clone(),
+            painted_pills_out: self.painted_inline_pills.clone(),
             yank_flash,
             #[cfg(feature = "test-support")]
             selection_rects_out: self.selection_rects_geom.clone(),
@@ -670,34 +679,24 @@ impl Render for EditorView {
             .on_key_down(cx.listener(Self::handle_key_down))
             // Focus-scoped GPUI actions (ONLY fire when EditorView has focus!).
             .on_action(cx.listener(|this, _: &k::MoveLeft, _, cx| {
-                if this.try_hover_cycle(-1, cx) {
-                    return;
-                }
+                if this.try_hover_cycle(-1, cx) { return; }
                 let r = this.doc.selection();
                 if !r.is_empty() {
                     this.go(r.start, false, false, cx);
                 } else {
                     let i = this.caret_byte();
-                    let left = this.doc.text()[..i]
-                        .char_indices()
-                        .next_back()
-                        .map_or(0, |(x, _)| x);
+                    let left = this.doc.text()[..i].char_indices().next_back().map_or(0, |(x, _)| x);
                     this.go(left, false, false, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &k::MoveRight, _, cx| {
-                if this.try_hover_cycle(1, cx) {
-                    return;
-                }
+                if this.try_hover_cycle(1, cx) { return; }
                 let r = this.doc.selection();
                 if !r.is_empty() {
                     this.go(r.end, false, false, cx);
                 } else {
                     let i = this.caret_byte();
-                    let right = this.doc.text()[i..]
-                        .chars()
-                        .next()
-                        .map_or(i, |c| i + c.len_utf8());
+                    let right = this.doc.text()[i..].chars().next().map_or(i, |c| i + c.len_utf8());
                     this.go(right, false, false, cx);
                 }
             }))

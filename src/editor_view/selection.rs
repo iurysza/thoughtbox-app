@@ -9,15 +9,14 @@
 //!   layout across every selected visual line, keeping flush seams between adjacent lines/blocks
 //!   and never mixing a block frame with inline pills.
 
-use std::cell::Cell;
-#[cfg(feature = "test-support")]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
 use editor::{Line, LineKind, VimMode};
 use gpui::{Bounds, ContentMask, Corners, Hsla, Pixels, Window, fill, point, px, size};
 
+use super::inline_pill::{EnclosingPill, raw_line_rects_from_layout};
 use super::metrics;
 use super::text::LayoutCache;
 use super::view::BlockSelection;
@@ -481,6 +480,7 @@ pub(super) struct EditorSelectionPaint {
     pub lines: Rc<Vec<Line>>,
     pub cache: LayoutCache,
     pub block_selection_out: Rc<Cell<Option<BlockSelection>>>,
+    pub painted_pills_out: Rc<RefCell<Vec<EnclosingPill>>>,
     pub yank_flash: Option<YankFlashPaint>,
     #[cfg(feature = "test-support")]
     pub selection_rects_out: Rc<RefCell<Vec<Bounds<Pixels>>>>,
@@ -582,6 +582,18 @@ fn paint_selection_inner(
                     scale_alpha(params.colors.edge, pill_alpha),
                     window,
                 );
+                let border_width = match pill_layout.kind {
+                    InlinePillKind::Single => 1.0,
+                    InlinePillKind::Multiline => 0.0,
+                };
+                let mut pills_out = params.painted_pills_out.borrow_mut();
+                for b in &pill_layout.boxes {
+                    pills_out.push(EnclosingPill {
+                        bounds: b.bounds,
+                        corners: b.corners,
+                        border_width,
+                    });
+                }
             }
         }
     }
@@ -700,17 +712,12 @@ fn collect_inline_rects(
         let Some(layout) = map.get(&bi) else {
             continue;
         };
-        let lh = f32::from(layout.line_height);
-        let glyph_h = (layout.font_size * metrics::CARET_HEIGHT_RATIO).min(lh);
-        for r in layout.rects_for(lo..hi) {
-            let raw_top = f32::from(r.origin.y) + (lh - glyph_h) * 0.5;
-            raw_rects.push(RawLineRect {
-                left: f32::from(r.origin.x),
-                right: f32::from(r.origin.x + r.size.width),
-                top: raw_top,
-                bottom: raw_top + glyph_h,
-            });
-        }
+        let row_rects = layout.rects_for(lo..hi);
+        raw_rects.extend(raw_line_rects_from_layout(
+            &row_rects,
+            f32::from(layout.line_height),
+            layout.font_size,
+        ));
     }
     (merge_line_rects(&raw_rects), has_offscreen)
 }

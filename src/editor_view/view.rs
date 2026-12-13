@@ -266,6 +266,7 @@ pub struct EditorView {
     #[cfg(feature = "test-support")]
     pub(super) current_line_geom: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
+    pub(super) painted_inline_pills: Rc<RefCell<Vec<super::inline_pill::EnclosingPill>>>,
 }
 
 impl EventEmitter<EditorViewEvent> for EditorView {}
@@ -336,6 +337,7 @@ impl EditorView {
             #[cfg(feature = "test-support")]
             current_line_geom: Rc::new(Cell::new(None)),
             block_selection_geom: Rc::new(Cell::new(None)),
+            painted_inline_pills: Rc::new(RefCell::new(Vec::new())),
         }
     }
 

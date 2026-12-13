@@ -745,7 +745,7 @@ impl AppWindow {
         let proposal = self.ui.lab.proposal()?;
         let candidate = |idx: usize| -> Option<(String, Bounds<Pixels>)> {
             let item = proposal.items.get(idx)?;
-            let reason = proposal.item_reason(idx)?;
+            let reason = proposal.item_tooltip(idx)?;
             let anchor = self
                 .editor
                 .read(cx)

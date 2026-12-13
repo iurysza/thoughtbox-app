@@ -3,6 +3,7 @@
 
 pub mod bidi;
 mod current_line;
+mod inline_pill;
 pub mod keymap;
 mod lab_hit;
 mod links;

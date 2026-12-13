@@ -195,8 +195,8 @@ impl LabCardModel {
                             vec![
                                 act("Fix", "F", CardActionKind::Step(WalkCommand::Fix)),
                                 act("Keep", "K", CardActionKind::Step(WalkCommand::Keep)),
-                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
+                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Done", ESC, CardActionKind::Summarize),
                             ],
                         )
@@ -207,8 +207,8 @@ impl LabCardModel {
                             line,
                             vec![
                                 act("Dismiss", "D", CardActionKind::Step(WalkCommand::Dismiss)),
-                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
+                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Done", ESC, CardActionKind::Summarize),
                             ],
                         )
@@ -226,8 +226,8 @@ impl LabCardModel {
                             vec![
                                 act("Ghost", "G", CardActionKind::Step(WalkCommand::Ghost)),
                                 act("Revive", "R", CardActionKind::Step(WalkCommand::Revive)),
-                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
+                                act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Done", ESC, CardActionKind::Summarize),
                             ],
                         )
