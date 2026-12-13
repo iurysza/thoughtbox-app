@@ -479,7 +479,9 @@ impl ReviewPanel {
                     .flex_wrap()
                     .items_center()
                     .gap(px(3.0))
-                    .font_family(self.props.prefs.font.clone())
+                    .font_family(
+                        crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
+                    )
                     .text_size(px(12.0 * scale))
                     .line_height(px(18.0 * scale))
                     .when(!quote.is_empty(), |d| {

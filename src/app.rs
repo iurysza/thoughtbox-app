@@ -392,24 +392,26 @@ pub mod test_support {
         window.refresh();
     }
 
+    fn focused_text_field(
+        ws: &Workspace,
+        window: &Window,
+        cx: &App,
+    ) -> Option<gpui::Entity<crate::text_field::TextField>> {
+        [
+            ws.palette_field.clone(),
+            ws.picker_field.clone(),
+            ws.link_field.clone(),
+            ws.alternatives_panel.read(cx).field(),
+            ws.overflow_panel.read(cx).field(),
+        ]
+        .into_iter()
+        .find(|f| f.read(cx).focus_handle().is_focused(window))
+    }
+
     /// Drives real IME preedit (`replace_and_mark_text_in_range`) on the focused input handler.
     pub fn ime_mark(ws: &Workspace, preedit: &str, window: &mut Window, cx: &mut App) {
-        let alt_field = ws.alternatives_panel.read(cx).field();
-        let overflow_field = ws.overflow_panel.read(cx).field();
-        if ws.palette_field.read(cx).focus_handle().is_focused(window) {
-            ws.palette_field.update(cx, |f, cx| {
-                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
-            });
-        } else if ws.link_field.read(cx).focus_handle().is_focused(window) {
-            ws.link_field.update(cx, |f, cx| {
-                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
-            });
-        } else if alt_field.read(cx).focus_handle().is_focused(window) {
-            alt_field.update(cx, |f, cx| {
-                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
-            });
-        } else if overflow_field.read(cx).focus_handle().is_focused(window) {
-            overflow_field.update(cx, |f, cx| {
+        if let Some(field) = focused_text_field(ws, window, cx) {
+            field.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
             });
         } else {
@@ -420,18 +422,8 @@ pub mod test_support {
 
     /// Drives real IME commit (`replace_text_in_range`) on the focused input handler.
     pub fn ime_commit(ws: &Workspace, text: &str, window: &mut Window, cx: &mut App) {
-        let alt_field = ws.alternatives_panel.read(cx).field();
-        let overflow_field = ws.overflow_panel.read(cx).field();
-        if ws.palette_field.read(cx).focus_handle().is_focused(window) {
-            ws.palette_field
-                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
-        } else if ws.link_field.read(cx).focus_handle().is_focused(window) {
-            ws.link_field
-                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
-        } else if alt_field.read(cx).focus_handle().is_focused(window) {
-            alt_field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
-        } else if overflow_field.read(cx).focus_handle().is_focused(window) {
-            overflow_field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        if let Some(field) = focused_text_field(ws, window, cx) {
+            field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
         } else {
             ws.editor
                 .update(cx, |ed, cx| ed.simulate_ime_commit(text, window, cx));

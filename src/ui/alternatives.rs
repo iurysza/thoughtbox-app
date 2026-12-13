@@ -178,7 +178,7 @@ impl AlternativesPanel {
             tf.set_undo_policy(UndoPolicy::DelegateToOwner);
             tf.apply_palette(
                 palette,
-                prefs.font.clone(),
+                crate::prefs::resolve_font_family(&prefs.font),
                 15.0 * scale,
                 22.0 * scale,
                 palette.text_hsla(),
@@ -388,7 +388,7 @@ impl AlternativesPanel {
         self.field.update(cx, |f, _| {
             f.apply_palette(
                 &next.palette,
-                next.prefs.font.clone(),
+                crate::prefs::resolve_font_family(&next.prefs.font),
                 15.0 * scale,
                 22.0 * scale,
                 next.palette.text_hsla(),
@@ -839,7 +839,9 @@ impl Render for AlternativesPanel {
                     .w_full()
                     .min_h(px(22.0 * scale))
                     .cursor_text()
-                    .font_family(self.props.prefs.font.clone())
+                    .font_family(
+                        crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
+                    )
                     .text_size(px(15.0 * scale))
                     .line_height(px(22.0 * scale))
                     .text_color(if is_active {
@@ -933,7 +935,9 @@ impl Render for AlternativesPanel {
                     div()
                         .relative()
                         .top(px(dy))
-                        .font_family(self.props.prefs.font.clone())
+                        .font_family(
+                            crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
+                        )
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.0 * scale))
                         .line_height(px(22.0 * scale))
@@ -953,7 +957,7 @@ impl Render for AlternativesPanel {
                 .w_full()
                 .min_h(px(22.0 * scale))
                 .cursor_text()
-                .font_family(self.props.prefs.font.clone())
+                .font_family(crate::prefs::resolve_font_family(&self.props.prefs.font).to_string())
                 .text_size(px(15.0 * scale))
                 .line_height(px(22.0 * scale))
                 .text_color(palette.dim_text_hsla())

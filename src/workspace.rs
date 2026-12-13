@@ -19,8 +19,8 @@ use crate::prefs;
 use crate::sound;
 use crate::state::{
     ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, ChromeSnapshot, ExportFormat,
-    FocusTarget, LabMenu, LabPhase, MenuRow, PaletteRow, RightDrawer, ShareRow, SidebarRow,
-    UiState,
+    FocusTarget, LabMenu, LabPhase, MenuRow, PaletteRow, PickerRow, RightDrawer, ShareRow,
+    SidebarRow, UiState,
 };
 #[cfg(feature = "test-support")]
 use crate::state::{DrawerMotion, OverlayMotion};
@@ -35,6 +35,7 @@ use crate::ui::{
     link::Link,
     overlay::{Kind, Motion},
     palette::Palette,
+    picker::QuickPicker,
     share::Share,
     shortcuts::{self, Shortcuts},
 };
@@ -48,6 +49,7 @@ pub struct UiSnapshot {
     pub focus: FocusTarget,
     pub overlay: ActiveOverlay,
     pub palette_rows: Vec<PaletteRow>,
+    pub picker_rows: Vec<PickerRow>,
     #[cfg(feature = "test-support")]
     pub overlay_motion: OverlayMotion,
     pub share_items: Vec<ShareRow>,
@@ -128,6 +130,7 @@ pub struct AppWindow {
     pub(crate) overlay_return_focus: Option<FocusHandle>,
     pub(crate) settings_focus: FocusHandle,
     pub(crate) palette_view: Entity<Palette>,
+    pub(crate) picker_view: Entity<QuickPicker>,
     pub(crate) shortcuts_view: Entity<Shortcuts>,
     pub(crate) lab_guide_view: Entity<LabGuide>,
     pub(crate) export_view: Entity<Export>,
@@ -138,6 +141,8 @@ pub struct AppWindow {
     pub(crate) export_format: ExportFormat,
     pub(crate) palette_field: Entity<TextField>,
     pub(crate) _palette_sub: Subscription,
+    pub(crate) picker_field: Entity<TextField>,
+    pub(crate) _picker_sub: Subscription,
     pub(crate) link_field: Entity<TextField>,
     pub(crate) _link_sub: Subscription,
     pub(crate) alternatives_panel: Entity<AlternativesPanel>,
@@ -189,6 +194,9 @@ impl Workspace {
         let overlay_scroll_y = match &self.ui.overlay {
             ActiveOverlay::Palette(_) => {
                 Some(-f32::from(self.palette_view.read(cx).scroll.offset().y))
+            }
+            ActiveOverlay::QuickPicker(_) => {
+                Some(-f32::from(self.picker_view.read(cx).scroll.offset().y))
             }
             ActiveOverlay::Shortcuts => {
                 Some(-f32::from(self.shortcuts_view.read(cx).scroll.offset().y))
@@ -304,6 +312,7 @@ impl Workspace {
             tooltip_instant: visible_tip.as_ref().is_some_and(|t| t.instant),
         };
         let palette_rows = self.palette_rows(cx);
+        let picker_rows = self.picker_rows();
         let share_items = if share_button_active {
             self.share_rows(cx)
         } else {
@@ -330,6 +339,7 @@ impl Workspace {
             focus,
             overlay: self.ui.overlay.clone(),
             palette_rows,
+            picker_rows,
             #[cfg(feature = "test-support")]
             overlay_motion: OverlayMotion {
                 palette_animating: self.overlay_motion.animating_kind(Kind::Palette, now),
@@ -354,6 +364,9 @@ impl Workspace {
             link_input_selection: link_open.then(|| self.link_field.read(cx).selection()),
             #[cfg(feature = "test-support")]
             overlay_controls: match &self.ui.overlay {
+                ActiveOverlay::QuickPicker(_) => {
+                    self.picker_view.read(cx).controls.borrow().clone()
+                }
                 ActiveOverlay::Source(_) => self.export_view.read(cx).controls.borrow().clone(),
                 ActiveOverlay::Share { .. } => self.share_view.read(cx).controls.borrow().clone(),
                 ActiveOverlay::Link(_) => self.link_view.read(cx).controls.borrow().clone(),
@@ -402,6 +415,99 @@ impl Workspace {
             chrome,
             animating,
         }
+    }
+}
+
+impl AppWindow {
+    pub(crate) fn picker_rows(&self) -> Vec<PickerRow> {
+        let ActiveOverlay::QuickPicker(st) = &self.ui.overlay else {
+            return Vec::new();
+        };
+        crate::ui::picker::rows(st.kind, &st.query, &self.prefs)
+    }
+
+    pub(crate) fn open_picker(
+        &mut self,
+        kind: crate::state::PickerKind,
+        cur_focus: FocusTarget,
+        w: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if matches!(&self.ui.overlay, ActiveOverlay::QuickPicker(st) if st.kind == kind) {
+            let fx = self.ui.close_overlay();
+            self.apply_effects(fx, w, cx);
+            return;
+        }
+        let rows = crate::ui::picker::rows(kind, "", &self.prefs);
+        let selected = crate::ui::picker::initial_selected(&rows);
+        self.picker_view.update(cx, |view, _| {
+            view.reset_scroll_tracking();
+            view.scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+            view.scroll.scroll_to_item(selected);
+        });
+        self.picker_field.update(cx, |f, cx| {
+            f.set_placeholder(crate::ui::picker::placeholder(kind));
+            f.set_text_to_end(String::new(), cx);
+        });
+        let fx = self.ui.open_overlay(
+            ActiveOverlay::QuickPicker(crate::state::QuickPickerState::new(kind, selected)),
+            cur_focus,
+        );
+        self.apply_effects(fx, w, cx);
+        self.picker_field.update(cx, |f, cx| f.focus_end(w, cx));
+    }
+
+    pub(crate) fn step_picker(&mut self, forward: bool, cx: &mut gpui::Context<Self>) {
+        let rows = self.picker_rows();
+        if let ActiveOverlay::QuickPicker(st) = &mut self.ui.overlay {
+            st.selected_index = crate::ui::picker::step(rows.len(), st.selected_index, forward);
+            self.picker_view
+                .read(cx)
+                .scroll
+                .scroll_to_item(st.selected_index);
+        }
+    }
+
+    pub(crate) fn apply_picker_selection(&mut self, w: &mut Window, cx: &mut gpui::Context<Self>) {
+        let ActiveOverlay::QuickPicker(st) = &self.ui.overlay else {
+            return;
+        };
+        let index = st.selected_index;
+        self.apply_picker_at(index, w, cx);
+    }
+
+    pub(crate) fn apply_picker_at(
+        &mut self,
+        index: usize,
+        w: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ActiveOverlay::QuickPicker(st) = &self.ui.overlay else {
+            return;
+        };
+        let kind = st.kind;
+        let rows = self.picker_rows();
+        let Some(row) = rows.get(index) else {
+            return;
+        };
+        if let ActiveOverlay::QuickPicker(st) = &mut self.ui.overlay {
+            st.selected_index = index;
+        }
+        match kind {
+            crate::state::PickerKind::Theme => {
+                self.prefs.set_theme(&row.id);
+                self.prefs.appearance = match self.prefs.current_theme().kind {
+                    crate::prefs::ThemeKind::Light => crate::prefs::Appearance::Light,
+                    crate::prefs::ThemeKind::Dark => crate::prefs::Appearance::Dark,
+                };
+            }
+            crate::state::PickerKind::Font => {
+                self.prefs.set_font(&row.id);
+            }
+        }
+        self.commit_prefs(w, cx);
+        self.picker_field.read(cx).focus_handle().focus(w, cx);
     }
 }
 

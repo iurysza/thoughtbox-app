@@ -103,7 +103,7 @@ impl OverflowPanel {
             tf.set_undo_policy(UndoPolicy::DelegateToOwner);
             tf.apply_palette(
                 palette,
-                prefs.font.clone(),
+                crate::prefs::resolve_font_family(&prefs.font),
                 15.0 * scale,
                 22.0 * scale,
                 palette.text_hsla(),
@@ -199,7 +199,7 @@ impl OverflowPanel {
         self.field.update(cx, |f, cx| {
             f.apply_palette(
                 &next.palette,
-                next.prefs.font.clone(),
+                crate::prefs::resolve_font_family(&next.prefs.font),
                 15.0 * scale,
                 22.0 * scale,
                 next.palette.text_hsla(),

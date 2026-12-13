@@ -286,7 +286,7 @@ impl Palette {
 }
 
 /// `#palette { box-shadow: 0 20px 56px var(--shadow-deep) }`.
-fn popover_shadow(pal: &ThemePalette) -> Vec<BoxShadow> {
+pub(crate) fn popover_shadow(pal: &ThemePalette) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: pal.shadow_deep_hsla(),
         offset: point(px(0.0), px(20.0)),
@@ -297,7 +297,7 @@ fn popover_shadow(pal: &ThemePalette) -> Vec<BoxShadow> {
 }
 
 /// Converts sorted char indices into merged byte ranges of `text`.
-fn byte_runs(text: &str, indices: &[usize]) -> Vec<Range<usize>> {
+pub(crate) fn byte_runs(text: &str, indices: &[usize]) -> Vec<Range<usize>> {
     let offsets: Vec<(usize, usize)> = text
         .char_indices()
         .map(|(b, c)| (b, b + c.len_utf8()))
@@ -629,12 +629,51 @@ fn match_keys(keys: &[String], q: &str) -> Option<Hit> {
     best
 }
 
+/// Search aliases/keywords for commands whose natural phrasing goes beyond their short label.
+fn command_keywords(command: &str) -> &'static [&'static str] {
+    match command {
+        "view.pickTheme" => &[
+            "theme",
+            "switch theme",
+            "color",
+            "colors",
+            "dark",
+            "light",
+            "appearance",
+        ],
+        "view.pickFont" => &[
+            "font",
+            "switch font",
+            "typeface",
+            "typography",
+            "serif",
+            "sans",
+            "mono",
+            "monospace",
+        ],
+        _ => &[],
+    }
+}
+
+fn match_keywords(command: &str, q: &str) -> Option<Hit> {
+    let mut best: Option<Hit> = None;
+    for keyword in command_keywords(command) {
+        if let Some(hit) = match_text(keyword, q, true, false)
+            && best.as_ref().is_none_or(|b| hit.score > b.score)
+        {
+            best = Some(hit);
+        }
+    }
+    best
+}
+
 fn score_single(row: &PaletteRow, keys: &[String], q: &str) -> Option<Hit> {
     let label = match_text(&row.label, q, true, true);
     let candidates = [
         label.as_ref().map(|h| h.score),
         match_text(&row.command, q, true, true).map(|h| h.score - 120),
         match_keys(keys, q).map(|h| h.score - 60),
+        match_keywords(&row.command, q).map(|h| h.score - 180),
         match_text(&row.group, q, true, false).map(|h| h.score - 260),
     ];
     let score = candidates.into_iter().flatten().max()?;
@@ -818,5 +857,43 @@ mod tests {
 
         let long = Editor::new("a".repeat(281));
         assert!(!command_enabled("post", &long, 0, &lab, false));
+    }
+
+    #[test]
+    fn pick_theme_and_pick_font_match_labels_and_keywords() {
+        let prefs = Prefs::default();
+        let doc = Editor::new("hello".into());
+        let lab = LabPhase::Closed;
+
+        for q in [
+            "pick theme",
+            "theme",
+            "color",
+            "dark",
+            "light",
+            "appearance",
+        ] {
+            let found = rows(q, &prefs, &doc, 0, &lab, false, &[]);
+            assert!(
+                found.iter().any(|r| r.command == "view.pickTheme"),
+                "query {q:?} must find view.pickTheme, got {:?}",
+                labels(&found)
+            );
+        }
+        for q in [
+            "pick font",
+            "font",
+            "typeface",
+            "typography",
+            "serif",
+            "mono",
+        ] {
+            let found = rows(q, &prefs, &doc, 0, &lab, false, &[]);
+            assert!(
+                found.iter().any(|r| r.command == "view.pickFont"),
+                "query {q:?} must find view.pickFont, got {:?}",
+                labels(&found)
+            );
+        }
     }
 }

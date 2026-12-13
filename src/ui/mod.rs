@@ -12,6 +12,7 @@ pub(crate) mod link;
 pub mod overflow;
 pub(crate) mod overlay;
 pub(crate) mod palette;
+pub(crate) mod picker;
 pub mod review;
 pub(crate) mod settings;
 pub(crate) mod share;

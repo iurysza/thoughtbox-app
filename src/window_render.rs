@@ -391,6 +391,14 @@ impl Render for AppWindow {
                 this.run_command("palette", w, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &menubar::PickTheme, w, cx| {
+                this.run_command("view.pickTheme", w, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &menubar::PickFont, w, cx| {
+                this.run_command("view.pickFont", w, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &menubar::ToggleReadMode, w, cx| {
                 this.run_command("read", w, cx);
                 cx.notify();
@@ -870,6 +878,7 @@ impl AppWindow {
             link::LinkProps,
             overlay::{KeyHandler, Kind},
             palette::PaletteProps,
+            picker::QuickPickerProps,
             share::ShareProps,
             shortcuts::ShortcutsProps,
         };
@@ -938,6 +947,24 @@ impl AppWindow {
                     cx.notify();
                 });
                 self.palette_view.clone().into_any_element()
+            }
+            ActiveOverlay::QuickPicker(st) => {
+                let rows = self.picker_rows();
+                self.picker_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(QuickPickerProps {
+                        palette,
+                        prefs,
+                        kind: st.kind,
+                        query: st.query.clone(),
+                        rows,
+                        selected: st.selected_index,
+                        field: self.picker_field.clone(),
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.picker_view.clone().into_any_element()
             }
             ActiveOverlay::Shortcuts => {
                 self.shortcuts_view.update(cx, |view, cx| {

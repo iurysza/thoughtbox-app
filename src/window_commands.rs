@@ -9,8 +9,8 @@ use gpui::*;
 use crate::control::review::Status as ReviewStatus;
 use crate::panels::PanelAction;
 use crate::state::{
-    ActiveOverlay, CommandPaletteState, ExportFormat, LinkPopoverState, PaletteRow, ShareRow,
-    SourceOverlayState,
+    ActiveOverlay, CommandPaletteState, ExportFormat, LinkPopoverState, PaletteRow, PickerKind,
+    ShareRow, SourceOverlayState,
 };
 use crate::ui::{context_menu, palette, share as share_menu};
 use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, updates};
@@ -70,6 +70,14 @@ impl AppWindow {
                 if let ActiveOverlay::Palette(st) = &mut self.ui.overlay {
                     st.selected_index = index;
                 }
+            }
+            PanelAction::HoverPickerRow(index) => {
+                if let ActiveOverlay::QuickPicker(st) = &mut self.ui.overlay {
+                    st.selected_index = index;
+                }
+            }
+            PanelAction::ApplyPickerItem(index) => {
+                self.apply_picker_at(index, w, cx);
             }
             PanelAction::HoverContextMenuRow(index) => {
                 if let ActiveOverlay::ContextMenu { menu, selected } = &mut self.ui.overlay {
@@ -756,6 +764,8 @@ impl AppWindow {
                 self.prefs.reset_text();
                 self.commit_prefs(w, cx);
             }
+            "view.pickTheme" => self.open_picker(PickerKind::Theme, cur_focus, w, cx),
+            "view.pickFont" => self.open_picker(PickerKind::Font, cur_focus, w, cx),
             "undo" => {
                 if self.editor.update(cx, |ed, cx| {
                     let r = ed.doc_mut().undo();
@@ -978,31 +988,34 @@ impl AppWindow {
                 cx.notify();
             } else if cmd && k == "," {
                 self.run_command("settings", w, cx);
-            } else if (!m.platform && !m.control && !m.alt && k != "tab")
-                || (m.platform
-                    && !m.control
-                    && ((!m.alt
-                        && matches!(
-                            k,
-                            "q" | "w"
-                                | "m"
-                                | "h"
-                                | "a"
-                                | "c"
-                                | "v"
-                                | "x"
-                                | "z"
-                                | "left"
-                                | "right"
-                                | "backspace"
-                        ))
-                        || m.alt && k == "h"))
-                || (m.alt
-                    && !m.control
-                    && !m.platform
-                    && matches!(k, "left" | "right" | "backspace" | "delete"))
-                || (ctrl && matches!(k, "a" | "e" | "w" | "h" | "d" | "b" | "f"))
+            } else if is_palette_passthrough_key(k, m) {
+                return;
+            }
+            swallow(w, cx);
+            return;
+        }
+        if matches!(&self.ui.overlay, ActiveOverlay::QuickPicker(_)) {
+            if let Some(chord) = keystroke_to_chord(&e.keystroke)
+                && let Some(command) = self
+                    .prefs
+                    .keybindings
+                    .command_for(&chord)
+                    .map(str::to_owned)
+                && matches!(
+                    command.as_str(),
+                    "view.pickTheme" | "view.pickFont" | "palette"
+                )
             {
+                self.run_command(&command, w, cx);
+                swallow(w, cx);
+                return;
+            }
+            if ctrl && matches!(k, "n" | "p" | "j" | "k") {
+                self.step_picker(matches!(k, "n" | "j"), cx);
+                cx.notify();
+            } else if cmd && k == "," {
+                self.run_command("settings", w, cx);
+            } else if is_palette_passthrough_key(k, m) {
                 return;
             }
             swallow(w, cx);
@@ -1087,7 +1100,15 @@ impl AppWindow {
                 .map(str::to_owned)
             && (matches!(
                 command.as_str(),
-                "palette" | "source" | "shortcuts" | "settings" | "read" | "link" | "share"
+                "palette"
+                    | "source"
+                    | "shortcuts"
+                    | "settings"
+                    | "read"
+                    | "link"
+                    | "share"
+                    | "view.pickTheme"
+                    | "view.pickFont"
             ) || (matches!(self.ui.overlay, ActiveOverlay::None)
                 && matches!(command.as_str(), "overflow" | "review" | "lab")))
         {
@@ -1095,6 +1116,34 @@ impl AppWindow {
             swallow(w, cx);
         }
     }
+}
+
+fn is_palette_passthrough_key(k: &str, m: Modifiers) -> bool {
+    let ctrl = m.control && !m.platform && !m.alt && !m.shift;
+    (!m.platform && !m.control && !m.alt && k != "tab")
+        || (m.platform
+            && !m.control
+            && ((!m.alt
+                && matches!(
+                    k,
+                    "q" | "w"
+                        | "m"
+                        | "h"
+                        | "a"
+                        | "c"
+                        | "v"
+                        | "x"
+                        | "z"
+                        | "left"
+                        | "right"
+                        | "backspace"
+                ))
+                || m.alt && k == "h"))
+        || (m.alt
+            && !m.control
+            && !m.platform
+            && matches!(k, "left" | "right" | "backspace" | "delete"))
+        || (ctrl && matches!(k, "a" | "e" | "w" | "h" | "d" | "b" | "f"))
 }
 
 fn export_text(doc: &editor::Editor, format: ExportFormat) -> String {

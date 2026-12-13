@@ -17,6 +17,8 @@ pub enum PanelAction {
     ResolveReview(String),
     RunCommand(String),
     HoverPaletteRow(usize),
+    HoverPickerRow(usize),
+    ApplyPickerItem(usize),
     HoverContextMenuRow(usize),
     ShareTo(String),
     ExportCopy,
@@ -40,7 +42,7 @@ pub fn command_group(command: &str) -> &'static str {
         | "review.copySkill" => "Review",
         "stash" | "overflow" | "use" | "lab" | "lab.apply" | "lab.walk" => "Overflow & Lab",
         "read" | "source" | "palette" | "view.fontLarger" | "view.fontSmaller"
-        | "view.fontReset" | "shortcuts" => "View",
+        | "view.fontReset" | "view.pickTheme" | "view.pickFont" | "shortcuts" => "View",
         "new" | "open" | "save" | "save-as" | "post" | "post.threads" | "post.linkedin"
         | "export.obsidian" | "share" => "File",
         "settings" | "close" | "minimize" | "quit" | "vim.toggle" => "Window & App",

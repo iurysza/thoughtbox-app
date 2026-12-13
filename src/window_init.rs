@@ -8,8 +8,8 @@ use crate::editor_view::{
 };
 use crate::panels::PanelAction;
 use crate::state::{
-    ActiveOverlay, AltPanelState, CommandPaletteState, ContextMenuState, LabPhase, RightDrawer,
-    SourceOverlayState, UiState,
+    ActiveOverlay, AltPanelState, CommandPaletteState, ContextMenuState, LabPhase, PickerKind,
+    QuickPickerState, RightDrawer, SourceOverlayState, UiState,
 };
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::ui::lab::{LabCardEvent, LabCardView, LabMenuEvent, LabMenuView};
@@ -18,7 +18,7 @@ use crate::ui::{
 };
 use crate::ui::{
     context_menu::ContextMenu, export::Export, lab_guide::LabGuide, link::Link, overlay::Motion,
-    palette::Palette, share::Share, shortcuts::Shortcuts,
+    palette::Palette, picker::QuickPicker, share::Share, shortcuts::Shortcuts,
 };
 use crate::{AppWindow, SharedApp, chrome, prefs, sound, startup_trace, state, storage};
 
@@ -249,6 +249,50 @@ pub(crate) fn build_app_window(
                     TextFieldEvent::Down => win.step_palette(true, cx),
                     TextFieldEvent::Up => win.step_palette(false, cx),
                     TextFieldEvent::Submit => win.submit_palette(w, cx),
+                    TextFieldEvent::Cancel => {
+                        win.handle_panel_action(PanelAction::CloseOverlays, w, cx)
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            });
+
+        let picker_field = cx.new(|cx| {
+            let mut f = TextField::new(&palette, cx);
+            f.set_placeholder("Search themes…");
+            f.set_wrap(false);
+            f
+        });
+        let picker_sub =
+            cx.subscribe_in(&picker_field, w, |win: &mut AppWindow, _, ev, w, cx| {
+                if !matches!(win.ui.overlay, ActiveOverlay::QuickPicker(_)) {
+                    return;
+                }
+                match ev {
+                    TextFieldEvent::Changed(query) => {
+                        if let ActiveOverlay::QuickPicker(st) = &mut win.ui.overlay {
+                            st.query.clone_from(query);
+                        }
+                        let rows = win.picker_rows();
+                        let next = if query.trim().is_empty() {
+                            crate::ui::picker::initial_selected(&rows)
+                        } else {
+                            0
+                        };
+                        if let ActiveOverlay::QuickPicker(st) = &mut win.ui.overlay {
+                            st.selected_index = next;
+                        }
+                        win.picker_view
+                            .read(cx)
+                            .scroll
+                            .set_offset(point(px(0.), px(0.)));
+                        if next > 0 {
+                            win.picker_view.read(cx).scroll.scroll_to_item(next);
+                        }
+                    }
+                    TextFieldEvent::Down => win.step_picker(true, cx),
+                    TextFieldEvent::Up => win.step_picker(false, cx),
+                    TextFieldEvent::Submit => win.apply_picker_selection(w, cx),
                     TextFieldEvent::Cancel => {
                         win.handle_panel_action(PanelAction::CloseOverlays, w, cx)
                     }
@@ -740,6 +784,31 @@ pub(crate) fn build_app_window(
                     selected_index: 0,
                 });
             }
+            Some("pick-theme") | Some("pick-font") => {
+                let kind = if initial_panel.as_deref() == Some("pick-theme") {
+                    PickerKind::Theme
+                } else {
+                    PickerKind::Font
+                };
+                let query = initial_palette_query.unwrap_or_default();
+                picker_field.update(cx, |f, cx| {
+                    f.set_placeholder(crate::ui::picker::placeholder(kind));
+                    if !query.is_empty() {
+                        f.set_text_to_end(query.clone(), cx);
+                    }
+                });
+                let rows = crate::ui::picker::rows(kind, &query, &loaded_prefs);
+                let selected_index = if query.trim().is_empty() {
+                    crate::ui::picker::initial_selected(&rows)
+                } else {
+                    0
+                };
+                ui.overlay = ActiveOverlay::QuickPicker(QuickPickerState {
+                    kind,
+                    query,
+                    selected_index,
+                });
+            }
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
             Some("lab-guide") => ui.overlay = ActiveOverlay::LabGuide,
             Some("source") => ui.overlay = ActiveOverlay::Source(SourceOverlayState::default()),
@@ -867,6 +936,7 @@ pub(crate) fn build_app_window(
             overlay_return_focus: None,
             settings_focus: cx.focus_handle(),
             palette_view: cx.new(|cx| Palette::new(cx)),
+            picker_view: cx.new(|cx| QuickPicker::new(cx)),
             shortcuts_view: cx.new(|cx| Shortcuts::new(cx)),
             lab_guide_view: cx.new(|cx| LabGuide::new(cx)),
             export_view: cx.new(|cx| Export::new(cx)),
@@ -877,6 +947,8 @@ pub(crate) fn build_app_window(
             export_format: Default::default(),
             palette_field,
             _palette_sub: palette_sub,
+            picker_field,
+            _picker_sub: picker_sub,
             link_field,
             _link_sub: link_sub,
             alternatives_panel,

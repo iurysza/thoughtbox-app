@@ -530,7 +530,7 @@ fn text_card(
         font_items.push(SelectItem::font_choice(
             name,
             name == chosen,
-            Some(name.into()),
+            Some(crate::prefs::resolve_font_family(name).into()),
             move |this: &mut SettingsWindow, _, cx| this.change(cx, |p| p.set_font(name)),
         ));
     }

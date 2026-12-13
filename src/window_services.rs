@@ -37,6 +37,8 @@ impl AppWindow {
     pub(crate) fn current_focus_target(&self, w: &Window, cx: &App) -> FocusTarget {
         if self.palette_field.read(cx).focus_handle().is_focused(w) {
             FocusTarget::PaletteField
+        } else if self.picker_field.read(cx).focus_handle().is_focused(w) {
+            FocusTarget::PickerField
         } else if self.link_field.read(cx).focus_handle().is_focused(w) {
             FocusTarget::LinkField
         } else if self.alternatives_panel.read(cx).is_focused(w, cx) {
@@ -87,6 +89,9 @@ impl AppWindow {
                 }
                 FocusTarget::PaletteField => {
                     self.palette_field.update(cx, |f, cx| f.focus_end(w, cx));
+                }
+                FocusTarget::PickerField => {
+                    self.picker_field.update(cx, |f, cx| f.focus_end(w, cx));
                 }
                 FocusTarget::LinkField => {
                     self.link_field.update(cx, |f, cx| f.focus_end(w, cx));
@@ -382,6 +387,7 @@ impl AppWindow {
         self.overlay_kind = next;
         let handle = match next {
             Some(Kind::Palette) => self.palette_field.read(cx).focus_handle(),
+            Some(Kind::QuickPicker) => self.picker_field.read(cx).focus_handle(),
             Some(Kind::Link) => self.link_field.read(cx).focus_handle(),
             Some(Kind::Shortcuts) => self.shortcuts_view.read(cx).frame.focus.clone(),
             Some(Kind::LabGuide) => self.lab_guide_view.read(cx).frame.focus.clone(),
@@ -402,6 +408,7 @@ impl AppWindow {
         let vim_changed = self.prefs.vim_mode != next.vim_mode;
         let highlight_changed = self.prefs.highlight_current_line != next.highlight_current_line;
         let blink_changed = self.prefs.blink_caret != next.blink_caret;
+        let visual_changed = self.prefs.theme != next.theme || self.prefs.font != next.font;
         let prev_bed = self.prefs.scan_sound.resolve(self.prefs.scan_style);
         let next_bed = next.scan_sound.resolve(next.scan_style);
         let was_sound = self.prefs.sound;
@@ -420,7 +427,7 @@ impl AppWindow {
         }
         let now = cx.background_executor().now();
         self.linkedin.sync_enabled(next.linkedin_joke, now);
-        if vim_changed || highlight_changed || blink_changed {
+        if vim_changed || highlight_changed || blink_changed || visual_changed {
             self.editor.update(cx, |ed, cx| {
                 if vim_changed {
                     ed.doc_mut().set_vim(next.vim_mode);
@@ -440,6 +447,17 @@ impl AppWindow {
         let scale = self.prefs.ui_scale.max(0.5);
         let blink_caret = self.prefs.blink_caret;
         self.palette_field.update(cx, |f, cx| {
+            f.set_blink_caret(blink_caret, cx);
+            f.apply_palette(
+                &palette,
+                chrome::MONO_FONT,
+                14.0 * scale,
+                22.0 * scale,
+                palette.text_hsla(),
+                palette.dim_text_hsla(),
+            );
+        });
+        self.picker_field.update(cx, |f, cx| {
             f.set_blink_caret(blink_caret, cx);
             f.apply_palette(
                 &palette,

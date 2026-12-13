@@ -895,6 +895,8 @@ pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     cmd("view.fontLarger", &["Cmd+=", "Cmd+Shift+="], "Larger Text"),
     cmd("view.fontSmaller", &["Cmd+-"], "Smaller Text"),
     cmd("view.fontReset", &["Cmd+0"], "Default Text Size"),
+    cmd("view.pickTheme", &[], "Pick Theme"),
+    cmd("view.pickFont", &[], "Pick Font"),
     cmd("save-as", &["Cmd+Shift+S"], "Save As"),
     cmd("undo", &["Cmd+Z", "Ctrl+Z"], "Undo"),
     cmd("redo", &["Cmd+Shift+Z", "Ctrl+Shift+Z"], "Redo"),

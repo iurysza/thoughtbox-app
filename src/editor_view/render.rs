@@ -93,7 +93,8 @@ impl EditorView {
             _ => 0.0,
         };
 
-        let base_font = font(self.opts.prefs.font.clone());
+        let font_family = crate::prefs::resolve_font_family(&self.opts.prefs.font).to_string();
+        let base_font = font(font_family.clone());
         let text_hsla = palette.text_hsla();
         let heading_hsla = palette.heading_hsla();
         let quote_text_hsla = hsla_hex_alpha(palette.text, metrics::QUOTE_TEXT_ALPHA);
@@ -139,7 +140,7 @@ impl EditorView {
             panel_t,
         });
 
-        let mut spec = TextSpec::from_palette(palette, self.opts.prefs.font.clone(), fs, lh);
+        let mut spec = TextSpec::from_palette(palette, font_family.clone(), fs, lh);
         spec.color = if level > 0 {
             let dim = if ctx.active_panel_range.is_some() && !block_has_panel_target {
                 1.0 - 0.64 * panel_t
@@ -411,7 +412,7 @@ impl EditorView {
                     .absolute()
                     .left(px(self.opts.prefs.font_size * 0.42))
                     .top_0()
-                    .font_family(self.opts.prefs.font.clone())
+                    .font_family(font_family.clone())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(fs))
                     .line_height(px(lh))
@@ -428,7 +429,7 @@ impl EditorView {
                     .w(px(self.opts.prefs.font_size * 1.55))
                     .flex()
                     .justify_end()
-                    .font_family(self.opts.prefs.font.clone())
+                    .font_family(font_family.clone())
                     .text_size(px(fs * 0.92))
                     .line_height(px(lh))
                     .text_color(list_marker_color)

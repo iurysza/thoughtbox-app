@@ -85,16 +85,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
-        KeyBinding::new("ctrl-a", Home, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-e", End, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-w", DeleteWordBack, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-b", Left, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-f", Right, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-h", Backspace, Some("Palette > TextField")),
-        KeyBinding::new("ctrl-d", Delete, Some("Palette > TextField")),
         KeyBinding::new("cmd-z", Undo, c),
         KeyBinding::new("cmd-shift-z", Redo, c),
     ]);
+    for ctx in ["Palette > TextField", "QuickPicker > TextField"] {
+        let ctx = Some(ctx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-a", Home, ctx),
+            KeyBinding::new("ctrl-e", End, ctx),
+            KeyBinding::new("ctrl-w", DeleteWordBack, ctx),
+            KeyBinding::new("ctrl-b", Left, ctx),
+            KeyBinding::new("ctrl-f", Right, ctx),
+            KeyBinding::new("ctrl-h", Backspace, ctx),
+            KeyBinding::new("ctrl-d", Delete, ctx),
+        ]);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

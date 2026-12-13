@@ -73,6 +73,22 @@ pub fn line_height_of(font_size: f32) -> f32 {
     (font_size_from(font_size) / DEFAULT_FONT_SIZE * DEFAULT_LINE).round()
 }
 
+/// Maps Thought Box's display font names for Apple's system faces (`SF Mono`, `New York`, `SF Pro`)
+/// to the CoreText family names GPUI resolves on macOS, passing all other family names through.
+pub fn resolve_font_family(name: &str) -> &str {
+    #[cfg(target_os = "macos")]
+    match name {
+        "SF Mono" => ".SF NS Mono",
+        "New York" => ".New York",
+        "SF Pro" => ".AppleSystemUIFont",
+        _ => name,
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        name
+    }
+}
+
 /// font.ts `nameFrom`: trimmed, 1..=100 chars, no control characters, else the default.
 pub fn font_from(name: &str) -> String {
     let name = name.trim();

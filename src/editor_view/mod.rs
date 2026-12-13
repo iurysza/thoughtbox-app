@@ -28,21 +28,38 @@ pub use view::{
 #[cfg(feature = "test-support")]
 pub use view::{FrameStats, PaintedInlineAlt};
 
-/// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI.
+/// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI,
+/// plus macOS's dot-prefixed system faces (`SF Mono` and `New York`) that CoreText
+/// hides from family lookup unless registered in memory.
 pub fn load_fonts(cx: &mut gpui::App) {
-    let fonts: &[&'static [u8]] = &[
-        include_bytes!("../../assets/fonts/IBMPlexMono-Regular.ttf"),
-        include_bytes!("../../assets/fonts/IBMPlexMono-Bold.ttf"),
-        include_bytes!("../../assets/fonts/IBMPlexMono-Italic.ttf"),
-        include_bytes!("../../assets/fonts/IBMPlexMono-BoldItalic.ttf"),
-        include_bytes!("../../assets/fonts/Caveat-Variable.ttf"),
+    let mut fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/IBMPlexMono-Regular.ttf")),
+        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/IBMPlexMono-Bold.ttf")),
+        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/IBMPlexMono-Italic.ttf")),
+        std::borrow::Cow::Borrowed(include_bytes!(
+            "../../assets/fonts/IBMPlexMono-BoldItalic.ttf"
+        )),
+        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Caveat-Variable.ttf")),
     ];
-    if let Err(err) = cx.text_system().add_fonts(
-        fonts
-            .iter()
-            .map(|f| std::borrow::Cow::Borrowed(*f))
-            .collect(),
-    ) {
+    #[cfg(target_os = "macos")]
+    {
+        static MACOS_SYSTEM_FACES: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+        let faces = MACOS_SYSTEM_FACES.get_or_init(|| {
+            [
+                "/System/Library/Fonts/SFNSMono.ttf",
+                "/System/Library/Fonts/SFNSMonoItalic.ttf",
+                "/System/Library/Fonts/NewYork.ttf",
+                "/System/Library/Fonts/NewYorkItalic.ttf",
+            ]
+            .into_iter()
+            .filter_map(|p| std::fs::read(p).ok())
+            .collect()
+        });
+        for bytes in faces {
+            fonts.push(std::borrow::Cow::Borrowed(bytes.as_slice()));
+        }
+    }
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
         eprintln!("thoughtbox: failed to load bundled writing fonts: {err}");
     }
 }

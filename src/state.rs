@@ -151,6 +151,31 @@ pub struct CommandPaletteState {
     pub selected_index: usize,
 }
 
+/// Kind of searchable Quick Picker modal (`Pick Theme` / `Pick Font`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerKind {
+    Theme,
+    Font,
+}
+
+/// UI state for the searchable Quick Picker modal (`Pick Theme` / `Pick Font`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickPickerState {
+    pub kind: PickerKind,
+    pub query: String,
+    pub selected_index: usize,
+}
+
+impl QuickPickerState {
+    pub fn new(kind: PickerKind, selected_index: usize) -> Self {
+        Self {
+            kind,
+            query: String::new(),
+            selected_index,
+        }
+    }
+}
+
 /// UI state for the inline Link popover (`10-links.png`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkPopoverState {
@@ -273,6 +298,19 @@ pub struct PaletteRow {
     pub group: String,
     pub keys: String,
     pub enabled: bool,
+}
+
+/// One rendered row in the searchable Quick Picker (`Pick Theme` / `Pick Font`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerRow {
+    /// Theme id (`"write-on"`) or font family name (`"IBM Plex Mono"`).
+    pub id: String,
+    /// Human-readable display name.
+    pub label: String,
+    /// Category tag (`"Dark"` / `"Light"` or `"Mono"` / `"Serif"` / `"Sans"`).
+    pub category: String,
+    /// True when this row matches the currently applied preference.
+    pub active: bool,
 }
 
 /// One visible list row reported on [`crate::UiSnapshot::sidebar_rows`].
@@ -426,6 +464,7 @@ pub enum ActiveOverlay {
     #[default]
     None,
     Palette(CommandPaletteState),
+    QuickPicker(QuickPickerState),
     Shortcuts,
     /// The Lab guide card (`cards.open('lab-guide')`).
     LabGuide,
@@ -447,7 +486,7 @@ impl ActiveOverlay {
 
     pub fn key_policy(&self) -> OverlayKeyPolicy {
         match self {
-            Self::Palette(_) => OverlayKeyPolicy::SwallowExceptNative,
+            Self::Palette(_) | Self::QuickPicker(_) => OverlayKeyPolicy::SwallowExceptNative,
             Self::None
             | Self::Shortcuts
             | Self::LabGuide
@@ -462,6 +501,10 @@ impl ActiveOverlay {
         match self {
             Self::None => "none",
             Self::Palette(_) => "palette",
+            Self::QuickPicker(st) => match st.kind {
+                PickerKind::Theme => "pick-theme",
+                PickerKind::Font => "pick-font",
+            },
             Self::Shortcuts => "shortcuts",
             Self::LabGuide => "lab-guide",
             Self::Source(_) => "source",
@@ -482,6 +525,7 @@ pub enum FocusTarget {
     AlternativesRow(usize),
     OverflowField,
     PaletteField,
+    PickerField,
     LinkField,
     OverlayCard,
     LabMenu,

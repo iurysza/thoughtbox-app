@@ -17,8 +17,8 @@ use gpui::{
 };
 use thoughtbox::app::test_support::{self, OutsideEffect};
 use thoughtbox::app::{self, Launch};
-use thoughtbox::prefs::Prefs;
-use thoughtbox::state::{ActiveOverlay, ExportFormat, FocusTarget, RightDrawer};
+use thoughtbox::prefs::{Appearance, FONTS, Prefs, THEMES};
+use thoughtbox::state::{ActiveOverlay, ExportFormat, FocusTarget, PickerKind, RightDrawer};
 use thoughtbox::{UiSnapshot, Workspace};
 
 type Handle = gpui::WindowHandle<Workspace>;
@@ -1999,4 +1999,203 @@ fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut
         "Ctrl+/ on a sub-word selection inside ghosted text must revive it"
     );
     vcx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+fn pick_theme_navigates_without_applying_applies_on_enter_stays_open_and_esc_closes(
+    cx: &mut TestAppContext,
+) {
+    let (mut vcx, handle) = open(cx, "Quick picker theme test.");
+
+    // Command Palette lists both commands and keyword search ("appearance") finds Pick Theme.
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("appearance");
+    let pal = snap(&mut vcx, handle);
+    assert!(
+        pal.palette_rows
+            .iter()
+            .any(|r| r.command == "view.pickTheme" && r.label == "Pick Theme"),
+        "Palette keyword 'appearance' must list Pick Theme: {:?}",
+        pal.palette_rows
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Open Pick Theme through the Command Palette.
+    run_palette(&mut vcx, handle, "pick theme", "Pick Theme");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.focus, FocusTarget::PickerField);
+    assert_eq!(opened.picker_rows.len(), THEMES.len());
+    match &opened.overlay {
+        ActiveOverlay::QuickPicker(st) => {
+            assert_eq!(st.kind, PickerKind::Theme);
+            assert_eq!(st.selected_index, 0, "active theme must be pre-selected");
+        }
+        other => panic!("expected QuickPicker(Theme), got {other:?}"),
+    }
+    assert!(opened.picker_rows[0].active && opened.picker_rows[0].id == "write-on");
+
+    // Navigating with Down and Ctrl+N moves highlight WITHOUT changing prefs.theme.
+    vcx.simulate_keystrokes("down");
+    vcx.simulate_keystrokes("ctrl-n");
+    let moved = snap(&mut vcx, handle);
+    match &moved.overlay {
+        ActiveOverlay::QuickPicker(st) => assert_eq!(st.selected_index, 2),
+        other => panic!("expected QuickPicker, got {other:?}"),
+    }
+    let prefs_before = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(
+        prefs_before.theme, "write-on",
+        "arrow navigation must not apply theme before Enter"
+    );
+
+    // Enter applies the highlighted theme (Catppuccin Mocha) AND keeps the picker open!
+    vcx.simulate_keystrokes("enter");
+    let applied = snap(&mut vcx, handle);
+    assert_eq!(applied.focus, FocusTarget::PickerField);
+    assert!(
+        matches!(&applied.overlay, ActiveOverlay::QuickPicker(st) if st.kind == PickerKind::Theme),
+        "Enter must keep QuickPicker open so user can try multiple themes: {:?}",
+        applied.overlay
+    );
+    let prefs_after_first = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(prefs_after_first.theme, "catppuccin-mocha");
+    assert_eq!(prefs_after_first.appearance, Appearance::Dark);
+    assert!(
+        applied.picker_rows[2].active && !applied.picker_rows[0].active,
+        "active checkmark must move live to the newly applied theme"
+    );
+
+    // Stepping Down + Enter tries another theme (Catppuccin Latte, Light) while still open.
+    vcx.simulate_keystrokes("down enter");
+    let prefs_after_second = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(prefs_after_second.theme, "catppuccin-latte");
+    assert_eq!(prefs_after_second.appearance, Appearance::Light);
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::QuickPicker(_)
+    ));
+
+    // Typing filters live and clicking a row applies it without closing.
+    vcx.simulate_input("nord");
+    let filtered = snap(&mut vcx, handle);
+    assert_eq!(filtered.picker_rows.len(), 1);
+    assert_eq!(filtered.picker_rows[0].id, "nord");
+    click_control(&mut vcx, handle, "picker-row-0");
+    let after_click = snap(&mut vcx, handle);
+    assert!(
+        matches!(&after_click.overlay, ActiveOverlay::QuickPicker(_)),
+        "clicking a picker row must apply without closing"
+    );
+    assert_eq!(after_click.focus, FocusTarget::PickerField);
+    let prefs_after_click = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(prefs_after_click.theme, "nord");
+
+    // Esc closes the picker cleanly and returns focus to Editor while keeping the theme.
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.overlay, ActiveOverlay::None);
+    assert_eq!(closed.focus, FocusTarget::Editor);
+    let prefs_final = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(prefs_final.theme, "nord");
+}
+
+#[gpui::test]
+fn pick_font_filters_applies_without_closing_syncs_siblings_and_supports_custom_shortcuts(
+    cx: &mut TestAppContext,
+) {
+    let mut prefs = quiet_prefs();
+    prefs
+        .keybindings
+        .set("view.pickTheme", &["Cmd+Shift+T"])
+        .unwrap();
+    prefs
+        .keybindings
+        .set("view.pickFont", &["Cmd+Shift+F"])
+        .unwrap();
+    let (mut vcx, handle) = open_with_prefs(cx, "Quick picker font test.", prefs);
+    let sibling = cx
+        .update(|app_cx| {
+            test_support::open_sibling(
+                handle,
+                "Sibling doc.".into(),
+                size(px(900.0), px(640.0)),
+                app_cx,
+            )
+        })
+        .expect("sibling window should open");
+
+    // Command Palette keyword ("typeface") finds Pick Font and opens it.
+    run_palette(&mut vcx, handle, "typeface", "Pick Font");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.focus, FocusTarget::PickerField);
+    assert_eq!(opened.picker_rows.len(), FONTS.len());
+    match &opened.overlay {
+        ActiveOverlay::QuickPicker(st) => {
+            assert_eq!(st.kind, PickerKind::Font);
+            assert_eq!(st.selected_index, 0);
+        }
+        other => panic!("expected QuickPicker(Font), got {other:?}"),
+    }
+
+    // Down moves highlight without applying font.
+    vcx.simulate_keystrokes("down");
+    let prefs_before = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(prefs_before.font, "IBM Plex Mono");
+
+    // Filtering by category ("serif") narrows to serif fonts; Down + Enter applies Charter.
+    vcx.simulate_input("serif");
+    let filtered = snap(&mut vcx, handle);
+    let font_names: Vec<&str> = filtered.picker_rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(font_names, vec!["New York", "Charter", "Iowan Old Style"]);
+
+    vcx.simulate_keystrokes("down enter");
+    let applied = snap(&mut vcx, handle);
+    assert!(
+        matches!(&applied.overlay, ActiveOverlay::QuickPicker(st) if st.kind == PickerKind::Font),
+        "Enter must keep Pick Font open"
+    );
+    assert!(applied.picker_rows[1].active);
+    let main_prefs = handle
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    let sib_prefs = sibling
+        .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(main_prefs.font, "Charter");
+    assert_eq!(
+        sib_prefs.font, "Charter",
+        "font change must broadcast to sibling document windows"
+    );
+
+    // Esc closes Pick Font and returns focus to Editor.
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
+
+    // Bound App Shortcuts open Theme picker, switch directly to Font picker, and toggle closed.
+    vcx.simulate_keystrokes("cmd-shift-t");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::QuickPicker(st) if st.kind == PickerKind::Theme
+    ));
+    vcx.simulate_keystrokes("cmd-shift-f");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::QuickPicker(st) if st.kind == PickerKind::Font
+    ));
+    vcx.simulate_keystrokes("cmd-shift-f");
+    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
 }

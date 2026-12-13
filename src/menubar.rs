@@ -44,6 +44,8 @@ actions!(
         ToggleBulletList,
         ToggleNumberedList,
         TogglePalette,
+        PickTheme,
+        PickFont,
         ToggleReadMode,
         ToggleAlternates,
         ToggleOverflow,
@@ -142,6 +144,8 @@ pub fn menu_bar() -> Vec<Menu> {
             name: "View".into(),
             items: vec![
                 MenuItem::action("Command Palette", TogglePalette),
+                MenuItem::action("Pick Theme…", PickTheme),
+                MenuItem::action("Pick Font…", PickFont),
                 MenuItem::separator(),
                 MenuItem::action("Read Mode", ToggleReadMode),
                 MenuItem::action("Alternates", ToggleAlternates),

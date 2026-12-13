@@ -236,7 +236,7 @@ fn plain_preview(doc: &editor::Editor, palette: &ThemePalette, prefs: &Prefs, sc
         .flex_col()
         // `max-width: 62ch`, with a `ch` of about half an em in the writing face.
         .max_w(px(62.0 * size * 0.5))
-        .font_family(prefs.font.clone())
+        .font_family(crate::prefs::resolve_font_family(&prefs.font).to_string())
         .text_size(px(size))
         .line_height(px(size * LINE))
         .text_color(palette.text_hsla());
@@ -445,7 +445,7 @@ fn rich_preview(doc: &editor::Editor, palette: &ThemePalette, prefs: &Prefs, sca
         .flex()
         .flex_col()
         .max_w(px(62.0 * em * 0.5))
-        .font_family(prefs.font.clone())
+        .font_family(crate::prefs::resolve_font_family(&prefs.font).to_string())
         .text_size(px(em))
         .line_height(px(em * LINE))
         .text_color(palette.text_hsla());
