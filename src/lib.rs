@@ -16,6 +16,7 @@ mod chrome_fx;
 mod control;
 mod design;
 mod editor_view;
+mod fx_explosion;
 mod lab_ai;
 mod menubar;
 mod panels;
