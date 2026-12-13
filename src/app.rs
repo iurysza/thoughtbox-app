@@ -16,9 +16,10 @@ use crate::control::workspace::{SystemEntropy, Workspace as ControlWorkspace};
 use crate::editor_view;
 use crate::menubar;
 use crate::prefs::{self, Prefs};
+use crate::startup_trace;
 use crate::storage;
 use crate::text_field;
-use crate::ui::settings::{self, Section};
+use crate::ui::settings;
 use crate::window_init::{self, WindowInit};
 use crate::workspace::{AppWindow, Workspace};
 
@@ -33,10 +34,12 @@ pub struct Launch {
 /// Performs no disk, network, or audio side effects.
 pub fn init(cx: &mut App) {
     editor_view::load_fonts(cx);
+    startup_trace::mark("fonts_loaded");
     editor_view::keymap::bind_keys(cx);
     text_field::bind_keys(cx);
     settings::bind_keys(cx);
     crate::ui::link::bind_keys(cx);
+    startup_trace::mark("keymaps_bound");
 }
 
 /// Opens a hermetic in-memory document window for headless GPUI E2E tests.
@@ -367,6 +370,7 @@ pub mod test_support {
 }
 
 mod effects;
+mod startup;
 pub(crate) use effects::EffectsPort;
 
 #[derive(Clone)]
@@ -583,242 +587,6 @@ pub(crate) fn open_document_window(
     );
 }
 
-/// Typed CLI selection target for deterministic `--smoke` captures (`--select`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum SmokeSelection {
-    /// `--select <block>:<start>..<end_block>:<end>` (character offsets in 0-based non-blank blocks).
-    Range {
-        start_block: usize,
-        start_char: usize,
-        end_block: usize,
-        end_char: usize,
-    },
-    /// `--select block:<index>` (whole-paragraph selection with block frame + rail).
-    WholeBlock(usize),
-}
-
-fn parse_smoke_selection(raw: &str) -> Option<SmokeSelection> {
-    if let Some(rest) = raw.strip_prefix("block:") {
-        return rest.parse::<usize>().ok().map(SmokeSelection::WholeBlock);
-    }
-    let (lhs, rhs) = raw.split_once("..")?;
-    let (sb, sc) = lhs.split_once(':')?;
-    let (eb, ec) = rhs.split_once(':')?;
-    Some(SmokeSelection::Range {
-        start_block: sb.parse().ok()?,
-        start_char: sc.parse().ok()?,
-        end_block: eb.parse().ok()?,
-        end_char: ec.parse().ok()?,
-    })
-}
-
-fn apply_smoke_selection(doc: &mut Editor, sel: &SmokeSelection) {
-    let content_lines: Vec<_> = doc
-        .lines()
-        .into_iter()
-        .filter(|l| l.kind != editor::LineKind::Blank)
-        .collect();
-    let text = doc.text().to_string();
-    let char_to_byte = |block_range: &std::ops::Range<usize>, ch: usize| -> usize {
-        let slice = &text[block_range.clone()];
-        slice
-            .char_indices()
-            .nth(ch)
-            .map_or(block_range.end, |(rel, _)| block_range.start + rel)
-    };
-    match sel {
-        SmokeSelection::WholeBlock(idx) => {
-            if let Some(line) = content_lines.get(*idx) {
-                doc.select(line.range.clone());
-            }
-        }
-        SmokeSelection::Range {
-            start_block,
-            start_char,
-            end_block,
-            end_char,
-        } => {
-            if let (Some(s_line), Some(e_line)) = (
-                content_lines.get(*start_block),
-                content_lines.get(*end_block),
-            ) {
-                let start = char_to_byte(&s_line.range, *start_char);
-                let end = char_to_byte(&e_line.range, *end_char);
-                doc.select(start..end);
-            }
-        }
-    }
-}
-
-struct LaunchOptions {
-    smoke: Option<PathBuf>,
-    file: Option<PathBuf>,
-    socket: Option<PathBuf>,
-    size: (f32, f32),
-    output_size: Option<(u32, u32)>,
-    edit: bool,
-    theme: Option<String>,
-    font: Option<String>,
-    font_size: Option<f32>,
-    width: Option<f32>,
-    ui_scale: Option<f32>,
-    sidebar_width: Option<f32>,
-    translucent: bool,
-    panel: Option<String>,
-    palette_query: Option<String>,
-    select: Option<SmokeSelection>,
-    settings_tab: Option<Section>,
-    vim: Option<String>,
-    lab_mode: Option<String>,
-    lab_scan: bool,
-    scan_progress: Option<f32>,
-    scan_reveal: Option<f32>,
-    scan_style: Option<prefs::ScanStyle>,
-    lab_walk: bool,
-    no_caret: bool,
-    sample_reviews: bool,
-}
-
-impl Default for LaunchOptions {
-    fn default() -> Self {
-        Self {
-            smoke: None,
-            file: None,
-            socket: None,
-            size: (chrome::REF_WINDOW_WIDTH, chrome::REF_WINDOW_HEIGHT),
-            output_size: None,
-            edit: false,
-            theme: None,
-            font: None,
-            font_size: None,
-            width: None,
-            ui_scale: None,
-            sidebar_width: None,
-            translucent: false,
-            panel: None,
-            palette_query: None,
-            select: None,
-            settings_tab: None,
-            vim: None,
-            lab_mode: None,
-            lab_scan: false,
-            scan_progress: None,
-            scan_reveal: None,
-            scan_style: None,
-            lab_walk: false,
-            no_caret: false,
-            sample_reviews: false,
-        }
-    }
-}
-
-fn parse_size(raw: &str) -> Option<(f32, f32)> {
-    let (w, h) = raw.split_once('x').or_else(|| raw.split_once('X'))?;
-    let w = w.parse::<f32>().ok()?;
-    let h = h.parse::<f32>().ok()?;
-    (w >= 200.0 && h >= 200.0).then_some((w, h))
-}
-
-fn next_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
-    match args.next() {
-        Some(v) => v,
-        None => {
-            eprintln!("Missing value after {flag}");
-            std::process::exit(2);
-        }
-    }
-}
-
-fn parse_f32_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> f32 {
-    let raw = next_arg(args, flag);
-    match raw.parse::<f32>() {
-        Ok(v) => v,
-        Err(err) => {
-            eprintln!("Invalid {flag} value {raw:?}: {err}");
-            std::process::exit(2);
-        }
-    }
-}
-
-fn parse_args() -> LaunchOptions {
-    let mut opts = LaunchOptions::default();
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--smoke" => opts.smoke = Some(PathBuf::from(next_arg(&mut args, "--smoke"))),
-            "--socket" => opts.socket = Some(PathBuf::from(next_arg(&mut args, "--socket"))),
-            "--size" => {
-                let raw = next_arg(&mut args, "--size");
-                let Some(parsed) = parse_size(&raw) else {
-                    eprintln!("Invalid --size WxH: {raw:?}");
-                    std::process::exit(2);
-                };
-                opts.size = parsed;
-            }
-            "--output-size" => {
-                let raw = next_arg(&mut args, "--output-size");
-                let Some((w, h)) = parse_size(&raw) else {
-                    eprintln!("Invalid --output-size WxH: {raw:?}");
-                    std::process::exit(2);
-                };
-                opts.output_size = Some((w as u32, h as u32));
-            }
-            "--edit" => opts.edit = true,
-            "--theme" => opts.theme = Some(next_arg(&mut args, "--theme")),
-            "--font" => opts.font = Some(next_arg(&mut args, "--font")),
-            "--font-size" => opts.font_size = Some(parse_f32_arg(&mut args, "--font-size")),
-            "--width" => opts.width = Some(parse_f32_arg(&mut args, "--width")),
-            "--ui-scale" => opts.ui_scale = Some(parse_f32_arg(&mut args, "--ui-scale")),
-            "--sidebar-width" => {
-                opts.sidebar_width = Some(parse_f32_arg(&mut args, "--sidebar-width"));
-            }
-            "--translucent" => opts.translucent = true,
-            "--panel" => opts.panel = Some(next_arg(&mut args, "--panel")),
-            "--palette-query" => {
-                opts.palette_query = Some(next_arg(&mut args, "--palette-query"));
-            }
-            "--select" => {
-                let raw = next_arg(&mut args, "--select");
-                let Some(parsed) = parse_smoke_selection(&raw) else {
-                    eprintln!("Invalid --select spec (expected block:N or B:S..B:E): {raw:?}");
-                    std::process::exit(2);
-                };
-                opts.select = Some(parsed);
-            }
-            "--settings-tab" => {
-                let raw = next_arg(&mut args, "--settings-tab");
-                opts.settings_tab = Some(Section::from_cli(&raw));
-            }
-            "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
-            "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
-            "--scan" => opts.lab_scan = true,
-            "--scan-progress" => {
-                opts.scan_progress = Some(parse_f32_arg(&mut args, "--scan-progress"));
-            }
-            "--scan-reveal" => {
-                opts.scan_reveal = Some(parse_f32_arg(&mut args, "--scan-reveal"));
-            }
-            "--scan-style" => {
-                let raw = next_arg(&mut args, "--scan-style");
-                let Some(style) = prefs::ScanStyle::parse(&raw) else {
-                    eprintln!("Invalid --scan-style (expected beam, liquid, or prism): {raw:?}");
-                    std::process::exit(2);
-                };
-                opts.scan_style = Some(style);
-            }
-            "--walk" => opts.lab_walk = true,
-            "--no-caret" => opts.no_caret = true,
-            "--sample-reviews" => opts.sample_reviews = true,
-            other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
-            other => {
-                eprintln!("Unknown option: {other}");
-                std::process::exit(2);
-            }
-        }
-    }
-    opts
-}
-
 pub(crate) fn app_support_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join("Library/Application Support/Thoughtbox RS")
@@ -842,7 +610,10 @@ pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
 
 /// Runs the desktop Thought Box RS application (or headless `--smoke` PNG render).
 pub fn run_cli() {
-    let opts = parse_args();
+    startup_trace::init();
+    let opts = startup::parse_args();
+    startup_trace::mark("args_parsed");
+    let mut metal_prewarm = startup::MetalPrewarm::spawn();
     let is_smoke = opts.smoke.is_some();
     let support_dir = if is_smoke {
         std::env::temp_dir().join(format!("thoughtbox-rs-smoke-{}", std::process::id()))
@@ -857,6 +628,7 @@ pub fn run_cli() {
             Err(err) => eprintln!("thoughtbox: could not read keybindings: {err}"),
         }
     }
+    startup_trace::mark("prefs_and_keys_loaded");
 
     if let Some(theme) = &opts.theme {
         loaded_prefs.set_theme(theme);
@@ -926,8 +698,9 @@ pub fn run_cli() {
         }
     }
     if let Some(sel) = &opts.select {
-        apply_smoke_selection(&mut doc, sel);
+        startup::apply_smoke_selection(&mut doc, sel);
     }
+    startup_trace::mark("storage_and_doc_loaded");
 
     let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
         SystemEntropy::default(),
@@ -989,6 +762,7 @@ pub fn run_cli() {
     } else {
         None
     };
+    startup_trace::mark("workspace_and_socket_ready");
 
     let (win_w, win_h) = opts.size;
     let output_size = opts.output_size;
@@ -1019,18 +793,17 @@ pub fn run_cli() {
         WindowBackgroundAppearance::Opaque
     };
 
-    gpui_platform::application().run(move |cx| {
+    let app = gpui_platform::application();
+    startup_trace::mark("gpui_platform_created");
+    app.run(move |cx| {
+        startup_trace::mark("gpui_run_callback");
         init(cx);
         let mut loaded_prefs = loaded_prefs;
-        if smoke_out.is_none() {
-            if loaded_prefs.appearance == prefs::Appearance::System {
-                shared_app.follow_system_look(cx.window_appearance(), cx);
-                if let Ok(shared) = shared_app.prefs.lock() {
-                    loaded_prefs.theme.clone_from(&shared.theme);
-                }
+        if smoke_out.is_none() && loaded_prefs.appearance == prefs::Appearance::System {
+            shared_app.follow_system_look(cx.window_appearance(), cx);
+            if let Ok(shared) = shared_app.prefs.lock() {
+                loaded_prefs.theme.clone_from(&shared.theme);
             }
-            menubar::install(cx);
-            settings::key_file::watch(shared_app.clone(), cx);
         }
         let bounds = if smoke_out.is_some() {
             // Place offscreen capture windows far outside the desktop so the host mouse pointer
@@ -1042,6 +815,9 @@ pub fn run_cli() {
         } else {
             Bounds::centered(None, size(px(win_w), px(win_h)), cx)
         };
+        let deferred_shared = shared_app.clone();
+        metal_prewarm.wait_ready();
+        startup_trace::mark("open_window_enter");
         let result = if settings_smoke {
             settings::smoke(shared_app, section, cx)
         } else {
@@ -1084,6 +860,7 @@ pub fn run_cli() {
             )
             .map(Into::into)
         };
+        drop(metal_prewarm);
         let handle = match result {
             Ok(h) => h,
             Err(err) => {
@@ -1092,6 +869,7 @@ pub fn run_cli() {
                 return;
             }
         };
+        startup_trace::mark("open_window_returned");
 
         if let Some(out) = smoke_out {
             if let Some(reveal_progress) = initial_scan_reveal
@@ -1163,13 +941,35 @@ pub fn run_cli() {
             })
             .detach();
             cx.activate(true);
+            startup_trace::mark("after_activate");
             if let Some(editor_window) = handle.downcast::<Workspace>()
                 && let Err(err) = editor_window.update(cx, |ws, w, cx| {
-                    ws.editor.update(cx, |ed, cx| ed.focus(w, cx));
+                    ws.editor.update(cx, |ed, cx| {
+                        if !ed.is_focused(w) {
+                            ed.focus(w, cx);
+                        }
+                    });
+                    if startup_trace::enabled() {
+                        w.on_next_frame(|w, _| {
+                            startup_trace::mark("frame_1_start");
+                            w.on_next_frame(|_, _| {
+                                startup_trace::mark("frame_2_start");
+                            });
+                        });
+                    }
                 })
             {
                 eprintln!("thoughtbox: failed to focus initial editor: {err}");
             }
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    menubar::install(cx);
+                    settings::key_file::watch(deferred_shared, cx);
+                    startup_trace::mark("deferred_menubar_and_watchers");
+                });
+            })
+            .detach();
+            startup_trace::mark("activate_and_focus_done");
         }
     });
 }

@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 use editor::{GroupSpan, Line, LineKind, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
@@ -22,6 +23,7 @@ use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaint
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::lab_scan::{LabRevealState, ScanChoreography, ScanLookConfig};
 use crate::prefs;
+use crate::startup_trace;
 
 fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
     let solid_h = metrics::SCROLL_FADE_SOLID_PX;
@@ -481,6 +483,8 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST_RENDER: AtomicBool = AtomicBool::new(false);
+        startup_trace::mark_once(&FIRST_RENDER, "first_frame_render");
         let cached_doc = self.ensure_doc_cache();
         let (doc_lines, doc_spans, groups) =
             (cached_doc.lines, cached_doc.spans, cached_doc.groups);
@@ -1085,6 +1089,13 @@ impl Render for EditorView {
                         });
                         if rescroll {
                             w.request_animation_frame();
+                        }
+                        static FIRST_PAINT: AtomicBool = AtomicBool::new(false);
+                        if startup_trace::mark_once(&FIRST_PAINT, "first_frame_paint") {
+                            cx.spawn(async |_| {
+                                startup_trace::mark("first_frame_presented");
+                            })
+                            .detach();
                         }
                     },
                 )

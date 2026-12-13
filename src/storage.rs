@@ -295,7 +295,13 @@ impl Storage {
     }
 
     fn open_untitled(drafts: PathBuf) -> io::Result<(Self, Option<String>)> {
-        for (file, record) in untitled_drafts(&drafts)? {
+        for file in untitled_draft_paths(&drafts)? {
+            let Some(record) = read_optional(&file)?.and_then(Record::decode) else {
+                continue;
+            };
+            if record.key.is_some() {
+                continue;
+            }
             if record.text.trim().is_empty() {
                 if claim(&file) {
                     let removed = remove_if_exists(&file);
@@ -398,8 +404,8 @@ fn refuse_read_only(path: &Path) -> Result<(), SaveRefusal> {
     }
 }
 
-/// Untitled drafts, newest first.
-fn untitled_drafts(drafts: &Path) -> io::Result<Vec<(PathBuf, Record)>> {
+/// Untitled draft paths, newest first, decoded lazily by `open_untitled`.
+fn untitled_draft_paths(drafts: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(drafts) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -413,21 +419,11 @@ fn untitled_drafts(drafts: &Path) -> io::Result<Vec<(PathBuf, Record)>> {
         if !name.starts_with("untitled-") || !name.ends_with(&format!(".{EXTENSION}")) {
             continue;
         }
-        let file = entry.path();
-        let Some(record) = read_optional(&file)?.and_then(Record::decode) else {
-            continue;
-        };
-        if record.key.is_some() {
-            continue;
-        }
         let modified = entry.metadata()?.modified().unwrap_or(UNIX_EPOCH);
-        found.push((modified, file, record));
+        found.push((modified, entry.path()));
     }
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    Ok(found
-        .into_iter()
-        .map(|(_, file, record)| (file, record))
-        .collect())
+    Ok(found.into_iter().map(|(_, file)| file).collect())
 }
 
 /// The draft file for a named document, stepping past hash collisions.

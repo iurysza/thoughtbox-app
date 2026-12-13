@@ -24,6 +24,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [profile.dev]
 debug = 0
 
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 [dev-dependencies]
 gpui = { path = "refs/quiet-md/vendor/zed/crates/gpui", features = ["test-support"] }
 

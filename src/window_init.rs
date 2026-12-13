@@ -20,7 +20,7 @@ use crate::ui::{
     context_menu::ContextMenu, export::Export, lab_guide::LabGuide, link::Link, overlay::Motion,
     palette::Palette, share::Share, shortcuts::Shortcuts,
 };
-use crate::{AppWindow, SharedApp, chrome, prefs, sound, state, storage};
+use crate::{AppWindow, SharedApp, chrome, prefs, sound, startup_trace, state, storage};
 
 pub(crate) struct WindowInit {
     pub app: SharedApp,
@@ -43,6 +43,7 @@ pub(crate) fn build_app_window(
     w: &mut Window,
     cx: &mut App,
 ) -> Entity<AppWindow> {
+    startup_trace::mark("build_app_window_enter");
     let WindowInit {
         app,
         doc,
@@ -705,6 +706,7 @@ pub(crate) fn build_app_window(
         }
         win.sync_lab_views(cx);
         win.sync_workspace(cx);
+        startup_trace::mark("build_app_window_done");
         win
     })
 }
