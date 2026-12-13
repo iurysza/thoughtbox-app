@@ -614,8 +614,11 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
         dim_icon
     };
 
-    root.child(shortcuts_button(dim_icon))
-        .child(save_button(dim_icon))
+    if !state.review_open && !state.overflow_open {
+        root = root.child(shortcuts_button(dim_icon));
+    }
+
+    root.child(save_button(dim_icon))
         .child(open_button(dim_icon))
         .child(share_button(dim_icon))
         .child(lab_button(lab_label_color, lab_dash_color))

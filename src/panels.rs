@@ -4512,6 +4512,7 @@ mod tests {
                     start: 9,
                     end: 14,
                     quote: "ideas".into(),
+                    content_hash: String::new(),
                     context_before: "The best ".into(),
                     context_after: " show up".into(),
                     detached: false,

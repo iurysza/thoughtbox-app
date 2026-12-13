@@ -505,7 +505,11 @@ pub struct Prefs {
     pub spell_check: bool,
     pub autocorrect: bool,
     pub smart_quotes: bool,
+    pub sound: bool,
     pub check_updates: bool,
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub ai_endpoint: String,
     pub keybindings: Keybindings,
 }
 
@@ -528,7 +532,11 @@ impl Default for Prefs {
             spell_check: false,
             autocorrect: false,
             smart_quotes: false,
+            sound: true,
             check_updates: false,
+            ai_provider: "offline".to_string(),
+            ai_model: "offline-studio".to_string(),
+            ai_endpoint: String::new(),
             keybindings: Keybindings::default(),
         }
     }

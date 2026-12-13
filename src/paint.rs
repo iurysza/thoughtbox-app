@@ -65,6 +65,23 @@ fn paint_alt_dots(
     }
 }
 
+fn paint_scan_beam(x: f32, width: f32, beam_y: f32, lab_hex: u32, w: &mut Window) {
+    // Layered crimson scan halo + crisp bright core line matching 25a-scan-beam.png.
+    let layers: &[(f32, f32)] = &[
+        (34.0, 0.06),
+        (22.0, 0.12),
+        (12.0, 0.22),
+        (6.0, 0.40),
+        (2.0, 0.88),
+    ];
+    for &(h, alpha) in layers {
+        w.paint_quad(fill(
+            Bounds::new(point(px(x), px(beam_y - h * 0.5)), size(px(width), px(h))),
+            hsla_hex_alpha(lab_hex, alpha),
+        ));
+    }
+}
+
 fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
     let solid_h = 53.0_f32;
     let fade_h = 43.0_f32; // 53..96px
@@ -137,17 +154,22 @@ fn lab_cut_at(suggestions: &[studio::Suggestion], at: usize) -> Option<&studio::
 impl Page {
     pub fn paint(&mut self, b: Bounds<Pixels>, w: &mut Window, cx: &mut App) {
         let palette: ThemePalette = chrome::palette_from_theme(self.prefs.current_theme());
-        let right_inset = if self.review_open {
-            self.prefs.review_width()
-        } else if self.panel_open || self.overflow_open {
+        let left_inset = if self.panel_open {
             self.prefs.sidebar_width
         } else {
             0.0
         };
-        let viewport_w = (f32::from(b.size.width) - right_inset).max(240.0);
+        let right_inset = if self.review_open {
+            self.prefs.review_width()
+        } else if self.overflow_open {
+            self.prefs.sidebar_width
+        } else {
+            0.0
+        };
+        let viewport_w = (f32::from(b.size.width) - left_inset - right_inset).max(240.0);
         let available = (viewport_w - chrome::GUTTER_WIDTH * 2.0).max(32.0);
         let width = self.prefs.column_width(available).max(32.0);
-        let x = b.origin.x + px((viewport_w - width) * 0.5);
+        let x = b.origin.x + px(left_inset + (viewport_w - width) * 0.5);
         let mut y = b.origin.y + b.size.height * 0.18 + px(0.85 - self.offset);
 
         let selection = self.doc.selection();
@@ -169,6 +191,35 @@ impl Page {
             hsla_hex_alpha(palette.sentence_dot, prefs::strength::SENTENCE_LINE);
         let lab_color = hsla_hex(palette.lab);
         let lab_wash = hsla_hex_alpha(palette.lab, prefs::strength::LAB_WASH);
+        let review_wash = hsla_hex_alpha(palette.review, 0.14);
+        let review_wash_active = hsla_hex_alpha(palette.review, 0.26);
+        let review_line = hsla_hex_alpha(palette.review, 0.62);
+        let review_line_active = hsla_hex_alpha(palette.review, 0.95);
+        let review_bar = hsla_hex_alpha(palette.review, 0.58);
+        let review_bar_active = hsla_hex_alpha(palette.review, 0.94);
+
+        // Compute byte ranges of open/active review anchors for inline highlight painting.
+        let review_spans: Vec<(Range<usize>, bool)> = if !self.read {
+            let doc_text = self.doc.text();
+            self.cached_reviews
+                .iter()
+                .filter(|r| {
+                    r.status == control::review::Status::Open
+                        || self.cached_active_review.as_deref() == Some(r.id.as_str())
+                })
+                .filter_map(|r| {
+                    let quote = &r.anchor.as_ref()?.quote;
+                    if quote.is_empty() {
+                        return None;
+                    }
+                    let pos = doc_text.find(quote.as_str())?;
+                    let active = self.cached_active_review.as_deref() == Some(r.id.as_str());
+                    Some((pos..pos + quote.len(), active))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         self.rows.clear();
         for block in self.doc.lines() {
@@ -257,6 +308,23 @@ impl Page {
 
                 // Word and sentence alternative marks (underline + variant dots) are
                 // painted after line layout so dots center cleanly under each span.
+
+                if let Some((_, is_active)) = review_spans
+                    .iter()
+                    .find(|(r, _)| r.start <= at && at < r.end)
+                {
+                    bg_color = Some(if *is_active {
+                        review_wash_active
+                    } else {
+                        review_wash
+                    });
+                    has_underline = true;
+                    underline_color = Some(if *is_active {
+                        review_line_active
+                    } else {
+                        review_line
+                    });
+                }
 
                 if self.lab_open
                     && let Some(sug) = lab_cut_at(&self.lab_suggestions, at)
@@ -500,10 +568,33 @@ impl Page {
                         hsla_hex(palette.paragraph_bar),
                     ));
                 }
+                if let Some((_, is_active)) = review_spans
+                    .iter()
+                    .find(|(r, _)| r.start < start + text.len() && start < r.end)
+                {
+                    w.paint_quad(fill(
+                        Bounds::new(
+                            point(x - px(10.0), block_top + px(4.0)),
+                            size(px(2.5), (block_height - px(8.0)).max(px(4.0))),
+                        ),
+                        if *is_active {
+                            review_bar_active
+                        } else {
+                            review_bar
+                        },
+                    ));
+                }
             }
         }
-        // Paint top & bottom scroll fade masks matching editor.css (0..53px solid, 53..96px fade).
-        paint_scroll_fade(b, palette.bg, w);
+        if self.lab_scanning {
+            let beam_y = f32::from(b.origin.y + b.size.height * 0.52);
+            paint_scan_beam(f32::from(x), width, beam_y, palette.lab, w);
+        }
+        // Paint top & bottom scroll fade masks matching editor.css (0..53px solid, 53..96px fade)
+        // when opaque; in translucent vibrancy mode keep window backdrop transparent.
+        if !self.prefs.translucent {
+            paint_scroll_fade(b, palette.bg, w);
+        }
         self.limit = (f32::from(y - b.origin.y - b.size.height * 0.55) + self.offset).max(0.0);
     }
 }
