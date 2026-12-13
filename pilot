@@ -24,6 +24,7 @@ COMMANDS
   test ui                  Headless GPUI interactive E2E tests (tests/ui_interactions.rs)
   test slice2              Headless GPUI Slice 2 sidebar tests (tests/slice2_sidebars.rs)
   test slice4              Headless GPUI Slice 4 native settings tests (tests/slice4_settings.rs)
+  test slice5b             Headless GPUI Slice 5b chrome & read-mode tests (tests/slice5b_chrome.rs)
   test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
   verify                   Full gate: check + build + unit + editor + cli + ui + smoke + parity + parity-exact,
                            evidence in build/results/verify/ (--evidence <dir>, --no-smoke, --no-parity, --strict)
@@ -221,6 +222,9 @@ cmd_test() {
     slice4) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice4: $1"
       [ -f "$ROOT/tests/slice4_settings.rs" ] || usage_error "tests/slice4_settings.rs not yet present"
       step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings; emit "test slice4" "test slice4"; return ;;
+    slice5b) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice5b: $1"
+      [ -f "$ROOT/tests/slice5b_chrome.rs" ] || usage_error "tests/slice5b_chrome.rs not yet present"
+      step slice5b "${CARGO[@]}" test --features test-support --test slice5b_chrome; emit "test slice5b" "test slice5b"; return ;;
     smoke) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test smoke: $1"
       step smoke "${CARGO[@]}" test --test smoke; emit "test smoke" "test smoke"; return ;;
   esac
@@ -276,6 +280,11 @@ cmd_verify() {
     step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings
   else
     untested_items+=('"slice4"')
+  fi
+  if [ -f "$ROOT/tests/slice5b_chrome.rs" ]; then
+    step slice5b "${CARGO[@]}" test --features test-support --test slice5b_chrome
+  else
+    untested_items+=('"slice5b"')
   fi
   if [ "$smoke" = 1 ]; then
     step smoke env THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" "${CARGO[@]}" test --test smoke

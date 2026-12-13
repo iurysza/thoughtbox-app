@@ -1,15 +1,16 @@
 {
   "comment": "Ratcheted test counts for ./pilot verify. Passing counts may only grow; ignored counts may only shrink unless lead approves.",
-  "min_total_passed": 364,
+  "min_total_passed": 374,
   "max_total_ignored": 1,
   "steps": {
-    "unit": 201,
+    "unit": 204,
     "editor": 94,
     "snapshots": 3,
     "cli": 11,
     "ui": 30,
     "slice2": 20,
     "slice4": 4,
+    "slice5b": 7,
     "smoke": 1
   },
   "max_ignored": {
@@ -20,6 +21,7 @@
     "ui": 1,
     "slice2": 0,
     "slice4": 0,
+    "slice5b": 0,
     "smoke": 0
   }
 }

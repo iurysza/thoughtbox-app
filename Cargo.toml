@@ -53,3 +53,7 @@ required-features = ["test-support"]
 [[test]]
 name = "slice4_settings"
 required-features = ["test-support"]
+
+[[test]]
+name = "slice5b_chrome"
+required-features = ["test-support"]
