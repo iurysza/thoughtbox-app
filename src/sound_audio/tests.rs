@@ -1,0 +1,405 @@
+#[cfg(test)]
+mod suite {
+    use super::super::*;
+
+    #[test]
+    fn bed_envelope_fades_in_sustains_and_fades_out_smoothly() {
+        let mut env = BedEnvelope::new(100, 120);
+        assert_eq!(env.phase(), BedFadePhase::Stopped);
+        assert_eq!(env.gain(), 0.0);
+        assert_eq!(env.next_gain(), 0.0);
+
+        env.start_fade_in(None);
+        assert_eq!(env.phase(), BedFadePhase::FadingIn);
+        let mut prev = 0.0;
+        for _ in 0..100 {
+            let g = env.next_gain();
+            assert!(g >= prev - 1e-6, "fade-in must be monotonic");
+            assert!((0.0..=1.0).contains(&g));
+            prev = g;
+        }
+        assert_eq!(env.phase(), BedFadePhase::Sustaining);
+        assert!((prev - 1.0).abs() < 1e-5);
+        assert_eq!(env.next_gain(), 1.0);
+
+        env.start_fade_out();
+        assert_eq!(env.phase(), BedFadePhase::FadingOut);
+        let mut prev = 1.0;
+        for _ in 0..120 {
+            let g = env.next_gain();
+            assert!(g <= prev + 1e-6, "fade-out must be monotonic");
+            assert!((0.0..=1.0).contains(&g));
+            prev = g;
+        }
+        assert_eq!(env.phase(), BedFadePhase::Stopped);
+        assert!(prev <= 1e-5);
+        assert!(!env.is_active());
+    }
+
+    #[test]
+    fn bed_envelope_mid_fade_reversal_has_no_click() {
+        let mut env = BedEnvelope::new(100, 100);
+        env.start_fade_in(None);
+        let mut at_half = 0.0;
+        for _ in 0..50 {
+            at_half = env.next_gain();
+        }
+        assert!((at_half - 0.5).abs() < 0.05);
+        env.start_fade_out();
+        let next = env.next_gain();
+        assert!(
+            (at_half - next).abs() < 0.03,
+            "mid-fade reversal jumped from {at_half} to {next}"
+        );
+        for _ in 0..60 {
+            env.next_gain();
+        }
+        assert_eq!(env.phase(), BedFadePhase::Stopped);
+    }
+
+    #[test]
+    fn bed_envelope_preview_auto_fades_out_after_sustain() {
+        let mut env = BedEnvelope::new(20, 20);
+        env.start_fade_in(Some(15));
+        for _ in 0..20 {
+            env.next_gain();
+        }
+        assert_eq!(env.phase(), BedFadePhase::Sustaining);
+        for _ in 0..16 {
+            env.next_gain();
+        }
+        assert_eq!(env.phase(), BedFadePhase::FadingOut);
+        for _ in 0..20 {
+            env.next_gain();
+        }
+        assert_eq!(env.phase(), BedFadePhase::Stopped);
+    }
+
+    #[test]
+    fn mixer_core_loops_bed_crossfades_and_mixes_one_shots() {
+        // Constant 0.5 stereo loop of 100 frames.
+        let bed_clip = Arc::new(PcmClip {
+            samples: vec![0.5; 200],
+        });
+        let hit_clip = Arc::new(PcmClip {
+            samples: vec![0.25; 20],
+        });
+        let mut mixer = MixerCore::new();
+        mixer.start_bed(Arc::clone(&bed_clip), 1.0, None);
+        mixer.push_voice(hit_clip, 1.0, 1.0);
+
+        let mut buf = vec![0.0_f32; 512];
+        assert!(mixer.render_into(&mut buf));
+        // First sample has hit (0.25) + tiny bed fade-in.
+        assert!(buf[0] > 0.24 && buf[0] < 0.30);
+
+        // Render past the 250ms fade-in (12,000 frames) -> bed wraps smoothly and hits 0.5.
+        let mut block = vec![0.0_f32; 2048];
+        for _ in 0..14 {
+            assert!(mixer.render_into(&mut block));
+        }
+        assert!((block[block.len() - 1] - 0.5).abs() < 1e-4);
+
+        // Stop bed -> fades out to complete silence within ~300ms (14,400 frames).
+        mixer.stop_bed();
+        let mut still = true;
+        for _ in 0..20 {
+            still = mixer.render_into(&mut block);
+        }
+        assert!(!still, "mixer should become idle after bed fade-out");
+    }
+
+    #[test]
+    fn sound_pack_and_typing_asset_selection_is_cohesive() {
+        assert_eq!(
+            StudioAsset::for_cycle(SoundPack::Classic, Tone::High).0,
+            StudioAsset::ClassicTickHigh
+        );
+        assert_eq!(
+            StudioAsset::for_cycle(SoundPack::Classic, Tone::Low).0,
+            StudioAsset::ClassicTickLow
+        );
+        assert_eq!(
+            StudioAsset::for_ghost(SoundPack::Classic),
+            StudioAsset::ClassicThump
+        );
+        assert_eq!(
+            StudioAsset::for_revive(SoundPack::Classic),
+            StudioAsset::ClassicThump
+        );
+
+        let (mech_hi, hi_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::High);
+        let (mech_lo, lo_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::Low);
+        assert_eq!(mech_hi, StudioAsset::CycleMechTick);
+        assert_eq!(mech_lo, StudioAsset::CycleMechTick);
+        assert!(hi_rate > lo_rate, "High cadence must be pitched above Low");
+
+        assert_eq!(
+            StudioAsset::for_ghost(SoundPack::Mechanical),
+            StudioAsset::GhostPaperBrush
+        );
+        assert_eq!(
+            StudioAsset::for_revive(SoundPack::Mechanical),
+            StudioAsset::RevivePaperBrush
+        );
+        assert_eq!(StudioAsset::for_typing(TypingSound::Off, 0), None);
+        assert_eq!(
+            StudioAsset::for_typing(TypingSound::Topre, 5),
+            Some(StudioAsset::KeyTopre(1))
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::OpticalGlass),
+            StudioAsset::RevealChime
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::AnalogTape),
+            StudioAsset::RevealVelvet
+        );
+    }
+
+    #[test]
+    fn embedded_wav_hits_decode_cleanly() {
+        let wav_assets = [
+            StudioAsset::CycleMechTick,
+            StudioAsset::KeyTopre(0),
+            StudioAsset::KeyTopre(1),
+            StudioAsset::KeyTopre(2),
+            StudioAsset::KeyTopre(3),
+            StudioAsset::KeyFelt(0),
+            StudioAsset::KeyFelt(1),
+            StudioAsset::KeyFelt(2),
+            StudioAsset::KeyFelt(3),
+            StudioAsset::KeyTypewriter(0),
+            StudioAsset::KeyTypewriter(1),
+            StudioAsset::KeyTypewriter(2),
+            StudioAsset::KeyTypewriter(3),
+        ];
+        for asset in wav_assets {
+            let clip = decode_asset(asset).expect("embedded WAV decodes");
+            assert!(clip.frames() >= 1000, "{asset:?} has non-trivial length");
+            assert!(clip.samples.iter().all(|s| s.is_finite()));
+            let peak = clip.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.1 && peak <= 1.0, "{asset:?} peak={peak}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn embedded_m4a_assets_decode_in_memory_without_hardware() {
+        let m4a_assets = [
+            StudioAsset::BeamOpticalGlass,
+            StudioAsset::BeamAnalogTape,
+            StudioAsset::BeamLiquidPrism,
+            StudioAsset::BeamDeepFocus,
+            StudioAsset::RevealChime,
+            StudioAsset::RevealVelvet,
+            StudioAsset::GhostPaperBrush,
+            StudioAsset::RevivePaperBrush,
+        ];
+        for asset in m4a_assets {
+            let clip = decode_asset(asset).expect("embedded M4A decodes via ExtAudioFile");
+            assert!(
+                clip.frames() >= 10_000,
+                "{asset:?} decoded frames={}",
+                clip.frames()
+            );
+            assert!(clip.samples.iter().all(|s| s.is_finite()));
+            let peak = clip.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.05 && peak <= 1.05, "{asset:?} peak={peak}");
+        }
+    }
+
+    #[test]
+    fn seam_smooth_loop_preserves_phase_and_amplitude_on_tonal_sine() {
+        // 65 Hz stereo sine at 48 kHz: exact integer-cycle loop (100 cycles = 73,846 frames).
+        let hz = 65.0_f64;
+        let frames = (100.0 * f64::from(MIXER_RATE) / hz).round() as usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let s =
+                (std::f64::consts::TAU * hz * i as f64 / f64::from(MIXER_RATE)).sin() as f32 * 0.5;
+            samples.push(s);
+            samples.push(s);
+        }
+        let mut clip = PcmClip { samples };
+        seam_smooth_loop(&mut clip, LOOP_SEAM_FRAMES);
+
+        assert_eq!(clip.frames(), frames, "must not truncate loop length");
+        let n = clip.frames();
+        let win = 800;
+        let rms_head =
+            (clip.samples[..win * 2].iter().map(|x| x * x).sum::<f32>() / (win * 2) as f32).sqrt();
+        let mid_start = (n / 2) * 2;
+        let rms_mid = (clip.samples[mid_start..mid_start + win * 2]
+            .iter()
+            .map(|x| x * x)
+            .sum::<f32>()
+            / (win * 2) as f32)
+            .sqrt();
+        let db_diff = (20.0 * (rms_head / rms_mid).log10()).abs();
+        assert!(
+            db_diff < 0.35,
+            "seam_smooth_loop altered tonal amplitude by {db_diff:.3} dB"
+        );
+        let wrap_jump = (clip.samples[0] - clip.samples[(n - 1) * 2]).abs();
+        let max_step = (std::f32::consts::TAU * 65.0 / MIXER_RATE as f32) * 0.5;
+        assert!(
+            wrap_jump <= max_step * 2.0,
+            "wrap discontinuity {wrap_jump:.5} exceeded expected step {max_step:.5}"
+        );
+    }
+
+    #[test]
+    fn mixer_core_rapid_bed_switches_retire_smoothly_without_hard_cut() {
+        let a = Arc::new(PcmClip {
+            samples: vec![0.4; 2000],
+        });
+        let b = Arc::new(PcmClip {
+            samples: vec![0.4; 2000],
+        });
+        let c = Arc::new(PcmClip {
+            samples: vec![0.4; 2000],
+        });
+        let mut mixer = MixerCore::new();
+        mixer.start_bed(a, 1.0, None);
+        let mut block = vec![0.0_f32; 1024];
+        for _ in 0..30 {
+            mixer.render_into(&mut block);
+        }
+        let before = block[block.len() - 2];
+        // Rapidly switch A -> B -> C while A is still fading out; A must stay retiring, not drop.
+        mixer.start_bed(b, 1.0, None);
+        mixer.render_into(&mut block);
+        mixer.start_bed(c, 1.0, None);
+        mixer.render_into(&mut block);
+        let after = block[0];
+        assert!(
+            (after - before).abs() < 0.05,
+            "rapid switch caused hard discontinuity: before={before} after={after}"
+        );
+        assert_eq!(mixer.retiring_beds.len(), 2);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn decoded_beam_loops_have_clean_48khz_continuity_zero_dc_and_smooth_startup() {
+        let beams = [
+            ("beam_optical_glass", StudioAsset::BeamOpticalGlass),
+            ("beam_analog_tape", StudioAsset::BeamAnalogTape),
+            ("beam_liquid_prism", StudioAsset::BeamLiquidPrism),
+            ("beam_deep_focus", StudioAsset::BeamDeepFocus),
+        ];
+
+        for (label, asset) in beams {
+            let clip = decode_asset(asset).expect("beam asset decodes at 48 kHz");
+            let n = clip.frames();
+            assert!(
+                n >= MIXER_RATE as usize * 2,
+                "{label} must be >= 2.0s at 48 kHz, got {n} frames"
+            );
+            assert!(
+                clip.samples.iter().all(|s| s.is_finite()),
+                "{label} contains non-finite sample"
+            );
+
+            // Near-zero DC offset per channel.
+            let mut sum_l = 0.0_f64;
+            let mut sum_r = 0.0_f64;
+            for f in clip.samples.as_chunks::<2>().0 {
+                sum_l += f64::from(f[0]);
+                sum_r += f64::from(f[1]);
+            }
+            let dc_l = (sum_l / n as f64).abs();
+            let dc_r = (sum_r / n as f64).abs();
+            assert!(
+                dc_l < 1e-4 && dc_r < 1e-4,
+                "{label} residual DC offset too high: L={dc_l:.2e} R={dc_r:.2e}"
+            );
+
+            // Frame-to-frame continuity at start, end, and wrap seam vs interior derivative.
+            let mut max_interior_step = 0.0_f32;
+            for i in 128..(n - 128) {
+                let dl = (clip.samples[i * 2] - clip.samples[(i - 1) * 2]).abs();
+                let dr = (clip.samples[i * 2 + 1] - clip.samples[(i - 1) * 2 + 1]).abs();
+                max_interior_step = max_interior_step.max(dl).max(dr);
+            }
+            let wrap_step = (clip.samples[0] - clip.samples[(n - 1) * 2])
+                .abs()
+                .max((clip.samples[1] - clip.samples[(n - 1) * 2 + 1]).abs());
+            assert!(
+                wrap_step <= max_interior_step * 1.25 + 1e-4,
+                "{label} wrap jump {wrap_step:.5} exceeds interior max step {max_interior_step:.5}"
+            );
+            for i in 1..64 {
+                let dl = (clip.samples[i * 2] - clip.samples[(i - 1) * 2]).abs();
+                let dr = (clip.samples[i * 2 + 1] - clip.samples[(i - 1) * 2 + 1]).abs();
+                assert!(
+                    dl.max(dr) <= max_interior_step * 1.25 + 1e-4,
+                    "{label} head step glitch at frame {i}: {} > {}",
+                    dl.max(dr),
+                    max_interior_step
+                );
+            }
+
+            // Flat steady-state RMS across 250ms buckets (no baked-in startup swell or end dip).
+            let bucket = MIXER_RATE as usize / 4;
+            let mut min_db = f32::INFINITY;
+            let mut max_db = f32::NEG_INFINITY;
+            for b in 0..(n / bucket) {
+                let start = b * bucket * 2;
+                let slice = &clip.samples[start..start + bucket * 2];
+                let rms = (slice.iter().map(|x| x * x).sum::<f32>() / slice.len() as f32).sqrt();
+                let db = 20.0 * (rms + 1e-12).log10();
+                min_db = min_db.min(db);
+                max_db = max_db.max(db);
+            }
+            assert!(
+                max_db - min_db < 2.5,
+                "{label} RMS variation too large ({min_db:.2}..{max_db:.2} dB)"
+            );
+
+            // Simulate full MixerCore playback: 250ms fade-in + 2 full loops + 300ms fade-out.
+            let mut mixer = MixerCore::new();
+            let clip_arc = Arc::new(clip);
+            mixer.start_bed(Arc::clone(&clip_arc), 0.72, None);
+
+            let block_frames = 512;
+            let mut block = vec![0.0_f32; block_frames * 2];
+            let play_frames = BED_FADE_IN_FRAMES + n * 2;
+            let mut rendered = Vec::with_capacity((play_frames + BED_FADE_OUT_FRAMES + 2048) * 2);
+
+            let mut frames_done = 0;
+            while frames_done < play_frames {
+                assert!(mixer.render_into(&mut block));
+                rendered.extend_from_slice(&block);
+                frames_done += block_frames;
+            }
+            mixer.stop_bed();
+            while mixer.render_into(&mut block) {
+                rendered.extend_from_slice(&block);
+            }
+            // Append one final silent tail block so fade-out lands cleanly on 0.0.
+            rendered.extend_from_slice(&block);
+
+            // Verify zero NaN/Inf, clean startup from ~0.0, and zero glitch jumps across full render.
+            assert!(rendered.iter().all(|s| s.is_finite()));
+            assert!(
+                rendered[0].abs() < 1e-4 && rendered[1].abs() < 1e-4,
+                "{label} first rendered frame did not start silently: ({}, {})",
+                rendered[0],
+                rendered[1]
+            );
+            let render_frames = rendered.len() / 2;
+            for i in 1..render_frames {
+                let dl = (rendered[i * 2] - rendered[(i - 1) * 2]).abs();
+                let dr = (rendered[i * 2 + 1] - rendered[(i - 1) * 2 + 1]).abs();
+                assert!(
+                    dl.max(dr) <= max_interior_step * 1.25 + 2e-4,
+                    "{label} rendered discontinuity at frame {i}: {} > {}",
+                    dl.max(dr),
+                    max_interior_step
+                );
+            }
+        }
+    }
+}

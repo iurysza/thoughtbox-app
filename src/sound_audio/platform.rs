@@ -8,7 +8,7 @@ mod imp {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use super::super::{CallbackState, MIXER_RATE, PcmClip};
+    use super::super::{CallbackState, MIXER_RATE, PcmClip, lock_core};
 
     type OSStatus = i32;
     type AudioFormatID = u32;
@@ -26,8 +26,8 @@ mod imp {
     const K_AUDIO_FILE_M4A_TYPE: AudioFileTypeID = u32::from_be_bytes(*b"m4af");
     const K_EXT_AUDIO_FILE_PROP_CLIENT_FORMAT: u32 = u32::from_be_bytes(*b"cfmt");
 
-    const BUFFER_FRAMES: usize = 256;
-    const BUFFER_COUNT: usize = 3;
+    const BUFFER_FRAMES: usize = 512;
+    const BUFFER_COUNT: usize = 4;
     const BYTES_PER_FRAME: usize = 2 * std::mem::size_of::<f32>();
     const BUFFER_BYTES: usize = BUFFER_FRAMES * BYTES_PER_FRAME;
 
@@ -140,8 +140,14 @@ mod imp {
             in_num_packet_descs: u32,
             in_packet_descs: *const c_void,
         ) -> OSStatus;
+        fn AudioQueuePrime(
+            in_aq: AudioQueueRef,
+            in_number_of_frames_to_prepare: u32,
+            out_number_of_frames_prepared: *mut u32,
+        ) -> OSStatus;
         fn AudioQueueStart(in_aq: AudioQueueRef, in_start_time: *const c_void) -> OSStatus;
         fn AudioQueuePause(in_aq: AudioQueueRef) -> OSStatus;
+        fn AudioQueueStop(in_aq: AudioQueueRef, in_immediate: u8) -> OSStatus;
         fn AudioQueueDispose(in_aq: AudioQueueRef, in_immediate: u8) -> OSStatus;
     }
 
@@ -301,6 +307,9 @@ mod imp {
         // SAFETY: `in_user_data` is a pinned `Box<Arc<CallbackState>>` owned by `LiveQueue`
         // which disposes the queue before freeing the box.
         let state = unsafe { &*(in_user_data as *const Arc<CallbackState>) };
+        if state.draining.load(Ordering::Acquire) {
+            return;
+        }
         // SAFETY: `in_buffer` was allocated with capacity `BUFFER_BYTES`.
         let buf = unsafe { &mut *in_buffer };
         let sample_count = (buf.audio_data_bytes_capacity as usize / std::mem::size_of::<f32>())
@@ -308,14 +317,10 @@ mod imp {
         // SAFETY: `audio_data` is valid for `sample_count` `f32` elements.
         let out =
             unsafe { std::slice::from_raw_parts_mut(buf.audio_data.cast::<f32>(), sample_count) };
-        match state.core.try_lock() {
-            Ok(mut core) => {
-                let still_active = core.render_into(out);
-                state.active.store(still_active, Ordering::Relaxed);
-            }
-            Err(_) => {
-                out.fill(0.0);
-            }
+        {
+            let mut core = lock_core(&state.core);
+            let still_active = core.render_into(out);
+            state.active.store(still_active, Ordering::Relaxed);
         }
         buf.audio_data_byte_size = (sample_count * std::mem::size_of::<f32>()) as u32;
         // SAFETY: re-enqueues the filled buffer back into the running AudioQueue.
@@ -327,8 +332,10 @@ mod imp {
 
     pub(in super::super) struct LiveQueue {
         queue: AudioQueueRef,
+        buffers: [AudioQueueBufferRef; BUFFER_COUNT],
         user_data: *mut Arc<CallbackState>,
         running: bool,
+        primed: bool,
     }
 
     impl LiveQueue {
@@ -356,10 +363,12 @@ mod imp {
 
             let mut live = Self {
                 queue,
+                buffers: [ptr::null_mut(); BUFFER_COUNT],
                 user_data,
                 running: false,
+                primed: false,
             };
-            for _ in 0..BUFFER_COUNT {
+            for slot in &mut live.buffers {
                 let mut buf: AudioQueueBufferRef = ptr::null_mut();
                 // SAFETY: `live.queue` is a valid open AudioQueue.
                 let status =
@@ -367,25 +376,50 @@ mod imp {
                 if status != NO_ERR || buf.is_null() {
                     return Err(format!("AudioQueueAllocateBuffer failed ({status})"));
                 }
-                // SAFETY: `buf` has capacity `BUFFER_BYTES`.
+                *slot = buf;
+            }
+            live.enqueue_silent_lead_in()?;
+            live.prime();
+            Ok(live)
+        }
+
+        fn enqueue_silent_lead_in(&mut self) -> Result<(), String> {
+            for &buf in &self.buffers {
+                if buf.is_null() {
+                    continue;
+                }
+                // SAFETY: `buf` has capacity `BUFFER_BYTES` and is not currently queued.
                 unsafe {
                     ptr::write_bytes((*buf).audio_data, 0, BUFFER_BYTES);
                     (*buf).audio_data_byte_size = BUFFER_BYTES as u32;
-                    let enq = AudioQueueEnqueueBuffer(live.queue, buf, 0, ptr::null());
+                    let enq = AudioQueueEnqueueBuffer(self.queue, buf, 0, ptr::null());
                     if enq != NO_ERR {
                         return Err(format!("AudioQueueEnqueueBuffer failed ({enq})"));
                     }
                 }
             }
-            live.ensure_running();
-            Ok(live)
+            Ok(())
+        }
+
+        fn prime(&mut self) {
+            if self.primed {
+                return;
+            }
+            // SAFETY: `self.queue` is valid and has silent lead-in buffers enqueued.
+            let status = unsafe { AudioQueuePrime(self.queue, 0, ptr::null_mut()) };
+            if status == NO_ERR {
+                self.primed = true;
+            } else {
+                eprintln!("thoughtbox: AudioQueuePrime returned {status}");
+            }
         }
 
         pub(in super::super) fn ensure_running(&mut self) {
             if self.running {
                 return;
             }
-            // SAFETY: `self.queue` is a valid AudioQueue.
+            self.prime();
+            // SAFETY: `self.queue` is a valid primed AudioQueue.
             let status = unsafe { AudioQueueStart(self.queue, ptr::null()) };
             if status == NO_ERR {
                 self.running = true;
@@ -402,14 +436,45 @@ mod imp {
             let status = unsafe { AudioQueuePause(self.queue) };
             if status == NO_ERR {
                 self.running = false;
+                self.primed = false;
             } else {
                 eprintln!("thoughtbox: AudioQueuePause returned {status}");
             }
+        }
+
+        /// Immediately stops the queue, flushes any in-flight audio buffers, and re-arms
+        /// clean silent lead-in buffers so the next start never replays stale audio.
+        pub(in super::super) fn stop_and_clear(&mut self) {
+            if self.user_data.is_null() {
+                return;
+            }
+            // SAFETY: `self.user_data` is alive for the lifetime of `LiveQueue`.
+            let state = unsafe { &*self.user_data };
+            state.draining.store(true, Ordering::Release);
+            // SAFETY: immediate stop returns all enqueued buffers synchronously to the callback.
+            let status = unsafe { AudioQueueStop(self.queue, 1) };
+            state.draining.store(false, Ordering::Release);
+            self.running = false;
+            self.primed = false;
+            if status != NO_ERR {
+                eprintln!("thoughtbox: AudioQueueStop returned {status}");
+                return;
+            }
+            if let Err(err) = self.enqueue_silent_lead_in() {
+                eprintln!("thoughtbox: failed to re-arm silent buffers after stop: {err}");
+                return;
+            }
+            self.prime();
         }
     }
 
     impl Drop for LiveQueue {
         fn drop(&mut self) {
+            if !self.user_data.is_null() {
+                // SAFETY: `self.user_data` is still valid until freed below.
+                let state = unsafe { &*self.user_data };
+                state.draining.store(true, Ordering::Release);
+            }
             if !self.queue.is_null() {
                 // SAFETY: disposes the queue immediately so no callbacks fire before freeing `user_data`.
                 let status = unsafe { AudioQueueDispose(self.queue, 1) };
@@ -444,6 +509,7 @@ mod imp {
 
         pub(in super::super) fn ensure_running(&mut self) {}
         pub(in super::super) fn pause(&mut self) {}
+        pub(in super::super) fn stop_and_clear(&mut self) {}
     }
 }
 

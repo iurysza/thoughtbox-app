@@ -24,6 +24,8 @@ pub const BED_FADE_OUT_FRAMES: usize = (MIXER_RATE as usize * 300) / 1000;
 const LOOP_SEAM_FRAMES: usize = (MIXER_RATE as usize * 20) / 1000;
 /// Maximum simultaneous one-shot voices before stealing the oldest voice.
 const MAX_VOICES: usize = 24;
+/// Maximum simultaneously fading-out loop beds during rapid Settings switching.
+const MAX_RETIRING_BEDS: usize = 4;
 /// Auto-pause the hardware queue after this much continuous silence.
 const IDLE_PAUSE_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -259,25 +261,58 @@ pub fn decode_wav_pcm16_to_stereo(bytes: &[u8]) -> Option<PcmClip> {
     Some(PcmClip { samples })
 }
 
-/// Applies a short equal-power wrap-around crossfade at the end->start boundary so decoded
-/// AAC loop beds wrap with zero audible discontinuity.
-pub fn seam_smooth_loop(clip: &mut PcmClip, crossfade_frames: usize) {
+/// Removes any tiny residual DC bias (e.g. from lossy AAC quantization) per channel.
+pub fn remove_dc_offset(clip: &mut PcmClip) {
     let n = clip.frames();
-    if n < crossfade_frames * 3 || crossfade_frames == 0 {
+    if n == 0 {
         return;
     }
-    let new_len = n - crossfade_frames;
-    let half_pi = 0.5 * PI;
-    for i in 0..crossfade_frames {
-        let u = i as f32 / crossfade_frames as f32;
-        let w_in = (half_pi * u).sin();
-        let w_out = (half_pi * u).cos();
-        let head = i * 2;
-        let tail = (new_len + i) * 2;
-        clip.samples[head] = clip.samples[tail] * w_out + clip.samples[head] * w_in;
-        clip.samples[head + 1] = clip.samples[tail + 1] * w_out + clip.samples[head + 1] * w_in;
+    let mut sum_l = 0.0_f64;
+    let mut sum_r = 0.0_f64;
+    for frame in clip.samples.as_chunks::<2>().0 {
+        sum_l += f64::from(frame[0]);
+        sum_r += f64::from(frame[1]);
     }
-    clip.samples.truncate(new_len * 2);
+    let dc_l = (sum_l / n as f64) as f32;
+    let dc_r = (sum_r / n as f64) as f32;
+    for frame in clip.samples.as_chunks_mut::<2>().0 {
+        frame[0] -= dc_l;
+        frame[1] -= dc_r;
+    }
+}
+
+/// Smooths any sample-level discontinuity across the end->start wrap boundary without
+/// truncating the loop or breaking multi-harmonic phase alignment.
+///
+/// For already-seamless 48 kHz loops, the endpoint mismatch is tiny and the interior waveform
+/// is virtually untouched; for any residual AAC MDCT boundary mismatch, a half-cosine taper
+/// brings `clip[n - 1]` and `clip[0]` smoothly together over `crossfade_frames`.
+pub fn seam_smooth_loop(clip: &mut PcmClip, crossfade_frames: usize) {
+    let n = clip.frames();
+    if crossfade_frames == 0 || n < 8 {
+        return;
+    }
+    let window = crossfade_frames.min(n / 4);
+    if window == 0 {
+        return;
+    }
+    let last = (n - 1) * 2;
+    let mid_l = 0.5 * (clip.samples[0] + clip.samples[last]);
+    let mid_r = 0.5 * (clip.samples[1] + clip.samples[last + 1]);
+    let err_head_l = mid_l - clip.samples[0];
+    let err_head_r = mid_r - clip.samples[1];
+    let err_tail_l = mid_l - clip.samples[last];
+    let err_tail_r = mid_r - clip.samples[last + 1];
+
+    for i in 0..window {
+        let w = 0.5 * (1.0 + (PI * i as f32 / window as f32).cos());
+        let h = i * 2;
+        clip.samples[h] += err_head_l * w;
+        clip.samples[h + 1] += err_head_r * w;
+        let t = (n - 1 - i) * 2;
+        clip.samples[t] += err_tail_l * w;
+        clip.samples[t + 1] += err_tail_r * w;
+    }
 }
 
 /// Decodes any [`StudioAsset`] into stereo 48 kHz PCM.
@@ -297,7 +332,9 @@ pub fn decode_asset(asset: StudioAsset) -> Option<PcmClip> {
             } else if let Some(m4a_bytes) = other.embedded_m4a() {
                 let mut clip = platform::decode_m4a_to_stereo(m4a_bytes)?;
                 if other.is_loop_bed() {
+                    remove_dc_offset(&mut clip);
                     seam_smooth_loop(&mut clip, LOOP_SEAM_FRAMES);
+                    remove_dc_offset(&mut clip);
                 }
                 Some(clip)
             } else {
@@ -468,7 +505,7 @@ impl LoopBed {
 pub struct MixerCore {
     voices: Vec<Voice>,
     active_bed: Option<LoopBed>,
-    retiring_bed: Option<LoopBed>,
+    retiring_beds: Vec<LoopBed>,
 }
 
 impl Default for MixerCore {
@@ -482,31 +519,44 @@ impl MixerCore {
         Self {
             voices: Vec::with_capacity(MAX_VOICES),
             active_bed: None,
-            retiring_bed: None,
+            retiring_beds: Vec::with_capacity(MAX_RETIRING_BEDS),
         }
     }
 
-    pub fn push_voice(&mut self, clip: Arc<PcmClip>, rate: f64, gain: f32) {
+    pub fn push_voice(&mut self, clip: Arc<PcmClip>, rate: f64, gain: f32) -> Option<Arc<PcmClip>> {
         if clip.frames() == 0 {
-            return;
+            return None;
         }
-        if self.voices.len() >= MAX_VOICES {
-            self.voices.remove(0);
-        }
+        let evicted = if self.voices.len() >= MAX_VOICES {
+            Some(self.voices.remove(0).clip)
+        } else {
+            None
+        };
         self.voices.push(Voice {
             clip,
             pos: 0.0,
             rate: rate.clamp(0.25, 4.0),
             gain,
         });
+        evicted
     }
 
-    pub fn start_bed(&mut self, clip: Arc<PcmClip>, gain: f32, sustain_frames: Option<usize>) {
+    pub fn start_bed(
+        &mut self,
+        clip: Arc<PcmClip>,
+        gain: f32,
+        sustain_frames: Option<usize>,
+    ) -> Option<Arc<PcmClip>> {
+        let mut evicted = None;
         if let Some(mut prev) = self.active_bed.take() {
             prev.env.start_fade_out();
-            self.retiring_bed = Some(prev);
+            if self.retiring_beds.len() >= MAX_RETIRING_BEDS {
+                evicted = Some(self.retiring_beds.remove(0).clip);
+            }
+            self.retiring_beds.push(prev);
         }
         self.active_bed = Some(LoopBed::new(clip, gain, sustain_frames));
+        evicted
     }
 
     pub fn stop_bed(&mut self) {
@@ -515,10 +565,18 @@ impl MixerCore {
         }
     }
 
-    pub fn stop_all(&mut self) {
-        self.voices.clear();
-        self.active_bed = None;
-        self.retiring_bed = None;
+    pub fn stop_all(&mut self) -> Vec<Arc<PcmClip>> {
+        let mut released = Vec::with_capacity(self.voices.len() + self.retiring_beds.len() + 1);
+        for v in self.voices.drain(..) {
+            released.push(v.clip);
+        }
+        if let Some(bed) = self.active_bed.take() {
+            released.push(bed.clip);
+        }
+        for bed in self.retiring_beds.drain(..) {
+            released.push(bed.clip);
+        }
+        released
     }
 
     /// Mixes all active voices and loop beds into `out` (interleaved stereo `f32`).
@@ -546,21 +604,20 @@ impl MixerCore {
         {
             self.active_bed = None;
         }
-        if let Some(bed) = &mut self.retiring_bed
-            && !bed.mix_into(out)
-        {
-            self.retiring_bed = None;
-        }
+        self.retiring_beds.retain_mut(|bed| bed.mix_into(out));
 
-        // Gentle soft limiter above 0.92 so overlapping rapid keystrokes + bed never hard-clip.
+        // Gentle soft limiter above 0.92 so overlapping rapid keystrokes + beds never hard-clip,
+        // and guard against any non-finite float ever reaching CoreAudio.
         for s in out.iter_mut() {
             let x = *s;
-            if x.abs() > 0.92 {
+            if !x.is_finite() {
+                *s = 0.0;
+            } else if x.abs() > 0.92 {
                 *s = x.signum() * (0.92 + 0.08 * ((x.abs() - 0.92) / 0.08).tanh());
             }
         }
 
-        !self.voices.is_empty() || self.active_bed.is_some() || self.retiring_bed.is_some()
+        !self.voices.is_empty() || self.active_bed.is_some() || !self.retiring_beds.is_empty()
     }
 }
 
@@ -659,10 +716,30 @@ fn cached_clip(
     Some(decoded)
 }
 
+fn ensure_queue_running(
+    queue: &mut Option<platform::LiveQueue>,
+    queue_failed: &mut bool,
+    shared: &Arc<CallbackState>,
+) {
+    if queue.is_none() && !*queue_failed {
+        match platform::LiveQueue::open(Arc::clone(shared)) {
+            Ok(q) => *queue = Some(q),
+            Err(err) => {
+                eprintln!("thoughtbox: AudioToolbox output unavailable, muting audio: {err}");
+                *queue_failed = true;
+            }
+        }
+    }
+    if let Some(q) = queue {
+        q.ensure_running();
+    }
+}
+
 fn mixer_thread(rx: mpsc::Receiver<MixerCmd>) {
     let shared = Arc::new(CallbackState {
         core: Mutex::new(MixerCore::new()),
         active: AtomicBool::new(false),
+        draining: AtomicBool::new(false),
     });
     let mut cache: HashMap<StudioAsset, Arc<PcmClip>> = HashMap::new();
     let mut queue: Option<platform::LiveQueue> = None;
@@ -682,28 +759,14 @@ fn mixer_thread(rx: mpsc::Receiver<MixerCmd>) {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
 
-        let needs_audio = matches!(
-            cmd,
-            MixerCmd::PlayOneShot { .. } | MixerCmd::StartBed { .. }
-        );
-        if needs_audio && queue.is_none() && !queue_failed {
-            match platform::LiveQueue::open(Arc::clone(&shared)) {
-                Ok(q) => queue = Some(q),
-                Err(err) => {
-                    eprintln!("thoughtbox: AudioToolbox output unavailable, muting audio: {err}");
-                    queue_failed = true;
-                }
-            }
-        }
-
         match cmd {
             MixerCmd::PlayOneShot { asset, rate, gain } => {
+                // Decode before opening/starting CoreAudio so the queue never runs dry on cold start.
                 if let Some(clip) = cached_clip(&mut cache, asset) {
-                    lock_core(&shared.core).push_voice(clip, rate, gain);
+                    let evicted = lock_core(&shared.core).push_voice(clip, rate, gain);
+                    drop(evicted);
                     shared.active.store(true, Ordering::Relaxed);
-                    if let Some(q) = &mut queue {
-                        q.ensure_running();
-                    }
+                    ensure_queue_running(&mut queue, &mut queue_failed, &shared);
                 }
             }
             MixerCmd::StartBed {
@@ -714,21 +777,21 @@ fn mixer_thread(rx: mpsc::Receiver<MixerCmd>) {
                 if let Some(clip) = cached_clip(&mut cache, asset) {
                     let sustain =
                         preview_sustain_ms.map(|ms| (MIXER_RATE as usize * ms as usize) / 1000);
-                    lock_core(&shared.core).start_bed(clip, gain, sustain);
+                    let evicted = lock_core(&shared.core).start_bed(clip, gain, sustain);
+                    drop(evicted);
                     shared.active.store(true, Ordering::Relaxed);
-                    if let Some(q) = &mut queue {
-                        q.ensure_running();
-                    }
+                    ensure_queue_running(&mut queue, &mut queue_failed, &shared);
                 }
             }
             MixerCmd::StopBed => {
                 lock_core(&shared.core).stop_bed();
             }
             MixerCmd::StopAll => {
-                lock_core(&shared.core).stop_all();
+                let released = lock_core(&shared.core).stop_all();
+                drop(released);
                 shared.active.store(false, Ordering::Relaxed);
                 if let Some(q) = &mut queue {
-                    q.pause();
+                    q.stop_and_clear();
                 }
             }
             MixerCmd::Prewarm(assets) => {
@@ -747,216 +810,8 @@ mod platform;
 struct CallbackState {
     core: Mutex<MixerCore>,
     active: AtomicBool,
+    draining: AtomicBool,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bed_envelope_fades_in_sustains_and_fades_out_smoothly() {
-        let mut env = BedEnvelope::new(100, 120);
-        assert_eq!(env.phase(), BedFadePhase::Stopped);
-        assert_eq!(env.gain(), 0.0);
-        assert_eq!(env.next_gain(), 0.0);
-
-        env.start_fade_in(None);
-        assert_eq!(env.phase(), BedFadePhase::FadingIn);
-        let mut prev = 0.0;
-        for _ in 0..100 {
-            let g = env.next_gain();
-            assert!(g >= prev - 1e-6, "fade-in must be monotonic");
-            assert!((0.0..=1.0).contains(&g));
-            prev = g;
-        }
-        assert_eq!(env.phase(), BedFadePhase::Sustaining);
-        assert!((prev - 1.0).abs() < 1e-5);
-        assert_eq!(env.next_gain(), 1.0);
-
-        env.start_fade_out();
-        assert_eq!(env.phase(), BedFadePhase::FadingOut);
-        let mut prev = 1.0;
-        for _ in 0..120 {
-            let g = env.next_gain();
-            assert!(g <= prev + 1e-6, "fade-out must be monotonic");
-            assert!((0.0..=1.0).contains(&g));
-            prev = g;
-        }
-        assert_eq!(env.phase(), BedFadePhase::Stopped);
-        assert!(prev <= 1e-5);
-        assert!(!env.is_active());
-    }
-
-    #[test]
-    fn bed_envelope_mid_fade_reversal_has_no_click() {
-        let mut env = BedEnvelope::new(100, 100);
-        env.start_fade_in(None);
-        let mut at_half = 0.0;
-        for _ in 0..50 {
-            at_half = env.next_gain();
-        }
-        assert!((at_half - 0.5).abs() < 0.05);
-        env.start_fade_out();
-        let next = env.next_gain();
-        assert!(
-            (at_half - next).abs() < 0.03,
-            "mid-fade reversal jumped from {at_half} to {next}"
-        );
-        for _ in 0..60 {
-            env.next_gain();
-        }
-        assert_eq!(env.phase(), BedFadePhase::Stopped);
-    }
-
-    #[test]
-    fn bed_envelope_preview_auto_fades_out_after_sustain() {
-        let mut env = BedEnvelope::new(20, 20);
-        env.start_fade_in(Some(15));
-        for _ in 0..20 {
-            env.next_gain();
-        }
-        assert_eq!(env.phase(), BedFadePhase::Sustaining);
-        for _ in 0..16 {
-            env.next_gain();
-        }
-        assert_eq!(env.phase(), BedFadePhase::FadingOut);
-        for _ in 0..20 {
-            env.next_gain();
-        }
-        assert_eq!(env.phase(), BedFadePhase::Stopped);
-    }
-
-    #[test]
-    fn mixer_core_loops_bed_crossfades_and_mixes_one_shots() {
-        // Constant 0.5 stereo loop of 100 frames.
-        let bed_clip = Arc::new(PcmClip {
-            samples: vec![0.5; 200],
-        });
-        let hit_clip = Arc::new(PcmClip {
-            samples: vec![0.25; 20],
-        });
-        let mut mixer = MixerCore::new();
-        mixer.start_bed(Arc::clone(&bed_clip), 1.0, None);
-        mixer.push_voice(hit_clip, 1.0, 1.0);
-
-        let mut buf = vec![0.0_f32; 512];
-        assert!(mixer.render_into(&mut buf));
-        // First sample has hit (0.25) + tiny bed fade-in.
-        assert!(buf[0] > 0.24 && buf[0] < 0.30);
-
-        // Render past the 250ms fade-in (12,000 frames) -> bed wraps smoothly and hits 0.5.
-        let mut block = vec![0.0_f32; 2048];
-        for _ in 0..14 {
-            assert!(mixer.render_into(&mut block));
-        }
-        assert!((block[block.len() - 1] - 0.5).abs() < 1e-4);
-
-        // Stop bed -> fades out to complete silence within ~300ms (14,400 frames).
-        mixer.stop_bed();
-        let mut still = true;
-        for _ in 0..20 {
-            still = mixer.render_into(&mut block);
-        }
-        assert!(!still, "mixer should become idle after bed fade-out");
-    }
-
-    #[test]
-    fn sound_pack_and_typing_asset_selection_is_cohesive() {
-        assert_eq!(
-            StudioAsset::for_cycle(SoundPack::Classic, Tone::High).0,
-            StudioAsset::ClassicTickHigh
-        );
-        assert_eq!(
-            StudioAsset::for_cycle(SoundPack::Classic, Tone::Low).0,
-            StudioAsset::ClassicTickLow
-        );
-        assert_eq!(
-            StudioAsset::for_ghost(SoundPack::Classic),
-            StudioAsset::ClassicThump
-        );
-        assert_eq!(
-            StudioAsset::for_revive(SoundPack::Classic),
-            StudioAsset::ClassicThump
-        );
-
-        let (mech_hi, hi_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::High);
-        let (mech_lo, lo_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::Low);
-        assert_eq!(mech_hi, StudioAsset::CycleMechTick);
-        assert_eq!(mech_lo, StudioAsset::CycleMechTick);
-        assert!(hi_rate > lo_rate, "High cadence must be pitched above Low");
-
-        assert_eq!(
-            StudioAsset::for_ghost(SoundPack::Mechanical),
-            StudioAsset::GhostPaperBrush
-        );
-        assert_eq!(
-            StudioAsset::for_revive(SoundPack::Mechanical),
-            StudioAsset::RevivePaperBrush
-        );
-        assert_eq!(StudioAsset::for_typing(TypingSound::Off, 0), None);
-        assert_eq!(
-            StudioAsset::for_typing(TypingSound::Topre, 5),
-            Some(StudioAsset::KeyTopre(1))
-        );
-        assert_eq!(
-            StudioAsset::for_scan_reveal(ResolvedScanSound::OpticalGlass),
-            StudioAsset::RevealChime
-        );
-        assert_eq!(
-            StudioAsset::for_scan_reveal(ResolvedScanSound::AnalogTape),
-            StudioAsset::RevealVelvet
-        );
-    }
-
-    #[test]
-    fn embedded_wav_hits_decode_cleanly() {
-        let wav_assets = [
-            StudioAsset::CycleMechTick,
-            StudioAsset::KeyTopre(0),
-            StudioAsset::KeyTopre(1),
-            StudioAsset::KeyTopre(2),
-            StudioAsset::KeyTopre(3),
-            StudioAsset::KeyFelt(0),
-            StudioAsset::KeyFelt(1),
-            StudioAsset::KeyFelt(2),
-            StudioAsset::KeyFelt(3),
-            StudioAsset::KeyTypewriter(0),
-            StudioAsset::KeyTypewriter(1),
-            StudioAsset::KeyTypewriter(2),
-            StudioAsset::KeyTypewriter(3),
-        ];
-        for asset in wav_assets {
-            let clip = decode_asset(asset).expect("embedded WAV decodes");
-            assert!(clip.frames() >= 1000, "{asset:?} has non-trivial length");
-            assert!(clip.samples.iter().all(|s| s.is_finite()));
-            let peak = clip.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-            assert!(peak > 0.1 && peak <= 1.0, "{asset:?} peak={peak}");
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn embedded_m4a_assets_decode_in_memory_without_hardware() {
-        let m4a_assets = [
-            StudioAsset::BeamOpticalGlass,
-            StudioAsset::BeamAnalogTape,
-            StudioAsset::BeamLiquidPrism,
-            StudioAsset::BeamDeepFocus,
-            StudioAsset::RevealChime,
-            StudioAsset::RevealVelvet,
-            StudioAsset::GhostPaperBrush,
-            StudioAsset::RevivePaperBrush,
-        ];
-        for asset in m4a_assets {
-            let clip = decode_asset(asset).expect("embedded M4A decodes via ExtAudioFile");
-            assert!(
-                clip.frames() >= 10_000,
-                "{asset:?} decoded frames={}",
-                clip.frames()
-            );
-            assert!(clip.samples.iter().all(|s| s.is_finite()));
-            let peak = clip.samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
-            assert!(peak > 0.05 && peak <= 1.05, "{asset:?} peak={peak}");
-        }
-    }
-}
+mod tests;
