@@ -35,10 +35,8 @@ pub const REVIEW_PULSE_FOCUS_REDUCED: Duration = Duration::from_millis(180);
 /// Applied review suggestion flash (`260 ms` normal / `160 ms` reduced motion, `decor.ts:785`).
 pub const REVIEW_APPLIED_FLASH: Duration = Duration::from_millis(260);
 pub const REVIEW_APPLIED_FLASH_REDUCED: Duration = Duration::from_millis(160);
-/// Animated `??` asking first glyph cycle (`0.9 s`).
+/// Animated `???` asking glyph wave cycle (`0.9 s`).
 pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
-/// Animated `??` asking second glyph cycle (`1.15 s`).
-pub const ASKING_Q2_CYCLE_SECS: f32 = 1.15;
 /// Tooltip hover delay (no delay per `OPEN-QUESTIONS-ANSWERED.md` §4).
 pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
 /// Tooltip fade-in duration (`140 ms`, `--ease-out`, per `OPEN-QUESTIONS-ANSWERED.md` §4).

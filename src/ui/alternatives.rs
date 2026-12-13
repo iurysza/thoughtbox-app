@@ -16,8 +16,8 @@ use crate::chrome::{HAND_FONT, MONO_FONT, ThemePalette};
 use crate::design::{
     dialog,
     motion::{
-        AI_ROW_ARRIVE, AI_ROW_STAGGER, ASKING_Q1_CYCLE_SECS, ASKING_Q2_CYCLE_SECS, DRAWER_IN,
-        DRAWER_OUT, DRAWER_WIDTH, Easing, PANEL_RETARGET_FADE, ROW_SHAKE, Tween,
+        AI_ROW_ARRIVE, AI_ROW_STAGGER, ASKING_Q1_CYCLE_SECS, DRAWER_IN, DRAWER_OUT, DRAWER_WIDTH,
+        Easing, PANEL_RETARGET_FADE, ROW_SHAKE, Tween,
     },
     scroll::ScrollBar,
 };
@@ -915,68 +915,33 @@ impl Render for AlternativesPanel {
 
         let draft_content: AnyElement = if self.props.asking {
             let tau = std::f32::consts::TAU;
-            let (dy1, dy2, a1, a2) = if reduce_motion && !self.props.is_smoke {
-                let pulse = 0.40 + 0.60 * (0.5 + 0.5 * (ask_secs / 1.2 * tau).cos());
-                (0.0, 0.0, pulse, pulse)
-            } else {
-                let s1 = (ask_secs / ASKING_Q1_CYCLE_SECS * tau).sin();
-                let s2 = ((ask_secs / ASKING_Q2_CYCLE_SECS + 0.28) * tau).sin();
-                (
-                    -s1 * 2.8,
-                    -s2 * 2.4,
-                    0.72 + 0.28 * (0.5 + 0.5 * s1),
-                    0.72 + 0.28 * (0.5 + 0.5 * s2),
-                )
-            };
-            let mut dots = div().flex().items_center().gap(px(4.0)).ml(px(6.0));
-            for i in 0..3u8 {
-                let (dot_dy, dot_alpha) = if reduce_motion && !self.props.is_smoke {
-                    let pulse = 0.35 + 0.55 * (0.5 + 0.5 * (ask_secs / 1.2 * tau).cos());
-                    (0.0, pulse)
-                } else {
-                    let phase = ask_secs * 4.4 - f32::from(i) * 0.95;
-                    let wave = 0.5 + 0.5 * phase.sin();
-                    (-(phase.sin()) * 1.6, 0.25 + 0.65 * wave)
-                };
-                dots = dots.child(
-                    div()
-                        .relative()
-                        .top(px(dot_dy))
-                        .w(px(3.5 * scale))
-                        .h(px(3.5 * scale))
-                        .rounded_full()
-                        .bg(with_alpha(accent, dot_alpha)),
-                );
-            }
-            div()
+            let mut row = div()
                 .flex()
                 .items_center()
                 .gap(px(1.5))
-                .min_h(px(22.0 * scale))
-                .child(
+                .min_h(px(22.0 * scale));
+            for i in 0..3u8 {
+                let (dy, alpha) = if reduce_motion && !self.props.is_smoke {
+                    let pulse = 0.40 + 0.60 * (0.5 + 0.5 * (ask_secs / 1.2 * tau).cos());
+                    (0.0, pulse)
+                } else {
+                    let phase = (ask_secs / ASKING_Q1_CYCLE_SECS - f32::from(i) * 0.18) * tau;
+                    let wave = phase.sin();
+                    (-wave * 2.6, 0.58 + 0.42 * (0.5 + 0.5 * wave))
+                };
+                row = row.child(
                     div()
                         .relative()
-                        .top(px(dy1))
+                        .top(px(dy))
                         .font_family(self.props.prefs.font.clone())
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.0 * scale))
                         .line_height(px(22.0 * scale))
-                        .text_color(with_alpha(accent, a1))
+                        .text_color(with_alpha(accent, alpha))
                         .child("?"),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .top(px(dy2))
-                        .font_family(self.props.prefs.font.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(15.0 * scale))
-                        .line_height(px(22.0 * scale))
-                        .text_color(with_alpha(accent, a2))
-                        .child("?"),
-                )
-                .child(dots)
-                .into_any_element()
+                );
+            }
+            row.into_any_element()
         } else if is_draft_focused {
             div()
                 .w_full()
