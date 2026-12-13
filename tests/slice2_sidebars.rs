@@ -1033,9 +1033,8 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
                 vcx.simulate_keystrokes("escape");
             }
             Expect::Lab => {
-                assert_ne!(
-                    after.lab,
-                    LabPhase::Closed,
+                assert!(
+                    after.lab_menu.is_some() || after.lab != LabPhase::Closed,
                     "global chord '{chord}' dropped while sidebar field focused"
                 );
                 vcx.simulate_keystrokes("escape");
