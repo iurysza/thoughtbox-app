@@ -15,8 +15,8 @@ pub enum Motion {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScanStyle {
-    #[default]
     Beam,
+    #[default]
     #[serde(alias = "aurora")]
     Liquid,
     Prism,

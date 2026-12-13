@@ -249,7 +249,7 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
     click_control(&mut ui, "general-sound-pack");
     click_control(&mut ui, "general-sound-pack-item-1");
 
-    // Pick Scan beam sound -> Optical Glass (index 1).
+    // Pick Scan beam sound -> Airy Silk (index 1).
     click_control(&mut ui, "general-scan-sound");
     click_control(&mut ui, "general-scan-sound-item-1");
 
@@ -262,7 +262,7 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
             .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
             .unwrap();
         assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Mechanical);
-        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::OpticalGlass);
+        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::AirySilk);
         assert_eq!(p.typing_sound, thoughtbox::prefs::TypingSound::Topre);
     }
 
@@ -292,7 +292,7 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
         "tick-high".to_string()
     )));
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
-        "scan-preview-optical-glass".to_string()
+        "scan-preview-airy-silk".to_string()
     )));
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
         "key-topre".to_string()
@@ -496,10 +496,21 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
     assert_eq!(snapshot(cx, settings).section, "Appearance");
     wheel(&mut ui, point(px(540.), px(310.)), -1200.);
 
+    // Fresh defaults start on Liquid + Auto (which resolves to Airy Silk).
+    let initial = editor
+        .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(initial.scan_style, thoughtbox::prefs::ScanStyle::Liquid);
+    assert_eq!(initial.scan_sound, thoughtbox::prefs::ScanSound::Auto);
+    assert_eq!(
+        initial.scan_sound.resolve(initial.scan_style),
+        Some(thoughtbox::prefs::ResolvedScanSound::AirySilk)
+    );
+
     // Pick Comet as the 4th Scan style (index 3).
     click_control(&mut ui, "appearance-scan-style-3");
 
-    // Pick Scan beam sound -> Deep Focus (index 4) directly from Appearance -> The Lab.
+    // Pick Scan beam sound -> Tactile Scanner (index 4) directly from Appearance -> The Lab.
     click_control(&mut ui, "appearance-scan-sound");
     click_control(&mut ui, "appearance-scan-sound-item-4");
 
@@ -508,7 +519,7 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
             .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
             .unwrap();
         assert_eq!(p.scan_style, thoughtbox::prefs::ScanStyle::Comet);
-        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::DeepFocus);
+        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::TactileScanner);
     }
 
     // Esc dismisses the open Appearance scan-sound menu without closing Settings.
@@ -521,6 +532,6 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
         .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
         .unwrap();
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
-        "scan-preview-deep-focus".to_string()
+        "scan-preview-tactile-scanner".to_string()
     )));
 }

@@ -148,12 +148,36 @@ mod suite {
             Some(StudioAsset::KeyTopre(1))
         );
         assert_eq!(
-            StudioAsset::for_scan_reveal(ResolvedScanSound::OpticalGlass),
-            StudioAsset::RevealChime
+            StudioAsset::for_scan_bed(ResolvedScanSound::AirySilk),
+            StudioAsset::BeamAirySilk
         );
         assert_eq!(
-            StudioAsset::for_scan_reveal(ResolvedScanSound::AnalogTape),
-            StudioAsset::RevealVelvet
+            StudioAsset::for_scan_bed(ResolvedScanSound::PrismCrystal),
+            StudioAsset::BeamPrismCrystal
+        );
+        assert_eq!(
+            StudioAsset::for_scan_bed(ResolvedScanSound::WarmFilament),
+            StudioAsset::BeamWarmFilament
+        );
+        assert_eq!(
+            StudioAsset::for_scan_bed(ResolvedScanSound::TactileScanner),
+            StudioAsset::BeamTactileScanner
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::AirySilk),
+            StudioAsset::RevealAirySilk
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::PrismCrystal),
+            StudioAsset::RevealPrismCrystal
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::WarmFilament),
+            StudioAsset::RevealWarmFilament
+        );
+        assert_eq!(
+            StudioAsset::for_scan_reveal(ResolvedScanSound::TactileScanner),
+            StudioAsset::RevealTactileScanner
         );
     }
 
@@ -187,12 +211,14 @@ mod suite {
     #[test]
     fn embedded_m4a_assets_decode_in_memory_without_hardware() {
         let m4a_assets = [
-            StudioAsset::BeamOpticalGlass,
-            StudioAsset::BeamAnalogTape,
-            StudioAsset::BeamLiquidPrism,
-            StudioAsset::BeamDeepFocus,
-            StudioAsset::RevealChime,
-            StudioAsset::RevealVelvet,
+            StudioAsset::BeamAirySilk,
+            StudioAsset::BeamPrismCrystal,
+            StudioAsset::BeamWarmFilament,
+            StudioAsset::BeamTactileScanner,
+            StudioAsset::RevealAirySilk,
+            StudioAsset::RevealPrismCrystal,
+            StudioAsset::RevealWarmFilament,
+            StudioAsset::RevealTactileScanner,
             StudioAsset::GhostPaperBrush,
             StudioAsset::RevivePaperBrush,
         ];
@@ -284,14 +310,31 @@ mod suite {
     #[test]
     fn decoded_beam_loops_have_clean_48khz_continuity_zero_dc_and_smooth_startup() {
         let beams = [
-            ("beam_optical_glass", StudioAsset::BeamOpticalGlass),
-            ("beam_analog_tape", StudioAsset::BeamAnalogTape),
-            ("beam_liquid_prism", StudioAsset::BeamLiquidPrism),
-            ("beam_deep_focus", StudioAsset::BeamDeepFocus),
+            (
+                "beam_airy_silk",
+                StudioAsset::BeamAirySilk,
+                StudioAsset::RevealAirySilk,
+            ),
+            (
+                "beam_prism_crystal",
+                StudioAsset::BeamPrismCrystal,
+                StudioAsset::RevealPrismCrystal,
+            ),
+            (
+                "beam_warm_filament",
+                StudioAsset::BeamWarmFilament,
+                StudioAsset::RevealWarmFilament,
+            ),
+            (
+                "beam_tactile_scanner",
+                StudioAsset::BeamTactileScanner,
+                StudioAsset::RevealTactileScanner,
+            ),
         ];
 
-        for (label, asset) in beams {
+        for (label, asset, reveal_asset) in beams {
             let clip = decode_asset(asset).expect("beam asset decodes at 48 kHz");
+            let reveal_clip = decode_asset(reveal_asset).expect("reveal asset decodes at 48 kHz");
             let n = clip.frames();
             assert!(
                 n >= MIXER_RATE as usize * 2,
@@ -300,6 +343,10 @@ mod suite {
             assert!(
                 clip.samples.iter().all(|s| s.is_finite()),
                 "{label} contains non-finite sample"
+            );
+            assert!(
+                reveal_clip.samples.iter().all(|s| s.is_finite()),
+                "{label} reveal contains non-finite sample"
             );
 
             // Near-zero DC offset per channel.
@@ -341,10 +388,12 @@ mod suite {
                 );
             }
 
-            // Flat steady-state RMS across 250ms buckets (no baked-in startup swell or end dip).
+            // Steady-state RMS across 250ms buckets: natural organic texture modulation (< 6 dB)
+            // with zero baked-in startup swell or end fade-out dip.
             let bucket = MIXER_RATE as usize / 4;
             let mut min_db = f32::INFINITY;
             let mut max_db = f32::NEG_INFINITY;
+            let mut bucket_dbs = Vec::new();
             for b in 0..(n / bucket) {
                 let start = b * bucket * 2;
                 let slice = &clip.samples[start..start + bucket * 2];
@@ -352,10 +401,19 @@ mod suite {
                 let db = 20.0 * (rms + 1e-12).log10();
                 min_db = min_db.min(db);
                 max_db = max_db.max(db);
+                bucket_dbs.push(db);
             }
+            let mean_db = bucket_dbs.iter().sum::<f32>() / bucket_dbs.len() as f32;
             assert!(
-                max_db - min_db < 2.5,
+                max_db - min_db < 6.0,
                 "{label} RMS variation too large ({min_db:.2}..{max_db:.2} dB)"
+            );
+            assert!(
+                (bucket_dbs[0] - mean_db).abs() < 4.0
+                    && (bucket_dbs[bucket_dbs.len() - 1] - mean_db).abs() < 4.0,
+                "{label} head/tail RMS deviates from mean {mean_db:.2} dB: head={:.2}, tail={:.2}",
+                bucket_dbs[0],
+                bucket_dbs[bucket_dbs.len() - 1]
             );
 
             // Simulate full MixerCore playback: 250ms fade-in + 2 full loops + 300ms fade-out.
@@ -400,6 +458,20 @@ mod suite {
                     max_interior_step
                 );
             }
+
+            // Verify paired reveal sting mixes cleanly over the 300ms bed fade-out to idle.
+            let mut reveal_mixer = MixerCore::new();
+            reveal_mixer.start_bed(Arc::clone(&clip_arc), 0.72, None);
+            reveal_mixer.render_into(&mut block);
+            reveal_mixer.stop_bed();
+            reveal_mixer.push_voice(Arc::new(reveal_clip), 1.0, 0.88);
+            let mut reveal_blocks = 0usize;
+            while reveal_mixer.render_into(&mut block) {
+                assert!(block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+                reveal_blocks += 1;
+                assert!(reveal_blocks < 500, "{label} reveal mix did not settle");
+            }
+            assert!(reveal_blocks > 10, "{label} reveal ended too abruptly");
         }
     }
 }

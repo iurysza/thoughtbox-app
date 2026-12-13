@@ -155,7 +155,7 @@ ALL_SCREENS: list[tuple[str, list[str]]] = [
     ("20-lab-trim.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--lab", "trim", "--no-caret", str(lab_f)]),
     ("21-lab-walk-through.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--lab", "trim", "--walk", "--no-caret", str(lab_f)]),
     ("22-lab-typos.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--lab", "typos", "--no-caret", str(typo_f)]),
-    ("25a-scan-beam.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--scan", "--no-caret", str(lab_f)]),
+    ("25a-scan-beam.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--scan", "--scan-style", "beam", "--no-caret", str(lab_f)]),
     ("26-themes--write-on-light.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--theme", "write-on-light", "--no-caret", str(light_f)]),
     ("26-themes-catppuccin.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--theme", "catppuccin-mocha", "--no-caret"]),
     ("27-translucent.png", ["--size", "1280x807", "--output-size", "1920x1210", "--font-size", "24", "--edit", "--translucent", "--no-caret", str(light_f)]),

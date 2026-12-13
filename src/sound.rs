@@ -1014,11 +1014,11 @@ mod tests {
         assert_eq!(on.play_typing(TypingSound::Topre), Played::Silent);
         assert_eq!(on.play_typing(TypingSound::Off), Played::Muted);
         assert_eq!(
-            on.start_scan_bed(ResolvedScanSound::OpticalGlass),
+            on.start_scan_bed(ResolvedScanSound::AirySilk),
             Played::Silent
         );
         assert_eq!(
-            on.play_scan_reveal(ResolvedScanSound::OpticalGlass),
+            on.play_scan_reveal(ResolvedScanSound::AirySilk),
             Played::Silent
         );
         assert_eq!(on.stop_scan_bed(), Played::Silent);

@@ -29,7 +29,7 @@ const MAX_RETIRING_BEDS: usize = 4;
 /// Auto-pause the hardware queue after this much continuous silence.
 const IDLE_PAUSE_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Every sound clip the mixer can play: classic synthesis plus 21 embedded studio assets.
+/// Every sound clip the mixer can play: classic synthesis plus 23 embedded studio assets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StudioAsset {
     ClassicTickHigh,
@@ -39,12 +39,14 @@ pub enum StudioAsset {
     CycleMechTick,
     GhostPaperBrush,
     RevivePaperBrush,
-    BeamOpticalGlass,
-    BeamAnalogTape,
-    BeamLiquidPrism,
-    BeamDeepFocus,
-    RevealChime,
-    RevealVelvet,
+    BeamAirySilk,
+    BeamPrismCrystal,
+    BeamWarmFilament,
+    BeamTactileScanner,
+    RevealAirySilk,
+    RevealPrismCrystal,
+    RevealWarmFilament,
+    RevealTactileScanner,
     KeyTopre(u8),
     KeyFelt(u8),
     KeyTypewriter(u8),
@@ -85,18 +87,20 @@ impl StudioAsset {
     /// Resolves the seamless looping Lab scan beam bed.
     pub const fn for_scan_bed(scan: ResolvedScanSound) -> Self {
         match scan {
-            ResolvedScanSound::OpticalGlass => Self::BeamOpticalGlass,
-            ResolvedScanSound::AnalogTape => Self::BeamAnalogTape,
-            ResolvedScanSound::LiquidPrism => Self::BeamLiquidPrism,
-            ResolvedScanSound::DeepFocus => Self::BeamDeepFocus,
+            ResolvedScanSound::AirySilk => Self::BeamAirySilk,
+            ResolvedScanSound::PrismCrystal => Self::BeamPrismCrystal,
+            ResolvedScanSound::WarmFilament => Self::BeamWarmFilament,
+            ResolvedScanSound::TactileScanner => Self::BeamTactileScanner,
         }
     }
 
     /// Resolves the paired Lab reveal lock-in sting.
     pub const fn for_scan_reveal(scan: ResolvedScanSound) -> Self {
         match scan {
-            ResolvedScanSound::OpticalGlass | ResolvedScanSound::LiquidPrism => Self::RevealChime,
-            ResolvedScanSound::AnalogTape | ResolvedScanSound::DeepFocus => Self::RevealVelvet,
+            ResolvedScanSound::AirySilk => Self::RevealAirySilk,
+            ResolvedScanSound::PrismCrystal => Self::RevealPrismCrystal,
+            ResolvedScanSound::WarmFilament => Self::RevealWarmFilament,
+            ResolvedScanSound::TactileScanner => Self::RevealTactileScanner,
         }
     }
 
@@ -123,10 +127,10 @@ impl StudioAsset {
     const fn is_loop_bed(self) -> bool {
         matches!(
             self,
-            Self::BeamOpticalGlass
-                | Self::BeamAnalogTape
-                | Self::BeamLiquidPrism
-                | Self::BeamDeepFocus
+            Self::BeamAirySilk
+                | Self::BeamPrismCrystal
+                | Self::BeamWarmFilament
+                | Self::BeamTactileScanner
         )
     }
 
@@ -151,14 +155,26 @@ impl StudioAsset {
 
     fn embedded_m4a(self) -> Option<&'static [u8]> {
         Some(match self {
-            Self::BeamOpticalGlass => {
-                include_bytes!("../assets/sounds/beam_optical_glass_loop.m4a")
+            Self::BeamAirySilk => include_bytes!("../assets/sounds/beam_airy_silk_loop.m4a"),
+            Self::BeamPrismCrystal => {
+                include_bytes!("../assets/sounds/beam_prism_crystal_loop.m4a")
             }
-            Self::BeamAnalogTape => include_bytes!("../assets/sounds/beam_analog_tape_loop.m4a"),
-            Self::BeamLiquidPrism => include_bytes!("../assets/sounds/beam_liquid_prism_loop.m4a"),
-            Self::BeamDeepFocus => include_bytes!("../assets/sounds/beam_deep_focus_loop.m4a"),
-            Self::RevealChime => include_bytes!("../assets/sounds/beam_reveal_chime.m4a"),
-            Self::RevealVelvet => include_bytes!("../assets/sounds/beam_reveal_velvet.m4a"),
+            Self::BeamWarmFilament => {
+                include_bytes!("../assets/sounds/beam_warm_filament_loop.m4a")
+            }
+            Self::BeamTactileScanner => {
+                include_bytes!("../assets/sounds/beam_tactile_scanner_loop.m4a")
+            }
+            Self::RevealAirySilk => include_bytes!("../assets/sounds/beam_airy_silk_reveal.m4a"),
+            Self::RevealPrismCrystal => {
+                include_bytes!("../assets/sounds/beam_prism_crystal_reveal.m4a")
+            }
+            Self::RevealWarmFilament => {
+                include_bytes!("../assets/sounds/beam_warm_filament_reveal.m4a")
+            }
+            Self::RevealTactileScanner => {
+                include_bytes!("../assets/sounds/beam_tactile_scanner_reveal.m4a")
+            }
             Self::GhostPaperBrush => include_bytes!("../assets/sounds/ghost_paper_brush.m4a"),
             Self::RevivePaperBrush => include_bytes!("../assets/sounds/revive_paper_brush.m4a"),
             _ => return None,

@@ -36,34 +36,50 @@ impl SoundPack {
 }
 
 /// Ambient bed and reveal chime played while The Lab scans the document.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScanSound {
     #[default]
     Auto,
-    OpticalGlass,
-    AnalogTape,
-    LiquidPrism,
-    DeepFocus,
+    AirySilk,
+    PrismCrystal,
+    WarmFilament,
+    TactileScanner,
     Off,
+}
+
+impl<'de> Deserialize<'de> for ScanSound {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "airy-silk" => Self::AirySilk,
+            "prism-crystal" => Self::PrismCrystal,
+            "warm-filament" => Self::WarmFilament,
+            "tactile-scanner" => Self::TactileScanner,
+            "off" => Self::Off,
+            // Legacy names ("optical-glass", "analog-tape", "liquid-prism", "deep-focus")
+            // and any unknown string cleanly fall back to Auto so saved prefs never break.
+            _ => Self::Auto,
+        })
+    }
 }
 
 /// Concrete scan bed selected after resolving [`ScanSound::Auto`] against [`ScanStyle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ResolvedScanSound {
-    OpticalGlass,
-    AnalogTape,
-    LiquidPrism,
-    DeepFocus,
+    AirySilk,
+    PrismCrystal,
+    WarmFilament,
+    TactileScanner,
 }
 
 impl ResolvedScanSound {
     pub const fn label(self) -> &'static str {
         match self {
-            Self::OpticalGlass => "Optical Glass",
-            Self::AnalogTape => "Analog Tape",
-            Self::LiquidPrism => "Liquid Prism",
-            Self::DeepFocus => "Deep Focus",
+            Self::AirySilk => "Airy Silk",
+            Self::PrismCrystal => "Prism Crystal",
+            Self::WarmFilament => "Warm Filament",
+            Self::TactileScanner => "Tactile Scanner",
         }
     }
 }
@@ -71,20 +87,20 @@ impl ResolvedScanSound {
 impl ScanSound {
     pub const ALL: [Self; 6] = [
         Self::Auto,
-        Self::OpticalGlass,
-        Self::AnalogTape,
-        Self::LiquidPrism,
-        Self::DeepFocus,
+        Self::AirySilk,
+        Self::PrismCrystal,
+        Self::WarmFilament,
+        Self::TactileScanner,
         Self::Off,
     ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
-            Self::OpticalGlass => "Optical Glass",
-            Self::AnalogTape => "Analog Tape",
-            Self::LiquidPrism => "Liquid Prism",
-            Self::DeepFocus => "Deep Focus",
+            Self::AirySilk => "Airy Silk",
+            Self::PrismCrystal => "Prism Crystal",
+            Self::WarmFilament => "Warm Filament",
+            Self::TactileScanner => "Tactile Scanner",
             Self::Off => "Off",
         }
     }
@@ -93,15 +109,15 @@ impl ScanSound {
     pub const fn resolve(self, style: ScanStyle) -> Option<ResolvedScanSound> {
         match self {
             Self::Auto => Some(match style {
-                ScanStyle::Beam => ResolvedScanSound::AnalogTape,
-                ScanStyle::Liquid => ResolvedScanSound::LiquidPrism,
-                ScanStyle::Prism => ResolvedScanSound::OpticalGlass,
-                ScanStyle::Comet => ResolvedScanSound::OpticalGlass,
+                ScanStyle::Liquid => ResolvedScanSound::AirySilk,
+                ScanStyle::Prism => ResolvedScanSound::PrismCrystal,
+                ScanStyle::Comet => ResolvedScanSound::TactileScanner,
+                ScanStyle::Beam => ResolvedScanSound::WarmFilament,
             }),
-            Self::OpticalGlass => Some(ResolvedScanSound::OpticalGlass),
-            Self::AnalogTape => Some(ResolvedScanSound::AnalogTape),
-            Self::LiquidPrism => Some(ResolvedScanSound::LiquidPrism),
-            Self::DeepFocus => Some(ResolvedScanSound::DeepFocus),
+            Self::AirySilk => Some(ResolvedScanSound::AirySilk),
+            Self::PrismCrystal => Some(ResolvedScanSound::PrismCrystal),
+            Self::WarmFilament => Some(ResolvedScanSound::WarmFilament),
+            Self::TactileScanner => Some(ResolvedScanSound::TactileScanner),
             Self::Off => None,
         }
     }
@@ -140,26 +156,50 @@ mod tests {
     fn sound_prefs_default_and_round_trip() {
         let mut p = Prefs::default();
         assert_eq!(p.sound_pack, SoundPack::Classic);
+        assert_eq!(p.scan_style, ScanStyle::Liquid);
         assert_eq!(p.scan_sound, ScanSound::Auto);
+        assert_eq!(
+            p.scan_sound.resolve(p.scan_style),
+            Some(ResolvedScanSound::AirySilk)
+        );
         assert_eq!(p.typing_sound, TypingSound::Off);
 
         assert_eq!(SoundPack::ALL, [SoundPack::Classic, SoundPack::Mechanical]);
         assert_eq!(SoundPack::Classic.label(), "Classic");
         assert_eq!(SoundPack::Mechanical.label(), "Mechanical");
         assert!(p.to_json().contains("\"sound_pack\": \"classic\""));
+        assert!(p.to_json().contains("\"scan_style\": \"liquid\""));
+
+        assert_eq!(
+            ScanSound::ALL,
+            [
+                ScanSound::Auto,
+                ScanSound::AirySilk,
+                ScanSound::PrismCrystal,
+                ScanSound::WarmFilament,
+                ScanSound::TactileScanner,
+                ScanSound::Off,
+            ]
+        );
 
         p.sound_pack = SoundPack::Mechanical;
-        p.scan_sound = ScanSound::DeepFocus;
+        p.scan_sound = ScanSound::TactileScanner;
         p.typing_sound = TypingSound::Topre;
         let json = p.to_json();
         assert!(json.contains("\"sound_pack\": \"mechanical\""));
-        assert!(json.contains("\"scan_sound\": \"deep-focus\""));
+        assert!(json.contains("\"scan_sound\": \"tactile-scanner\""));
         assert!(json.contains("\"typing_sound\": \"topre\""));
 
         let back = Prefs::from_json(&json).unwrap();
         assert_eq!(back.sound_pack, SoundPack::Mechanical);
-        assert_eq!(back.scan_sound, ScanSound::DeepFocus);
+        assert_eq!(back.scan_sound, ScanSound::TactileScanner);
         assert_eq!(back.typing_sound, TypingSound::Topre);
+
+        for scan in ScanSound::ALL {
+            p.scan_sound = scan;
+            let round_trip = Prefs::from_json(&p.to_json()).unwrap();
+            assert_eq!(round_trip.scan_sound, scan);
+        }
     }
 
     #[test]
@@ -188,6 +228,37 @@ mod tests {
     }
 
     #[test]
+    fn legacy_removed_scan_sounds_fall_back_to_auto() {
+        for legacy_value in [
+            "optical-glass",
+            "analog-tape",
+            "liquid-prism",
+            "deep-focus",
+            "unknown-scan",
+        ] {
+            let json = format!(r#"{{"scan_sound": "{legacy_value}"}}"#);
+            let parsed = Prefs::from_json(&json).unwrap();
+            assert_eq!(
+                parsed.scan_sound,
+                ScanSound::Auto,
+                "legacy scan_sound `{legacy_value}` should fall back to Auto"
+            );
+        }
+        assert_eq!(
+            Prefs::from_json(r#"{"scan_sound": "airy-silk"}"#)
+                .unwrap()
+                .scan_sound,
+            ScanSound::AirySilk
+        );
+        assert_eq!(
+            Prefs::from_json(r#"{"scan_sound": "off"}"#)
+                .unwrap()
+                .scan_sound,
+            ScanSound::Off
+        );
+    }
+
+    #[test]
     fn legacy_prefs_json_without_sound_fields_uses_defaults() {
         let legacy = r#"{"sound": true, "scan_style": "prism"}"#;
         let parsed = Prefs::from_json(legacy).unwrap();
@@ -197,34 +268,34 @@ mod tests {
         assert_eq!(parsed.typing_sound, TypingSound::Off);
         assert_eq!(
             parsed.scan_sound.resolve(parsed.scan_style),
-            Some(ResolvedScanSound::OpticalGlass)
+            Some(ResolvedScanSound::PrismCrystal)
         );
     }
 
     #[test]
     fn auto_scan_sound_maps_every_scan_style() {
         assert_eq!(
-            ScanSound::Auto.resolve(ScanStyle::Beam),
-            Some(ResolvedScanSound::AnalogTape)
-        );
-        assert_eq!(
             ScanSound::Auto.resolve(ScanStyle::Liquid),
-            Some(ResolvedScanSound::LiquidPrism)
+            Some(ResolvedScanSound::AirySilk)
         );
         assert_eq!(
             ScanSound::Auto.resolve(ScanStyle::Prism),
-            Some(ResolvedScanSound::OpticalGlass)
+            Some(ResolvedScanSound::PrismCrystal)
         );
         assert_eq!(
             ScanSound::Auto.resolve(ScanStyle::Comet),
-            Some(ResolvedScanSound::OpticalGlass)
+            Some(ResolvedScanSound::TactileScanner)
+        );
+        assert_eq!(
+            ScanSound::Auto.resolve(ScanStyle::Beam),
+            Some(ResolvedScanSound::WarmFilament)
         );
         assert_eq!(ScanStyle::parse("comet"), Some(ScanStyle::Comet));
         assert_eq!(ScanStyle::Comet.shader_index(), 3);
-        assert_eq!(ScanSound::Off.resolve(ScanStyle::Beam), None);
+        assert_eq!(ScanSound::Off.resolve(ScanStyle::Liquid), None);
         assert_eq!(
-            ScanSound::DeepFocus.resolve(ScanStyle::Liquid),
-            Some(ResolvedScanSound::DeepFocus)
+            ScanSound::WarmFilament.resolve(ScanStyle::Liquid),
+            Some(ResolvedScanSound::WarmFilament)
         );
     }
 }
