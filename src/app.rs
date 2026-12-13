@@ -139,6 +139,21 @@ pub mod test_support {
             .ok()
     }
 
+    pub fn seed_settings_ai_models(
+        handle: AnyWindowHandle,
+        models: Vec<String>,
+        selected: Option<String>,
+        cx: &mut App,
+    ) -> Option<gpui::Result<()>> {
+        Some(
+            handle
+                .downcast::<crate::ui::settings::SettingsWindow>()?
+                .update(cx, |view, _, cx| {
+                    view.seed_ai_models(models, selected, cx);
+                }),
+        )
+    }
+
     /// Opens another in-memory document in the same preference-sharing session.
     pub fn open_sibling(
         origin: WindowHandle<Workspace>,
@@ -1024,6 +1039,10 @@ pub fn run_cli() {
         startup_trace::mark("open_window_returned");
 
         if let Some(out) = smoke_out {
+            if settings_smoke && settings_menu.as_deref() == Some("model-tooltip") {
+                settings::smoke_capture_model_tooltip(handle, out, output_size, quit_handle, cx);
+                return;
+            }
             if let Some(scroll_y) = initial_scroll_y
                 && let Err(err) = handle.update(cx, |root_view, w, cx| {
                     if let Err(err) = w.render_offscreen(cx) {

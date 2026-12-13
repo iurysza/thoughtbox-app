@@ -25,6 +25,7 @@ fn chrome_hover_listener(
         } else {
             this.tooltip.attend_leave(ctl, now);
         }
+        this.schedule_tooltip_wake(cx);
         cx.notify();
     })
 }
@@ -36,11 +37,34 @@ fn chrome_click_listener(
     cx.listener(move |this, _, w, cx| {
         let now = cx.background_executor().now();
         this.tooltip.clear_note(now);
+        this.tooltip.clear_hover(now);
+        this._tooltip_timer = None;
         w.prevent_default();
         cx.stop_propagation();
         this.run_command(cmd, w, cx);
         cx.notify();
     })
+}
+
+impl AppWindow {
+    pub(crate) fn schedule_tooltip_wake(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let Some(delay) = self.tooltip.pending_delay(now) else {
+            self._tooltip_timer = None;
+            return;
+        };
+        self._tooltip_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            if let Err(err) = this.update(cx, |win, cx| {
+                let now = cx.background_executor().now();
+                win.tooltip.tick(now);
+                win._tooltip_timer = None;
+                cx.notify();
+            }) {
+                eprintln!("thoughtbox: tooltip wake skipped closed window: {err}");
+            }
+        }));
+    }
 }
 
 impl Render for AppWindow {

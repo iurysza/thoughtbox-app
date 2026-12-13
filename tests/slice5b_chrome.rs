@@ -365,13 +365,33 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     move_mouse(&mut vcx, former_share_slot_center());
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
-    // First hover on Lab -> shows keysFor[0] ("Cmd+K") with normal entrance (not instant).
+    // First hover on Lab -> stays hidden before 3 seconds, then shows keysFor[0] ("Cmd+K") with normal entrance.
     move_mouse(&mut vcx, lab_center());
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text,
+        None,
+        "hover tooltip must not appear immediately"
+    );
+    advance_ms(&mut vcx, 2900);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text,
+        None,
+        "hover tooltip must stay hidden before 3 seconds"
+    );
+    // Moving off before 3s cancels the pending hover cleanly.
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 500);
+    assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+
+    // Steady 3s hover on Lab -> shows "Cmd+K" with normal entrance (not instant).
+    move_mouse(&mut vcx, lab_center());
+    assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+    advance_ms(&mut vcx, 3000);
     let s1 = snap(&mut vcx, handle);
     assert_eq!(s1.chrome.tooltip_text.as_deref(), Some("Cmd+K"));
     assert!(!s1.chrome.tooltip_instant);
 
-    // Sweep off Lab, wait 80 ms (< 200 ms), hover Alternates -> instant sweep ("Ctrl+Shift+M").
+    // Sweep off visible Lab tooltip, wait 80 ms (< 200 ms), hover Alternates -> instant sweep ("Ctrl+Shift+M").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 80);
     move_mouse(&mut vcx, alternates_center());
@@ -379,10 +399,12 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Ctrl+Shift+M"));
     assert!(s2.chrome.tooltip_instant);
 
-    // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> fresh non-instant entrance ("Share").
+    // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> waits 3s, then fresh non-instant entrance ("Share").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 250);
     move_mouse(&mut vcx, share_center());
+    assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+    advance_ms(&mut vcx, 3000);
     let s3 = snap(&mut vcx, handle);
     assert_eq!(s3.chrome.tooltip_text.as_deref(), Some("Share"));
     assert!(!s3.chrome.tooltip_instant);
@@ -392,7 +414,9 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
     // Entering Read Mode clears stale hover and suppresses hover tooltips.
+    advance_ms(&mut vcx, 250);
     move_mouse(&mut vcx, share_center());
+    advance_ms(&mut vcx, 3000);
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
         Some("Share")

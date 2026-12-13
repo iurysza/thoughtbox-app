@@ -37,8 +37,8 @@ pub const REVIEW_APPLIED_FLASH: Duration = Duration::from_millis(260);
 pub const REVIEW_APPLIED_FLASH_REDUCED: Duration = Duration::from_millis(160);
 /// Animated `???` asking glyph wave cycle (`0.9 s`).
 pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
-/// Tooltip hover delay (no delay per `OPEN-QUESTIONS-ANSWERED.md` §4).
-pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
+/// Hover tooltip show delay (`3 s`) so tooltips appear only after steady hover.
+pub const TOOLTIP_DELAY: Duration = Duration::from_secs(3);
 /// Tooltip fade-in duration (`140 ms`, `--ease-out`, per `OPEN-QUESTIONS-ANSWERED.md` §4).
 pub const TOOLTIP_FADE: Duration = Duration::from_millis(140);
 /// Inline pills <-> blockwise frame selection morph duration (`90 ms`, `--ease-out`).
@@ -291,5 +291,10 @@ mod tests {
         assert!(blink.next_wake(off) >= Duration::from_millis(150));
         // Back ON after 1000 ms period
         assert_eq!(blink.alpha(t0 + Duration::from_millis(1050)), 1.0);
+    }
+
+    #[test]
+    fn tooltip_delay_is_three_seconds() {
+        assert_eq!(TOOLTIP_DELAY, Duration::from_secs(3));
     }
 }

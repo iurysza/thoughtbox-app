@@ -156,6 +156,7 @@ pub struct AppWindow {
     pub(crate) hovered_review_id: Option<String>,
     pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
+    pub(crate) _tooltip_timer: Option<gpui::Task<()>>,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
     pub(crate) explosions: crate::fx_explosion::ExplosionFx,
     pub(crate) sound: sound::Sound,

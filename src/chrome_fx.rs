@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::anim::{Easing, TOOLTIP_FADE, Tween};
+use crate::anim::{Easing, TOOLTIP_DELAY, TOOLTIP_FADE, Tween};
 use crate::chrome::{
     ALTERNATES_BOTTOM, ALTERNATES_CENTER_OFFSET_X, BOTTOM_LEFT_OFFSET, BOTTOM_RIGHT_OFFSET,
     ICON_SQUARE_SIZE, ICON_WIDE_HEIGHT, ICON_WIDE_WIDTH, LAB_BOTTOM, LAB_CENTER_OFFSET_X,
@@ -94,8 +94,17 @@ struct TooltipNote {
 
 #[derive(Clone, Debug)]
 enum TooltipPhase {
-    Hidden { last_hidden_at: Option<Instant> },
-    Showing { instant: bool, fade: Tween },
+    Hidden {
+        last_hidden_at: Option<Instant>,
+    },
+    /// Waiting for `TOOLTIP_DELAY` (3 s) of steady hover before showing the tooltip.
+    Pending {
+        show_at: Instant,
+    },
+    Showing {
+        instant: bool,
+        fade: Tween,
+    },
 }
 
 /// Resolved tooltip ready to paint and expose on [`crate::ChromeSnapshot`].
@@ -161,43 +170,66 @@ impl TooltipState {
         if let Some(note) = &self.note
             && now >= note.expires_at
         {
-            let expired_at = note.expires_at;
             self.note = None;
-            if self.hovered.is_none() && matches!(self.phase, TooltipPhase::Showing { .. }) {
+            if self.hovered.is_none() {
                 self.phase = TooltipPhase::Hidden {
-                    last_hidden_at: Some(expired_at),
+                    last_hidden_at: None,
+                };
+            } else if matches!(self.phase, TooltipPhase::Showing { .. }) {
+                self.phase = TooltipPhase::Pending {
+                    show_at: now + TOOLTIP_DELAY,
                 };
             }
         }
     }
 
-    fn show_phase(&mut self, now: Instant) {
-        let sweep = match self.phase {
-            TooltipPhase::Showing { .. } => true,
-            TooltipPhase::Hidden { last_hidden_at } => last_hidden_at
-                .is_some_and(|t| now.saturating_duration_since(t) < TOOLTIP_INSTANT_WINDOW),
-        };
-        let fade = if sweep {
-            Tween::settled_at(1.0, now)
-        } else {
-            let mut tw = Tween::settled_at(0.0, now);
-            tw.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
-            tw
-        };
+    fn show_note_phase(&mut self, now: Instant) {
+        let mut fade = Tween::settled_at(0.0, now);
+        fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
         self.phase = TooltipPhase::Showing {
-            instant: sweep,
+            instant: false,
             fade,
         };
     }
 
-    fn hide_if_idle(&mut self, now: Instant) {
-        if self.note.is_none()
-            && self.hovered.is_none()
-            && matches!(self.phase, TooltipPhase::Showing { .. })
-        {
-            self.phase = TooltipPhase::Hidden {
-                last_hidden_at: Some(now),
+    fn begin_hover_phase(&mut self, now: Instant) {
+        let sweep = match self.phase {
+            TooltipPhase::Showing { .. } => true,
+            TooltipPhase::Pending { show_at } => now >= show_at,
+            TooltipPhase::Hidden { last_hidden_at } => last_hidden_at
+                .is_some_and(|t| now.saturating_duration_since(t) < TOOLTIP_INSTANT_WINDOW),
+        };
+        if sweep {
+            self.phase = TooltipPhase::Showing {
+                instant: true,
+                fade: Tween::settled_at(1.0, now),
             };
+        } else if TOOLTIP_DELAY.is_zero() {
+            let mut fade = Tween::settled_at(0.0, now);
+            fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
+            self.phase = TooltipPhase::Showing {
+                instant: false,
+                fade,
+            };
+        } else {
+            self.phase = TooltipPhase::Pending {
+                show_at: now + TOOLTIP_DELAY,
+            };
+        }
+    }
+
+    fn hide_if_idle(&mut self, now: Instant) {
+        if self.note.is_none() && self.hovered.is_none() {
+            let was_visible = match self.phase {
+                TooltipPhase::Showing { .. } => true,
+                TooltipPhase::Pending { show_at } => now >= show_at,
+                TooltipPhase::Hidden { .. } => false,
+            };
+            if !matches!(self.phase, TooltipPhase::Hidden { .. }) {
+                self.phase = TooltipPhase::Hidden {
+                    last_hidden_at: was_visible.then_some(now),
+                };
+            }
         }
     }
 
@@ -207,12 +239,20 @@ impl TooltipState {
             return;
         }
         self.hovered = Some(control);
-        if self.note.is_some() || control.tip_label(bindings).is_some() {
-            self.show_phase(now);
-        } else if matches!(self.phase, TooltipPhase::Showing { .. }) {
+        if self.note.is_some() {
+            return;
+        }
+        if control.tip_label(bindings).is_some() {
+            self.begin_hover_phase(now);
+        } else if !matches!(self.phase, TooltipPhase::Hidden { .. }) {
+            let was_visible = match self.phase {
+                TooltipPhase::Showing { .. } => true,
+                TooltipPhase::Pending { show_at } => now >= show_at,
+                TooltipPhase::Hidden { .. } => false,
+            };
             // Hovering a control with no `data-tip` (e.g. WordCount or Shortcuts) hides `#tooltip` (`tooltips.ts:29`).
             self.phase = TooltipPhase::Hidden {
-                last_hidden_at: Some(now),
+                last_hidden_at: was_visible.then_some(now),
             };
         }
     }
@@ -226,11 +266,13 @@ impl TooltipState {
         self.hide_if_idle(now);
     }
 
-    /// Clears any active hover state (e.g. when Read Mode unmounts all chrome controls).
+    /// Clears any active hover state (e.g. when Read Mode unmounts chrome controls or on click).
     pub fn clear_hover(&mut self, now: Instant) {
         self.prune_expired(now);
-        if self.hovered.take().is_some() {
-            self.hide_if_idle(now);
+        if self.hovered.take().is_some() && self.note.is_none() {
+            self.phase = TooltipPhase::Hidden {
+                last_hidden_at: None,
+            };
         }
     }
 
@@ -247,18 +289,57 @@ impl TooltipState {
             text: text.into(),
             expires_at: now + duration,
         });
-        self.show_phase(now);
+        self.show_note_phase(now);
     }
 
     pub fn clear_note(&mut self, now: Instant) {
         self.prune_expired(now);
-        if self.note.take().is_some() {
-            self.hide_if_idle(now);
+        if self.note.take().is_some() && self.hovered.is_none() {
+            self.phase = TooltipPhase::Hidden {
+                last_hidden_at: None,
+            };
         }
     }
 
+    /// Remaining hover delay before a pending chrome tooltip should appear, or `None` when idle.
+    pub fn pending_delay(&self, now: Instant) -> Option<Duration> {
+        if self.note.is_some() || self.hovered.is_none() {
+            return None;
+        }
+        match self.phase {
+            TooltipPhase::Pending { show_at } if show_at > now => Some(show_at - now),
+            _ => None,
+        }
+    }
+
+    /// Promotes a pending hover tooltip to `Showing` once `TOOLTIP_DELAY` has elapsed.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        self.prune_expired(now);
+        if self.note.is_some() || self.hovered.is_none() {
+            return false;
+        }
+        if let TooltipPhase::Pending { show_at } = self.phase
+            && now >= show_at
+        {
+            let mut fade = Tween::settled_at(0.0, now);
+            fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
+            self.phase = TooltipPhase::Showing {
+                instant: false,
+                fade,
+            };
+            return true;
+        }
+        false
+    }
+
     pub fn is_animating(&self, now: Instant) -> bool {
-        matches!(self.phase, TooltipPhase::Showing { fade, .. } if fade.is_active_at(now))
+        match self.phase {
+            TooltipPhase::Showing { fade, .. } => fade.is_active_at(now),
+            TooltipPhase::Pending { show_at } => {
+                now >= show_at && now.saturating_duration_since(show_at) < TOOLTIP_FADE
+            }
+            TooltipPhase::Hidden { .. } => false,
+        }
     }
 
     /// Computes the currently visible tooltip, applying Read Mode & Share menu suppression
@@ -270,15 +351,15 @@ impl TooltipState {
         bindings: &Keybindings,
         now: Instant,
     ) -> Option<VisibleTooltip> {
-        let (instant, alpha) = match self.phase {
-            TooltipPhase::Showing { instant, fade } => {
-                (instant, fade.value_at(now).clamp(0.0, 1.0))
-            }
-            TooltipPhase::Hidden { .. } => return None,
-        };
         if let Some(note) = &self.note
             && now < note.expires_at
         {
+            let (instant, alpha) = match self.phase {
+                TooltipPhase::Showing { instant, fade } => {
+                    (instant, fade.value_at(now).clamp(0.0, 1.0))
+                }
+                TooltipPhase::Hidden { .. } | TooltipPhase::Pending { .. } => (false, 1.0),
+            };
             return Some(VisibleTooltip {
                 control: note.control,
                 text: note.text.clone(),
@@ -290,6 +371,20 @@ impl TooltipState {
         if read_mode || share_menu {
             return None;
         }
+        let (instant, alpha) = match self.phase {
+            TooltipPhase::Showing { instant, fade } => {
+                (instant, fade.value_at(now).clamp(0.0, 1.0))
+            }
+            TooltipPhase::Pending { show_at } => {
+                if now < show_at {
+                    return None;
+                }
+                let mut fade = Tween::settled_at(0.0, show_at);
+                fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, show_at);
+                (false, fade.value_at(now).clamp(0.0, 1.0))
+            }
+            TooltipPhase::Hidden { .. } => return None,
+        };
         let control = self.hovered?;
         if self.hover_tip_suppressed(control) {
             return None;
@@ -812,22 +907,95 @@ mod tests {
     fn right_drawer_hides_corner_tips_that_collide_with_review_controls() {
         let bindings = Keybindings::default();
         let t0 = Instant::now();
+        let t_shown = t0 + TOOLTIP_DELAY;
         let mut tip = TooltipState::new(t0);
         tip.attend_enter(ChromeControl::Review, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t_shown)
+                .is_some()
+        );
         tip.set_right_drawer_open(true);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
-        tip.attend_leave(ChromeControl::Review, t0);
-        tip.attend_enter(ChromeControl::Overflow, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t_shown)
+                .is_none()
+        );
+        tip.attend_leave(ChromeControl::Review, t_shown);
+        tip.attend_enter(ChromeControl::Overflow, &bindings, t_shown);
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t_shown)
+                .is_none()
+        );
         // Controls outside the drawer keep their tips.
-        tip.attend_leave(ChromeControl::Overflow, t0);
-        tip.attend_enter(ChromeControl::Share, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
+        tip.attend_leave(ChromeControl::Overflow, t_shown);
+        tip.attend_enter(ChromeControl::Share, &bindings, t_shown);
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t_shown)
+                .is_some()
+        );
         tip.set_right_drawer_open(false);
-        tip.attend_leave(ChromeControl::Share, t0);
-        tip.attend_enter(ChromeControl::Review, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
+        tip.attend_leave(ChromeControl::Share, t_shown);
+        tip.attend_enter(ChromeControl::Review, &bindings, t_shown);
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t_shown)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn tooltip_state_waits_three_seconds_resets_on_target_change_and_cancels_on_leave() {
+        let bindings = Keybindings::default();
+        let t0 = Instant::now();
+        let mut tip = TooltipState::new(t0);
+
+        tip.attend_enter(ChromeControl::Share, &bindings, t0);
+        assert_eq!(tip.pending_delay(t0), Some(Duration::from_secs(3)));
+        assert!(!tip.is_animating(t0));
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t0 + Duration::from_millis(2999))
+                .is_none(),
+            "hover tooltip must stay hidden before 3 seconds"
+        );
+
+        // Moving to another control before 3s resets the 3s timer cleanly.
+        let t1 = t0 + Duration::from_secs(2);
+        tip.attend_leave(ChromeControl::Share, t1);
+        assert_eq!(tip.pending_delay(t1), None);
+        tip.attend_enter(
+            ChromeControl::Lab,
+            &bindings,
+            t1 + Duration::from_millis(50),
+        );
+        assert_eq!(
+            tip.pending_delay(t1 + Duration::from_millis(50)),
+            Some(Duration::from_secs(3))
+        );
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t1 + Duration::from_millis(2999),)
+                .is_none(),
+            "switching controls before 3s must reset the delay and never instant-sweep"
+        );
+
+        // Leaving before 3s cancels cleanly so it never appears even after 3s elapses.
+        let t2 = t1 + Duration::from_secs(1);
+        tip.attend_leave(ChromeControl::Lab, t2);
+        assert_eq!(tip.pending_delay(t2), None);
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, t2 + Duration::from_secs(5))
+                .is_none(),
+            "cancelled hover must stay hidden"
+        );
+
+        // Fresh hover shows after 3 seconds via tick().
+        let t3 = t2 + Duration::from_secs(1);
+        tip.attend_enter(ChromeControl::Share, &bindings, t3);
+        assert!(!tip.tick(t3 + Duration::from_millis(2999)));
+        assert!(tip.tick(t3 + TOOLTIP_DELAY));
+        let shown = tip
+            .visible_tooltip(false, false, &bindings, t3 + TOOLTIP_DELAY)
+            .expect("tooltip shows after 3s");
+        assert_eq!(shown.text, "Share");
+        assert!(!shown.instant);
     }
 
     #[test]
@@ -837,50 +1005,62 @@ mod tests {
         let mut tip = TooltipState::new(t0);
 
         tip.attend_enter(ChromeControl::Share, &bindings, t0);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
+        let t_shown = t0 + TOOLTIP_DELAY;
+        assert!(tip.tick(t_shown));
         let v1 = tip
-            .visible_tooltip(false, false, &bindings, t0)
+            .visible_tooltip(false, false, &bindings, t_shown)
             .expect("hover tooltip");
         assert!(!v1.instant);
 
-        // Leave and re-enter another control within 200 ms -> instant sweep.
-        tip.attend_leave(ChromeControl::Share, t0 + Duration::from_millis(20));
+        // Leave a visible tooltip and re-enter another control within 200 ms -> instant sweep.
+        tip.attend_leave(ChromeControl::Share, t_shown + Duration::from_millis(20));
         tip.attend_enter(
             ChromeControl::Lab,
             &bindings,
-            t0 + Duration::from_millis(100),
+            t_shown + Duration::from_millis(100),
         );
         let v2 = tip
-            .visible_tooltip(false, false, &bindings, t0 + Duration::from_millis(100))
+            .visible_tooltip(
+                false,
+                false,
+                &bindings,
+                t_shown + Duration::from_millis(100),
+            )
             .expect("sweep tooltip");
         assert!(v2.instant);
 
-        // Suppressed in Read Mode & Share menu, while status notes survive both.
+        // Suppressed in Read Mode & Share menu, while status notes show immediately and survive both.
         assert!(
-            tip.visible_tooltip(true, false, &bindings, t0 + Duration::from_millis(110))
+            tip.visible_tooltip(true, false, &bindings, t_shown + Duration::from_millis(110))
                 .is_none()
         );
         assert!(
-            tip.visible_tooltip(false, true, &bindings, t0 + Duration::from_millis(110))
+            tip.visible_tooltip(false, true, &bindings, t_shown + Duration::from_millis(110))
                 .is_none()
         );
         tip.say(
             ChromeControl::Share,
             "Too long",
             Duration::from_secs(4),
-            t0 + Duration::from_millis(120),
+            t_shown + Duration::from_millis(120),
         );
         let note = tip
-            .visible_tooltip(true, true, &bindings, t0 + Duration::from_millis(130))
-            .expect("status note survives read mode and share menu");
+            .visible_tooltip(true, true, &bindings, t_shown + Duration::from_millis(130))
+            .expect("status note shows immediately and survives read mode and share menu");
         assert!(note.is_note);
         assert_eq!(note.text, "Too long");
 
-        // After note expires + >200 ms gap, a new hover must NOT be forced instant.
-        tip.clear_hover(t0 + Duration::from_millis(140));
-        let after_expiry = t0 + Duration::from_secs(5);
+        // After note expires, a new hover must wait the full 3s and NOT be forced instant.
+        tip.clear_hover(t_shown + Duration::from_millis(140));
+        let after_expiry = t_shown + Duration::from_secs(5);
         tip.attend_enter(ChromeControl::Lab, &bindings, after_expiry);
+        assert!(
+            tip.visible_tooltip(false, false, &bindings, after_expiry)
+                .is_none()
+        );
         let v3 = tip
-            .visible_tooltip(false, false, &bindings, after_expiry)
+            .visible_tooltip(false, false, &bindings, after_expiry + TOOLTIP_DELAY)
             .expect("fresh hover after note expiry");
         assert!(!v3.instant);
     }

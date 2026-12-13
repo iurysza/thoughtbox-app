@@ -39,16 +39,21 @@ const MODEL_MENU_MAX_CHARS: usize = 25;
 /// Character budget for the resting model input trigger (198px shell minus padding).
 const MODEL_TRIGGER_MAX_CHARS: usize = 24;
 
+/// Strips a leading `"models/"` prefix (common on Gemini endpoints) without altering the stored ID.
+pub(crate) fn strip_model_prefix(raw_id: &str) -> &str {
+    raw_id
+        .strip_prefix("models/")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(raw_id)
+}
+
 /// Formats a raw provider model ID for compact display without altering the stored value.
 ///
 /// Strips a leading `"models/"` prefix (common on Gemini endpoints) and middle-truncates overly
 /// long names with `…` (~55% head / ~45% tail) on Unicode scalar boundaries so both the model
 /// family prefix and distinguishing version/variant suffix remain readable.
 pub(crate) fn format_model_display_name(raw_id: &str, max_chars: usize) -> String {
-    let stripped = raw_id
-        .strip_prefix("models/")
-        .filter(|rest| !rest.is_empty())
-        .unwrap_or(raw_id);
+    let stripped = strip_model_prefix(raw_id);
     let chars: Vec<char> = stripped.chars().collect();
     if chars.len() <= max_chars {
         return stripped.to_string();
@@ -68,6 +73,14 @@ pub(crate) fn format_model_display_name(raw_id: &str, max_chars: usize) -> Strin
             out
         }
     }
+}
+
+/// Returns the cleaned full model name for a hover tooltip only when the compact display label was
+/// truncated. Never includes a leading `"models/"` prefix.
+pub(crate) fn model_tooltip_text(raw_id: &str, max_chars: usize) -> Option<String> {
+    let cleaned = strip_model_prefix(raw_id);
+    let display = format_model_display_name(raw_id, max_chars);
+    (display != cleaned).then(|| cleaned.to_string())
 }
 
 fn wire_title(wire: Wire) -> &'static str {
@@ -458,6 +471,9 @@ impl AiPage {
         let seed_models = |page: &mut Self, cx: &mut Context<SettingsWindow>| {
             if page.models.is_empty() {
                 page.models = [
+                    "models/gemini-embedding-2",
+                    "models/gemini-embedding-2-preview",
+                    "models/gemini-flash-latest",
                     "models/gemini-robotics-er-2.5-preview",
                     "models/gemini-transcribe-1",
                     "models/gemini-transcribe-live-preview",
@@ -474,13 +490,13 @@ impl AiPage {
                 .into_iter()
                 .map(str::to_string)
                 .collect();
-                let sample = page.models[0].clone();
+                let sample = page.models[1].clone();
                 page.model.update(cx, |f, cx| f.set_text_to_end(sample, cx));
             }
         };
         self.menu = match name {
             "format" => Menu::Format,
-            "model" => {
+            "model" | "model-tooltip" => {
                 seed_models(self, cx);
                 Menu::Model
             }
@@ -490,6 +506,19 @@ impl AiPage {
             }
             _ => Menu::Closed,
         };
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn seed_models(
+        &mut self,
+        models: Vec<String>,
+        selected: Option<String>,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        self.models = models;
+        if let Some(model) = selected {
+            self.model.update(cx, |f, cx| f.set_text_to_end(model, cx));
+        }
     }
 
     /// Esc: closes an open popup. Returns whether Esc was taken.
@@ -848,9 +877,10 @@ fn model_combo(
             typed.trim()
         };
         let display = format_model_display_name(raw_value, MODEL_TRIGGER_MAX_CHARS);
-        let tip = (display != raw_value).then(|| SharedString::from(raw_value.to_string()));
+        let tip = model_tooltip_text(raw_value, MODEL_TRIGGER_MAX_CHARS).map(SharedString::from);
         div()
             .id("ai-model-display")
+            .debug_selector(|| "ai-model-display".to_string())
             .w_full()
             .h_full()
             .flex()
@@ -879,17 +909,20 @@ fn model_combo(
                 .flex_1()
                 .min_w_0(),
         )
-        .child(action_button(
-            look,
-            "ai-model-list",
-            ButtonVariant::IconSquare,
-            !none,
-            chevron_down_icon(look.note),
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.ai.menu = Menu::Model;
-                cx.notify();
-            }),
-        ));
+        .child(
+            action_button(
+                look,
+                "ai-model-list",
+                ButtonVariant::IconSquare,
+                !none,
+                chevron_down_icon(look.note),
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.ai.menu = Menu::Model;
+                    cx.notify();
+                }),
+            )
+            .debug_selector(|| "ai-model-list".to_string()),
+        );
     let mut wrap = div().flex().flex_col().child(trigger_row);
     if page.menu == Menu::Model && !none {
         let items: Vec<SelectItem<SettingsWindow>> = page
@@ -898,7 +931,7 @@ fn model_combo(
             .map(|name| {
                 let picked = name.clone();
                 let display = format_model_display_name(name, MODEL_MENU_MAX_CHARS);
-                let tip = (display != *name).then(|| SharedString::from(name.clone()));
+                let tip = model_tooltip_text(name, MODEL_MENU_MAX_CHARS).map(SharedString::from);
                 SelectItem::choice_with_tooltip(display, tip, *name == typed, move |this, w, cx| {
                     pick_model(this, picked.clone(), w, cx);
                 })
@@ -1065,5 +1098,50 @@ mod tests {
         assert_eq!(format_model_display_name(utf8, 1), "…");
         assert_eq!(format_model_display_name(utf8, 2), "m…");
         assert_eq!(format_model_display_name(utf8, 3), "m…g");
+    }
+
+    #[test]
+    fn model_tooltip_text_strips_models_prefix_and_skips_untruncated_names() {
+        assert_eq!(
+            model_tooltip_text("models/gemini-embedding-2-preview", MODEL_MENU_MAX_CHARS)
+                .as_deref(),
+            Some("gemini-embedding-2-preview")
+        );
+        assert_eq!(
+            model_tooltip_text("models/gemini-embedding-2-preview", MODEL_TRIGGER_MAX_CHARS)
+                .as_deref(),
+            Some("gemini-embedding-2-preview")
+        );
+        assert_eq!(
+            model_tooltip_text(
+                "models/gemini-robotics-er-2.5-preview",
+                MODEL_MENU_MAX_CHARS
+            )
+            .as_deref(),
+            Some("gemini-robotics-er-2.5-preview")
+        );
+        // Non-truncated Gemini names should not show a redundant tooltip or re-introduce "models/".
+        assert_eq!(
+            model_tooltip_text("models/gemini-embedding-2", MODEL_MENU_MAX_CHARS),
+            None
+        );
+        assert_eq!(
+            model_tooltip_text("models/gemini-flash-latest", MODEL_MENU_MAX_CHARS),
+            None
+        );
+        assert_eq!(
+            model_tooltip_text("models/nano-banana-pro-preview", MODEL_TRIGGER_MAX_CHARS),
+            None
+        );
+        // Long non-Gemini names show their full ID; short names omit the tooltip.
+        assert_eq!(
+            model_tooltip_text("claude-sonnet-4-5-20250929", MODEL_MENU_MAX_CHARS).as_deref(),
+            Some("claude-sonnet-4-5-20250929")
+        );
+        assert_eq!(
+            model_tooltip_text("gpt-5.4-mini", MODEL_MENU_MAX_CHARS),
+            None
+        );
+        assert_eq!(model_tooltip_text("models/", MODEL_MENU_MAX_CHARS), None);
     }
 }

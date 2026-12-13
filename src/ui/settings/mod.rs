@@ -102,6 +102,70 @@ pub(crate) fn open(shared: SharedApp, cx: &mut App) -> gpui::Result<WindowHandle
     Ok(handle)
 }
 
+pub(crate) fn smoke_capture_model_tooltip(
+    handle: AnyWindowHandle,
+    out: std::path::PathBuf,
+    output_size: Option<(u32, u32)>,
+    quit_handle: Option<crate::control::server::QuitHandle>,
+    cx: &mut App,
+) {
+    if let Err(err) = handle.update(cx, |_, w, cx| {
+        if let Err(err) = w.render_offscreen(cx) {
+            eprintln!("warmup offscreen render failed: {err}");
+        }
+        w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(612.0), px(256.0)),
+                modifiers: Modifiers::none(),
+                pressed_button: None,
+            }),
+            cx,
+        );
+    }) {
+        eprintln!("seed model tooltip hover failed: {err}");
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(crate::anim::TOOLTIP_DELAY + std::time::Duration::from_millis(250))
+            .await;
+        cx.update(|cx| {
+            if let Err(err) = handle.update(cx, |_, w, cx| match w.render_offscreen(cx) {
+                Ok(img) => {
+                    let res = if let Some((ow, oh)) = output_size
+                        && (img.width() != ow || img.height() != oh)
+                    {
+                        let resized = image::imageops::resize(
+                            &img,
+                            ow,
+                            oh,
+                            image::imageops::FilterType::Lanczos3,
+                        );
+                        resized.save(&out)
+                    } else {
+                        img.save(&out)
+                    };
+                    if let Err(err) = res {
+                        eprintln!("save PNG failed: {err}");
+                        std::process::exit(1);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("offscreen render failed: {err}");
+                    std::process::exit(1);
+                }
+            }) {
+                eprintln!("capture window failed: {err}");
+                std::process::exit(1);
+            }
+            if let Some(q) = quit_handle {
+                q.quit();
+            }
+            cx.quit();
+        });
+    })
+    .detach();
+}
+
 pub(crate) fn smoke(
     shared: SharedApp,
     section: Section,
@@ -570,6 +634,16 @@ pub struct SettingsSnapshot {
 
 #[cfg(feature = "test-support")]
 impl SettingsWindow {
+    pub(crate) fn seed_ai_models(
+        &mut self,
+        models: Vec<String>,
+        selected: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai.seed_models(models, selected, cx);
+        cx.notify();
+    }
+
     pub(crate) fn snapshot(&self, w: &Window, cx: &App) -> SettingsSnapshot {
         let shortcuts = self.shortcuts.read(cx);
         SettingsSnapshot {

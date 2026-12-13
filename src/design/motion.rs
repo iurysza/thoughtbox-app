@@ -81,7 +81,9 @@ impl Render for FadeTooltip {
         }
         let rise = pop_offset(alpha, 2.0, reduce_motion);
         let palette = crate::design::palette();
+        let selector = format!("hover-tooltip:{}", self.label);
         div()
+            .debug_selector(move || selector.clone())
             .mt(px(rise))
             .px(px(8.0))
             .py(px(4.0))
@@ -96,7 +98,7 @@ impl Render for FadeTooltip {
     }
 }
 
-/// Attaches a zero-delay, 140 ms ease-out fading tooltip matching original Thought Box timing.
+/// Attaches a 3-second delayed (`TOOLTIP_DELAY`), 140 ms ease-out fading tooltip.
 pub fn with_tooltip<E: StatefulInteractiveElement>(el: E, label: impl Into<SharedString>) -> E {
     let label: SharedString = label.into();
     el.tooltip_show_delay(TOOLTIP_DELAY).tooltip(move |_, cx| {

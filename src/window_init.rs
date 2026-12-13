@@ -895,6 +895,7 @@ pub(crate) fn build_app_window(
             hovered_review_id: None,
             overlay_motion: Motion::Hidden,
             tooltip: chrome::TooltipState::new(init_now),
+            _tooltip_timer: None,
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
             explosions: crate::fx_explosion::ExplosionFx::new(),
             sound: app.effects.sound_backend(loaded_prefs.sound),

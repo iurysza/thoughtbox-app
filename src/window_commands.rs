@@ -215,6 +215,7 @@ impl AppWindow {
                 if self.ui.read {
                     let now = cx.background_executor().now();
                     self.tooltip.clear_hover(now);
+                    self._tooltip_timer = None;
                 }
                 self.apply_effects(fx, w, cx);
             }
