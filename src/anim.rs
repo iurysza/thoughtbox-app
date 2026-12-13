@@ -41,8 +41,8 @@ pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
 pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
 /// Tooltip fade-in duration (`140 ms`, `--ease-out`, per `OPEN-QUESTIONS-ANSWERED.md` §4).
 pub const TOOLTIP_FADE: Duration = Duration::from_millis(140);
-/// Whole-paragraph block selection frame & rail top/height animation (`95 ms`, `--ease-out`, per §3/§5).
-pub const SELECTION_FRAME: Duration = Duration::from_millis(95);
+/// Inline pills <-> blockwise frame selection morph duration (`90 ms`, `--ease-out`).
+pub const SELECTION_FRAME: Duration = Duration::from_millis(90);
 /// Edge auto-scroll and scrollbar fade tick interval (`16 ms`, ~60 Hz).
 pub const DRAG_AUTOSCROLL_TICK: Duration = Duration::from_millis(16);
 

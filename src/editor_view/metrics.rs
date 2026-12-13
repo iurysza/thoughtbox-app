@@ -57,11 +57,15 @@ pub const GHOST_OPACITY: f32 = 0.11;
 pub const LAB_TRIM_OPACITY: f32 = 0.22;
 pub const LAB_UNDERLINE_THICKNESS_PX: f32 = 1.5;
 
-/// `web/styles/editor.css:57-114` & `web/src/editor/selection-paint.ts:152-225, 334-351` —
-/// custom selection frame, rail, and pill metrics.
-pub const SELECTION_FRAME_RADIUS_PX: f32 = 10.0; // editor.css:59
-pub const SELECTION_FRAME_PAD_X_PX: f32 = 14.0; // selection-paint.ts:334
-pub const SELECTION_FRAME_PAD_Y_PX: f32 = 7.0; // selection-paint.ts:335
+/// Custom selection frame, rail, and pill metrics.
+///
+/// The blockwise frame uses a calmer middle-ground padding (`10px` × `5px`, `6px` radius)
+/// closer to inline pills (`3px`, `4–5px` radius) so transitions between inline pills and
+/// blockwise frames stay gentle while keeping `HoverTint::Paragraph` and active-line bands
+/// aligned on the same horizontal grid.
+pub const SELECTION_FRAME_RADIUS_PX: f32 = 6.0;
+pub const SELECTION_FRAME_PAD_X_PX: f32 = 10.0;
+pub const SELECTION_FRAME_PAD_Y_PX: f32 = 5.0;
 pub const SELECTION_RAIL_WIDTH_PX: f32 = 2.5; // editor.css:76
 pub const SELECTION_PILL_PAD_X_PX: f32 = 3.0; // selection-paint.ts:152, 169
 pub const SELECTION_PILL_SINGLE_PAD_Y_PX: f32 = 1.5; // selection-paint.ts:153

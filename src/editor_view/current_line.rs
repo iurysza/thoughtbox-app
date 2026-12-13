@@ -588,7 +588,7 @@ mod tests {
             "current-line indicator ({indicator_left}) must never collide with paragraph alt bar ({para_bar_right})"
         );
         assert!(
-            indicator_left >= band_left && indicator_right <= col_left - 10.0,
+            indicator_left >= band_left && indicator_right <= col_left - 6.0,
             "current-line indicator ({indicator_left}..{indicator_right}) should hug inner left edge of band ({band_left}) clear of text ({col_left})"
         );
     }

@@ -3254,16 +3254,17 @@ fn multi_block_selection_paints_single_unified_frame_without_overlap(cx: &mut Te
         "blockwise selection must not mix inline pills: {:?}",
         heading_para.selection_rects
     );
-    let expected_top = f32::from(heading_line.origin.y) - 7.0;
-    let expected_bottom = f32::from(subtitle_line.origin.y + subtitle_line.size.height) + 7.0;
+    let pad_y = 5.0_f32;
+    let expected_top = f32::from(heading_line.origin.y) - pad_y;
+    let expected_bottom = f32::from(subtitle_line.origin.y + subtitle_line.size.height) + pad_y;
     assert!(
         (f32::from(bs.frame.top()) - expected_top).abs() <= 1.0,
-        "unified frame top ({:?}) should start 7px above heading ({expected_top})",
+        "unified frame top ({:?}) should start {pad_y}px above heading ({expected_top})",
         bs.frame.top()
     );
     assert!(
         (f32::from(bs.frame.bottom()) - expected_bottom).abs() <= 1.0,
-        "unified frame bottom ({:?}) should end 7px below subtitle ({expected_bottom})",
+        "unified frame bottom ({:?}) should end {pad_y}px below subtitle ({expected_bottom})",
         bs.frame.bottom()
     );
     assert!(
@@ -3301,12 +3302,12 @@ fn multi_block_selection_paints_single_unified_frame_without_overlap(cx: &mut Te
     assert!(
         (f32::from(all_bs.frame.top()) - expected_top).abs() <= 1.0
             && (f32::from(all_bs.frame.bottom())
-                - (f32::from(last_line.origin.y + last_line.size.height) + 7.0))
+                - (f32::from(last_line.origin.y + last_line.size.height) + pad_y))
                 .abs()
                 <= 1.0,
         "Cmd+A unified frame {:?} should span from heading top ({expected_top}) to last line bottom ({})",
         all_bs.frame,
-        f32::from(last_line.origin.y + last_line.size.height) + 7.0
+        f32::from(last_line.origin.y + last_line.size.height) + pad_y
     );
 
     // 3. Vim VisualLine across two adjacent blocks paints one unified frame + rail.
@@ -3341,9 +3342,9 @@ fn multi_block_selection_paints_single_unified_frame_without_overlap(cx: &mut Te
         vim_sel.selection_rects
     );
     assert!(
-        (f32::from(vim_bs.frame.top()) - (f32::from(v_line0.origin.y) - 7.0)).abs() <= 1.0
+        (f32::from(vim_bs.frame.top()) - (f32::from(v_line0.origin.y) - pad_y)).abs() <= 1.0
             && (f32::from(vim_bs.frame.bottom())
-                - (f32::from(v_line1.origin.y + v_line1.size.height) + 7.0))
+                - (f32::from(v_line1.origin.y + v_line1.size.height) + pad_y))
                 .abs()
                 <= 1.0,
         "Vim VisualLine frame {:?} should span block 0..=1 cleanly",
@@ -4387,5 +4388,208 @@ fn vim_visual_char_and_shift_up_upward_selection_scroll_viewport(cx: &mut TestAp
         "non-Vim Shift+Up upward selection must scroll viewport up ({} -> {})",
         std_bottom.editor_scroll_y,
         after_shift_up.editor_scroll_y
+    );
+}
+
+#[gpui::test]
+fn vim_charwise_visual_never_flips_to_block_frame_across_paragraphs_or_blank_lines(
+    cx: &mut TestAppContext,
+) {
+    let text = concat!(
+        "Berlin is freezing and grey, a reminder that the year is almost over. It's wild how much day-to-day engineering has shifted since January. Looking back at the piece I wrote about my agentic coding workflow, I'm floored by how fast everything has moved.\n",
+        "\n",
+        "My goal wasn't to predict the future, just to get a clearer picture of the trajectory."
+    );
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, text, vim_prefs);
+
+    // Anchor at col 0 of paragraph 1 and enter character-wise Visual (`v`).
+    vcx.simulate_keystrokes("g g 0 v");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("VISUAL")
+    );
+
+    // Walk across: end of paragraph 1 (`$`), blank line (`j`), paragraph 2 (`j`),
+    // very end of paragraph 2 (`$`), one char left (`h`), and back onto final `.` (`l`).
+    // None of these may EVER hijack character-wise `v` into a blockwise frame!
+    for (label, keys) in [
+        ("end of paragraph 1", "$"),
+        ("blank line between paragraphs", "j"),
+        ("start of paragraph 2", "j"),
+        ("end of paragraph 2 (final period)", "$"),
+        ("one char before end", "h"),
+        ("back onto final period", "l"),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        draw_frames(&mut vcx, 2);
+        let s = snap(&mut vcx, handle);
+        assert_eq!(
+            s.chrome.vim_badge.as_deref(),
+            Some("VISUAL"),
+            "{label}: must remain in character-wise VISUAL mode"
+        );
+        assert!(
+            s.block_selection.is_none(),
+            "{label}: Vim character-wise Visual (`v`) must NEVER flip to a blockwise frame (selection={:?}, block={:?})",
+            s.selection,
+            s.block_selection
+        );
+        assert!(
+            !s.selection_animating,
+            "{label}: staying in inline pills must not trigger selection morph animation"
+        );
+        assert!(
+            !s.selection_rects.is_empty(),
+            "{label}: inline selection pills must stay painted across all selected lines"
+        );
+    }
+}
+
+#[gpui::test]
+fn selection_mode_morphs_smoothly_between_inline_pills_and_block_frame(cx: &mut TestAppContext) {
+    let text = concat!(
+        "Berlin is freezing and grey, a reminder that the year is almost over.\n",
+        "\n",
+        "My goal wasn't to predict the future, just to get a clearer picture of the trajectory."
+    );
+    let mode_t = |vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>| -> f32 {
+        handle
+            .read_with(vcx, |ws, cx| {
+                thoughtbox::app::test_support::editor_selection_mode_t(ws, cx)
+            })
+            .expect("read workspace")
+    };
+    let render_frame = |vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>| {
+        handle
+            .update(vcx, |_, w, cx| {
+                w.simulate_next_frame(cx);
+            })
+            .expect("simulate frame");
+        vcx.run_until_parked();
+    };
+
+    // 1. Full motion: `v` -> `V` -> `v` morphs smoothly over ~90ms and settles cleanly.
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        motion: thoughtbox::prefs::Motion::Full,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, text, vim_prefs);
+
+    vcx.simulate_keystrokes("g g 0 v $");
+    draw_frames(&mut vcx, 2);
+    let in_v = snap(&mut vcx, handle);
+    assert!(in_v.block_selection.is_none());
+    assert!(!in_v.selection_animating);
+    assert!(
+        mode_t(&mut vcx, handle) <= 0.001,
+        "pure inline Visual mode must settle at selection_mode_t == 0.0"
+    );
+
+    // Toggle `v` -> `V`: starts smooth 90ms morph 0.0 -> 1.0.
+    vcx.simulate_keystrokes("shift-v");
+    draw_frames(&mut vcx, 1);
+    let entered_vl = snap(&mut vcx, handle);
+    assert_eq!(entered_vl.chrome.vim_badge.as_deref(), Some("VISUAL LINE"));
+    assert!(entered_vl.block_selection.is_some());
+    assert!(
+        entered_vl.selection_animating,
+        "switching v -> V must start the inline-to-blockwise morph animation"
+    );
+
+    advance_ms(&mut vcx, 12);
+    render_frame(&mut vcx, handle);
+    let mid_in_t = mode_t(&mut vcx, handle);
+    let mid_in = snap(&mut vcx, handle);
+    let mid_frame = mid_in
+        .block_selection
+        .expect("mid-flight v -> V must paint morphing block frame");
+    assert!(
+        mid_in_t > 0.05 && mid_in_t < 0.98,
+        "at 12ms into 90ms EaseOut morph, selection_mode_t must be strictly mid-flight, got {mid_in_t}"
+    );
+    assert!(mid_in.selection_animating);
+
+    advance_ms(&mut vcx, 95);
+    render_frame(&mut vcx, handle);
+    let settled_vl = snap(&mut vcx, handle);
+    let settled_vl_t = mode_t(&mut vcx, handle);
+    let settled_frame = settled_vl
+        .block_selection
+        .expect("settled VisualLine must paint full block frame");
+    assert!(
+        settled_frame.frame.size.width > mid_frame.frame.size.width,
+        "block frame width must breathe smoothly outward from mid-morph ({:?}) to settled ({:?})",
+        mid_frame.frame.size.width,
+        settled_frame.frame.size.width
+    );
+    assert!(
+        !settled_vl.selection_animating && (settled_vl_t - 1.0).abs() < 1e-4,
+        "after >90ms, v -> V morph must settle at 1.0 with zero frames wasted (anim={}, t={settled_vl_t})",
+        settled_vl.selection_animating
+    );
+
+    // Toggle `V` -> `v`: starts smooth 90ms morph 1.0 -> 0.0 back into inline pills.
+    vcx.simulate_keystrokes("v");
+    draw_frames(&mut vcx, 1);
+    let back_to_v = snap(&mut vcx, handle);
+    assert_eq!(back_to_v.chrome.vim_badge.as_deref(), Some("VISUAL"));
+    assert!(back_to_v.block_selection.is_none());
+    assert!(
+        back_to_v.selection_animating,
+        "switching V -> v must smoothly morph back to inline pills instead of 1-frame snapping"
+    );
+
+    advance_ms(&mut vcx, 12);
+    render_frame(&mut vcx, handle);
+    let mid_out_t = mode_t(&mut vcx, handle);
+    assert!(
+        mid_out_t > 0.02 && mid_out_t < 0.95,
+        "at 12ms into 90ms V -> v morph, selection_mode_t must be strictly mid-flight, got {mid_out_t}"
+    );
+
+    advance_ms(&mut vcx, 95);
+    render_frame(&mut vcx, handle);
+    let settled_v = snap(&mut vcx, handle);
+    let settled_v_t = mode_t(&mut vcx, handle);
+    assert!(
+        !settled_v.selection_animating && settled_v_t.abs() < 1e-4,
+        "after >90ms, V -> v morph must settle at 0.0 (anim={}, t={settled_v_t})",
+        settled_v.selection_animating
+    );
+
+    // 2. Reduced motion: `v` -> `V` -> `v` settles instantaneously with zero animation frames.
+    let reduced_prefs = Prefs {
+        vim_mode: true,
+        motion: thoughtbox::prefs::Motion::Reduced,
+        ..Prefs::default()
+    };
+    let (mut vcx_r, handle_r) = open_test_workspace_with_prefs(cx, text, reduced_prefs);
+    vcx_r.simulate_keystrokes("g g 0 v $");
+    draw_frames(&mut vcx_r, 1);
+    assert!(!snap(&mut vcx_r, handle_r).selection_animating);
+    assert!(mode_t(&mut vcx_r, handle_r).abs() < 1e-4);
+
+    vcx_r.simulate_keystrokes("shift-v");
+    draw_frames(&mut vcx_r, 1);
+    let r_vl = snap(&mut vcx_r, handle_r);
+    assert!(r_vl.block_selection.is_some());
+    assert!(
+        !r_vl.selection_animating && (mode_t(&mut vcx_r, handle_r) - 1.0).abs() < 1e-4,
+        "Motion::Reduced must settle v -> V immediately without animating"
+    );
+
+    vcx_r.simulate_keystrokes("v");
+    draw_frames(&mut vcx_r, 1);
+    let r_v = snap(&mut vcx_r, handle_r);
+    assert!(r_v.block_selection.is_none());
+    assert!(
+        !r_v.selection_animating && mode_t(&mut vcx_r, handle_r).abs() < 1e-4,
+        "Motion::Reduced must settle V -> v immediately without animating"
     );
 }

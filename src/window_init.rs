@@ -34,6 +34,7 @@ pub(crate) struct WindowInit {
     pub initial_lab: Option<String>,
     pub initial_scan: bool,
     pub initial_scan_progress: Option<f32>,
+    pub initial_selection_morph: Option<f32>,
     pub initial_walk: bool,
     pub initial_caret: bool,
 }
@@ -56,6 +57,7 @@ pub(crate) fn build_app_window(
         initial_lab,
         initial_scan,
         initial_scan_progress,
+        initial_selection_morph,
         initial_walk,
         initial_caret,
     } = init;
@@ -932,6 +934,11 @@ pub(crate) fn build_app_window(
         if initial_scan_progress.is_some() {
             win.editor.update(cx, |ed, _| {
                 ed.set_smoke_scan_progress(initial_scan_progress)
+            });
+        }
+        if app.is_smoke && initial_selection_morph.is_some() {
+            win.editor.update(cx, |ed, _| {
+                ed.set_smoke_selection_morph(initial_selection_morph)
             });
         }
         if app.is_smoke {

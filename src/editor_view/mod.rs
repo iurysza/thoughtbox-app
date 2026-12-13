@@ -12,6 +12,7 @@ mod render;
 mod review_fx;
 mod scan;
 mod selection;
+mod selection_morph;
 mod shaped_cache;
 pub mod text;
 pub mod view;

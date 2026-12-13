@@ -103,6 +103,7 @@ fn open_hermetic(
                     initial_lab: None,
                     initial_scan: false,
                     initial_scan_progress: None,
+                    initial_selection_morph: None,
                     initial_walk: false,
                     initial_caret: true,
                 },
@@ -348,6 +349,11 @@ pub mod test_support {
         cx: &App,
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         ws.editor.read(cx).current_line_highlight()
+    }
+
+    /// Returns the current inline <-> blockwise selection morph progress (`0.0..=1.0`).
+    pub fn editor_selection_mode_t(ws: &Workspace, cx: &App) -> f32 {
+        ws.editor.read(cx).selection_mode_t(cx)
     }
 
     /// Returns window-space bounds covering document byte `range` in the editor layout cache.
@@ -690,6 +696,7 @@ pub(crate) fn open_document_window(
                     initial_lab: None,
                     initial_scan: false,
                     initial_scan_progress: None,
+                    initial_selection_morph: None,
                     initial_walk: false,
                     initial_caret: true,
                 },
@@ -919,6 +926,7 @@ pub fn run_cli() {
     let initial_lab = opts.lab_mode;
     let initial_scan = opts.lab_scan;
     let initial_scan_progress = opts.scan_progress;
+    let initial_selection_morph = opts.selection_morph;
     let initial_scan_reveal = opts.scan_reveal;
     let initial_scroll_y = opts.scroll_y;
     let initial_sidebar_scroll_y = opts.sidebar_scroll_y;
@@ -989,6 +997,7 @@ pub fn run_cli() {
                             initial_lab,
                             initial_scan,
                             initial_scan_progress,
+                            initial_selection_morph,
                             initial_walk,
                             initial_caret,
                         },

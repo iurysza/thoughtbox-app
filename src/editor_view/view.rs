@@ -13,10 +13,11 @@ use gpui::{prelude::*, *};
 use super::links::HoveredLink;
 use super::paint_marks::{CaretTintQuery, resolve_hover_target};
 use super::review_fx::{PaintedReviewBar, ReviewFlash};
+use super::selection_morph::{SelectionMorphSample, SelectionMorphState};
 use super::shaped_cache::{ShapedBlockCache, compute_list_splice, new_shaped_block_cache};
 use super::text::{LayoutCache, LineBox, hit_test};
 use super::vim_fx::{SmoothScroll, YankFlash};
-use crate::anim::{CaretBlink, Easing, Tween};
+use crate::anim::{CaretBlink, Tween};
 use crate::control::review::ReviewItem;
 use crate::design::motion;
 use crate::prefs::Prefs;
@@ -244,8 +245,7 @@ pub struct EditorView {
     pub(super) blink: CaretBlink,
     pub(super) blink_task: Option<Task<()>>,
     pub(super) last_caret_alpha: f32,
-    pub(super) block_sel_anim: Tween,
-    pub(super) last_block_sel: Option<(usize, usize)>,
+    pub(super) selection_morph: SelectionMorphState,
     pub(super) yank_flash: Option<YankFlash>,
     pub(super) smooth_scroll: Option<SmoothScroll>,
     pub(super) scan: Rc<RefCell<crate::lab_scan::ScanChoreography>>,
@@ -315,8 +315,7 @@ impl EditorView {
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
             last_caret_alpha: 1.0,
-            block_sel_anim: Tween::settled_at(1.0, cx.background_executor().now()),
-            last_block_sel: None,
+            selection_morph: SelectionMorphState::new(cx.background_executor().now()),
             yank_flash: None,
             smooth_scroll: None,
             scan: Rc::new(RefCell::new(crate::lab_scan::ScanChoreography::new())),
@@ -500,13 +499,26 @@ impl EditorView {
         rects
     }
 
-    /// True while the 95 ms ease-out block-selection frame/rail animation is in flight
-    /// (always false during active pointer dragging and in smoke-snapshot mode).
+    /// Freezes the selection morph progress in `0.0..=1.0` for deterministic `--smoke` captures.
+    pub fn set_smoke_selection_morph(&mut self, t: Option<f32>) {
+        self.selection_morph.set_smoke_morph(t);
+    }
+
+    /// Current selection morph progress (`0.0` = pure inline pills, `1.0` = pure blockwise frame).
+    #[cfg(feature = "test-support")]
+    pub fn selection_mode_t(&self, cx: &App) -> f32 {
+        self.selection_morph
+            .value_at(cx.background_executor().now())
+    }
+
+    /// True while the 90 ms ease-out inline <-> blockwise selection morph is in flight
+    /// (always false during active pointer dragging, reduced motion, and smoke-snapshot mode).
     pub fn is_selection_animating(&self, cx: &App) -> bool {
         !self.opts.render_mode.is_smoke_snapshot()
             && !self.drag_moved
+            && self.opts.prefs.motion != crate::prefs::Motion::Reduced
             && self
-                .block_sel_anim
+                .selection_morph
                 .is_active_at(cx.background_executor().now())
     }
 
@@ -515,38 +527,14 @@ impl EditorView {
         lines: &[Line],
         now: Instant,
         w: &mut Window,
-    ) -> f32 {
+    ) -> SelectionMorphSample {
         let sel = self.doc.selection();
-        let vim_line = matches!(self.doc.vim_mode(), VimMode::VisualLine);
-        let current_block_sel = super::selection::blockwise_selection_span(&sel, lines, vim_line);
-        if self.opts.render_mode.is_smoke_snapshot() || self.drag_moved {
-            self.last_block_sel = current_block_sel;
-            self.block_sel_anim.set_settled_at(1.0, now);
-            return 1.0;
-        }
-        if current_block_sel != self.last_block_sel {
-            let was_block_sel = self.last_block_sel.is_some();
-            self.last_block_sel = current_block_sel;
-            match (was_block_sel, current_block_sel.is_some()) {
-                (false, true) => {
-                    self.block_sel_anim.set_settled_at(0.0, now);
-                    self.block_sel_anim.animate_to_at(
-                        1.0,
-                        motion::SELECTION_FRAME,
-                        Easing::EaseOut,
-                        now,
-                    );
-                }
-                (true, true) => {}
-                (_, false) => {
-                    self.block_sel_anim.set_settled_at(1.0, now);
-                }
-            }
-        }
-        if self.block_sel_anim.is_active_at(now) {
-            w.request_animation_frame();
-        }
-        self.block_sel_anim.value_at(now)
+        let vim_mode = self.doc.vim_mode();
+        let instant = self.opts.render_mode.is_smoke_snapshot()
+            || self.drag_moved
+            || self.opts.prefs.motion == crate::prefs::Motion::Reduced;
+        self.selection_morph
+            .sync(&sel, lines, vim_mode, instant, now, w)
     }
 
     pub fn visible_lines(&self) -> Vec<LineBox> {

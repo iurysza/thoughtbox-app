@@ -493,7 +493,7 @@ impl Render for EditorView {
         }
         let caret_alpha = self.compute_caret_alpha(editor_focused, now);
         self.last_caret_alpha = caret_alpha;
-        let block_sel_t = self.sync_block_selection_anim(&doc_lines, now, w);
+        let selection_morph = self.sync_block_selection_anim(&doc_lines, now, w);
         let scan_look = ScanLookConfig {
             style: self.opts.prefs.scan_style,
             strength: self.opts.prefs.scan_glow,
@@ -596,8 +596,10 @@ impl Render for EditorView {
             self.build_current_line_paint(&selection, col_left, col_w, &palette, doc_lines.clone());
         let selection_paint = EditorSelectionPaint {
             selection: selection.clone(),
-            linewise: matches!(self.doc.vim_mode(), VimMode::VisualLine),
-            block_sel_t,
+            vim_mode: self.doc.vim_mode(),
+            selection_mode_t: selection_morph.t,
+            cross_fade_pills: selection_morph.cross_fade_pills,
+            morph_block_span: selection_morph.morph_block_span,
             col_left,
             col_w,
             colors: SelectionColors::from_palette(&palette),
@@ -1055,8 +1057,8 @@ impl Render for EditorView {
                     this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
                     this.clear_hovered_review_bar(cx);
-                    this.block_sel_anim
-                        .set_settled_at(1.0, cx.background_executor().now());
+                    this.selection_morph
+                        .settle_for_drag(cx.background_executor().now());
                     this.update_drag_autoscroll(e.position, w, cx);
                     this.apply_drag_at(e.position, cx);
                 } else {

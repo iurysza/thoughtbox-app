@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use editor::{Line, LineKind};
+use editor::{Line, LineKind, VimMode};
 use gpui::{Bounds, ContentMask, Corners, Hsla, Pixels, Window, fill, point, px, size};
 
 use super::metrics;
@@ -91,9 +91,13 @@ pub(super) fn byte_to_block_pos(lines: &[Line], byte: usize) -> Option<(usize, u
 /// (`web/src/editor/selection-paint.ts:56-89`) and returns the inclusive `(first_block, last_block)`
 /// span when it should.
 ///
-/// Rules (faithful to original `isBlockwiseSelection` + `blockwiseSpan`):
-/// - Vim `VisualLine` (`linewise == true`) is always blockwise, even on a single blank line.
-/// - Non-linewise selections must be non-empty, start at offset 0 of `start_block`, and either:
+/// Rules:
+/// - Vim `VisualLine` (`V`) is always blockwise, even on a single blank line.
+/// - Character-wise Vim `Visual` (`v`) NEVER flips into a blockwise frame — reaching a blank
+///   line (`end_off == 0`) or the final character of a paragraph (`end_off == end_len`) stays
+///   consistent inline pills so moving across paragraphs never flickers.
+/// - Other selections (non-Vim triple-click, Cmd+A, full-paragraph spans) must be non-empty,
+///   start at offset 0 of `start_block`, and either:
 ///   - cover the entire single non-empty block (triple-click / `--select block:N`), OR
 ///   - span multiple blocks and end at offset 0 of `end_block` (trimmed back to `end_block - 1`,
 ///     matching WebKit triple-click, Shift+Down, and Cmd+A with a trailing blank line) or at/past
@@ -103,15 +107,15 @@ pub(super) fn byte_to_block_pos(lines: &[Line], byte: usize) -> Option<(usize, u
 pub(super) fn blockwise_selection_span(
     selection: &Range<usize>,
     lines: &[Line],
-    linewise: bool,
+    vim_mode: VimMode,
 ) -> Option<(usize, usize)> {
-    if lines.is_empty() {
+    if lines.is_empty() || vim_mode == VimMode::Visual {
         return None;
     }
     let (start_block, start_off) = byte_to_block_pos(lines, selection.start)?;
     let (end_block, end_off) = byte_to_block_pos(lines, selection.end)?;
 
-    if linewise {
+    if vim_mode == VimMode::VisualLine {
         return Some((start_block, end_block.max(start_block)));
     }
     if selection.is_empty() || start_off != 0 {
@@ -131,6 +135,22 @@ pub(super) fn blockwise_selection_span(
         return Some((start_block, end_block));
     }
     None
+}
+
+/// Returns the inclusive `(first_block, last_block)` covered by a non-empty selection, used to
+/// anchor the shrinking block frame while morphing `Blockwise -> Inline`.
+fn covered_block_span(selection: &Range<usize>, lines: &[Line]) -> Option<(usize, usize)> {
+    if lines.is_empty() || selection.is_empty() {
+        return None;
+    }
+    let (start_block, _) = byte_to_block_pos(lines, selection.start)?;
+    let (end_block, end_off) = byte_to_block_pos(lines, selection.end)?;
+    let last = if end_block > start_block && end_off == 0 {
+        end_block - 1
+    } else {
+        end_block
+    };
+    Some((start_block, last.max(start_block)))
 }
 
 /// Collapses same-line fragments into one visual-line rectangle (`selection-paint.ts:119-138`).
@@ -335,11 +355,46 @@ pub(super) fn paragraph_frame_bounds(
     )
 }
 
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn scale_alpha(color: Hsla, factor: f32) -> Hsla {
+    Hsla {
+        a: (color.a * factor.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        ..color
+    }
+}
+
+/// Interpolates `(pad_x, pad_y, corner_radius)` smoothly from pill-tight padding (`t = 0.0`)
+/// to full blockwise frame padding (`t = 1.0`).
+pub(super) fn morph_frame_metrics(t: f32) -> (f32, f32, f32) {
+    let t = t.clamp(0.0, 1.0);
+    (
+        lerp(
+            metrics::SELECTION_PILL_PAD_X_PX,
+            metrics::SELECTION_FRAME_PAD_X_PX,
+            t,
+        ),
+        lerp(
+            metrics::SELECTION_PILL_SINGLE_PAD_Y_PX,
+            metrics::SELECTION_FRAME_PAD_Y_PX,
+            t,
+        ),
+        lerp(
+            metrics::SELECTION_PILL_MULTILINE_RADIUS_PX,
+            metrics::SELECTION_FRAME_RADIUS_PX,
+            t,
+        ),
+    )
+}
+
 /// Computes the ONE unified blockwise selection frame + continuous left rail spanning
 /// `first_block..=last_block` (`web/src/editor/selection-paint.ts:332-352`).
 ///
-/// When `first_block` or `last_block` is scrolled off-screen in the virtualized list, the frame
-/// extends cleanly past the viewport edge so the clipped frame continues seamlessly off-screen.
+/// `morph_t` smoothly interpolates frame padding from pill-tight (`0.0`) to full blockwise
+/// frame (`1.0`). When `first_block` or `last_block` is scrolled off-screen in the virtualized
+/// list, the frame extends cleanly past the viewport edge.
 #[allow(clippy::too_many_arguments)]
 fn compute_blockwise_frame(
     first_block: usize,
@@ -349,7 +404,7 @@ fn compute_blockwise_frame(
     viewport: Bounds<Pixels>,
     col_left: Pixels,
     col_w: Pixels,
-    block_sel_t: f32,
+    morph_t: f32,
 ) -> Option<BlockSelection> {
     let map = cache.borrow();
     let mut vis_first: Option<usize> = None;
@@ -364,43 +419,38 @@ fn compute_blockwise_frame(
     let first_layout = map.get(&vf)?;
     let last_layout = map.get(&vl)?;
 
-    let pad_x = px(metrics::SELECTION_FRAME_PAD_X_PX);
-    let pad_y = px(metrics::SELECTION_FRAME_PAD_Y_PX);
+    let (pad_x_f, pad_y_f, _) = morph_frame_metrics(morph_t);
+    let pad_x = px(pad_x_f);
+    let pad_y = px(pad_y_f);
     let offscreen_bleed = px(metrics::SELECTION_FRAME_RADIUS_PX + 2.0);
 
-    let full_frame = paragraph_frame_bounds(
-        col_left,
-        col_w,
-        first_layout.bounds.top() - px(lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind))),
-        last_layout.bounds.bottom() + px(lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind))),
-    );
+    let content_top =
+        first_layout.bounds.top() - px(lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind)));
+    let content_bottom =
+        last_layout.bounds.bottom() + px(lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind)));
+
     let frame_top = if vf == first_block {
-        full_frame.top()
+        content_top - pad_y
     } else {
         viewport.top() - offscreen_bleed
     };
     let frame_bottom = if vl == last_block {
-        full_frame.bottom()
+        content_bottom + pad_y
     } else {
         viewport.bottom() + offscreen_bleed
     };
 
-    let t = block_sel_t.clamp(0.0, 1.0);
-    let target_h = (frame_bottom - frame_top).max(px(12.0));
-    let start_h = (first_layout.line_height + pad_y * 2.0).min(target_h);
-    let cur_h = start_h + (target_h - start_h) * t;
-    let cur_top = frame_top + (target_h - cur_h) * 0.5;
-
+    let frame_h = (frame_bottom - frame_top).max(px(12.0));
     let frame = Bounds::new(
-        point(full_frame.origin.x, cur_top),
-        size(full_frame.size.width, cur_h),
+        point(col_left - pad_x, frame_top),
+        size(col_w + pad_x * 2.0, frame_h),
     );
-    let rail_inset = px((f32::from(cur_h) * 0.15).floor().clamp(2.0, 6.0));
+    let rail_inset = px((f32::from(frame_h) * 0.15).floor().clamp(2.0, 6.0));
     let rail = Bounds::new(
-        point(col_left - pad_x, cur_top + rail_inset),
+        point(col_left - pad_x, frame_top + rail_inset),
         size(
             px(metrics::SELECTION_RAIL_WIDTH_PX),
-            (cur_h - rail_inset * 2.0).max(px(4.0)),
+            (frame_h - rail_inset * 2.0).max(px(4.0)),
         ),
     );
     Some(BlockSelection { frame, rail })
@@ -418,8 +468,13 @@ pub(super) struct YankFlashPaint {
 /// Inputs for painting the document-wide selection underlay in `EditorView`.
 pub(super) struct EditorSelectionPaint {
     pub selection: Range<usize>,
-    pub linewise: bool,
-    pub block_sel_t: f32,
+    pub vim_mode: VimMode,
+    /// Smooth morph progress (`0.0` = pure inline pills, `1.0` = pure blockwise frame).
+    pub selection_mode_t: f32,
+    /// Cross-fade inline pills `(1 - t)` with the morphing frame `(t)` while `0 < t < 1`.
+    pub cross_fade_pills: bool,
+    /// Fallback block span for morphing a blockwise frame back into inline pills.
+    pub morph_block_span: Option<(usize, usize)>,
     pub col_left: f32,
     pub col_w: f32,
     pub colors: SelectionColors,
@@ -438,7 +493,7 @@ pub(super) fn paint_editor_selection(
     viewport: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    let has_sel = !params.selection.is_empty() || params.linewise;
+    let has_sel = !params.selection.is_empty() || params.vim_mode == VimMode::VisualLine;
     let has_flash = params.yank_flash.as_ref().is_some_and(|f| f.alpha > 0.002);
     if !has_sel && !has_flash {
         return;
@@ -461,10 +516,19 @@ fn paint_selection_inner(
     viewport: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    if let Some((first_block, last_block)) =
-        blockwise_selection_span(&params.selection, &params.lines, params.linewise)
-    {
-        if let Some(bs) = compute_blockwise_frame(
+    let block_span = blockwise_selection_span(&params.selection, &params.lines, params.vim_mode);
+    let is_blockwise = block_span.is_some();
+    let t = params.selection_mode_t.clamp(0.0, 1.0);
+
+    let frame_span = block_span.or_else(|| {
+        (t > 0.002)
+            .then(|| {
+                covered_block_span(&params.selection, &params.lines).or(params.morph_block_span)
+            })
+            .flatten()
+    });
+    let frame_geom = frame_span.and_then(|(first_block, last_block)| {
+        compute_blockwise_frame(
             first_block,
             last_block,
             &params.lines,
@@ -472,36 +536,76 @@ fn paint_selection_inner(
             viewport,
             viewport.origin.x + px(params.col_left),
             px(params.col_w),
-            params.block_sel_t,
-        ) {
-            window.paint_quad(
-                fill(bs.frame, params.colors.wash)
-                    .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
-                    .border_widths(px(1.0))
-                    .border_color(params.colors.edge),
-            );
-            window.paint_quad(fill(bs.rail, params.colors.rail).corner_radii(px(2.0)));
-            params.block_selection_out.set(Some(bs));
+            t,
+        )
+    });
+
+    let pill_alpha = if !is_blockwise {
+        if t <= 0.001 { 1.0 } else { 1.0 - t }
+    } else if params.cross_fade_pills && t < 0.999 {
+        1.0 - t
+    } else {
+        0.0
+    };
+
+    if !params.selection.is_empty() && (pill_alpha > 0.002 || !is_blockwise) {
+        let (merged, has_offscreen) =
+            collect_inline_rects(&params.selection, &params.lines, &params.cache);
+        if !merged.is_empty() {
+            let mut pill_layout = layout_inline_pills(&merged, has_offscreen);
+            #[cfg(feature = "test-support")]
+            if !is_blockwise {
+                let mut out = params.selection_rects_out.borrow_mut();
+                for b in &pill_layout.boxes {
+                    out.push(b.bounds);
+                }
+            }
+            if pill_alpha > 0.002 {
+                // While morphing with a block frame, nestle every pill inside the morphing
+                // frame's horizontal edges so trailing wrap-space overhang never pokes past
+                // the frame border mid-transition.
+                if let Some(bs) = frame_geom
+                    && t > 0.002
+                {
+                    let inner_left = bs.frame.left() + px(1.0);
+                    let inner_right = bs.frame.right() - px(1.0);
+                    for b in &mut pill_layout.boxes {
+                        let left = b.bounds.left().max(inner_left);
+                        let right = b.bounds.right().min(inner_right).max(left);
+                        b.bounds.origin.x = left;
+                        b.bounds.size.width = right - left;
+                    }
+                }
+                paint_inline_pill_layout(
+                    &pill_layout,
+                    scale_alpha(params.colors.pill, pill_alpha),
+                    scale_alpha(params.colors.edge, pill_alpha),
+                    window,
+                );
+            }
         }
-        return;
     }
 
-    if params.selection.is_empty() {
-        return;
-    }
-
-    let (merged, has_offscreen) =
-        collect_inline_rects(&params.selection, &params.lines, &params.cache);
-    if merged.is_empty() {
-        return;
-    }
-    let pill_layout = layout_inline_pills(&merged, has_offscreen);
-    paint_inline_pill_layout(&pill_layout, params.colors.pill, params.colors.edge, window);
-    #[cfg(feature = "test-support")]
-    {
-        let mut out = params.selection_rects_out.borrow_mut();
-        for b in &pill_layout.boxes {
-            out.push(b.bounds);
+    if let Some(bs) = frame_geom {
+        let frame_alpha = if is_blockwise && !params.cross_fade_pills {
+            0.35 + 0.65 * t
+        } else {
+            t
+        };
+        if frame_alpha > 0.002 {
+            let (_, _, radius) = morph_frame_metrics(t);
+            window.paint_quad(
+                fill(bs.frame, scale_alpha(params.colors.wash, frame_alpha))
+                    .corner_radii(px(radius))
+                    .border_widths(px(1.0))
+                    .border_color(scale_alpha(params.colors.edge, frame_alpha)),
+            );
+            window.paint_quad(
+                fill(bs.rail, scale_alpha(params.colors.rail, frame_alpha)).corner_radii(px(2.0)),
+            );
+        }
+        if is_blockwise {
+            params.block_selection_out.set(Some(bs));
         }
     }
 }
@@ -518,7 +622,7 @@ fn paint_yank_flash_inner(
 
     if flash.linewise
         && let Some((first_block, last_block)) =
-            blockwise_selection_span(&flash.range, &params.lines, true)
+            blockwise_selection_span(&flash.range, &params.lines, VimMode::VisualLine)
     {
         if let Some(bs) = compute_blockwise_frame(
             first_block,
@@ -650,54 +754,92 @@ mod tests {
 
         // Vim VisualLine: always blockwise, even on single blank line
         assert_eq!(
-            blockwise_selection_span(&(0..10), &lines, true),
+            blockwise_selection_span(&(0..10), &lines, VimMode::VisualLine),
             Some((0, 0))
         );
         assert_eq!(
-            blockwise_selection_span(&(11..11), &lines, true),
+            blockwise_selection_span(&(11..11), &lines, VimMode::VisualLine),
             Some((1, 1))
         );
         assert_eq!(
-            blockwise_selection_span(&(0..24), &lines, true),
+            blockwise_selection_span(&(0..24), &lines, VimMode::VisualLine),
             Some((0, 3))
         );
 
-        // Single-block triple-click
+        // Vim Visual (character-wise `v`): NEVER hijacked into a blockwise frame, even on
+        // full-paragraph spans or blank-line boundaries
         assert_eq!(
-            blockwise_selection_span(&(0..10), &lines, false),
+            blockwise_selection_span(&(0..10), &lines, VimMode::Visual),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..11), &lines, VimMode::Visual),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..12), &lines, VimMode::Visual),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..23), &lines, VimMode::Visual),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..24), &lines, VimMode::Visual),
+            None
+        );
+
+        // Single-block triple-click (non-Vim)
+        assert_eq!(
+            blockwise_selection_span(&(0..10), &lines, VimMode::Off),
             Some((0, 0))
         );
         assert_eq!(
-            blockwise_selection_span(&(12..23), &lines, false),
+            blockwise_selection_span(&(12..23), &lines, VimMode::Off),
             Some((2, 2))
         );
 
         // Multi-block full span and Cmd+A with trailing blank line trimmed
         assert_eq!(
-            blockwise_selection_span(&(0..23), &lines, false),
+            blockwise_selection_span(&(0..23), &lines, VimMode::Off),
             Some((0, 2))
         );
         assert_eq!(
-            blockwise_selection_span(&(0..24), &lines, false),
+            blockwise_selection_span(&(0..24), &lines, VimMode::Off),
             Some((0, 2))
         );
 
         // Shift+Down from start of block 0 to start of block 1 / block 2
         assert_eq!(
-            blockwise_selection_span(&(0..11), &lines, false),
+            blockwise_selection_span(&(0..11), &lines, VimMode::Off),
             Some((0, 0))
         );
         assert_eq!(
-            blockwise_selection_span(&(0..12), &lines, false),
+            blockwise_selection_span(&(0..12), &lines, VimMode::Off),
             Some((0, 1))
         );
 
         // Partial selections NEVER classify as blockwise (prevents mixed frame + pills)
-        assert_eq!(blockwise_selection_span(&(3..10), &lines, false), None);
-        assert_eq!(blockwise_selection_span(&(4..23), &lines, false), None);
-        assert_eq!(blockwise_selection_span(&(0..17), &lines, false), None);
-        assert_eq!(blockwise_selection_span(&(0..5), &lines, false), None);
-        assert_eq!(blockwise_selection_span(&(0..0), &lines, false), None);
+        assert_eq!(
+            blockwise_selection_span(&(3..10), &lines, VimMode::Off),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(4..23), &lines, VimMode::Off),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..17), &lines, VimMode::Off),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..5), &lines, VimMode::Off),
+            None
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..0), &lines, VimMode::Off),
+            None
+        );
     }
 
     #[test]
@@ -706,13 +848,57 @@ mod tests {
         // block 0: 0..26, block 1: 27..44
         // Full both blocks -> ONE unified span (0, 1)
         assert_eq!(
-            blockwise_selection_span(&(0..44), &lines, false),
+            blockwise_selection_span(&(0..44), &lines, VimMode::Off),
             Some((0, 1))
         );
         // Start of heading to mid-subtitle -> NOT blockwise (consistent inline pills)
-        assert_eq!(blockwise_selection_span(&(0..35), &lines, false), None);
+        assert_eq!(
+            blockwise_selection_span(&(0..35), &lines, VimMode::Off),
+            None
+        );
         // Mid-heading to end of subtitle -> NOT blockwise
-        assert_eq!(blockwise_selection_span(&(3..44), &lines, false), None);
+        assert_eq!(
+            blockwise_selection_span(&(3..44), &lines, VimMode::Off),
+            None
+        );
+        // Vim character-wise Visual across both full blocks stays inline pills
+        assert_eq!(
+            blockwise_selection_span(&(0..44), &lines, VimMode::Visual),
+            None
+        );
+    }
+
+    #[test]
+    fn morph_frame_metrics_interpolates_from_pill_tight_to_full_frame() {
+        let (px0, py0, r0) = morph_frame_metrics(0.0);
+        assert_eq!(px0, metrics::SELECTION_PILL_PAD_X_PX);
+        assert_eq!(py0, metrics::SELECTION_PILL_SINGLE_PAD_Y_PX);
+        assert_eq!(r0, metrics::SELECTION_PILL_MULTILINE_RADIUS_PX);
+
+        let (pxm, pym, rm) = morph_frame_metrics(0.5);
+        assert!(
+            (pxm - (metrics::SELECTION_PILL_PAD_X_PX + metrics::SELECTION_FRAME_PAD_X_PX) * 0.5)
+                .abs()
+                < 1e-5
+        );
+        assert!(
+            (pym - (metrics::SELECTION_PILL_SINGLE_PAD_Y_PX + metrics::SELECTION_FRAME_PAD_Y_PX)
+                * 0.5)
+                .abs()
+                < 1e-5
+        );
+        assert!(
+            (rm - (metrics::SELECTION_PILL_MULTILINE_RADIUS_PX
+                + metrics::SELECTION_FRAME_RADIUS_PX)
+                * 0.5)
+                .abs()
+                < 1e-5
+        );
+
+        let (px1, py1, r1) = morph_frame_metrics(1.0);
+        assert_eq!(px1, metrics::SELECTION_FRAME_PAD_X_PX);
+        assert_eq!(py1, metrics::SELECTION_FRAME_PAD_Y_PX);
+        assert_eq!(r1, metrics::SELECTION_FRAME_RADIUS_PX);
     }
 
     #[test]

@@ -106,6 +106,7 @@ pub(super) struct LaunchOptions {
     pub panel: Option<String>,
     pub palette_query: Option<String>,
     pub select: Option<SmokeSelection>,
+    pub selection_morph: Option<f32>,
     pub settings_tab: Option<Section>,
     pub settings_scroll: f32,
     pub settings_menu: Option<String>,
@@ -143,6 +144,7 @@ impl Default for LaunchOptions {
             panel: None,
             palette_query: None,
             select: None,
+            selection_morph: None,
             settings_tab: None,
             settings_scroll: 0.0,
             settings_menu: None,
@@ -235,6 +237,9 @@ pub(super) fn parse_args() -> LaunchOptions {
                     std::process::exit(2);
                 };
                 opts.select = Some(parsed);
+            }
+            "--selection-morph" => {
+                opts.selection_morph = Some(parse_f32_arg(&mut args, "--selection-morph"));
             }
             "--settings-tab" => {
                 let raw = next_arg(&mut args, "--settings-tab");
