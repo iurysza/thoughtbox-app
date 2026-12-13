@@ -1594,3 +1594,59 @@ fn slice3_context_menu_keyboard_nav_wrap_return_activates_other_key_closes_and_1
     );
     assert!(s.context_menu_items.is_empty());
 }
+
+/// 25. Long target labels (e.g. a multi-word variant group) truncate cleanly to a single line
+/// with ellipsis and compact shortcut glyphs, and right-clicking another word while the menu
+/// is already open repositions the menu in one click (`contextmenu.ts:122-152`).
+#[gpui::test]
+fn slice3_context_menu_long_target_truncates_single_line_and_second_right_click_retargets(
+    cx: &mut TestAppContext,
+) {
+    let md = concat!(
+        "Say it more than one way.\n\n",
+        "Line two.\n\nLine three.\n\nLine four.\n\nLine five.\n\n",
+        "Morning sunlight warms the desk.\n\n",
+        "<!-- write_on {\"version\":1,\"html\":\"<p><span data-vid=\\\"t1tle01\\\">Say it more than one way.</span></p><p>Line two.</p><p>Line three.</p><p>Line four.</p><p>Line five.</p><p>Morning sunlight warms the desk.</p>\",\"groups\":{\"t1tle01\":{\"scope\":\"sentence\",\"active\":0,\"variants\":[\"Say it more than one way.\",\"Write it more than one way.\"]}}} -->",
+    );
+    let (mut vcx, handle) = open(cx, md);
+    let s = snap(&mut vcx, handle);
+
+    right_click_at(&mut vcx, line_point(&s, 0, 50.0));
+    let m = snap(&mut vcx, handle).context_menu_items;
+    assert_eq!(m.len(), 4);
+    for idx in [0, 1] {
+        let label = &m[idx].label;
+        assert!(
+            !label.contains('\n'),
+            "context menu label must be single-line: {label:?}"
+        );
+        assert!(
+            label.contains('…') && label.ends_with('”'),
+            "long target must truncate with ellipsis inside curly quotes: {label:?}"
+        );
+        assert!(
+            label.chars().count() <= 38,
+            "truncated row label must fit single-line budget (<= 38 chars), got {} chars: {label:?}",
+            label.chars().count()
+        );
+        assert!(
+            !m[idx].keys.contains('+'),
+            "context menu shortcut must use compact macOS glyphs, got {:?}",
+            m[idx].keys
+        );
+    }
+
+    // Right-clicking another word outside the open menu must immediately retarget the menu
+    // instead of being swallowed by a full-window scrim.
+    let target_line = s
+        .visible_lines
+        .len()
+        .checked_sub(1)
+        .expect("sunlight line laid out");
+    right_click_at(&mut vcx, line_point(&s, target_line, 115.0));
+    let m2 = snap(&mut vcx, handle).context_menu_items;
+    assert_eq!(
+        m2[0].label, "Alternatives for “sunlight”",
+        "second right-click must retarget ContextMenu directly: {m2:?}"
+    );
+}

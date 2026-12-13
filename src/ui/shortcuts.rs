@@ -166,9 +166,13 @@ impl Render for Shortcuts {
             )
             .child(close_button(pal, scale, &p.on_action));
 
+        // Entrance: `scale(0.96)` -> 1 (`popovers.css #card`), zeroed under reduced motion.
+        let grow = self.frame.scale(0.96, cx);
+        let rise = self.frame.offset(4.0, cx);
         let card = div()
             .relative()
-            .w(px(width))
+            .mt(px(rise))
+            .w(px(width * grow))
             .max_h(px(max_h))
             .rounded(px(14.0))
             .bg(pal.popover_hsla())

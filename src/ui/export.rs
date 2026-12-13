@@ -666,9 +666,9 @@ impl Render for Export {
                     .child(on_click(export, PanelAction::ExportSave, on_action)),
             );
 
-        // `transform: scale(0.97)` -> `none` while the 180 ms entrance runs.
+        // `transform: scale(0.97)` -> `none` while the 180 ms entrance runs; zeroed under reduced motion.
         let viewport = w.viewport_size();
-        let grow = 0.97 + 0.03 * self.frame.alpha.clamp(0.0, 1.0);
+        let grow = self.frame.scale(0.97, cx);
         let full_w = px(760.0).min((viewport.width - px(48.0)).max(px(0.0)));
         let full_h = (viewport.height - px(140.0)).max(px(0.0));
         let width = full_w * grow;

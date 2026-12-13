@@ -8,12 +8,11 @@ pub(crate) mod key_file;
 mod shortcuts;
 mod widgets;
 
-use std::time::Duration;
-
 use gpui::{prelude::*, *};
 
 use crate::anim::{Easing, Tween};
 use crate::app::SharedApp;
+use crate::design::motion;
 use crate::menubar;
 use crate::prefs::Prefs;
 
@@ -23,8 +22,6 @@ use self::widgets::Look;
 pub(crate) fn ai_config(prefs: &Prefs) -> crate::ai_client::AiConfig {
     ai::config(prefs)
 }
-
-const SECTION_FADE: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Section {
@@ -271,7 +268,7 @@ impl SettingsWindow {
         } else {
             self.fade.set_settled_at(0., now);
             self.fade
-                .animate_to_at(1., SECTION_FADE, Easing::EaseOut, now);
+                .animate_to_at(1., motion::SETTINGS_SECTION_FADE, Easing::EaseOut, now);
         }
         cx.notify();
     }
@@ -340,6 +337,13 @@ impl Render for SettingsWindow {
             Section::Shortcuts => self.shortcuts.clone().into_any_element(),
         };
         let sheet = appearance::sheet(self, look, cx);
+        let reduce_motion = cx.reduce_motion();
+        let progress = if reduce_motion {
+            1.
+        } else {
+            self.fade.value_at(now)
+        };
+        let rise = motion::pop_offset(progress, 3., reduce_motion);
         div()
             .id("settings-window")
             .relative()
@@ -387,13 +391,9 @@ impl Render for SettingsWindow {
                                     .flex()
                                     .flex_col()
                                     .px(px(22.))
-                                    .pt(px(6.))
+                                    .pt(px(6. + rise))
                                     .pb(px(22.))
-                                    .opacity(if cx.reduce_motion() {
-                                        1.
-                                    } else {
-                                        self.fade.value_at(now)
-                                    })
+                                    .opacity(progress)
                                     .child(page),
                             ),
                     ),

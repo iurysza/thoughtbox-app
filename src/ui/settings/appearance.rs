@@ -7,15 +7,15 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, ElementId, Empty,
-    Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Render, ScrollStrategy, SharedString, Stateful,
+    AnyElement, App, AppContext, Bounds, BoxShadow, ClickEvent, Context, Div, DragMoveEvent,
+    ElementId, Empty, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Render, ScrollStrategy, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, UniformListScrollHandle, Window, anchored,
-    canvas, deferred, div, px, relative, uniform_list,
+    canvas, deferred, div, point, px, relative, rgba, uniform_list,
 };
 
 use super::SettingsWindow;
-use super::widgets::{Look, card, row};
+use super::widgets::{Look, card, row, segmented as segmented_with};
 use crate::chrome::hsla_hex;
 use crate::prefs::{
     Appearance, DEFAULT_FONT, DEFAULT_FONT_SIZE, FONTS, LARGEST_FONT_SIZE, Prefs, SIDEBAR_WIDTHS,
@@ -691,8 +691,13 @@ fn popup(
         .justify_between()
         .rounded(px(6.0))
         .border_1()
-        .border_color(look.edge)
-        .bg(look.card)
+        .border_color(look.pill_edge)
+        .bg(if look.dark {
+            look.selected
+        } else {
+            look.pill_bg
+        })
+        .hover(move |d| d.border_color(look.accent))
         .cursor_pointer()
         .text_size(px(13.0))
         .text_color(look.text)
@@ -773,12 +778,15 @@ impl Render for DragGhost {
     }
 }
 
+const SLIDER_KNOB: f32 = 16.0;
+
 fn strength_at(x: Pixels, track: Bounds<Pixels>) -> f32 {
-    let width = f32::from(track.size.width);
-    if width <= 0.0 {
+    let travel = f32::from(track.size.width) - SLIDER_KNOB;
+    if travel <= 0.0 {
         return 0.0;
     }
-    ((f32::from(x - track.origin.x) / width).clamp(0.0, 1.0) * 100.0).round()
+    let rel = f32::from(x - track.origin.x) - SLIDER_KNOB * 0.5;
+    ((rel / travel).clamp(0.0, 1.0) * 100.0).round()
 }
 
 fn slider(
@@ -792,7 +800,14 @@ fn slider(
     let track = page.track.clone();
     page.shown_strength.set(prefs.translucent_strength);
     let shown = page.shown_strength.clone();
-    let knob = 16.0;
+    let knob = SLIDER_KNOB;
+    let knob_shadow = vec![BoxShadow {
+        color: rgba(if look.dark { 0x00000055 } else { 0x00000028 }).into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(2.5),
+        spread_radius: px(0.0),
+        inset: false,
+    }];
     let base = div()
         .id("appearance-strength")
         .relative()
@@ -811,13 +826,21 @@ fn slider(
                 .w_full()
                 .h(px(4.0))
                 .rounded_full()
-                .bg(look.edge)
+                .bg(if look.dark {
+                    look.note.opacity(0.22)
+                } else {
+                    look.edge
+                })
                 .child(
                     div()
                         .h_full()
                         .w(relative(fraction))
                         .rounded_full()
-                        .bg(look.accent),
+                        .bg(if enabled {
+                            look.accent
+                        } else {
+                            look.note.opacity(0.45)
+                        }),
                 ),
         )
         .child(
@@ -827,10 +850,10 @@ fn slider(
                 .left(px((FIELD_WIDTH - knob) * fraction))
                 .size(px(knob))
                 .rounded_full()
-                .bg(look.card)
+                .bg(look.knob)
                 .border_1()
-                .border_color(look.edge)
-                .shadow_sm(),
+                .border_color(look.knob_edge)
+                .shadow(knob_shadow),
         );
     if !enabled {
         return base;
@@ -872,51 +895,6 @@ fn segmented(
         move |this, i, cx| this.change(cx, |p| set(p, i)),
         cx,
     )
-}
-
-fn segmented_with(
-    look: Look,
-    id: &'static str,
-    labels: &[&str],
-    selected: usize,
-    on: impl Fn(&mut SettingsWindow, usize, &mut Context<SettingsWindow>) + Clone + 'static,
-    cx: &mut Context<SettingsWindow>,
-) -> Stateful<Div> {
-    let mut control = div()
-        .id(id)
-        .flex()
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(7.0))
-        .border_1()
-        .border_color(look.edge)
-        .bg(look.sidebar);
-    for (i, label) in labels.iter().enumerate() {
-        let on = on.clone();
-        let chosen = i == selected;
-        control = control.child(
-            div()
-                .id((id, i))
-                .px(px(10.0))
-                .h(px(20.0))
-                .flex()
-                .items_center()
-                .rounded(px(5.0))
-                .text_size(px(12.0))
-                .text_color(look.text)
-                .cursor_pointer()
-                .when(chosen, |d| {
-                    d.bg(look.card).font_weight(FontWeight::MEDIUM).shadow_sm()
-                })
-                .child(SharedString::from(label.to_string()))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if !chosen {
-                        on(this, i, cx);
-                    }
-                })),
-        );
-    }
-    control
 }
 
 fn open_chooser(
