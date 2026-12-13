@@ -18,6 +18,10 @@
 //! headings as `<p># …</p>`, inline groups as `<span data-vid="id">`, paragraph groups as
 //! `<p data-vid="id">`, ghost runs as `<span data-ghost>`, bold as `<strong>`, italic as `<em>`.
 
+#[path = "format_html.rs"]
+mod format_html;
+pub use format_html::runs_to_html;
+
 use crate::blocks::clear_group;
 use crate::chars::{is_letter_or_number, trim_end};
 use crate::emphasis::{read_emphasis, reading_of, write_emphasis};
@@ -407,7 +411,23 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
             }
             open = true;
         }
-        let vid = spans.iter().rev().find_map(|s| s.vid.clone());
+        let mut vids: Vec<String> = Vec::new();
+        for s in &spans {
+            if let Some(v) = &s.vid
+                && !vids.contains(v)
+            {
+                vids.push(v.clone());
+            }
+        }
+        let (vid, sentence_vid) = match vids.len() {
+            0 => (None, None),
+            1 => (Some(vids.remove(0)), None),
+            _ => {
+                let inner = vids.pop();
+                let outer = vids.pop();
+                (inner, outer)
+            }
+        };
         let ghost = spans.iter().any(|s| s.ghost);
         let href = links.iter().rev().find_map(|h| h.clone());
         let mut text = String::with_capacity(value.len());
@@ -426,6 +446,7 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
         runs.push(Run {
             text,
             vid,
+            sentence_vid,
             ghost,
             bold: bold > 0,
             italic: italic > 0,
@@ -438,70 +459,6 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
         close!();
     }
     blocks
-}
-
-fn styled_text(run: &Run, include_link: bool) -> String {
-    let mut html = escape_text(&run.text);
-    if run.code {
-        html = format!("<code>{html}</code>");
-    }
-    if run.underline {
-        html = format!("<u>{html}</u>");
-    }
-    if run.italic {
-        html = format!("<em>{html}</em>");
-    }
-    if run.bold {
-        html = format!("<strong>{html}</strong>");
-    }
-    if include_link && let Some(href) = &run.href {
-        html = format!("<a href=\"{}\">{html}</a>", escape_attribute(href));
-    }
-    html
-}
-
-pub fn runs_to_html(runs: &[Run]) -> String {
-    let mut units: Vec<(Option<&String>, Vec<&Run>)> = Vec::new();
-    for run in runs {
-        match units.last_mut() {
-            Some((vid, list)) if run.vid.is_some() && *vid == run.vid.as_ref() => list.push(run),
-            _ => units.push((run.vid.as_ref(), vec![run])),
-        }
-    }
-    let mut html = String::new();
-    let mut in_ghost = false;
-    for (vid, list) in &units {
-        let ghost = list.iter().all(|r| r.ghost);
-        if ghost != in_ghost {
-            html.push_str(if ghost {
-                "<span data-ghost>"
-            } else {
-                "</span>"
-            });
-            in_ghost = ghost;
-        }
-        match vid {
-            None => html.push_str(&styled_text(list[0], true)),
-            Some(vid) => {
-                html.push_str(&format!("<span data-vid=\"{}\">", escape_attribute(vid)));
-                for run in list {
-                    if run.ghost && !ghost {
-                        html.push_str(&format!(
-                            "<span data-ghost>{}</span>",
-                            styled_text(run, true)
-                        ));
-                    } else {
-                        html.push_str(&styled_text(run, true));
-                    }
-                }
-                html.push_str("</span>");
-            }
-        }
-    }
-    if in_ghost {
-        html.push_str("</span>");
-    }
-    html
 }
 
 fn block_to_html(block: &Block) -> String {
@@ -1002,6 +959,7 @@ fn groups_in_document_order(blocks: &[Block], groups: &Groups) -> Groups {
     for block in blocks {
         take(block.vid.as_ref());
         for run in &block.runs {
+            take(run.sentence_vid.as_ref());
             take(run.vid.as_ref());
         }
     }
@@ -1041,7 +999,7 @@ fn layout(state: &DocState, include_reviews: bool) -> Layout {
         || !reviews.is_empty()
         || blocks
             .iter()
-            .any(|b| b.vid.is_some() || b.runs.iter().any(|r| r.ghost || r.vid.is_some()));
+            .any(|b| b.vid.is_some() || b.runs.iter().any(|r| r.ghost || r.any_vid()));
     let exact = blocks_to_markdown(&blocks, true);
     let framed = trim_blank_end(&exact).to_string();
     let syntax_start = |t: &str| {
@@ -1267,6 +1225,11 @@ fn keep_valid_groups(blocks: &mut [Block], groups: &Option<Json>) -> (Groups, us
             block.vid = None;
         }
         for run in block.runs.iter_mut() {
+            if let Some(v) = run.sentence_vid.clone()
+                && !check(&v, &mut kept)
+            {
+                run.sentence_vid = None;
+            }
             if let Some(v) = run.vid.clone()
                 && !check(&v, &mut kept)
             {
@@ -1386,7 +1349,7 @@ pub fn parse(file_text: &str) -> ParsedFile {
         let mut ids: Vec<&String> = Vec::new();
         for b in &recorded {
             for v in std::iter::once(&b.vid)
-                .chain(b.runs.iter().map(|r| &r.vid))
+                .chain(b.runs.iter().flat_map(|r| [&r.sentence_vid, &r.vid]))
                 .flatten()
             {
                 if !ids.contains(&v) {
@@ -1421,7 +1384,7 @@ pub fn parse(file_text: &str) -> ParsedFile {
             let mut position: Vec<(String, isize)> = Vec::new();
             for (index, block) in recorded.iter().enumerate() {
                 for v in std::iter::once(&block.vid)
-                    .chain(block.runs.iter().map(|r| &r.vid))
+                    .chain(block.runs.iter().flat_map(|r| [&r.sentence_vid, &r.vid]))
                     .flatten()
                 {
                     if !position.iter().any(|(p, _)| p == v) {

@@ -12,7 +12,6 @@ pub type PanelCallback = Arc<dyn Fn(PanelAction, &mut Window, &mut App)>;
 pub enum PanelAction {
     CloseOverlays,
     CheckUpdatesNow,
-    AddVariantText(String),
     FocusReview(String),
     ApplyReview(String),
     ResolveReview(String),

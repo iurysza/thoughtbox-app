@@ -2,6 +2,8 @@
 //! through a small API. Offsets in this API are UTF-8 byte offsets into `text()`, the visible
 //! text: one line per block, joined by `\n`, without Markdown markers.
 
+#[path = "alternatives_edit.rs"]
+mod alternatives_edit;
 #[path = "link_edit.rs"]
 mod link_edit;
 
@@ -403,7 +405,11 @@ impl Editor {
                     code: run.code,
                     ghost: run.ghost,
                     href: run.href.clone(),
-                    group: run.vid.clone().or_else(|| block.vid.clone()),
+                    group: run
+                        .vid
+                        .clone()
+                        .or_else(|| run.sentence_vid.clone())
+                        .or_else(|| block.vid.clone()),
                 });
                 at = end;
             }
@@ -417,7 +423,7 @@ impl Editor {
         for (i, block) in self.blocks.iter().enumerate() {
             let mut ids: Vec<&String> = Vec::new();
             for v in std::iter::once(&block.vid)
-                .chain(block.runs.iter().map(|r| &r.vid))
+                .chain(block.runs.iter().flat_map(|r| [&r.sentence_vid, &r.vid]))
                 .flatten()
             {
                 if !ids.contains(&v) {
@@ -983,299 +989,6 @@ impl Editor {
     }
     pub fn toggle_numbered_list(&mut self) -> bool {
         self.toggle_kind(BlockKind::Ol)
-    }
-
-    // --- alternatives ----------------------------------------------------------------------
-
-    fn selection_for_target(&self) -> (Pos, Pos) {
-        match self.mode {
-            VimMode::Visual | VimMode::VisualLine => self.visual_span(),
-            _ => self.ordered(),
-        }
-    }
-
-    /// What the alternatives panel would work on now.
-    pub fn target(&self) -> Option<blocks::Target> {
-        let (s, e) = self.selection_for_target();
-        blocks::resolve_target(&self.blocks, &self.groups, s, e, None)
-    }
-
-    /// Ctrl+Shift+A: makes the target a group (with the text there as its one version) and
-    /// returns its id. A group of one is not saved until it has a second version.
-    pub fn create_group(&mut self) -> Option<String> {
-        self.create_group_inner(None)
-    }
-
-    /// Creates or resolves an alternative group at the current caret/selection for a specific scope.
-    pub fn create_group_with_scope(&mut self, scope: Scope) -> Option<String> {
-        self.create_group_inner(Some(scope))
-    }
-
-    fn create_group_inner(&mut self, force_scope: Option<Scope>) -> Option<String> {
-        let (s, e) = self.selection_for_target();
-        let target = blocks::resolve_target(&self.blocks, &self.groups, s, e, force_scope)?;
-        if let Some(vid) = target.vid {
-            return Some(vid);
-        }
-        let made = new_id(&mut || self.rng.next_f64());
-        let block = &self.blocks[target.block];
-        let mut at = 0;
-        let mut swallows = false;
-        for piece in &block.runs {
-            let end = at + piece.text.len();
-            if piece.vid.is_some()
-                && (target.scope == Scope::Paragraph || (end > target.start && at < target.end))
-            {
-                swallows = true;
-            }
-            at = end;
-        }
-        let id = made.clone();
-        self.change(None, swallows, |d| {
-            d.groups.insert(
-                id.clone(),
-                VariantGroup::new(target.scope, target.text.clone()),
-            );
-            d.blocks = if target.scope == Scope::Paragraph {
-                blocks::set_block_group(&d.blocks, target.block, &id)
-            } else {
-                blocks::wrap_inline(&d.blocks, target.block, target.start, target.end, &id)
-            };
-        });
-        Some(made)
-    }
-
-    /// Releases a single-variant group so closing or rescoping the panel leaves no orphan group.
-    pub fn release_singleton_group(&mut self, id: &str) -> bool {
-        let Some(group) = self.groups.get(id) else {
-            return false;
-        };
-        if group.variants.len() > 1 {
-            return false;
-        }
-        let id_owned = id.to_string();
-        self.change(None, false, |d| {
-            d.groups.remove(&id_owned);
-            for block in &mut d.blocks {
-                if block.vid.as_deref() == Some(id_owned.as_str()) {
-                    block.vid = None;
-                }
-                for run in &mut block.runs {
-                    if run.vid.as_deref() == Some(id_owned.as_str()) {
-                        run.vid = None;
-                    }
-                }
-            }
-        });
-        true
-    }
-
-    /// Edits the text of version `index` in group `id` live; if it's active, updates the page.
-    pub fn edit_variant(&mut self, id: &str, index: usize, text: &str) -> bool {
-        let value = crate::chars::trim(text);
-        if value.is_empty() {
-            return false;
-        }
-        let Some(group) = self.groups.get(id) else {
-            return false;
-        };
-        if index >= group.variants.len() || group.variants[index] == value {
-            return false;
-        }
-        if group
-            .variants
-            .iter()
-            .enumerate()
-            .any(|(i, other)| i != index && other == value)
-        {
-            return false;
-        }
-        let is_active = group.active == index;
-        let agree = group.scope == Scope::Word;
-        let key = format!("edit:{id}:{index}");
-        let value_owned = value.to_string();
-        self.change(Some(&key), true, |d| {
-            if let Some(g) = d.groups.get_mut(id) {
-                g.set_text(index, &value_owned);
-            }
-            if is_active {
-                d.blocks = blocks::show_variant(&d.blocks, id, &value_owned, agree).0;
-            }
-        });
-        true
-    }
-
-    /// Adds a version to group `id` and shows it. Returns its index, or None when the text is
-    /// empty or already a version.
-    pub fn add_variant(&mut self, id: &str, text: &str) -> Option<usize> {
-        self.add_variant_with(id, text, false, true)
-    }
-
-    /// `add_variant` with control over the AI flag and whether the new version shows.
-    pub fn add_variant_with(
-        &mut self,
-        id: &str,
-        text: &str,
-        ai: bool,
-        show: bool,
-    ) -> Option<usize> {
-        let group = self.groups.get(id)?;
-        let count = group.variants.len();
-        let mut index = None;
-        let key = format!("edit:{id}:{count}");
-        self.change(Some(&key), true, |d| {
-            let Some(grown) = d.groups.get_mut(id) else {
-                return;
-            };
-            index = grown.add(text, ai);
-            let Some(i) = index else { return };
-            if !show {
-                return;
-            }
-            grown.set_active(i);
-            let shown = grown.variants[i].clone();
-            let agree = grown.scope == Scope::Word;
-            d.blocks = blocks::show_variant(&d.blocks, id, &shown, agree).0;
-        });
-        index
-    }
-
-    /// Removes version `index` of group `id` (never the last one).
-    pub fn remove_variant(&mut self, id: &str, index: usize) -> Option<String> {
-        let group = self.groups.get(id)?;
-        if group.variants.len() < 2 || index >= group.variants.len() {
-            return None;
-        }
-        let showing = index == group.active;
-        let mut removed = None;
-        self.change(None, true, |d| {
-            let Some(kept) = d.groups.get_mut(id) else {
-                return;
-            };
-            removed = kept.remove(index);
-            if showing {
-                let shown = kept.shown().to_string();
-                let agree = kept.scope == Scope::Word;
-                d.blocks = blocks::show_variant(&d.blocks, id, &shown, agree).0;
-            }
-        });
-        removed
-    }
-
-    /// Shows version `index` of group `id`. Like the original, which version shows is the
-    /// document's state rather than an edit, so this is an undo step only when the swap would
-    /// lose ghost text.
-    pub fn activate(&mut self, id: &str, index: usize) -> bool {
-        let Some(group) = self.groups.get(id) else {
-            return false;
-        };
-        if index >= group.variants.len() || index == group.active {
-            return false;
-        }
-        let to = group.variants[index].clone();
-        let agree = group.scope == Scope::Word;
-        let Some(was) = blocks::locate_group(&self.blocks, id) else {
-            return false;
-        };
-        let length = self.blocks[was.block].len();
-        let loses = self.blocks[was.block]
-            .runs
-            .iter()
-            .any(|r| r.ghost && (was.whole || r.vid.as_deref() == Some(id)));
-        let (anchor, head) = (self.anchor, self.head);
-        self.change(None, loses, |d| {
-            if let Some(g) = d.groups.get_mut(id) {
-                g.set_active(index);
-            }
-            let (shown, end) = blocks::show_variant(&d.blocks, id, &to, agree);
-            let grew = shown[was.block].len() as isize - length as isize;
-            d.blocks = shown;
-            if let Some(end) = end {
-                d.selection = Some((
-                    blocks::carry_caret(anchor, was, end, grew),
-                    blocks::carry_caret(head, was, end, grew),
-                ));
-            }
-        });
-        true
-    }
-
-    /// Ctrl+N / Ctrl+P: shows the next (`delta` > 0) or previous version of the group at the
-    /// caret or picked out by the selection, wrapping around. A caret moves to the end of the
-    /// new text (to its start in Vim normal mode); a selection selects the new text.
-    pub fn cycle(&mut self, delta: i32) -> bool {
-        let Some(vid) = self.stepped_group() else {
-            return false;
-        };
-        let Some(group) = self.groups.get(&vid) else {
-            return false;
-        };
-        let count = group.variants.len() as i64;
-        if count < 2 {
-            return false;
-        }
-        let index = (group.active as i64 + delta as i64).rem_euclid(count) as usize;
-        let selected = self.mode_has_selection();
-        if !self.activate(&vid, index) {
-            return false;
-        }
-        let Some(place) = blocks::locate_group(&self.blocks, &vid) else {
-            return true;
-        };
-        match self.mode {
-            VimMode::Visual | VimMode::VisualLine => {
-                let text = self.blocks[place.block].text();
-                let last = vim::prev_grapheme_offset(&text, place.end, 1).max(place.start);
-                self.mode = VimMode::Visual;
-                self.vim = VimState {
-                    anchor: Pos::new(place.block, place.start),
-                    cursor: Pos::new(place.block, last),
-                    ..VimState::default()
-                };
-                self.paint_visual();
-            }
-            VimMode::Normal => {
-                let at = Pos::new(place.block, place.start);
-                self.anchor = at;
-                self.head = at;
-            }
-            _ if selected => {
-                self.anchor = Pos::new(place.block, place.start);
-                self.head = Pos::new(place.block, place.end);
-            }
-            _ => {}
-        }
-        true
-    }
-
-    fn mode_has_selection(&self) -> bool {
-        self.anchor != self.head
-    }
-
-    fn stepped_group(&self) -> Option<String> {
-        match self.mode {
-            VimMode::Visual | VimMode::VisualLine => {
-                let (s, e) = self.visual_span();
-                blocks::group_for_selection(
-                    &self.blocks,
-                    &self.groups,
-                    s,
-                    e,
-                    Some(vim::clamp_normal(&self.blocks, self.vim.cursor)),
-                )
-            }
-            VimMode::Normal => blocks::group_at_caret(&self.blocks, &self.groups, self.head, true)
-                .filter(|v| self.groups.multi(Some(v))),
-            _ => {
-                let (s, e) = self.ordered();
-                if s == e {
-                    blocks::group_at_caret(&self.blocks, &self.groups, s, false)
-                        .filter(|v| self.groups.multi(Some(v)))
-                } else {
-                    blocks::group_for_selection(&self.blocks, &self.groups, s, e, None)
-                }
-            }
-        }
     }
 
     // --- Vim -------------------------------------------------------------------------------

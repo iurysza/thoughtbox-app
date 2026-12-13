@@ -411,7 +411,10 @@ impl AlternativesPanel {
                 }
             }
             TextFieldEvent::Up => {
-                if row < variant_count && self.field.read(cx).text().trim().is_empty() {
+                if row < variant_count
+                    && variant_count > 1
+                    && self.field.read(cx).text().trim().is_empty()
+                {
                     cx.emit(AlternativesEvent::RemoveVariant {
                         vid,
                         row,
@@ -422,7 +425,10 @@ impl AlternativesPanel {
                 }
             }
             TextFieldEvent::Down => {
-                if row < variant_count && self.field.read(cx).text().trim().is_empty() {
+                if row < variant_count
+                    && variant_count > 1
+                    && self.field.read(cx).text().trim().is_empty()
+                {
                     cx.emit(AlternativesEvent::RemoveVariant {
                         vid,
                         row,
@@ -441,7 +447,7 @@ impl AlternativesPanel {
             TextFieldEvent::BackspaceEmpty => {
                 if row >= variant_count && variant_count > 0 {
                     cx.emit(AlternativesEvent::StepRow(-1));
-                } else if row < variant_count {
+                } else if row < variant_count && variant_count > 1 {
                     cx.emit(AlternativesEvent::RemoveVariant {
                         vid,
                         row,
@@ -461,11 +467,15 @@ impl AlternativesPanel {
                     if duplicate {
                         self.trigger_shake(cx);
                     } else if txt.is_empty() {
-                        cx.emit(AlternativesEvent::RemoveVariant {
-                            vid,
-                            row,
-                            step_after: 0,
-                        });
+                        if variant_count > 1 {
+                            cx.emit(AlternativesEvent::RemoveVariant {
+                                vid,
+                                row,
+                                step_after: 0,
+                            });
+                        } else {
+                            self.trigger_shake(cx);
+                        }
                     } else {
                         cx.emit(AlternativesEvent::FocusDraftRow);
                     }

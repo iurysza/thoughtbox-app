@@ -532,6 +532,311 @@ fn slice2_alternatives_tab_shift_tab_cycles_scope_with_wrap(cx: &mut TestAppCont
     );
 }
 
+/// Reproduces Iury's exact bug report:
+/// 1. Open Alternatives on word "something"
+/// 2. Type "therefore" char-by-char (no Enter!)
+/// 3. Press Tab (Word -> Sentence), Tab (Sentence -> Paragraph), Tab (Paragraph -> Word)
+/// 4. Assert BOTH "something" and "therefore" remain intact in the Word group & panel rows.
+#[gpui::test]
+fn slice2_alternatives_tab_scope_cycle_preserves_typed_word_variants(cx: &mut TestAppContext) {
+    let body = "Today I'd like to take a look at how that article has aged. I wasn't trying to predict anything, but it's useful today something trajectory.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let word_start = body.find("something").expect("word in fixture");
+    let word_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(
+                ws,
+                word_start..(word_start + "something".len()),
+                app_cx,
+            )
+        })
+        .expect("window open")
+        .expect("word bounds");
+    click_at(
+        &mut vcx,
+        point(
+            word_bounds.origin.x + word_bounds.size.width * 0.5,
+            word_bounds.origin.y + word_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.alternatives_scope, Some(AltScope::Word));
+    let word_vid = alternatives_vid(&opened).expect("word vid").to_string();
+    assert_eq!(
+        opened
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", ""]
+    );
+
+    // Type "therefore" char-by-char WITHOUT pressing Enter.
+    for ch in "therefore".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    let after_type = snap(&mut vcx, handle);
+    assert_eq!(
+        after_type
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", "therefore"],
+        "live typing must immediately sync sidebar_rows on every character"
+    );
+    assert!(
+        after_type
+            .markdown
+            .contains("useful today therefore trajectory."),
+        "document text must update live to 'therefore', got {:?}",
+        after_type.markdown
+    );
+
+    // Tab: Word -> Sentence
+    vcx.simulate_keystrokes("tab");
+    let sentence_snap = snap(&mut vcx, handle);
+    assert_eq!(sentence_snap.alternatives_scope, Some(AltScope::Sentence));
+    assert!(
+        sentence_snap
+            .sidebar_rows
+            .first()
+            .is_some_and(|r| r.text.contains("useful today therefore trajectory.")),
+        "Sentence scope must show current active text with 'therefore', got {:?}",
+        sentence_snap.sidebar_rows
+    );
+
+    // Tab: Sentence -> Paragraph
+    vcx.simulate_keystrokes("tab");
+    let para_snap = snap(&mut vcx, handle);
+    assert_eq!(para_snap.alternatives_scope, Some(AltScope::Paragraph));
+
+    // Tab: Paragraph -> Word -> MUST return to the SAME Word group with BOTH variants intact!
+    vcx.simulate_keystrokes("tab");
+    let back_to_word = snap(&mut vcx, handle);
+    assert_eq!(back_to_word.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        alternatives_vid(&back_to_word),
+        Some(word_vid.as_str()),
+        "tabbing back to Word must resolve the original Word group, not recreate a singleton"
+    );
+    assert_eq!(
+        back_to_word
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", "therefore"],
+        "tabbing Word -> Sentence -> Paragraph -> Word must preserve BOTH 'something' and 'therefore'"
+    );
+    assert_eq!(
+        back_to_word.focus,
+        FocusTarget::AlternativesRow(1),
+        "re-entering Word group must focus the active variant row ('therefore')"
+    );
+    assert_eq!(
+        back_to_word.sidebar_input_text.as_deref(),
+        Some("therefore")
+    );
+}
+
+/// Typing in Sentence scope (with spaces, no Enter), tabbing Paragraph -> Word -> Sentence
+/// preserves both Sentence variants; and Word + Sentence variants coexist when both are saved.
+#[gpui::test]
+fn slice2_alternatives_sentence_and_word_variants_coexist_across_tabs(cx: &mut TestAppContext) {
+    let body = "First sentence here. It is useful today something trajectory.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let word_start = body.find("something").expect("word in fixture");
+    let word_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(
+                ws,
+                word_start..(word_start + "something".len()),
+                app_cx,
+            )
+        })
+        .expect("window open")
+        .expect("word bounds");
+    click_at(
+        &mut vcx,
+        point(
+            word_bounds.origin.x + word_bounds.size.width * 0.5,
+            word_bounds.origin.y + word_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    // Save Word alternative "therefore" (no Enter).
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    for ch in "therefore".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+
+    // Tab to Sentence and type a multi-word alternative (with spaces, no Enter).
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Sentence)
+    );
+    for ch in "Another clear sentence.".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    let after_sent = snap(&mut vcx, handle);
+    assert_eq!(
+        after_sent
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "It is useful today therefore trajectory.",
+            "Another clear sentence."
+        ]
+    );
+
+    // Tab: Sentence -> Paragraph -> Word -> Sentence -> BOTH Sentence variants preserved!
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Paragraph)
+    );
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Word)
+    );
+    vcx.simulate_keystrokes("tab");
+    let back_to_sent = snap(&mut vcx, handle);
+    assert_eq!(back_to_sent.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        back_to_sent
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "It is useful today therefore trajectory.",
+            "Another clear sentence."
+        ],
+        "both Sentence variants must survive Paragraph -> Word -> Sentence cycle"
+    );
+
+    // Step Up to Sentence variant 0 -> restores the inner Word group!
+    vcx.simulate_keystrokes("up");
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .contains("It is useful today therefore trajectory.")
+    );
+    // Shift+Tab back to Word -> BOTH Word variants are STILL intact!
+    vcx.simulate_keystrokes("shift-tab");
+    let back_to_word = snap(&mut vcx, handle);
+    assert_eq!(back_to_word.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        back_to_word
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", "therefore"],
+        "inner Word variants must be restored intact when returning from Sentence variant 0"
+    );
+}
+
+/// Typing an alternative without pressing Enter and closing with Esc saves the variant;
+/// reopening Alternatives on that word shows both variants, and shrinking a word stays on-spot.
+#[gpui::test]
+fn slice2_alternatives_esc_saves_without_enter_and_short_variant_keeps_spot(
+    cx: &mut TestAppContext,
+) {
+    let body = "It is useful today something trajectory.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let word_start = body.find("something").expect("word in fixture");
+    let word_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(
+                ws,
+                word_start..(word_start + "something".len()),
+                app_cx,
+            )
+        })
+        .expect("window open")
+        .expect("word bounds");
+    // Click near the END of "something" so a shorter variant ("so") would strand an unanchored caret.
+    click_at(
+        &mut vcx,
+        point(
+            word_bounds.origin.x + word_bounds.size.width * 0.85,
+            word_bounds.origin.y + word_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    for ch in "so".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    // Cycle Sentence -> Paragraph -> Word with a much shorter variant ("so" vs "something").
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_keystrokes("tab");
+    let cycled = snap(&mut vcx, handle);
+    assert_eq!(cycled.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        cycled
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", "so"],
+        "shorter variant must stay anchored on its own Word group across Tab cycle"
+    );
+
+    // Press Esc WITHOUT pressing Enter -> panel closes AND variant stays saved in the document.
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(!has_alternatives(&closed));
+    assert!(
+        closed.markdown.contains("useful today so trajectory."),
+        "Esc after live typing must keep the typed alternative saved, got {:?}",
+        closed.markdown
+    );
+
+    // Click on "so" and reopen Alternatives -> both "something" and "so" must still exist.
+    let so_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(ws, word_start..(word_start + "so".len()), app_cx)
+        })
+        .expect("window open")
+        .expect("so bounds");
+    click_at(
+        &mut vcx,
+        point(
+            so_bounds.origin.x + so_bounds.size.width * 0.5,
+            so_bounds.origin.y + so_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let reopened = snap(&mut vcx, handle);
+    assert_eq!(
+        reopened
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["something", "so"],
+        "reopening Alternatives after Esc must still show both saved variants"
+    );
+}
+
 // ============================================================================
 // 3. Overflow sidebar (ORIGINAL-BEHAVIOUR.md §§1, 2)
 // ============================================================================

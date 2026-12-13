@@ -554,13 +554,19 @@ impl Render for EditorView {
 
         let selection = self.doc.selection();
         let active_panel_range: Option<Range<usize>> = if self.opts.panel_dim_t > 0.01 {
-            resolve_active_panel_range(
-                self.opts.active_panel_vid.as_deref(),
-                &groups,
-                &doc_lines,
-                &doc_spans,
-                selection.start,
-            )
+            self.opts
+                .active_panel_vid
+                .as_deref()
+                .and_then(|vid| self.doc.group_range(vid))
+                .or_else(|| {
+                    resolve_active_panel_range(
+                        self.opts.active_panel_vid.as_deref(),
+                        &groups,
+                        &doc_lines,
+                        &doc_spans,
+                        selection.start,
+                    )
+                })
         } else {
             None
         };

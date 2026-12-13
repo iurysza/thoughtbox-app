@@ -245,6 +245,7 @@ fn overflow_trimming_and_unknown_groups() {
             variants: vec!["lost".into(), "gone".into()],
             active: 0,
             ai: vec![],
+            saved_runs: vec![],
         },
     );
     assert!(!serialize(&s).contains("zzzzzzz"));

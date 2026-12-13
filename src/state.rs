@@ -319,6 +319,9 @@ pub struct AltPanelState {
     pub phase: AltPanelPhase,
     pub focused_row: usize,
     pub status_message: Option<String>,
+    /// Anchor position where the panel opened so cycling `Word -> Sentence -> Paragraph -> Word`
+    /// always returns to the same word even if variants grow/shrink or outer scopes wrap it.
+    pub spot: Option<editor::Pos>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,11 +332,21 @@ pub enum AltPanelPhase {
 
 impl AltPanelState {
     pub fn open(vid: String, single_variant: bool) -> Self {
+        Self::open_at(vid, single_variant, 0, None)
+    }
+
+    pub fn open_at(
+        vid: String,
+        single_variant: bool,
+        active_variant: usize,
+        spot: Option<editor::Pos>,
+    ) -> Self {
         Self {
             vid,
             phase: AltPanelPhase::Browsing,
-            focused_row: usize::from(single_variant),
+            focused_row: if single_variant { 1 } else { active_variant },
             status_message: None,
+            spot,
         }
     }
 
@@ -528,6 +541,16 @@ impl UiState {
     }
 
     pub fn open_alternatives(&mut self, vid: String, single_variant: bool) -> Vec<UiEffect> {
+        self.open_alternatives_at(vid, single_variant, 0, None)
+    }
+
+    pub fn open_alternatives_at(
+        &mut self,
+        vid: String,
+        single_variant: bool,
+        active_variant: usize,
+        spot: Option<editor::Pos>,
+    ) -> Vec<UiEffect> {
         let mut effects = Vec::new();
         if let Some(prev) = &self.left_drawer
             && prev.vid != vid
@@ -536,12 +559,9 @@ impl UiState {
         }
         self.read = false;
         self.overlay = ActiveOverlay::None;
-        self.left_drawer = Some(AltPanelState::open(vid, single_variant));
-        let target = if single_variant {
-            FocusTarget::AlternativesRow(1)
-        } else {
-            FocusTarget::AlternativesRow(0)
-        };
+        let state = AltPanelState::open_at(vid, single_variant, active_variant, spot);
+        let target = FocusTarget::AlternativesRow(state.focused_row);
+        self.left_drawer = Some(state);
         effects.push(UiEffect::Focus(target));
         effects
     }

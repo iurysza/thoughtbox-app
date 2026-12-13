@@ -116,6 +116,36 @@ impl AppWindow {
         self.sync_sidebar_props(cx);
     }
 
+    pub(crate) fn sync_alt_spot(&mut self, cx: &App) {
+        let Some(alt) = self.ui.active_alternatives() else {
+            return;
+        };
+        let vid = alt.vid.clone();
+        let current_spot = alt.spot;
+        let (is_word, place) = {
+            let ed = self.editor.read(cx);
+            let doc = ed.doc();
+            let is_word = doc
+                .groups()
+                .get(&vid)
+                .is_some_and(|g| g.scope == editor::Scope::Word);
+            (is_word, doc.group_place(&vid))
+        };
+        // Only adjust `spot` for Word-scope edits (e.g. `agree_article` shifting "a " -> "an "
+        // before the word). Sentence/Paragraph edits may temporarily shrink the block below the
+        // anchored word offset; keeping `spot` intact lets returning to variant 0 re-target the
+        // original inner word.
+        if is_word && let Some(place) = place {
+            let needs_snap = match current_spot {
+                None => true,
+                Some(s) => s.block != place.block || s.offset < place.start || s.offset > place.end,
+            };
+            if needs_snap && let Some(alt) = self.ui.active_alternatives_mut() {
+                alt.spot = Some(editor::Pos::new(place.block, place.start));
+            }
+        }
+    }
+
     pub(crate) fn sync_alt_field_text(&mut self, cx: &mut App) {
         let text = if let Some(alt) = self.ui.active_alternatives() {
             let vid = alt.vid.clone();

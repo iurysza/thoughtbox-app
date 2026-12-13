@@ -518,3 +518,187 @@ fn ime_composition_commit_is_single_isolated_undo_step() {
     assert!(e.undo());
     assert_eq!(e.text(), "Hello world");
 }
+
+#[test]
+fn multi_scope_singleton_switching_preserves_word_alternatives() {
+    let mut e = ed("First sentence here. It is useful today something trajectory.");
+    let word_start = e.text().find("something").unwrap();
+    let spot = editor::Pos::new(0, word_start);
+    e.select(word_start..word_start);
+
+    // 1. Word scope: add "therefore"
+    let word_id = e.create_group_with_scope(editor::Scope::Word).unwrap();
+    assert_eq!(e.add_variant(&word_id, "therefore"), Some(1));
+    assert_eq!(
+        e.text(),
+        "First sentence here. It is useful today therefore trajectory."
+    );
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "therefore"]
+    );
+
+    // 2. Open Sentence scope (singleton) -> Word group must stay intact
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    assert_ne!(sent_id, word_id);
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "therefore"],
+        "opening singleton Sentence scope must not destroy inner Word group"
+    );
+
+    // 3. Switch Sentence -> Paragraph (release singleton Sentence, open singleton Paragraph)
+    let para_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Paragraph)
+        .unwrap();
+    assert!(e.release_singleton_group(&sent_id));
+    assert_ne!(para_id, word_id);
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "therefore"],
+        "opening singleton Paragraph scope must not destroy inner Word group"
+    );
+
+    // 4. Switch Paragraph -> Word (release singleton Paragraph, resolve Word at spot)
+    let back_word_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    assert!(e.release_singleton_group(&para_id));
+    assert_eq!(back_word_id, word_id);
+    let group = e.groups().get(&word_id).unwrap();
+    assert_eq!(group.variants, vec!["something", "therefore"]);
+    assert_eq!(group.active, 1);
+    let alts = e.alternatives();
+    assert_eq!(alts.len(), 1);
+    assert_eq!(alts[0].id, word_id);
+    assert_eq!(alts[0].variants, 2);
+}
+
+#[test]
+fn multi_scope_coexisting_word_sentence_and_paragraph_variants() {
+    let mut e = ed("First sentence here. It is useful today something trajectory.");
+    let word_start = e.text().find("something").unwrap();
+    let spot = editor::Pos::new(0, word_start);
+    e.select(word_start..word_start);
+
+    // Save 2 variants on Word
+    let word_id = e.create_group_with_scope(editor::Scope::Word).unwrap();
+    assert_eq!(e.add_variant(&word_id, "therefore"), Some(1));
+
+    // Save 2 variants on Sentence wrapping Word
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    assert_eq!(
+        e.add_variant(&sent_id, "A totally different sentence."),
+        Some(1)
+    );
+    assert_eq!(
+        e.text(),
+        "First sentence here. A totally different sentence."
+    );
+    // Word group is preserved inside Sentence variant 0's saved runs.
+    assert!(e.groups().contains(&word_id));
+
+    // Switch Sentence back to variant 0 -> Word group is live again with both variants!
+    assert!(e.activate(&sent_id, 0));
+    assert_eq!(
+        e.text(),
+        "First sentence here. It is useful today therefore trajectory."
+    );
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word_id.clone())
+    );
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "therefore"]
+    );
+
+    // Both Word and Sentence are simultaneously active in `alternatives()` and round-trip via encode/decode.
+    let alts = e.alternatives();
+    assert_eq!(alts.len(), 2);
+    assert!(
+        alts.iter()
+            .any(|g| g.id == word_id && g.scope == editor::Scope::Word)
+    );
+    assert!(
+        alts.iter()
+            .any(|g| g.id == sent_id && g.scope == editor::Scope::Sentence)
+    );
+    let encoded = e.encode();
+    let decoded = Editor::decode(&encoded);
+    assert_eq!(decoded.alternatives().len(), 2);
+    assert_eq!(
+        decoded.groups().get(&word_id).unwrap().variants,
+        vec!["something", "therefore"]
+    );
+    assert_eq!(
+        decoded.groups().get(&sent_id).unwrap().variants,
+        vec![
+            "It is useful today therefore trajectory.",
+            "A totally different sentence."
+        ]
+    );
+
+    // Save 2 variants on Paragraph wrapping both Sentence and Word
+    let para_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Paragraph)
+        .unwrap();
+    assert_eq!(e.add_variant(&para_id, "Brand new paragraph."), Some(1));
+    assert_eq!(e.text(), "Brand new paragraph.");
+    assert!(e.groups().contains(&sent_id));
+    assert!(e.groups().contains(&word_id));
+
+    // Switch Paragraph back to variant 0 -> both Sentence and Word are restored!
+    assert!(e.activate(&para_id, 0));
+    assert_eq!(
+        e.text(),
+        "First sentence here. It is useful today therefore trajectory."
+    );
+    assert_eq!(e.alternatives().len(), 3);
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word_id.clone())
+    );
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Sentence),
+        Some(sent_id.clone())
+    );
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Paragraph),
+        Some(para_id.clone())
+    );
+}
+
+#[test]
+fn shrinking_word_variant_keeps_spot_aligned_across_scope_cycle() {
+    let mut e = ed("It is useful today something trajectory.");
+    let word_start = e.text().find("something").unwrap();
+    let spot = editor::Pos::new(0, word_start);
+    e.select((word_start + 7)..(word_start + 7)); // near end of "something"
+
+    let word_id = e.create_group_with_scope(editor::Scope::Word).unwrap();
+    assert_eq!(e.add_variant(&word_id, "so"), Some(1));
+    assert_eq!(e.text(), "It is useful today so trajectory.");
+
+    // Cycling Sentence -> Paragraph -> Word using `spot` returns to `word_id` ("so"), NOT "trajectory".
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    let para_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Paragraph)
+        .unwrap();
+    e.release_singleton_group(&sent_id);
+    let back_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    e.release_singleton_group(&para_id);
+    assert_eq!(back_id, word_id);
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "so"]
+    );
+}

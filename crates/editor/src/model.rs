@@ -5,11 +5,13 @@
 
 use crate::json::Json;
 
-/// One run of text and its marks. `vid` is the inline alternative group it belongs to.
+/// One run of text and its marks. `vid` is the word-scope inline alternative group it belongs to
+/// (or legacy single-level inline group), and `sentence_vid` is an enclosing sentence-scope group.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
     pub vid: Option<String>,
+    pub sentence_vid: Option<String>,
     pub ghost: bool,
     pub bold: bool,
     pub italic: bool,
@@ -32,8 +34,15 @@ impl Run {
             ..self.clone()
         }
     }
+    pub fn has_vid(&self, vid: &str) -> bool {
+        self.vid.as_deref() == Some(vid) || self.sentence_vid.as_deref() == Some(vid)
+    }
+    pub fn any_vid(&self) -> bool {
+        self.vid.is_some() || self.sentence_vid.is_some()
+    }
     pub fn same_marks(&self, other: &Run) -> bool {
         self.vid == other.vid
+            && self.sentence_vid == other.sentence_vid
             && self.href == other.href
             && self.ghost == other.ghost
             && self.bold == other.bold
@@ -43,6 +52,7 @@ impl Run {
     }
     pub fn is_marked(&self) -> bool {
         self.vid.is_some()
+            || self.sentence_vid.is_some()
             || self.href.is_some()
             || self.ghost
             || self.bold
@@ -132,6 +142,9 @@ pub struct VariantGroup {
     pub active: usize,
     /// The variants the AI wrote.
     pub ai: Vec<String>,
+    /// Saved inner runs for inactive Sentence/Paragraph variants that contain nested groups,
+    /// so switching away from a variant and back restores its inner alternatives losslessly.
+    pub saved_runs: Vec<(usize, Vec<Run>)>,
 }
 
 impl VariantGroup {
@@ -141,7 +154,29 @@ impl VariantGroup {
             variants: vec![text.into()],
             active: 0,
             ai: Vec::new(),
+            saved_runs: Vec::new(),
         }
+    }
+
+    pub fn save_runs(&mut self, index: usize, runs: Vec<Run>) {
+        if index >= self.variants.len() {
+            return;
+        }
+        if let Some(slot) = self.saved_runs.iter_mut().find(|(i, _)| *i == index) {
+            slot.1 = runs;
+        } else {
+            self.saved_runs.push((index, runs));
+        }
+    }
+
+    pub fn saved_runs_for(&self, index: usize, expected_text: &str) -> Option<&[Run]> {
+        let (_, runs) = self.saved_runs.iter().find(|(i, _)| *i == index)?;
+        let combined: String = runs.iter().map(|r| r.text.as_str()).collect();
+        (combined == expected_text).then_some(runs.as_slice())
+    }
+
+    pub fn clear_saved_runs(&mut self, index: usize) {
+        self.saved_runs.retain(|(i, _)| *i != index);
     }
 
     fn forget_ai(&mut self, text: &str) {
@@ -169,6 +204,12 @@ impl VariantGroup {
             return None;
         }
         let removed = self.variants.remove(index);
+        self.saved_runs.retain(|(i, _)| *i != index);
+        for (i, _) in &mut self.saved_runs {
+            if *i > index {
+                *i -= 1;
+            }
+        }
         if index < self.active {
             self.active -= 1;
         }
@@ -185,6 +226,7 @@ impl VariantGroup {
             return;
         }
         self.variants[index] = text.to_string();
+        self.clear_saved_runs(index);
         self.forget_ai(&previous);
     }
 
@@ -213,11 +255,24 @@ impl VariantGroup {
             .filter(|v| self.variants.contains(v))
             .cloned()
             .collect();
+        let saved_runs = self
+            .saved_runs
+            .iter()
+            .filter(|(idx, runs)| {
+                *idx != self.active
+                    && *idx < self.variants.len()
+                    && runs.iter().any(Run::any_vid)
+                    && runs.iter().map(|r| r.text.as_str()).collect::<String>()
+                        == self.variants[*idx]
+            })
+            .cloned()
+            .collect();
         VariantGroup {
             scope: self.scope,
             variants: self.variants.clone(),
             active: self.active,
             ai,
+            saved_runs,
         }
     }
 
@@ -275,6 +330,7 @@ impl VariantGroup {
             variants,
             active: active as usize,
             ai,
+            saved_runs: Vec::new(),
         })
     }
 }

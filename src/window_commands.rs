@@ -63,23 +63,6 @@ impl AppWindow {
                 })
                 .detach();
             }
-            PanelAction::AddVariantText(text) => {
-                let trimmed = text.trim();
-                if trimmed == "??" {
-                    self.add_ai_alternatives(w, cx);
-                } else if !trimmed.is_empty() {
-                    let added = self.editor.update(cx, |ed, cx| {
-                        let id = ed.doc_mut().create_group()?;
-                        ed.doc_mut().add_variant(&id, trimmed);
-                        ed.sync_list_len();
-                        cx.notify();
-                        Some(())
-                    });
-                    if added.is_some() {
-                        self.after_edit(cx);
-                    }
-                }
-            }
             PanelAction::FocusReview(id) => self.focus_review_by_id(&id, cx),
             PanelAction::ApplyReview(id) => self.apply_review_by_id(&id, cx),
             PanelAction::ResolveReview(id) => self.resolve_review_by_id(&id, cx),
@@ -221,15 +204,19 @@ impl AppWindow {
                 } else {
                     let created = self.editor.update(cx, |ed, _| {
                         let id = ed.doc_mut().create_group()?;
-                        let single = ed
+                        let (single, active) = ed
                             .doc()
                             .groups()
                             .get(&id)
-                            .is_some_and(|g| g.variants.len() == 1);
-                        Some((id, single))
+                            .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                        let spot = ed
+                            .doc()
+                            .group_place(&id)
+                            .map(|p| editor::Pos::new(p.block, p.start));
+                        Some((id, single, active, spot))
                     });
-                    if let Some((vid, single)) = created {
-                        let fx = self.ui.open_alternatives(vid, single);
+                    if let Some((vid, single, active, spot)) = created {
+                        let fx = self.ui.open_alternatives_at(vid, single, active, spot);
                         self.apply_effects(fx, w, cx);
                     }
                 }
@@ -242,21 +229,52 @@ impl AppWindow {
                     "alternatives.scope.paragraph" => Scope::Paragraph,
                     _ => Scope::Word,
                 };
-                if let Some(old) = self.ui.active_alternatives().map(|a| a.vid.clone()) {
+                let (old_vid, existing_spot) = match self.ui.active_alternatives() {
+                    Some(alt) => (Some(alt.vid.clone()), alt.spot),
+                    None => (None, None),
+                };
+                let already_same_scope = old_vid.as_deref().is_some_and(|vid| {
                     self.editor
-                        .update(cx, |ed, _| ed.doc_mut().release_singleton_group(&old));
+                        .read(cx)
+                        .doc()
+                        .groups()
+                        .get(vid)
+                        .is_some_and(|g| g.scope == scope)
+                });
+                if already_same_scope {
+                    return true;
                 }
+                let anchor_spot = existing_spot.or_else(|| {
+                    old_vid.as_deref().and_then(|vid| {
+                        self.editor
+                            .read(cx)
+                            .doc()
+                            .group_place(vid)
+                            .map(|p| editor::Pos::new(p.block, p.start))
+                    })
+                });
+                // Resolve/create the target scope BEFORE releasing any previous singleton so
+                // inner multi-variant groups remain intact and a failed lookup never leaves a
+                // dangling panel vid. `open_alternatives_at` releases `old_vid` if singleton.
                 let created = self.editor.update(cx, |ed, _| {
-                    let id = ed.doc_mut().create_group_with_scope(scope)?;
-                    let single = ed
+                    let id = match anchor_spot {
+                        Some(pos) => ed.doc_mut().create_group_at_with_scope(pos, scope)?,
+                        None => ed.doc_mut().create_group_with_scope(scope)?,
+                    };
+                    let (single, active) = ed
                         .doc()
                         .groups()
                         .get(&id)
-                        .is_some_and(|g| g.variants.len() == 1);
-                    Some((id, single))
+                        .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                    let next_spot = anchor_spot.or_else(|| {
+                        ed.doc()
+                            .group_place(&id)
+                            .map(|p| editor::Pos::new(p.block, p.start))
+                    });
+                    Some((id, single, active, next_spot))
                 });
-                if let Some((vid, single)) = created {
-                    let fx = self.ui.open_alternatives(vid, single);
+                if let Some((vid, single, active, next_spot)) = created {
+                    let fx = self.ui.open_alternatives_at(vid, single, active, next_spot);
                     self.apply_effects(fx, w, cx);
                 }
             }

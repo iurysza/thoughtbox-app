@@ -148,15 +148,9 @@ pub(crate) fn build_app_window(
                         // releasing/recreating it or resetting draft input.
                         let still_same_group = win.editor.read_with(cx, |ed, _| {
                             let caret = ed.doc().selection().start;
-                            ed.doc().spans().into_iter().any(|s| {
-                                s.group.as_deref() == Some(old_vid.as_str())
-                                    && s.range.start <= caret
-                                    && caret <= s.range.end
-                            }) || ed.doc().lines().into_iter().any(|l| {
-                                l.group.as_deref() == Some(old_vid.as_str())
-                                    && l.range.start <= caret
-                                    && caret <= l.range.end
-                            })
+                            ed.doc()
+                                .group_range(&old_vid)
+                                .is_some_and(|r| r.start <= caret && caret <= r.end)
                         });
                         if still_same_group {
                             win.alternatives_panel
@@ -164,20 +158,21 @@ pub(crate) fn build_app_window(
                             cx.notify();
                             return;
                         }
-                        win.editor.update(cx, |ed, _| {
-                            ed.doc_mut().release_singleton_group(&old_vid);
-                        });
                         let created = win.editor.update(cx, |ed, _| {
                             let id = ed.doc_mut().create_group()?;
-                            let single = ed
+                            let (single, active) = ed
                                 .doc()
                                 .groups()
                                 .get(&id)
-                                .is_some_and(|g| g.variants.len() == 1);
-                            Some((id, single))
+                                .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                            let spot = ed
+                                .doc()
+                                .group_place(&id)
+                                .map(|p| editor::Pos::new(p.block, p.start));
+                            Some((id, single, active, spot))
                         });
-                        if let Some((new_vid, single)) = created {
-                            let fx = win.ui.open_alternatives(new_vid, single);
+                        if let Some((new_vid, single, active, spot)) = created {
+                            let fx = win.ui.open_alternatives_at(new_vid, single, active, spot);
                             win.apply_effects(fx, w, cx);
                         }
                     }
@@ -264,12 +259,20 @@ pub(crate) fn build_app_window(
             |win: &mut AppWindow, _, ev: &AlternativesEvent, w, cx| {
                 match ev {
                     AlternativesEvent::EditVariant { vid, row, text } => {
-                        win.editor.update(cx, |ed, cx| {
+                        let edited = win.editor.update(cx, |ed, cx| {
                             if ed.doc_mut().edit_variant(vid, *row, text) {
                                 ed.sync_list_len();
                                 cx.notify();
+                                true
+                            } else {
+                                false
                             }
                         });
+                        if edited {
+                            win.sync_alt_spot(cx);
+                            win.sync_sidebar_props(cx);
+                            win.after_edit(cx);
+                        }
                     }
                     AlternativesEvent::RemoveVariant {
                         vid,
@@ -309,28 +312,43 @@ pub(crate) fn build_app_window(
                                     });
                                 }
                             }
+                            win.sync_alt_spot(cx);
                             win.sync_alt_field_text(cx);
                             win.sync_sidebar_props(cx);
                             win.after_edit(cx);
                         }
                     }
                     AlternativesEvent::AddVariant { vid, text } => {
-                        win.handle_panel_action(PanelAction::AddVariantText(text.clone()), w, cx);
-                        let next_draft_row = win
-                            .editor
-                            .read(cx)
-                            .doc()
-                            .groups()
-                            .get(vid)
-                            .map_or(0, |g| g.variants.len());
-                        if let Some(alt) = win.ui.active_alternatives_mut() {
-                            alt.focused_row = next_draft_row;
+                        let trimmed = text.trim();
+                        if trimmed == "??" {
+                            win.add_ai_alternatives(w, cx);
+                        } else if !trimmed.is_empty() {
+                            let added = win.editor.update(cx, |ed, cx| {
+                                let idx = ed.doc_mut().add_variant(vid, trimmed)?;
+                                ed.sync_list_len();
+                                cx.notify();
+                                Some(idx)
+                            });
+                            if added.is_some() {
+                                let next_draft_row = win
+                                    .editor
+                                    .read(cx)
+                                    .doc()
+                                    .groups()
+                                    .get(vid)
+                                    .map_or(0, |g| g.variants.len());
+                                if let Some(alt) = win.ui.active_alternatives_mut() {
+                                    alt.focused_row = next_draft_row;
+                                }
+                                win.alternatives_panel.update(cx, |p, cx| {
+                                    p.clear_draft_buffer();
+                                    p.set_field_text("", cx);
+                                });
+                                win.sync_alt_spot(cx);
+                                win.sync_sidebar_props(cx);
+                                win.after_edit(cx);
+                            }
                         }
-                        win.alternatives_panel.update(cx, |p, cx| {
-                            p.clear_draft_buffer();
-                            p.set_field_text("", cx);
-                        });
-                        win.sync_sidebar_props(cx);
                     }
                     AlternativesEvent::PromoteDraft { vid, text } => {
                         let before = win
@@ -350,6 +368,7 @@ pub(crate) fn build_app_window(
                             if let Some(alt) = win.ui.active_alternatives_mut() {
                                 alt.focused_row = idx.min(before);
                             }
+                            win.sync_alt_spot(cx);
                             win.sync_sidebar_props(cx);
                             win.after_edit(cx);
                         }
@@ -362,6 +381,7 @@ pub(crate) fn build_app_window(
                         if let Some(alt) = win.ui.active_alternatives_mut() {
                             alt.focused_row = *row;
                         }
+                        win.sync_alt_spot(cx);
                         win.sync_alt_field_text(cx);
                         win.alternatives_panel
                             .update(cx, |p, cx| p.focus_field(w, cx));
@@ -406,6 +426,7 @@ pub(crate) fn build_app_window(
                                     });
                                 }
                             }
+                            win.sync_alt_spot(cx);
                             win.sync_alt_field_text(cx);
                             win.sync_sidebar_props(cx);
                         }

@@ -3,7 +3,13 @@
 
 use crate::chars::has_non_space;
 use crate::model::{Block, BlockKind, Groups, Run, Scope};
-use crate::text::{fix_article, scope_of_selection, sentence_at, trailing_article, word_at};
+use crate::text::{fix_article, trailing_article, word_at};
+
+#[path = "targets.rs"]
+mod targets;
+pub use targets::{
+    Target, group_at_caret, group_at_caret_filtered, group_for_selection, resolve_target,
+};
 
 /// A place in the document: a block and a UTF-8 byte offset into its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -152,6 +158,9 @@ pub fn marks_at(block: &Block, offset: usize) -> Run {
     if let (Some(l), Some(r)) = (left, right) {
         if l.vid.is_some() && l.vid == r.vid {
             marks.vid = l.vid.clone();
+        }
+        if l.sentence_vid.is_some() && l.sentence_vid == r.sentence_vid {
+            marks.sentence_vid = l.sentence_vid.clone();
         }
         if l.href.is_some() && l.href == r.href {
             marks.href = l.href.clone();
@@ -396,6 +405,7 @@ pub fn extract_runs(blocks: &[Block], start: Pos, end: Pos) -> Vec<Vec<Run>> {
             .iter()
             .map(|p| Run {
                 vid: None,
+                sentence_vid: None,
                 ghost: false,
                 ..p.clone()
             })
@@ -566,27 +576,38 @@ pub fn wrap_inline(
     end: usize,
     vid: &str,
 ) -> Vec<Block> {
+    wrap_inline_scope(blocks, index, start, end, vid, Scope::Word)
+}
+
+/// Wraps `start..end` in block `index` with an inline group of `scope` (`Word` or `Sentence`),
+/// preserving any group at the other inline scope so nested Word/Sentence groups coexist.
+pub fn wrap_inline_scope(
+    blocks: &[Block],
+    index: usize,
+    start: usize,
+    end: usize,
+    vid: &str,
+    scope: Scope,
+) -> Vec<Block> {
     map_range(blocks, Pos::new(index, start), Pos::new(index, end), |r| {
-        Run {
-            vid: Some(vid.to_string()),
-            ..r.clone()
+        if scope == Scope::Sentence {
+            Run {
+                sentence_vid: Some(vid.to_string()),
+                ..r.clone()
+            }
+        } else {
+            Run {
+                vid: Some(vid.to_string()),
+                ..r.clone()
+            }
         }
     })
 }
 
+/// Marks block `index` with paragraph group `vid` while preserving any inner Word/Sentence groups.
 pub fn set_block_group(blocks: &[Block], index: usize, vid: &str) -> Vec<Block> {
     let block = &blocks[index];
-    let mut made = like(
-        block,
-        block
-            .runs
-            .iter()
-            .map(|r| Run {
-                vid: None,
-                ..r.clone()
-            })
-            .collect(),
-    );
+    let mut made = like(block, block.runs.clone());
     made.vid = Some(vid.to_string());
     replace(blocks, index, 1, vec![made])
 }
@@ -595,8 +616,8 @@ pub fn clear_group(blocks: &[Block], vid: &str) -> Vec<Block> {
     blocks
         .iter()
         .map(|block| {
-            let marked = block.vid.as_deref() == Some(vid)
-                || block.runs.iter().any(|r| r.vid.as_deref() == Some(vid));
+            let marked =
+                block.vid.as_deref() == Some(vid) || block.runs.iter().any(|r| r.has_vid(vid));
             if !marked {
                 return block.clone();
             }
@@ -604,9 +625,18 @@ pub fn clear_group(blocks: &[Block], vid: &str) -> Vec<Block> {
                 .runs
                 .iter()
                 .map(|r| {
-                    if r.vid.as_deref() == Some(vid) {
+                    if r.has_vid(vid) {
                         Run {
-                            vid: None,
+                            vid: if r.vid.as_deref() == Some(vid) {
+                                None
+                            } else {
+                                r.vid.clone()
+                            },
+                            sentence_vid: if r.sentence_vid.as_deref() == Some(vid) {
+                                None
+                            } else {
+                                r.sentence_vid.clone()
+                            },
                             ..r.clone()
                         }
                     } else {
@@ -636,7 +666,7 @@ pub fn locate_group(blocks: &[Block], vid: &str) -> Option<GroupPlace> {
         let mut at = 0;
         let mut start = None;
         for piece in &block.runs {
-            if piece.vid.as_deref() == Some(vid) {
+            if piece.has_vid(vid) {
                 start.get_or_insert(at);
             } else if let Some(s) = start {
                 return Some(GroupPlace {
@@ -660,6 +690,19 @@ pub fn locate_group(blocks: &[Block], vid: &str) -> Option<GroupPlace> {
     None
 }
 
+/// Snapshots the runs currently inside `vid` (preserving nested Word/Sentence marks) so they
+/// can be restored when switching back to that variant.
+pub fn extract_group_runs(blocks: &[Block], vid: &str) -> Option<Vec<Run>> {
+    let place = locate_group(blocks, vid)?;
+    let block = &blocks[place.block];
+    if place.whole {
+        return Some(block.runs.clone());
+    }
+    let (_, rest) = split_runs(&block.runs, place.start);
+    let (inside, _) = split_runs(&rest, place.end - place.start);
+    Some(inside)
+}
+
 /// `start..end` grown to take in every inline group it touches.
 pub fn expand_to_groups(block: &Block, start: usize, end: usize) -> (usize, usize) {
     let (mut from, mut to) = (start, end);
@@ -667,7 +710,7 @@ pub fn expand_to_groups(block: &Block, start: usize, end: usize) -> (usize, usiz
     let mut spans: Vec<(String, usize, usize)> = Vec::new();
     for piece in &block.runs {
         let piece_end = at + piece.text.len();
-        if let Some(vid) = &piece.vid {
+        for vid in [&piece.sentence_vid, &piece.vid].into_iter().flatten() {
             match spans.iter_mut().find(|(v, _, _)| v == vid) {
                 Some(span) => span.2 = piece_end,
                 None => spans.push((vid.clone(), at, piece_end)),
@@ -684,7 +727,48 @@ pub fn expand_to_groups(block: &Block, start: usize, end: usize) -> (usize, usiz
     (from, to)
 }
 
+pub(crate) fn expand_to_groups_for_scope(
+    block: &Block,
+    groups: &Groups,
+    start: usize,
+    end: usize,
+    max_scope: Scope,
+) -> (usize, usize) {
+    let (mut from, mut to) = (start, end);
+    let mut at = 0;
+    let mut spans: Vec<(String, usize, usize)> = Vec::new();
+    for piece in &block.runs {
+        let piece_end = at + piece.text.len();
+        for vid in [&piece.sentence_vid, &piece.vid].into_iter().flatten() {
+            if groups.get(vid).is_some_and(|g| g.scope <= max_scope) {
+                match spans.iter_mut().find(|(v, _, _)| v == vid) {
+                    Some(span) => span.2 = piece_end,
+                    None => spans.push((vid.clone(), at, piece_end)),
+                }
+            }
+        }
+        at = piece_end;
+    }
+    for (_, s, e) in spans {
+        if s < to && e > from {
+            from = from.min(s);
+            to = to.max(e);
+        }
+    }
+    (from, to)
+}
+
 pub fn set_group_text(blocks: &[Block], vid: &str, text: &str) -> Vec<Block> {
+    set_group_text_with_runs(blocks, vid, None, text, None)
+}
+
+pub fn set_group_text_with_runs(
+    blocks: &[Block],
+    vid: &str,
+    scope: Option<Scope>,
+    text: &str,
+    restored_runs: Option<&[Run]>,
+) -> Vec<Block> {
     let Some(place) = locate_group(blocks, vid) else {
         return blocks.to_vec();
     };
@@ -700,18 +784,56 @@ pub fn set_group_text(blocks: &[Block], vid: &str, text: &str) -> Vec<Block> {
         ..Run::default()
     };
     if place.whole {
+        let next_runs = match restored_runs {
+            Some(runs) if !runs.is_empty() => runs.to_vec(),
+            _ => vec![style(block.runs.first())],
+        };
+        return replace(blocks, place.block, 1, vec![like(block, next_runs)]);
+    }
+    let (before, rest) = split_runs(&block.runs, place.start);
+    let (inside, after) = split_runs(&rest, place.end - place.start);
+    let is_sentence = scope == Some(Scope::Sentence)
+        || (scope.is_none()
+            && inside
+                .iter()
+                .any(|r| r.sentence_vid.as_deref() == Some(vid)));
+    if is_sentence {
+        if let Some(runs) = restored_runs
+            && !runs.is_empty()
+        {
+            let stamped: Vec<Run> = runs
+                .iter()
+                .map(|r| Run {
+                    sentence_vid: Some(vid.to_string()),
+                    ..r.clone()
+                })
+                .collect();
+            return replace(
+                blocks,
+                place.block,
+                1,
+                vec![like(block, [before, stamped, after].concat())],
+            );
+        }
+        let ghost = inside.iter().all(|r| r.ghost);
+        let shown = Run {
+            vid: None,
+            sentence_vid: Some(vid.to_string()),
+            ghost,
+            ..style(inside.first())
+        };
         return replace(
             blocks,
             place.block,
             1,
-            vec![like(block, vec![style(block.runs.first())])],
+            vec![like(block, [before, vec![shown], after].concat())],
         );
     }
-    let (before, rest) = split_runs(&block.runs, place.start);
-    let (inside, after) = split_runs(&rest, place.end - place.start);
     let ghost = inside.iter().all(|r| r.ghost);
+    let enclosing_sentence = inside.first().and_then(|r| r.sentence_vid.clone());
     let shown = Run {
         vid: Some(vid.to_string()),
+        sentence_vid: enclosing_sentence,
         ghost,
         ..style(inside.first())
     };
@@ -731,10 +853,21 @@ pub fn show_variant(
     text: &str,
     agree_article: bool,
 ) -> (Vec<Block>, Option<Pos>) {
+    show_variant_with_runs(blocks, vid, None, text, agree_article, None)
+}
+
+pub fn show_variant_with_runs(
+    blocks: &[Block],
+    vid: &str,
+    scope: Option<Scope>,
+    text: &str,
+    agree_article: bool,
+    restored_runs: Option<&[Run]>,
+) -> (Vec<Block>, Option<Pos>) {
     let Some(place) = locate_group(blocks, vid) else {
         return (blocks.to_vec(), None);
     };
-    let mut shown = set_group_text(blocks, vid, text);
+    let mut shown = set_group_text_with_runs(blocks, vid, scope, text, restored_runs);
     let mut start = place.start;
     if agree_article && !place.whole {
         let block = shown[place.block].clone();
@@ -781,9 +914,9 @@ pub fn carry_caret(position: Pos, was: GroupPlace, end: Pos, grew: isize) -> Pos
     position
 }
 
-/// Puts the document back in order after an edit: each group keeps one place, groups do not
-/// nest, marks without a group go, each group's showing variant is re-read from its text, and
-/// groups with no text left are forgotten.
+/// Puts the document back in order after an edit: each group keeps one place, scopes can
+/// cleanly nest (`Word` inside `Sentence` inside `Paragraph`), marks without a group go, each
+/// group's showing variant is re-read from its text, and unreachable groups are forgotten.
 pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Groups) {
     let mut seen: Vec<(String, String)> = Vec::new();
     let has = |seen: &Vec<(String, String)>, vid: &str| seen.iter().any(|(v, _)| v == vid);
@@ -798,22 +931,45 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
                 block_vid = None;
             }
         }
-        let mut previous: Option<String> = None;
+        let mut prev_sentence: Option<String> = None;
+        let mut prev_word: Option<String> = None;
         let mut runs = Vec::with_capacity(block.runs.len());
         for piece in &block.runs {
+            let mut sentence_vid = piece.sentence_vid.clone();
             let mut vid = piece.vid.clone();
+            // Normalize any Sentence-scoped id parsed into `piece.vid` into `sentence_vid`.
+            if let Some(v) = &vid
+                && groups.get(v).is_some_and(|g| g.scope == Scope::Sentence)
+            {
+                if sentence_vid.is_none() {
+                    sentence_vid = Some(v.clone());
+                }
+                vid = None;
+            }
+            if let Some(v) = &sentence_vid {
+                let continues = prev_sentence.as_deref() == Some(v.as_str());
+                let valid = groups.get(v).is_some_and(|g| g.scope == Scope::Sentence)
+                    && (!has(&seen, v) || continues);
+                if !valid {
+                    sentence_vid = None;
+                }
+            }
             if let Some(v) = &vid {
-                let continues = previous.as_deref() == Some(v.as_str());
-                let group = groups.get(v);
-                if block_vid.is_some()
-                    || group.is_none()
-                    || group.is_some_and(|g| g.scope == Scope::Paragraph)
-                    || (has(&seen, v) && !continues)
-                {
+                let continues = prev_word.as_deref() == Some(v.as_str());
+                let valid = groups.get(v).is_some_and(|g| g.scope == Scope::Word)
+                    && (!has(&seen, v) || continues);
+                if !valid {
                     vid = None;
                 }
             }
-            previous = vid.clone();
+            prev_sentence = sentence_vid.clone();
+            prev_word = vid.clone();
+            if let Some(v) = &sentence_vid {
+                match seen.iter_mut().find(|(s, _)| s == v) {
+                    Some((_, text)) => text.push_str(&piece.text),
+                    None => seen.push((v.clone(), piece.text.clone())),
+                }
+            }
             if let Some(v) = &vid {
                 match seen.iter_mut().find(|(s, _)| s == v) {
                     Some((_, text)) => text.push_str(&piece.text),
@@ -822,6 +978,7 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
             }
             runs.push(Run {
                 vid,
+                sentence_vid,
                 ..piece.clone()
             });
         }
@@ -845,6 +1002,26 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
             group.set_text(active, &text);
             kept.insert(vid, group.tidy());
         }
+    }
+    // Preserve inner groups referenced by inactive variants' `saved_runs` of kept outer groups.
+    let mut cursor = 0usize;
+    while cursor < kept.0.len() {
+        let mut extra: Vec<String> = Vec::new();
+        for (_, runs) in &kept.0[cursor].1.saved_runs {
+            for r in runs {
+                for v in [&r.sentence_vid, &r.vid].into_iter().flatten() {
+                    if !kept.contains(v) && groups.contains(v) && !extra.contains(v) {
+                        extra.push(v.clone());
+                    }
+                }
+            }
+        }
+        for v in extra {
+            if let Some(g) = groups.get(&v) {
+                kept.insert(v, g.tidy());
+            }
+        }
+        cursor += 1;
     }
     if out.is_empty() {
         out.push(Block::blank());
@@ -916,255 +1093,6 @@ pub fn ghost_plan(blocks: &[Block], start: Pos, end: Pos) -> Option<(bool, Vec<(
         return None;
     }
     Some((false, vec![(start, end)]))
-}
-
-// --- targets ---------------------------------------------------------------------------------
-
-/// What the alternatives panel would work on: an existing group, or a fresh word, sentence
-/// or paragraph.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub vid: Option<String>,
-    pub scope: Scope,
-    pub block: usize,
-    pub start: usize,
-    pub end: usize,
-    pub text: String,
-}
-
-fn inline_group_at(block: &Block, groups: &Groups, offset: usize) -> Option<String> {
-    let mut at = 0;
-    for piece in &block.runs {
-        let end = at + piece.text.len();
-        if let Some(v) = &piece.vid
-            && groups.contains(v)
-            && at <= offset
-            && offset <= end
-        {
-            return Some(v.clone());
-        }
-        at = end;
-    }
-    None
-}
-
-fn inline_group_over(block: &Block, groups: &Groups, start: usize, end: usize) -> Option<String> {
-    let mut at = 0;
-    let mut found: Option<String> = None;
-    for piece in &block.runs {
-        let piece_end = at + piece.text.len();
-        if piece_end > start && at < end {
-            match &piece.vid {
-                Some(v) if groups.contains(v) && found.as_ref().is_none_or(|f| f == v) => {
-                    found = Some(v.clone())
-                }
-                _ => return None,
-            }
-        }
-        at = piece_end;
-    }
-    let found = found?;
-    (expand_to_groups(block, start, end) == (start, end)).then_some(found)
-}
-
-pub fn resolve_target(
-    blocks: &[Block],
-    groups: &Groups,
-    start: Pos,
-    end: Pos,
-    scope: Option<Scope>,
-) -> Option<Target> {
-    if start.block != end.block {
-        return None;
-    }
-    let index = start.block;
-    let block = blocks.get(index)?;
-    if block.runs.is_empty() {
-        return None;
-    }
-    let text = block.text();
-    let existing = |vid: &str| -> Option<Target> {
-        let place = locate_group(blocks, vid)?;
-        Some(Target {
-            vid: Some(vid.to_string()),
-            scope: groups.get(vid)?.scope,
-            block: index,
-            start: place.start,
-            end: place.end,
-            text: text[place.start..place.end].to_string(),
-        })
-    };
-    let fresh = |kind: Scope, s: usize, e: usize| Target {
-        vid: None,
-        scope: kind,
-        block: index,
-        start: s,
-        end: e,
-        text: text[s..e].to_string(),
-    };
-    let paragraph_group = block.vid.clone().filter(|v| groups.contains(v));
-    if scope == Some(Scope::Paragraph) {
-        return match paragraph_group {
-            Some(v) => existing(&v),
-            None => Some(fresh(Scope::Paragraph, 0, text.len())),
-        };
-    }
-    if let Some(v) = paragraph_group {
-        return existing(&v);
-    }
-    let (mut from, mut to) = (start.offset, end.offset);
-    if let Some(scope) = scope {
-        let around = if scope == Scope::Sentence {
-            sentence_at(&text, from)
-        } else {
-            word_at(&text, from)
-        }?;
-        let grown = expand_to_groups(block, around.start, around.end);
-        if let Some(v) = inline_group_over(block, groups, grown.0, grown.1)
-            && groups.get(&v).is_some_and(|g| g.scope >= scope)
-        {
-            return existing(&v);
-        }
-        return Some(fresh(scope, grown.0, grown.1));
-    }
-    if from == to {
-        if let Some(v) = inline_group_at(block, groups, from) {
-            return existing(&v);
-        }
-        let word = word_at(&text, from)?;
-        return Some(fresh(Scope::Word, word.start, word.end));
-    }
-    let selected = &text[from..to];
-    from += selected.len() - crate::chars::trim_start(selected).len();
-    to = from + crate::chars::trim(selected).len();
-    if to <= from {
-        return None;
-    }
-    let grown = expand_to_groups(block, from, to);
-    if let Some(v) = inline_group_over(block, groups, grown.0, grown.1) {
-        return existing(&v);
-    }
-    match scope_of_selection(&text, grown.0, grown.1) {
-        Scope::Paragraph => Some(fresh(Scope::Paragraph, 0, text.len())),
-        kind => Some(fresh(kind, grown.0, grown.1)),
-    }
-}
-
-/// The group under a caret. `on_character`: only a group whose text the caret stands in
-/// front of or inside counts (the block caret of Vim and the one Ctrl+N looks at).
-pub fn group_at_caret(
-    blocks: &[Block],
-    groups: &Groups,
-    position: Pos,
-    on_character: bool,
-) -> Option<String> {
-    let block = blocks.get(position.block)?;
-    if let Some(v) = &block.vid
-        && groups.contains(v)
-    {
-        return Some(v.clone());
-    }
-    if !on_character {
-        return inline_group_at(block, groups, position.offset);
-    }
-    let mut at = 0;
-    for piece in &block.runs {
-        let end = at + piece.text.len();
-        if let Some(v) = &piece.vid
-            && groups.contains(v)
-            && at <= position.offset
-            && position.offset < end
-        {
-            return Some(v.clone());
-        }
-        at = end;
-    }
-    None
-}
-
-/// The one multi-version group a selection picks out, or None when it touches none or several.
-pub fn group_for_selection(
-    blocks: &[Block],
-    groups: &Groups,
-    start: Pos,
-    end: Pos,
-    cursor: Option<Pos>,
-) -> Option<String> {
-    if blocks.is_empty() {
-        return None;
-    }
-    let (start, end) = if end < start {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    let to_block = end.block.min(blocks.len() - 1);
-    if start.block > to_block {
-        return None;
-    }
-    if start == end {
-        let vid = group_at_caret(blocks, groups, cursor.unwrap_or(start), true);
-        return vid.filter(|v| groups.multi(Some(v)));
-    }
-    if start.block == end.block {
-        let block = &blocks[start.block];
-        let exact = inline_group_over(block, groups, start.offset, end.offset);
-        if groups.multi(exact.as_deref()) {
-            return exact;
-        }
-        if groups.multi(block.vid.as_deref()) && start.offset == 0 && end.offset == block.len() {
-            return block.vid.clone();
-        }
-    }
-    let mut intersecting: Vec<String> = Vec::new();
-    let add = |v: &String, list: &mut Vec<String>| -> bool {
-        if !list.contains(v) {
-            list.push(v.clone());
-        }
-        list.len() > 1
-    };
-    for (b, block) in blocks
-        .iter()
-        .enumerate()
-        .take(to_block + 1)
-        .skip(start.block)
-    {
-        let len = block.len();
-        let bs = if b == start.block { start.offset } else { 0 };
-        let be = if b == end.block {
-            end.offset.min(len)
-        } else {
-            len
-        };
-        if let Some(v) = &block.vid
-            && groups.multi(Some(v))
-            && (len == 0 || be > bs)
-            && add(v, &mut intersecting)
-        {
-            return None;
-        }
-        if be <= bs {
-            continue;
-        }
-        let mut at = 0;
-        for piece in &block.runs {
-            let pe = at + piece.text.len();
-            if let Some(v) = &piece.vid
-                && pe > bs
-                && at < be
-                && groups.multi(Some(v))
-                && add(v, &mut intersecting)
-            {
-                return None;
-            }
-            at = pe;
-        }
-    }
-    if intersecting.len() == 1 {
-        intersecting.pop()
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

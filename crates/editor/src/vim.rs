@@ -558,11 +558,20 @@ fn lines_of(blocks: &[Block], from: usize, to: usize, groups: Option<&Groups>) -
         saved.push(block.clone());
         if let Some(groups) = groups {
             for v in std::iter::once(&block.vid)
-                .chain(block.runs.iter().map(|r| &r.vid))
+                .chain(block.runs.iter().flat_map(|r| [&r.sentence_vid, &r.vid]))
                 .flatten()
             {
                 if let Some(g) = groups.get(v) {
                     saved_groups.insert(v.clone(), g.clone());
+                    for (_, inner_runs) in &g.saved_runs {
+                        for r in inner_runs {
+                            for iv in [&r.sentence_vid, &r.vid].into_iter().flatten() {
+                                if let Some(ig) = groups.get(iv) {
+                                    saved_groups.insert(iv.clone(), ig.clone());
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -688,11 +697,19 @@ fn materialize(saved: &Block, saved_groups: Option<&Groups>, active: &mut Groups
     }
     let mut claimed: Vec<String> = Vec::new();
     for run in copy.runs.iter_mut() {
-        let Some(v) = run.vid.clone() else { continue };
-        if claimed.contains(&v) || take(&v, active) {
-            claimed.push(v);
-        } else {
-            run.vid = None;
+        if let Some(v) = run.sentence_vid.clone() {
+            if claimed.contains(&v) || take(&v, active) {
+                claimed.push(v);
+            } else {
+                run.sentence_vid = None;
+            }
+        }
+        if let Some(v) = run.vid.clone() {
+            if claimed.contains(&v) || take(&v, active) {
+                claimed.push(v);
+            } else {
+                run.vid = None;
+            }
         }
     }
     copy
