@@ -119,7 +119,7 @@ pub(crate) fn smoke(
                 match section {
                     Section::Appearance => view.appearance.open_smoke_menu(name),
                     Section::General => view.general.open_smoke_menu(name),
-                    Section::Ai => view.ai.open_smoke_menu(name),
+                    Section::Ai => view.ai.open_smoke_menu(name, cx),
                     Section::Shortcuts => {}
                 }
             }

@@ -801,7 +801,6 @@ impl Render for EditorView {
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
-                cx.emit(EditorViewEvent::TypedKey);
                 cx.emit(EditorViewEvent::Edited);
                 cx.notify();
             }))
@@ -811,7 +810,6 @@ impl Render for EditorView {
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
-                cx.emit(EditorViewEvent::TypedKey);
                 cx.emit(EditorViewEvent::Edited);
                 cx.notify();
             }))
@@ -875,7 +873,6 @@ impl Render for EditorView {
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
-                cx.emit(EditorViewEvent::TypedKey);
                 cx.emit(EditorViewEvent::Edited);
                 cx.notify();
             }))

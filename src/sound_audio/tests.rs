@@ -110,7 +110,7 @@ mod suite {
     }
 
     #[test]
-    fn sound_pack_and_typing_asset_selection_is_cohesive() {
+    fn sound_pack_asset_selection_is_cohesive() {
         assert_eq!(
             StudioAsset::for_cycle(SoundPack::Classic, Tone::High).0,
             StudioAsset::ClassicTickHigh
@@ -141,11 +141,6 @@ mod suite {
         assert_eq!(
             StudioAsset::for_revive(SoundPack::Mechanical),
             StudioAsset::RevivePaperBrush
-        );
-        assert_eq!(StudioAsset::for_typing(TypingSound::Off, 0), None);
-        assert_eq!(
-            StudioAsset::for_typing(TypingSound::Topre, 5),
-            Some(StudioAsset::KeyTopre(1))
         );
         assert_eq!(
             StudioAsset::for_scan_bed(ResolvedScanSound::AirySilk),
@@ -183,21 +178,7 @@ mod suite {
 
     #[test]
     fn embedded_wav_hits_decode_cleanly() {
-        let wav_assets = [
-            StudioAsset::CycleMechTick,
-            StudioAsset::KeyTopre(0),
-            StudioAsset::KeyTopre(1),
-            StudioAsset::KeyTopre(2),
-            StudioAsset::KeyTopre(3),
-            StudioAsset::KeyFelt(0),
-            StudioAsset::KeyFelt(1),
-            StudioAsset::KeyFelt(2),
-            StudioAsset::KeyFelt(3),
-            StudioAsset::KeyTypewriter(0),
-            StudioAsset::KeyTypewriter(1),
-            StudioAsset::KeyTypewriter(2),
-            StudioAsset::KeyTypewriter(3),
-        ];
+        let wav_assets = [StudioAsset::CycleMechTick];
         for asset in wav_assets {
             let clip = decode_asset(asset).expect("embedded WAV decodes");
             assert!(clip.frames() >= 1000, "{asset:?} has non-trivial length");

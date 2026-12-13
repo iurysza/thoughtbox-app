@@ -21,12 +21,10 @@ use std::fs;
 use std::io::{self, Write};
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(test)]
 use std::thread;
 
-use crate::prefs::{ResolvedScanSound, SoundPack, TypingSound};
+use crate::prefs::{ResolvedScanSound, SoundPack};
 use crate::sound_audio::{AudioMixer, StudioAsset};
 
 /// Sample rate of every rendered sound, as in the original.
@@ -36,9 +34,6 @@ pub const DEFAULT_IDLE_MS: u64 = 1750;
 /// Bumped when the synthesis changes, so stale cached WAV files are not played.
 #[cfg(test)]
 const RENDER_VERSION: u32 = 1;
-/// Subtle organic pitch and velocity cadence for rapid typing bursts.
-const TYPING_RATES: [f64; 7] = [1.000, 1.015, 0.985, 1.008, 0.992, 1.018, 0.978];
-const TYPING_GAINS: [f32; 7] = [0.88, 0.96, 0.82, 0.94, 0.86, 0.95, 0.84];
 
 // ---------------------------------------------------------------------------------------
 // Tone session (`web/src/doc/tone.ts`)
@@ -514,7 +509,6 @@ pub enum Played {
 pub struct Sound {
     enabled: bool,
     output: Output,
-    typing_step: Arc<AtomicUsize>,
 }
 
 impl Sound {
@@ -529,11 +523,7 @@ impl Sound {
     }
 
     pub fn with_output(enabled: bool, output: Output) -> Sound {
-        Sound {
-            enabled,
-            output,
-            typing_step: Arc::new(AtomicUsize::new(0)),
-        }
+        Sound { enabled, output }
     }
 
     pub fn enabled(&self) -> bool {
@@ -596,17 +586,6 @@ impl Sound {
     /// Plays the active [`SoundPack`]'s revive (restore) sound.
     pub fn play_revive(&self, pack: SoundPack) -> Played {
         self.play_asset(StudioAsset::for_revive(pack), 1.0, 0.92)
-    }
-
-    /// Plays the next round-robin sliced keystroke hit for `typing`.
-    pub fn play_typing(&self, typing: TypingSound) -> Played {
-        let step = self.typing_step.fetch_add(1, Ordering::Relaxed);
-        let Some(asset) = StudioAsset::for_typing(typing, step) else {
-            return Played::Muted;
-        };
-        let rate = TYPING_RATES[step % TYPING_RATES.len()];
-        let gain = TYPING_GAINS[step % TYPING_GAINS.len()];
-        self.play_asset(asset, rate, gain)
     }
 
     /// Starts (or smoothly crossfades into) the seamless looping Lab scan beam bed.
@@ -1011,8 +990,6 @@ mod tests {
         );
         assert_eq!(on.play_ghost(SoundPack::Classic), Played::Silent);
         assert_eq!(on.play_revive(SoundPack::Mechanical), Played::Silent);
-        assert_eq!(on.play_typing(TypingSound::Topre), Played::Silent);
-        assert_eq!(on.play_typing(TypingSound::Off), Played::Muted);
         assert_eq!(
             on.start_scan_bed(ResolvedScanSound::AirySilk),
             Played::Silent

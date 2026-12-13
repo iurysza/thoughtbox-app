@@ -33,6 +33,42 @@ const ADDRESS_NAMES: [&str; 2] = ["WRITEON_BASE_URL", "LUNAROUTE_BASE_URL"];
 /// The model the offline Studio reports; not a model to send to a service.
 const STUDIO_MODEL: &str = "offline-studio";
 const KEYCHAIN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+/// Character budget for model rows inside the 230px `select_menu` popover (leaves room for the
+/// checkmark gutter so GPUI's trailing `.truncate()` never replaces our middle ellipsis).
+const MODEL_MENU_MAX_CHARS: usize = 25;
+/// Character budget for the resting model input trigger (198px shell minus padding).
+const MODEL_TRIGGER_MAX_CHARS: usize = 24;
+
+/// Formats a raw provider model ID for compact display without altering the stored value.
+///
+/// Strips a leading `"models/"` prefix (common on Gemini endpoints) and middle-truncates overly
+/// long names with `…` (~55% head / ~45% tail) on Unicode scalar boundaries so both the model
+/// family prefix and distinguishing version/variant suffix remain readable.
+pub(crate) fn format_model_display_name(raw_id: &str, max_chars: usize) -> String {
+    let stripped = raw_id
+        .strip_prefix("models/")
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(raw_id);
+    let chars: Vec<char> = stripped.chars().collect();
+    if chars.len() <= max_chars {
+        return stripped.to_string();
+    }
+    match max_chars {
+        0 => String::new(),
+        1 => "…".to_string(),
+        2 => format!("{}…", chars[0]),
+        _ => {
+            let keep = max_chars - 1;
+            let head_len = ((keep * 55) / 100).clamp(1, keep - 1);
+            let tail_len = keep - head_len;
+            let mut out = String::with_capacity(stripped.len().min(max_chars * 4));
+            out.extend(&chars[..head_len]);
+            out.push('…');
+            out.extend(&chars[chars.len() - tail_len..]);
+            out
+        }
+    }
+}
 
 fn wire_title(wire: Wire) -> &'static str {
     match wire {
@@ -418,10 +454,40 @@ impl AiPage {
         }
     }
 
-    pub(super) fn open_smoke_menu(&mut self, name: &str) {
+    pub(super) fn open_smoke_menu(&mut self, name: &str, cx: &mut Context<SettingsWindow>) {
+        let seed_models = |page: &mut Self, cx: &mut Context<SettingsWindow>| {
+            if page.models.is_empty() {
+                page.models = [
+                    "models/gemini-robotics-er-2.5-preview",
+                    "models/gemini-transcribe-1",
+                    "models/gemini-transcribe-live-preview",
+                    "models/gemma-4-26b-a4b-it",
+                    "models/gemma-4-31b-it",
+                    "models/genie-4",
+                    "models/lyria-3-clip-preview",
+                    "models/lyria-3-pro-preview",
+                    "models/lyria-3.5",
+                    "models/lyria-realtime-exp",
+                    "models/nano-banana-pro-preview",
+                    "claude-sonnet-4-5-20250929",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+                let sample = page.models[0].clone();
+                page.model.update(cx, |f, cx| f.set_text_to_end(sample, cx));
+            }
+        };
         self.menu = match name {
             "format" => Menu::Format,
-            "model" => Menu::Model,
+            "model" => {
+                seed_models(self, cx);
+                Menu::Model
+            }
+            "model-trigger" => {
+                seed_models(self, cx);
+                Menu::Closed
+            }
             _ => Menu::Closed,
         };
     }
@@ -579,11 +645,19 @@ fn save_model(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     view.change(cx, |p| p.ai_model = typed);
 }
 
-fn pick_model(view: &mut SettingsWindow, name: String, cx: &mut Context<SettingsWindow>) {
+fn pick_model(
+    view: &mut SettingsWindow,
+    name: String,
+    w: &mut Window,
+    cx: &mut Context<SettingsWindow>,
+) {
     view.ai
         .model
         .update(cx, |f, cx| f.set_text_to_end(name, cx));
     save_model(view, cx);
+    if view.ai.model.read(cx).focus_handle().is_focused(w) {
+        view.focus.focus(w, cx);
+    }
 }
 
 /// `test`: saves what is typed, then asks the service a one-word question.
@@ -761,14 +835,47 @@ fn model_combo(
 ) -> Div {
     let page = &view.ai;
     let none = page.models.is_empty();
-    let model_focused = page.model.read(cx).focus_handle().is_focused(w);
+    let model_focus = page.model.read(cx).focus_handle();
+    let model_focused = model_focus.is_focused(w);
+    let typed = page.model.read(cx).text().to_string();
+    let input_child: AnyElement = if model_focused {
+        page.model.clone().into_any_element()
+    } else {
+        let is_placeholder = typed.trim().is_empty();
+        let raw_value = if is_placeholder {
+            page.report.model.as_str()
+        } else {
+            typed.trim()
+        };
+        let display = format_model_display_name(raw_value, MODEL_TRIGGER_MAX_CHARS);
+        let tip = (display != raw_value).then(|| SharedString::from(raw_value.to_string()));
+        div()
+            .id("ai-model-display")
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .cursor_text()
+            .track_focus(&model_focus)
+            .text_size(px(13.0))
+            .line_height(px(16.0))
+            .text_color(if is_placeholder { look.note } else { look.text })
+            .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                this.ai.model.read(cx).focus_handle().focus(w, cx);
+                cx.notify();
+            }))
+            .when_some(tip, crate::design::motion::with_tooltip)
+            .child(div().truncate().child(display))
+            .into_any_element()
+    };
     let trigger_row = div()
         .w(px(FIELD_WIDTH))
         .flex()
         .items_center()
         .gap(px(4.0))
         .child(
-            text_input_shell(look, model_focused, page.model.clone())
+            text_input_shell(look, model_focused, input_child)
                 .flex_1()
                 .min_w_0(),
         )
@@ -785,14 +892,15 @@ fn model_combo(
         ));
     let mut wrap = div().flex().flex_col().child(trigger_row);
     if page.menu == Menu::Model && !none {
-        let typed = page.model.read(cx).text().to_string();
         let items: Vec<SelectItem<SettingsWindow>> = page
             .models
             .iter()
             .map(|name| {
                 let picked = name.clone();
-                SelectItem::choice(name.clone(), *name == typed, move |this, _, cx| {
-                    pick_model(this, picked.clone(), cx);
+                let display = format_model_display_name(name, MODEL_MENU_MAX_CHARS);
+                let tip = (display != *name).then(|| SharedString::from(name.clone()));
+                SelectItem::choice_with_tooltip(display, tip, *name == typed, move |this, w, cx| {
+                    pick_model(this, picked.clone(), w, cx);
                 })
             })
             .collect();
@@ -893,5 +1001,69 @@ mod tests {
         assert_eq!(prefs.ai_provider, "gateway");
         assert!(prefs.ai_model.is_empty());
         assert!(config(&prefs).model.is_none());
+    }
+
+    #[test]
+    fn format_model_display_name_strips_models_prefix_and_preserves_other_providers() {
+        assert_eq!(
+            format_model_display_name("models/gemini-transcribe-1", 25),
+            "gemini-transcribe-1"
+        );
+        assert_eq!(
+            format_model_display_name("models/gemma-4-26b-a4b-it", 25),
+            "gemma-4-26b-a4b-it"
+        );
+        assert_eq!(
+            format_model_display_name("gpt-5.4-mini", 25),
+            "gpt-5.4-mini"
+        );
+        assert_eq!(
+            format_model_display_name("claude-opus-4-6", 25),
+            "claude-opus-4-6"
+        );
+        // Bare "models/" is preserved rather than producing an empty string.
+        assert_eq!(format_model_display_name("models/", 25), "models/");
+    }
+
+    #[test]
+    fn format_model_display_name_leaves_exact_fit_untouched() {
+        let exact = "nano-banana-pro-preview"; // 23 chars
+        assert_eq!(exact.chars().count(), 23);
+        assert_eq!(
+            format_model_display_name("models/nano-banana-pro-preview", 23),
+            exact
+        );
+        assert_eq!(format_model_display_name(exact, 23), exact);
+    }
+
+    #[test]
+    fn format_model_display_name_middle_truncates_long_names_with_head_and_tail() {
+        let formatted = format_model_display_name("models/gemini-robotics-er-2.5-preview", 25);
+        assert_eq!(formatted.chars().count(), 25);
+        assert!(!formatted.starts_with("models/"));
+        assert!(formatted.contains('…'));
+        assert!(formatted.starts_with("gemini-roboti"));
+        assert!(formatted.ends_with("2.5-preview"));
+
+        let claude = format_model_display_name("claude-sonnet-4-5-20250929", 23);
+        assert_eq!(claude.chars().count(), 23);
+        assert!(claude.contains('…'));
+        assert!(claude.starts_with("claude-sonne"));
+        assert!(claude.ends_with("5-20250929"));
+    }
+
+    #[test]
+    fn format_model_display_name_is_unicode_safe_and_handles_tiny_budgets() {
+        let utf8 = "models/modèle-日本語-🚀-v2-preview-long";
+        let truncated = format_model_display_name(utf8, 12);
+        assert_eq!(truncated.chars().count(), 12);
+        assert!(truncated.starts_with("modèle"));
+        assert!(truncated.contains('…'));
+        assert!(truncated.ends_with("long"));
+
+        assert_eq!(format_model_display_name(utf8, 0), "");
+        assert_eq!(format_model_display_name(utf8, 1), "…");
+        assert_eq!(format_model_display_name(utf8, 2), "m…");
+        assert_eq!(format_model_display_name(utf8, 3), "m…g");
     }
 }

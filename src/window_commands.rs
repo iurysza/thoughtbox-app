@@ -790,7 +790,6 @@ impl AppWindow {
             "text.tab" => {
                 self.editor
                     .update(cx, |ed, cx| ed.replace_selection(None, "\t", cx));
-                self.play_typing_key();
             }
             "text.tabBack" => {}
             "minimize" => w.minimize_window(),

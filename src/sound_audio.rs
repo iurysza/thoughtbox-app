@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use crate::prefs::{ResolvedScanSound, SoundPack, TypingSound};
+use crate::prefs::{ResolvedScanSound, SoundPack};
 use crate::sound::{RATE, SoundName, Tone, render as render_classic};
 
 /// Output sample rate for all clips and the real-time mixer (48 kHz stereo).
@@ -29,7 +29,7 @@ const MAX_RETIRING_BEDS: usize = 4;
 /// Auto-pause the hardware queue after this much continuous silence.
 const IDLE_PAUSE_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Every sound clip the mixer can play: classic synthesis plus 23 embedded studio assets.
+/// Every sound clip the mixer can play: classic synthesis plus 11 embedded studio assets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StudioAsset {
     ClassicTickHigh,
@@ -47,9 +47,6 @@ pub enum StudioAsset {
     RevealPrismCrystal,
     RevealWarmFilament,
     RevealTactileScanner,
-    KeyTopre(u8),
-    KeyFelt(u8),
-    KeyTypewriter(u8),
 }
 
 impl StudioAsset {
@@ -104,17 +101,6 @@ impl StudioAsset {
         }
     }
 
-    /// Resolves a round-robin sliced keystroke hit (`index` wraps over 4 distinct hits).
-    pub const fn for_typing(typing: TypingSound, index: usize) -> Option<Self> {
-        let slot = (index % 4) as u8;
-        match typing {
-            TypingSound::Off => None,
-            TypingSound::Topre => Some(Self::KeyTopre(slot)),
-            TypingSound::Felt => Some(Self::KeyFelt(slot)),
-            TypingSound::Typewriter => Some(Self::KeyTypewriter(slot)),
-        }
-    }
-
     pub const fn from_classic(name: SoundName) -> Self {
         match name {
             SoundName::TickHigh => Self::ClassicTickHigh,
@@ -137,18 +123,6 @@ impl StudioAsset {
     fn embedded_wav(self) -> Option<&'static [u8]> {
         Some(match self {
             Self::CycleMechTick => include_bytes!("../assets/sounds/cycle_mech_tick.wav"),
-            Self::KeyTopre(0) => include_bytes!("../assets/sounds/key_topre_1.wav"),
-            Self::KeyTopre(1) => include_bytes!("../assets/sounds/key_topre_2.wav"),
-            Self::KeyTopre(2) => include_bytes!("../assets/sounds/key_topre_3.wav"),
-            Self::KeyTopre(_) => include_bytes!("../assets/sounds/key_topre_4.wav"),
-            Self::KeyFelt(0) => include_bytes!("../assets/sounds/key_felt_1.wav"),
-            Self::KeyFelt(1) => include_bytes!("../assets/sounds/key_felt_2.wav"),
-            Self::KeyFelt(2) => include_bytes!("../assets/sounds/key_felt_3.wav"),
-            Self::KeyFelt(_) => include_bytes!("../assets/sounds/key_felt_4.wav"),
-            Self::KeyTypewriter(0) => include_bytes!("../assets/sounds/key_typewriter_1.wav"),
-            Self::KeyTypewriter(1) => include_bytes!("../assets/sounds/key_typewriter_2.wav"),
-            Self::KeyTypewriter(2) => include_bytes!("../assets/sounds/key_typewriter_3.wav"),
-            Self::KeyTypewriter(_) => include_bytes!("../assets/sounds/key_typewriter_4.wav"),
             _ => return None,
         })
     }

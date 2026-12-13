@@ -1,5 +1,4 @@
-//! Studio sound pack preferences: alternative cycling/ghost pack, Lab scan bed,
-//! and optional keyboard typing feedback.
+//! Studio sound pack preferences: alternative cycling/ghost pack and Lab scan bed.
 
 use serde::{Deserialize, Serialize};
 
@@ -123,30 +122,6 @@ impl ScanSound {
     }
 }
 
-/// Optional tactile keystroke sound while typing in the editor.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TypingSound {
-    #[default]
-    Off,
-    Topre,
-    Felt,
-    Typewriter,
-}
-
-impl TypingSound {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Topre, Self::Felt, Self::Typewriter];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Topre => "Topre",
-            Self::Felt => "Felt",
-            Self::Typewriter => "Typewriter",
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,13 +137,13 @@ mod tests {
             p.scan_sound.resolve(p.scan_style),
             Some(ResolvedScanSound::AirySilk)
         );
-        assert_eq!(p.typing_sound, TypingSound::Off);
 
         assert_eq!(SoundPack::ALL, [SoundPack::Classic, SoundPack::Mechanical]);
         assert_eq!(SoundPack::Classic.label(), "Classic");
         assert_eq!(SoundPack::Mechanical.label(), "Mechanical");
         assert!(p.to_json().contains("\"sound_pack\": \"classic\""));
         assert!(p.to_json().contains("\"scan_style\": \"liquid\""));
+        assert!(!p.to_json().contains("typing_sound"));
 
         assert_eq!(
             ScanSound::ALL,
@@ -184,16 +159,14 @@ mod tests {
 
         p.sound_pack = SoundPack::Mechanical;
         p.scan_sound = ScanSound::TactileScanner;
-        p.typing_sound = TypingSound::Topre;
         let json = p.to_json();
         assert!(json.contains("\"sound_pack\": \"mechanical\""));
         assert!(json.contains("\"scan_sound\": \"tactile-scanner\""));
-        assert!(json.contains("\"typing_sound\": \"topre\""));
+        assert!(!json.contains("typing_sound"));
 
         let back = Prefs::from_json(&json).unwrap();
         assert_eq!(back.sound_pack, SoundPack::Mechanical);
         assert_eq!(back.scan_sound, ScanSound::TactileScanner);
-        assert_eq!(back.typing_sound, TypingSound::Topre);
 
         for scan in ScanSound::ALL {
             p.scan_sound = scan;
@@ -265,11 +238,19 @@ mod tests {
         assert!(parsed.sound);
         assert_eq!(parsed.sound_pack, SoundPack::Classic);
         assert_eq!(parsed.scan_sound, ScanSound::Auto);
-        assert_eq!(parsed.typing_sound, TypingSound::Off);
         assert_eq!(
             parsed.scan_sound.resolve(parsed.scan_style),
             Some(ResolvedScanSound::PrismCrystal)
         );
+    }
+
+    #[test]
+    fn legacy_prefs_json_ignores_removed_typing_sound_field() {
+        let legacy = r#"{"sound": true, "sound_pack": "mechanical", "typing_sound": "topre"}"#;
+        let parsed = Prefs::from_json(legacy).expect("legacy typing_sound key must be ignored");
+        assert!(parsed.sound);
+        assert_eq!(parsed.sound_pack, SoundPack::Mechanical);
+        assert!(!parsed.to_json().contains("typing_sound"));
     }
 
     #[test]

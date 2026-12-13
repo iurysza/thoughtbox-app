@@ -1728,9 +1728,10 @@ fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) 
 fn share_post_shortcut_on_long_doc_shows_too_long_note_without_side_effects(
     cx: &mut TestAppContext,
 ) {
-    let mut prefs = Prefs::default();
-    prefs.sound = false;
-    prefs.typing_sound = thoughtbox::prefs::TypingSound::Off;
+    let prefs = Prefs {
+        sound: false,
+        ..Prefs::default()
+    };
     let body = ["Calm notes from a long morning run across Berlin."; 14].join(" ");
     assert!(body.chars().count() > 280);
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &body, prefs);

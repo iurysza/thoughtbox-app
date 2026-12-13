@@ -506,6 +506,7 @@ type SelectPick<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 pub(super) enum SelectItem<V> {
     Choice {
         label: SharedString,
+        tooltip: Option<SharedString>,
         selected: bool,
         font_family: Option<SharedString>,
         pick: SelectPick<V>,
@@ -519,8 +520,18 @@ impl<V> SelectItem<V> {
         selected: bool,
         pick: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
+        Self::choice_with_tooltip(label, None, selected, pick)
+    }
+
+    pub(super) fn choice_with_tooltip(
+        label: impl Into<SharedString>,
+        tooltip: Option<SharedString>,
+        selected: bool,
+        pick: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
         Self::Choice {
             label: label.into(),
+            tooltip,
             selected,
             font_family: None,
             pick: Rc::new(pick),
@@ -535,6 +546,7 @@ impl<V> SelectItem<V> {
     ) -> Self {
         Self::Choice {
             label: label.into(),
+            tooltip: None,
             selected,
             font_family,
             pick: Rc::new(pick),
@@ -620,6 +632,7 @@ pub(super) fn select_menu<V: 'static>(
                 .bg(look.divider),
             SelectItem::Choice {
                 label,
+                tooltip,
                 selected,
                 font_family,
                 pick,
@@ -647,6 +660,7 @@ pub(super) fn select_menu<V: 'static>(
                     .text_color(look.text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(look.menu_hover_bg))
+                    .when_some(tooltip, crate::design::motion::with_tooltip)
                     .child(
                         div()
                             .w(px(14.0))

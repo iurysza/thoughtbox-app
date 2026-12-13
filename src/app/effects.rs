@@ -251,29 +251,6 @@ impl EffectsPort {
         }
     }
 
-    pub(crate) fn play_typing(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
-        if !prefs.sound || prefs.typing_sound == crate::prefs::TypingSound::Off {
-            return;
-        }
-        match self {
-            Self::Live { .. } => {
-                sound.play_typing(prefs.typing_sound);
-            }
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                {
-                    let name = match prefs.typing_sound {
-                        crate::prefs::TypingSound::Off => return,
-                        crate::prefs::TypingSound::Topre => "key-topre",
-                        crate::prefs::TypingSound::Felt => "key-felt",
-                        crate::prefs::TypingSound::Typewriter => "key-typewriter",
-                    };
-                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
-                }
-            }
-        }
-    }
-
     pub(crate) fn start_scan_bed(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
         if !prefs.sound {
             return;

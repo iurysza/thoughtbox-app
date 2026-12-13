@@ -19,7 +19,7 @@ use super::widgets::{
 };
 use crate::app::SharedApp;
 use crate::chrome::palette_from_theme;
-use crate::prefs::{Prefs, ScanSound, SoundPack, TypingSound};
+use crate::prefs::{Prefs, ScanSound, SoundPack};
 use crate::share::{self, ObsidianVault};
 use crate::sound::{Sound, Tone};
 use crate::text_field::{TextField, TextFieldEvent};
@@ -229,7 +229,6 @@ enum GeneralMenu {
     Vault,
     SoundPack,
     ScanSound,
-    TypingSound,
 }
 
 /// State of the General page that outlives one render.
@@ -309,7 +308,6 @@ impl GeneralPage {
             "vault" => GeneralMenu::Vault,
             "sound-pack" => GeneralMenu::SoundPack,
             "scan-sound" => GeneralMenu::ScanSound,
-            "typing-sound" => GeneralMenu::TypingSound,
             _ => GeneralMenu::Closed,
         };
     }
@@ -595,45 +593,6 @@ fn sound_card(
                 };
             },
             cx,
-        ));
-
-        let mut typing_items = Vec::new();
-        for (i, typing) in TypingSound::ALL.into_iter().enumerate() {
-            if i == 1 {
-                typing_items.push(SelectItem::Separator);
-            }
-            typing_items.push(SelectItem::choice(
-                typing.label(),
-                prefs.typing_sound == typing,
-                move |this: &mut SettingsWindow, _, cx| {
-                    this.change(cx, |p| p.typing_sound = typing);
-                    let next = snapshot(this);
-                    this.shared
-                        .effects
-                        .sync_sound_enabled(&mut this.general.sound, next.sound);
-                    this.shared.effects.play_typing(&next, &this.general.sound);
-                },
-            ));
-        }
-        rows.push(setting_row(
-            look,
-            "Typing sound",
-            "Keystroke feedback while writing in the editor.",
-            select(
-                look,
-                "general-typing-sound",
-                prefs.typing_sound.label().into(),
-                page.menu == GeneralMenu::TypingSound,
-                typing_items,
-                |this, open, _| {
-                    this.general.menu = if open {
-                        GeneralMenu::TypingSound
-                    } else {
-                        GeneralMenu::Closed
-                    };
-                },
-                cx,
-            ),
         ));
     }
 

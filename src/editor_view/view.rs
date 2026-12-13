@@ -59,7 +59,6 @@ pub(super) struct CachedDoc {
 #[derive(Clone, Debug)]
 pub enum EditorViewEvent {
     Edited,
-    TypedKey,
     SelectionChanged,
     ContextMenu { position: Point<Pixels> },
     InvokeCommand(String),
@@ -1093,18 +1092,12 @@ impl EntityInputHandler for EditorView {
             self.sync_list_len();
             self.reveal_caret();
             if changed {
-                if !s.is_empty() && s.chars().count() <= 4 {
-                    cx.emit(EditorViewEvent::TypedKey);
-                }
                 cx.emit(EditorViewEvent::Edited);
             }
             cx.notify();
             return;
         }
         self.replace_selection(r, s, cx);
-        if !s.is_empty() && s.chars().count() <= 4 {
-            cx.emit(EditorViewEvent::TypedKey);
-        }
     }
 
     fn replace_and_mark_text_in_range(

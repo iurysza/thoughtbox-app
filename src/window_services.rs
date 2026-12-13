@@ -29,10 +29,6 @@ impl AppWindow {
         self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
     }
 
-    pub(crate) fn play_typing_key(&self) {
-        self.app.effects.play_typing(&self.prefs, &self.sound);
-    }
-
     pub(crate) fn ai_client(&self) -> ai_client::AiClient {
         let cfg = crate::ui::settings::ai_config(&self.prefs);
         self.app.effects.ai_client(&cfg)
