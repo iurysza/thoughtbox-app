@@ -1977,3 +1977,285 @@ fn slice2_ai_alternatives_reduced_motion_bypasses_stagger_animation(cx: &mut Tes
         "Motion::Reduced must bypass AI staggered entrance animation"
     );
 }
+
+/// Reproduces the exact 4-screenshot Word -> Sentence -> Word -> Sentence regression:
+/// 1. Word scope: add 'something' on 'what', then enter a duplicate draft 'what' (populates
+///    `draft_buffer`) before tabbing to Sentence.
+/// 2. Sentence scope: verify singleton draft row is present with empty field (zero stale text
+///    leak), stays visible when stepping Up/Down, and adding short period-less 'what' keeps
+///    both Sentence variants intact even with a following sentence.
+/// 3. Shift+Tab back to Word and Tab back to Sentence: never swallows the next sentence,
+///    never loses Sentence or inner Word variants, and cycling inner Word keeps Sentence in sync.
+#[gpui::test]
+fn slice2_alternatives_four_screenshot_word_sentence_roundtrip_and_zero_leak(
+    cx: &mut TestAppContext,
+) {
+    use thoughtbox::state::RowKind;
+
+    let body = "what My goal wasn't to predict the future, just to get a clearer picture of the trajectory. Second sentence stays untouched.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let word_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(ws, 0.."what".len(), app_cx)
+        })
+        .expect("window open")
+        .expect("word bounds");
+    click_at(
+        &mut vcx,
+        point(
+            word_bounds.origin.x + word_bounds.size.width * 0.5,
+            word_bounds.origin.y + word_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    // 1. Word scope: add "something" -> ["what", "something"], active = "something".
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    for ch in "something".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    let word_snap = snap(&mut vcx, handle);
+    assert_eq!(word_snap.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        word_snap
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["what", "something"]
+    );
+
+    // Typing a duplicate ("what") char-by-char must NOT leave a stale partial variant ("wha")
+    // behind; it collapses back to a draft row and activates the matching variant.
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("what");
+    assert_eq!(
+        snap(&mut vcx, handle)
+            .sidebar_rows
+            .iter()
+            .filter(|r| r.kind != RowKind::Draft)
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["what", "something"],
+        "duplicate char-by-char typing must never leave a partial 'wha' variant"
+    );
+
+    // Return to active "something" while `draft_buffer` still holds uncommitted "what"
+    // from the duplicate draft row above, then switch to Sentence.
+    vcx.simulate_keystrokes("up");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("something")
+    );
+
+    // 2. Tab to Sentence: must show singleton Sentence + empty draft row with ZERO leaked text.
+    vcx.simulate_keystrokes("tab");
+    let sent_single = snap(&mut vcx, handle);
+    assert_eq!(sent_single.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(sent_single.focus, FocusTarget::AlternativesRow(1));
+    assert_eq!(
+        sent_single.sidebar_input_text.as_deref(),
+        Some(""),
+        "Sentence draft field must start empty with zero stale text leaked from Word"
+    );
+    assert_eq!(
+        sent_single
+            .sidebar_rows
+            .iter()
+            .map(|r| (r.kind, r.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                RowKind::Variant,
+                "something My goal wasn't to predict the future, just to get a clearer picture of the trajectory."
+            ),
+            (RowKind::Draft, ""),
+        ]
+    );
+
+    // Stepping Up on a singleton Sentence keeps the empty draft row visible; Down returns to it.
+    vcx.simulate_keystrokes("up");
+    let sent_up = snap(&mut vcx, handle);
+    assert_eq!(sent_up.focus, FocusTarget::AlternativesRow(0));
+    assert_eq!(
+        sent_up.sidebar_rows.len(),
+        2,
+        "singleton Sentence must keep its empty draft row visible when stepping Up"
+    );
+    assert_eq!(sent_up.sidebar_rows[1].kind, RowKind::Draft);
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(1)
+    );
+
+    // 3. Type short period-less Sentence alternative "what" (while a 2nd sentence follows).
+    for ch in "what".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    let sent_two = snap(&mut vcx, handle);
+    assert_eq!(
+        sent_two
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "something My goal wasn't to predict the future, just to get a clearer picture of the trajectory.",
+            "what"
+        ]
+    );
+    assert_eq!(
+        sent_two.markdown.trim(),
+        "what Second sentence stays untouched."
+    );
+
+    // 4. Shift+Tab back to Word -> shows singleton ["what", ""] inside Sentence 1.
+    vcx.simulate_keystrokes("shift-tab");
+    let word_on_what = snap(&mut vcx, handle);
+    assert_eq!(word_on_what.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        word_on_what
+            .sidebar_rows
+            .iter()
+            .map(|r| (r.kind, r.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(RowKind::Variant, "what"), (RowKind::Draft, "")]
+    );
+
+    // 5. Tab back to Sentence -> MUST resolve the existing 2-variant Sentence group (never
+    //    swallowing " Second sentence stays untouched.")!
+    vcx.simulate_keystrokes("tab");
+    let back_to_sent = snap(&mut vcx, handle);
+    assert_eq!(back_to_sent.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        back_to_sent
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "something My goal wasn't to predict the future, just to get a clearer picture of the trajectory.",
+            "what"
+        ]
+    );
+
+    // 6. Step Up to Sentence variant 0, then Shift+Tab to Word -> original ["what", "something"]
+    //    is 100% restored, and switching Word back to "what" live-syncs Sentence variant 0!
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_keystrokes("shift-tab");
+    let restored_word = snap(&mut vcx, handle);
+    assert_eq!(restored_word.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        restored_word
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["what", "something"]
+    );
+
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_keystrokes("tab");
+    let synced_sent = snap(&mut vcx, handle);
+    assert_eq!(synced_sent.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        synced_sent
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "what My goal wasn't to predict the future, just to get a clearer picture of the trajectory.",
+            "what"
+        ]
+    );
+}
+
+/// Deep word offset + short Sentence replacement ("what") must stay anchored inside Sentence 1
+/// across `Sentence -> Paragraph -> Word -> Sentence` (never drifting into Sentence 2), and
+/// `Cmd+Z` inside the Alternatives panel must delegate to document undo without popping stale
+/// `TextField` text from a prior scope.
+#[gpui::test]
+fn slice2_alternatives_deeper_spot_short_sentence_and_panel_undo_delegate(cx: &mut TestAppContext) {
+    let body = "A very long first sentence with something inside. Second sentence here.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let word_start = body.find("something").expect("word in fixture");
+    let word_bounds = handle
+        .update(&mut vcx, |ws, _w, app_cx| {
+            test_support::editor_text_bounds(
+                ws,
+                word_start..(word_start + "something".len()),
+                app_cx,
+            )
+        })
+        .expect("window open")
+        .expect("word bounds");
+    click_at(
+        &mut vcx,
+        point(
+            word_bounds.origin.x + word_bounds.size.width * 0.5,
+            word_bounds.origin.y + word_bounds.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    for ch in "anything".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+
+    // Tab to Sentence and replace Sentence 1 with short "what" (len 4 < offset 32).
+    vcx.simulate_keystrokes("tab");
+    for ch in "what".chars() {
+        vcx.simulate_input(&ch.to_string());
+    }
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim(),
+        "what Second sentence here."
+    );
+
+    // Tab to Paragraph -> Tab to Word: must target "what" inside Sentence 1, NOT "here" in Sentence 2!
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Paragraph)
+    );
+    vcx.simulate_keystrokes("tab");
+    let word_after_cycle = snap(&mut vcx, handle);
+    assert_eq!(word_after_cycle.alternatives_scope, Some(AltScope::Word));
+    assert_eq!(
+        word_after_cycle
+            .sidebar_rows
+            .first()
+            .map(|r| r.text.as_str()),
+        Some("what"),
+        "Word after Sentence->Paragraph->Word must stay inside Sentence 1 ('what'), got {:?}",
+        word_after_cycle.sidebar_rows
+    );
+
+    // Tab back to Sentence -> still has both Sentence 1 variants; Cmd+Z delegates to document undo.
+    vcx.simulate_keystrokes("tab");
+    let sent_again = snap(&mut vcx, handle);
+    assert_eq!(sent_again.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        sent_again
+            .sidebar_rows
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["A very long first sentence with anything inside.", "what"]
+    );
+
+    vcx.simulate_keystrokes("cmd-z");
+    let undone = snap(&mut vcx, handle);
+    assert!(
+        undone
+            .markdown
+            .contains("A very long first sentence with anything inside."),
+        "Cmd+Z in Alternatives panel must undo the Sentence addition in the document, got {:?}",
+        undone.markdown
+    );
+}

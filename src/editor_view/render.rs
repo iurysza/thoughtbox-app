@@ -243,12 +243,16 @@ impl EditorView {
             let sentence_line_color =
                 hsla_hex_alpha(palette.sentence_dot, prefs::strength::SENTENCE_LINE);
             let ring_color = hsla_hex(palette.ring);
+            let mut painted_active_inline = false;
             for g in groups {
                 if matches!(g.scope, Scope::Paragraph)
                     || g.range.end <= start
                     || g.range.start >= block_end
                 {
                     continue;
+                }
+                if self.opts.active_panel_vid.as_deref() == Some(g.id.as_str()) {
+                    painted_active_inline = true;
                 }
                 let lo = g.range.start.saturating_sub(start).min(text.len());
                 let hi = g.range.end.saturating_sub(start).min(text.len());
@@ -267,6 +271,37 @@ impl EditorView {
                     dot_color,
                     ring_color,
                 });
+            }
+            // Show underline + dots for an active singleton Word/Sentence panel target too
+            // (`panel.js:250-253`, matching Paragraph singletons below).
+            if !painted_active_inline
+                && let Some(active_vid) = self.opts.active_panel_vid.as_deref()
+                && let Some(group) = self.doc.groups().get(active_vid)
+                && matches!(group.scope, Scope::Word | Scope::Sentence)
+                && let Some(range) = self.doc.group_range(active_vid)
+                && range.end > start
+                && range.start < block_end
+            {
+                let count = dots_for(active_vid, group.variants.len());
+                if count >= 2 {
+                    let lo = range.start.saturating_sub(start).min(text.len());
+                    let hi = range.end.saturating_sub(start).min(text.len());
+                    let (line_color, dot_color) = match group.scope {
+                        Scope::Word => (word_line_color, accent_hsla),
+                        Scope::Sentence => (sentence_line_color, hsla_hex(palette.sentence_dot)),
+                        Scope::Paragraph => unreachable!(),
+                    };
+                    el.alts.push(AltMark {
+                        seed: active_vid.to_string(),
+                        range: lo..hi,
+                        scope: group.scope,
+                        variants: count,
+                        active: group.active,
+                        line_color,
+                        dot_color,
+                        ring_color,
+                    });
+                }
             }
             if let Some(gid) = block.group.as_deref()
                 && let Some(group) = self.doc.groups().get(gid)

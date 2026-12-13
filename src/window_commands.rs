@@ -217,20 +217,27 @@ impl AppWindow {
                 } else {
                     let created = self.editor.update(cx, |ed, _| {
                         let id = ed.doc_mut().create_group()?;
-                        let (single, active) = ed
+                        let (scope, single, active) = ed
                             .doc()
                             .groups()
                             .get(&id)
-                            .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                            .map_or((Scope::Word, true, 0), |g| {
+                                (g.scope, g.variants.len() == 1, g.active)
+                            });
                         let spot = ed
                             .doc()
                             .group_place(&id)
                             .map(|p| editor::Pos::new(p.block, p.start));
                         ed.doc_mut().exit_vim_visual();
-                        Some((id, single, active, spot))
+                        Some((id, scope, single, active, spot))
                     });
-                    if let Some((vid, single, active, spot)) = created {
-                        let fx = self.ui.open_alternatives_at(vid, single, active, spot);
+                    if let Some((vid, scope, single, active, spot)) = created {
+                        let fx = self
+                            .ui
+                            .open_alternatives_at(vid.clone(), single, active, spot);
+                        if let Some(alt) = self.ui.active_alternatives_mut() {
+                            alt.set_scope_vid(scope, vid);
+                        }
                         self.apply_effects(fx, w, cx);
                     }
                 }
@@ -243,9 +250,21 @@ impl AppWindow {
                     "alternatives.scope.paragraph" => Scope::Paragraph,
                     _ => Scope::Word,
                 };
-                let (old_vid, existing_spot) = match self.ui.active_alternatives() {
-                    Some(alt) => (Some(alt.vid.clone()), alt.spot),
-                    None => (None, None),
+                let (
+                    old_vid,
+                    existing_spot,
+                    remembered_target,
+                    remembered_sentence,
+                    remembered_para,
+                ) = match self.ui.active_alternatives() {
+                    Some(alt) => (
+                        Some(alt.vid.clone()),
+                        alt.spot,
+                        alt.scope_vid(scope).map(str::to_string),
+                        alt.scope_vid(Scope::Sentence).map(str::to_string),
+                        alt.scope_vid(Scope::Paragraph).map(str::to_string),
+                    ),
+                    None => (None, None, None, None, None),
                 };
                 let already_same_scope = old_vid.as_deref().is_some_and(|vid| {
                     self.editor
@@ -269,11 +288,57 @@ impl AppWindow {
                 });
                 // Resolve/create the target scope BEFORE releasing any previous singleton so
                 // inner multi-variant groups remain intact and a failed lookup never leaves a
-                // dangling panel vid. `open_alternatives_at` releases `old_vid` if singleton.
+                // dangling panel vid. `rescope_alternatives_at` releases `old_vid` if singleton.
                 let created = self.editor.update(cx, |ed, _| {
-                    let id = match anchor_spot {
-                        Some(pos) => ed.doc_mut().create_group_at_with_scope(pos, scope)?,
-                        None => ed.doc_mut().create_group_with_scope(scope)?,
+                    // 1. If this panel session already visited a group at `scope` that is
+                    //    currently live on the page (e.g. a Sentence whose active variant
+                    //    shrank to `"what"` or an inner Word restored by switching Sentence
+                    //    back to variant 0), return directly to that exact group.
+                    let reused = remembered_target.as_deref().and_then(|vid| {
+                        let g = ed.doc().groups().get(vid)?;
+                        (g.scope == scope && ed.doc().group_place(vid).is_some())
+                            .then(|| vid.to_string())
+                    });
+                    let id = match reused {
+                        Some(vid) => vid,
+                        None => match anchor_spot {
+                            Some(mut pos) => {
+                                // When narrowing into Word/Sentence after an outer variant
+                                // shrank shorter than `anchor_spot`, clamp the lookup offset
+                                // inside the active enclosing group so we never drift into
+                                // a following sentence or word.
+                                let enclosing = match scope {
+                                    Scope::Word => remembered_sentence
+                                        .as_deref()
+                                        .and_then(|v| ed.doc().group_place(v))
+                                        .or_else(|| {
+                                            old_vid.as_deref().and_then(|v| ed.doc().group_place(v))
+                                        })
+                                        .or_else(|| {
+                                            remembered_para
+                                                .as_deref()
+                                                .and_then(|v| ed.doc().group_place(v))
+                                        }),
+                                    Scope::Sentence => old_vid
+                                        .as_deref()
+                                        .and_then(|v| ed.doc().group_place(v))
+                                        .or_else(|| {
+                                            remembered_para
+                                                .as_deref()
+                                                .and_then(|v| ed.doc().group_place(v))
+                                        }),
+                                    Scope::Paragraph => None,
+                                };
+                                if let Some(bound) = enclosing
+                                    && bound.block == pos.block
+                                    && (pos.offset < bound.start || pos.offset > bound.end)
+                                {
+                                    pos.offset = bound.start;
+                                }
+                                ed.doc_mut().create_group_at_with_scope(pos, scope)?
+                            }
+                            None => ed.doc_mut().create_group_with_scope(scope)?,
+                        },
                     };
                     let (single, active) = ed
                         .doc()
@@ -288,7 +353,9 @@ impl AppWindow {
                     Some((id, single, active, next_spot))
                 });
                 if let Some((vid, single, active, next_spot)) = created {
-                    let fx = self.ui.open_alternatives_at(vid, single, active, next_spot);
+                    let fx = self
+                        .ui
+                        .rescope_alternatives_at(vid, scope, single, active, next_spot);
                     self.apply_effects(fx, w, cx);
                 }
             }
@@ -698,7 +765,7 @@ impl AppWindow {
                     }
                     r
                 }) {
-                    self.sync_sidebar_props(cx);
+                    self.sync_alternatives_after_history(w, cx);
                     self.after_edit(cx);
                 }
             }
@@ -711,7 +778,7 @@ impl AppWindow {
                     }
                     r
                 }) {
-                    self.sync_sidebar_props(cx);
+                    self.sync_alternatives_after_history(w, cx);
                     self.after_edit(cx);
                 }
             }

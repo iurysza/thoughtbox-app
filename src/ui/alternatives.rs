@@ -23,7 +23,7 @@ use crate::design::{
 };
 use crate::prefs::{Motion as PrefsMotion, Prefs};
 use crate::state::{AltScope, RowKind, SidebarRow};
-use crate::text_field::{TextField, TextFieldEvent};
+use crate::text_field::{TextField, TextFieldEvent, UndoPolicy};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AlternativesEvent {
@@ -36,6 +36,13 @@ pub enum AlternativesEvent {
         vid: String,
         row: usize,
         step_after: isize,
+    },
+    /// Clearing a variant row (or editing it to match an existing variant) removes it live
+    /// and turns the focused row into the draft row holding `kept_text` (`panel.ts:311-323`).
+    RemoveVariantToDraft {
+        vid: String,
+        row: usize,
+        kept_text: String,
     },
     AddVariant {
         vid: String,
@@ -73,6 +80,7 @@ pub struct AlternativesProps {
     pub ai_flags: Vec<bool>,
     pub active_variant: usize,
     pub focused_row: usize,
+    pub has_draft: bool,
     pub asking: bool,
     pub status_message: Option<String>,
 }
@@ -92,6 +100,7 @@ impl Default for AlternativesProps {
             ai_flags: Vec::new(),
             active_variant: 0,
             focused_row: 0,
+            has_draft: false,
             asking: false,
             status_message: None,
         }
@@ -166,6 +175,7 @@ impl AlternativesPanel {
         let field = cx.new(|cx| {
             let mut tf = TextField::new(palette, cx);
             tf.set_wrap(true);
+            tf.set_undo_policy(UndoPolicy::DelegateToOwner);
             tf.apply_palette(
                 palette,
                 prefs.font.clone(),
@@ -218,6 +228,10 @@ impl AlternativesPanel {
         &self.draft_buffer
     }
 
+    pub fn set_draft_buffer(&mut self, text: impl Into<String>) {
+        self.draft_buffer = text.into();
+    }
+
     pub fn clear_draft_buffer(&mut self) {
         self.draft_buffer.clear();
     }
@@ -232,7 +246,7 @@ impl AlternativesPanel {
             return 0;
         }
         let base = self.props.variants.len();
-        if self.props.focused_row >= base || self.props.asking {
+        if self.props.has_draft || self.props.focused_row >= base || self.props.asking {
             base + 1
         } else {
             base
@@ -264,11 +278,17 @@ impl AlternativesPanel {
                 },
             })
             .collect();
-        // The draft bullet exists only while it is being typed into (after Return / opening a
-        // fresh group): 3 alternatives = 3 bullets, no dangling trailing dot.
-        if self.props.focused_row >= self.props.variants.len() || self.props.asking {
+        // The draft bullet exists while `has_draft` is true (singleton open, Return, emptied
+        // row) or while asking AI: N saved alternatives = N bullets, no dangling trailing dot.
+        let is_draft_focused = self.props.focused_row >= self.props.variants.len();
+        if self.props.has_draft || is_draft_focused || self.props.asking {
+            let text = if is_draft_focused {
+                self.field.read(cx).text().to_string()
+            } else {
+                self.draft_buffer.clone()
+            };
             rows.push(SidebarRow {
-                text: self.field.read(cx).text().to_string(),
+                text,
                 kind: RowKind::Draft,
             });
         }
@@ -442,8 +462,8 @@ impl AlternativesPanel {
         let row = self.props.focused_row;
         match ev {
             TextFieldEvent::Changed(text) => {
+                let trimmed = text.trim();
                 if row >= variant_count {
-                    let trimmed = text.trim();
                     if trimmed == "??" {
                         self.draft_buffer.clear();
                         self.field.update(cx, |f, cx| f.set_text_to_end("", cx));
@@ -461,7 +481,40 @@ impl AlternativesPanel {
                             text: trimmed.to_string(),
                         });
                     }
-                } else if !text.trim().is_empty() {
+                } else if trimmed == "??" && variant_count > 1 {
+                    self.draft_buffer.clear();
+                    self.field.update(cx, |f, cx| f.set_text_to_end("", cx));
+                    cx.emit(AlternativesEvent::RemoveVariantToDraft {
+                        vid,
+                        row,
+                        kept_text: String::new(),
+                    });
+                    cx.emit(AlternativesEvent::AskAi);
+                } else if trimmed.is_empty() {
+                    if variant_count > 1 {
+                        self.draft_buffer.clear();
+                        cx.emit(AlternativesEvent::RemoveVariantToDraft {
+                            vid,
+                            row,
+                            kept_text: String::new(),
+                        });
+                    }
+                } else if self
+                    .props
+                    .variants
+                    .iter()
+                    .enumerate()
+                    .any(|(i, v)| i != row && v == trimmed)
+                {
+                    if variant_count > 1 {
+                        self.draft_buffer = text.clone();
+                        cx.emit(AlternativesEvent::RemoveVariantToDraft {
+                            vid,
+                            row,
+                            kept_text: text.clone(),
+                        });
+                    }
+                } else {
                     cx.emit(AlternativesEvent::EditVariant {
                         vid,
                         row,
@@ -557,10 +610,13 @@ impl AlternativesPanel {
             TextFieldEvent::Cancel => {
                 cx.emit(AlternativesEvent::Close);
             }
-            TextFieldEvent::ShiftSubmit
-            | TextFieldEvent::FocusIn
-            | TextFieldEvent::Undo
-            | TextFieldEvent::Redo => {}
+            TextFieldEvent::Undo => {
+                cx.emit(AlternativesEvent::GlobalCommand("undo".into()));
+            }
+            TextFieldEvent::Redo => {
+                cx.emit(AlternativesEvent::GlobalCommand("redo".into()));
+            }
+            TextFieldEvent::ShiftSubmit | TextFieldEvent::FocusIn => {}
         }
     }
 }
@@ -926,10 +982,15 @@ impl Render for AlternativesPanel {
                 .w_full()
                 .min_h(px(22.0 * scale))
                 .cursor_text()
+                .font_family(self.props.prefs.font.clone())
+                .text_size(px(15.0 * scale))
+                .line_height(px(22.0 * scale))
+                .text_color(palette.dim_text_hsla())
+                .child(self.draft_buffer.clone())
                 .into_any_element()
         };
 
-        if is_draft_focused || self.props.asking {
+        if self.props.has_draft || is_draft_focused || self.props.asking {
             rows = rows.child(
                 div()
                     .relative()
@@ -939,8 +1000,11 @@ impl Render for AlternativesPanel {
                     .py(px(4.9))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, _, _, cx| {
+                        cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
+                            if !is_draft_focused {
+                                cx.emit(AlternativesEvent::FocusDraftRow);
+                            }
                         }),
                     )
                     .child(draft_marker)

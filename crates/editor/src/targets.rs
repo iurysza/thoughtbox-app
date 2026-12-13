@@ -32,17 +32,20 @@ fn inline_group_at_scope(
     scope: Scope,
 ) -> Option<String> {
     let mut at = 0;
+    let mut edge_match: Option<String> = None;
     for piece in &block.runs {
         let end = at + piece.text.len();
-        if let Some(v) = run_vid_for_scope(piece, groups, scope)
-            && at <= offset
-            && offset <= end
-        {
-            return Some(v.to_string());
+        if let Some(v) = run_vid_for_scope(piece, groups, scope) {
+            if at <= offset && offset < end {
+                return Some(v.to_string());
+            }
+            if offset == end && edge_match.is_none() {
+                edge_match = Some(v.to_string());
+            }
         }
         at = end;
     }
-    None
+    edge_match
 }
 
 fn inline_group_over_scope(
@@ -124,6 +127,9 @@ pub fn resolve_target(
     }
     let (mut from, mut to) = (start.offset, end.offset);
     if let Some(scope) = scope {
+        if let Some(v) = inline_group_at_scope(block, groups, from, scope) {
+            return existing(&v);
+        }
         let around = if scope == Scope::Sentence {
             sentence_at(&text, from)
         } else {

@@ -347,6 +347,8 @@ impl TextField {
         self.reversed = false;
         self.at_row_end = false;
         self.marked = None;
+        self.undo.clear();
+        self.redo.clear();
         cx.notify();
     }
 

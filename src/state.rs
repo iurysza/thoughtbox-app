@@ -318,10 +318,18 @@ pub struct AltPanelState {
     pub vid: String,
     pub phase: AltPanelPhase,
     pub focused_row: usize,
+    /// Explicit empty draft bullet visibility (matches `panel-state.ts` `draft` flag).
+    /// True on fresh singleton open, after `Enter`, or after emptying a variant row; stays
+    /// true when stepping up/down so a singleton group never loses its draft row.
+    pub has_draft: bool,
     pub status_message: Option<String>,
     /// Anchor position where the panel opened so cycling `Word -> Sentence -> Paragraph -> Word`
     /// always returns to the same word even if variants grow/shrink or outer scopes wrap it.
     pub spot: Option<editor::Pos>,
+    /// Most recently visited group id per `[Word, Sentence, Paragraph]` within this panel
+    /// session so rescoping stays anchored inside the same sentence/word even when a variant
+    /// shrinks shorter than `spot`.
+    pub scope_vids: [Option<String>; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,6 +339,14 @@ pub enum AltPanelPhase {
 }
 
 impl AltPanelState {
+    fn scope_index(scope: Scope) -> usize {
+        match scope {
+            Scope::Word => 0,
+            Scope::Sentence => 1,
+            Scope::Paragraph => 2,
+        }
+    }
+
     pub fn open(vid: String, single_variant: bool) -> Self {
         Self::open_at(vid, single_variant, 0, None)
     }
@@ -345,9 +361,19 @@ impl AltPanelState {
             vid,
             phase: AltPanelPhase::Browsing,
             focused_row: if single_variant { 1 } else { active_variant },
+            has_draft: single_variant,
             status_message: None,
             spot,
+            scope_vids: [None, None, None],
         }
+    }
+
+    pub fn set_scope_vid(&mut self, scope: Scope, vid: String) {
+        self.scope_vids[Self::scope_index(scope)] = Some(vid);
+    }
+
+    pub fn scope_vid(&self, scope: Scope) -> Option<&str> {
+        self.scope_vids[Self::scope_index(scope)].as_deref()
     }
 
     pub fn is_asking(&self) -> bool {
@@ -551,7 +577,40 @@ impl UiState {
         active_variant: usize,
         spot: Option<editor::Pos>,
     ) -> Vec<UiEffect> {
+        self.open_alternatives_scoped(vid, None, single_variant, active_variant, spot, false)
+    }
+
+    /// Rescopes the open Alternatives panel to `scope` while preserving the session's
+    /// remembered per-scope group ids (`scope_vids`) and releasing the previous singleton.
+    pub fn rescope_alternatives_at(
+        &mut self,
+        vid: String,
+        scope: Scope,
+        single_variant: bool,
+        active_variant: usize,
+        spot: Option<editor::Pos>,
+    ) -> Vec<UiEffect> {
+        self.open_alternatives_scoped(vid, Some(scope), single_variant, active_variant, spot, true)
+    }
+
+    fn open_alternatives_scoped(
+        &mut self,
+        vid: String,
+        scope: Option<Scope>,
+        single_variant: bool,
+        active_variant: usize,
+        spot: Option<editor::Pos>,
+        preserve_scope_vids: bool,
+    ) -> Vec<UiEffect> {
         let mut effects = Vec::new();
+        let prev_scope_vids = if preserve_scope_vids {
+            self.left_drawer
+                .as_ref()
+                .map(|p| p.scope_vids.clone())
+                .unwrap_or([None, None, None])
+        } else {
+            [None, None, None]
+        };
         if let Some(prev) = &self.left_drawer
             && prev.vid != vid
         {
@@ -559,7 +618,11 @@ impl UiState {
         }
         self.read = false;
         self.overlay = ActiveOverlay::None;
-        let state = AltPanelState::open_at(vid, single_variant, active_variant, spot);
+        let mut state = AltPanelState::open_at(vid.clone(), single_variant, active_variant, spot);
+        state.scope_vids = prev_scope_vids;
+        if let Some(sc) = scope {
+            state.set_scope_vid(sc, vid);
+        }
         let target = FocusTarget::AlternativesRow(state.focused_row);
         self.left_drawer = Some(state);
         effects.push(UiEffect::Focus(target));

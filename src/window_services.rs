@@ -67,59 +67,111 @@ impl AppWindow {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut focus_targets = Vec::new();
         for fx in effects {
             match fx {
                 UiEffect::ReleaseSingletonGroup(vid) => {
-                    self.editor.update(cx, |ed, _| {
-                        ed.doc_mut().release_singleton_group(&vid);
+                    self.editor.update(cx, |ed, cx| {
+                        if ed.doc_mut().release_singleton_group(&vid) {
+                            cx.notify();
+                        }
                     });
                 }
-                UiEffect::Focus(target) => match target {
-                    FocusTarget::Editor => {
-                        self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+                UiEffect::Focus(target) => focus_targets.push(target),
+            }
+        }
+        // Push updated sidebar props BEFORE syncing field text so `AlternativesPanel::sync_props`
+        // clears any previous group's `draft_buffer` on `vid` change instead of leaking it into
+        // the newly targeted scope's empty draft row.
+        self.sync_sidebar_props(cx);
+        for target in focus_targets {
+            match target {
+                FocusTarget::Editor => {
+                    self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+                }
+                FocusTarget::PaletteField => {
+                    self.palette_field.update(cx, |f, cx| f.focus_end(w, cx));
+                }
+                FocusTarget::LinkField => {
+                    self.link_field.update(cx, |f, cx| f.focus_end(w, cx));
+                }
+                FocusTarget::OverlayCard => self.settings_focus.focus(w, cx),
+                FocusTarget::AlternativesRow(row) => {
+                    if let Some(prev) = self.overlay_return_focus.take()
+                        && Kind::from_state(&self.ui.overlay).is_none()
+                    {
+                        prev.focus(w, cx);
+                        continue;
                     }
-                    FocusTarget::PaletteField => {
-                        self.palette_field.update(cx, |f, cx| f.focus_end(w, cx));
+                    if let Some(alt) = self.ui.active_alternatives_mut() {
+                        alt.focused_row = row;
                     }
-                    FocusTarget::LinkField => {
-                        self.link_field.update(cx, |f, cx| f.focus_end(w, cx));
+                    self.sync_alt_field_text(cx);
+                    self.alternatives_panel
+                        .update(cx, |p, cx| p.focus_field(w, cx));
+                }
+                FocusTarget::OverflowField => {
+                    if let Some(prev) = self.overlay_return_focus.take()
+                        && Kind::from_state(&self.ui.overlay).is_none()
+                    {
+                        prev.focus(w, cx);
+                        continue;
                     }
-                    FocusTarget::OverlayCard => self.settings_focus.focus(w, cx),
-                    FocusTarget::AlternativesRow(row) => {
-                        if let Some(prev) = self.overlay_return_focus.take()
-                            && Kind::from_state(&self.ui.overlay).is_none()
-                        {
-                            prev.focus(w, cx);
-                            continue;
-                        }
-                        if let Some(alt) = self.ui.active_alternatives_mut() {
-                            alt.focused_row = row;
-                        }
-                        self.sync_alt_field_text(cx);
-                        self.alternatives_panel
-                            .update(cx, |p, cx| p.focus_field(w, cx));
-                    }
-                    FocusTarget::OverflowField => {
-                        if let Some(prev) = self.overlay_return_focus.take()
-                            && Kind::from_state(&self.ui.overlay).is_none()
-                        {
-                            prev.focus(w, cx);
-                            continue;
-                        }
-                        self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
-                    }
-                    FocusTarget::LabMenu => {
-                        self.lab_menu_view.update(cx, |v, cx| v.focus(w, cx));
-                    }
-                    FocusTarget::LabCard => {
-                        self.lab_card_view
-                            .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
-                    }
-                },
+                    self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
+                }
+                FocusTarget::LabMenu => {
+                    self.lab_menu_view.update(cx, |v, cx| v.focus(w, cx));
+                }
+                FocusTarget::LabCard => {
+                    self.lab_card_view
+                        .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
+                }
             }
         }
         self.sync_overlay(w, cx);
         self.sync_sidebar_props(cx);
+    }
+
+    pub(crate) fn sync_alternatives_after_history(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vid) = self.ui.active_alternatives().map(|a| a.vid.clone()) else {
+            self.sync_sidebar_props(cx);
+            return;
+        };
+        let group_state = self
+            .editor
+            .read(cx)
+            .doc()
+            .groups()
+            .get(&vid)
+            .map(|g| (g.variants.len(), g.active));
+        match group_state {
+            None => {
+                let fx = self.ui.close_alternatives();
+                self.apply_effects(fx, w, cx);
+            }
+            Some((variant_count, active)) => {
+                if let Some(alt) = self.ui.active_alternatives_mut() {
+                    if variant_count <= 1 {
+                        alt.has_draft = true;
+                        alt.focused_row = variant_count;
+                    } else {
+                        let max_row = variant_count
+                            .saturating_add(usize::from(alt.has_draft))
+                            .saturating_sub(1);
+                        if alt.focused_row > max_row {
+                            alt.focused_row = active.min(max_row);
+                        }
+                    }
+                }
+                self.sync_alt_spot(cx);
+                self.sync_sidebar_props(cx);
+                self.sync_alt_field_text(cx);
+            }
+        }
     }
 
     pub(crate) fn sync_alt_spot(&mut self, cx: &App) {
@@ -223,6 +275,7 @@ impl AppWindow {
                         ai_flags,
                         active_variant,
                         focused_row: alt.focused_row,
+                        has_draft: alt.has_draft,
                         asking: alt.is_asking(),
                         status_message: alt.status_message.clone(),
                     }
@@ -768,11 +821,13 @@ impl AppWindow {
         } else {
             let created = self.editor.update(cx, |ed, cx| {
                 let id = ed.doc_mut().create_group()?;
-                let (single, active) = ed
+                let (scope, single, active) = ed
                     .doc()
                     .groups()
                     .get(&id)
-                    .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                    .map_or((editor::Scope::Word, true, 0), |g| {
+                        (g.scope, g.variants.len() == 1, g.active)
+                    });
                 let spot = ed
                     .doc()
                     .group_place(&id)
@@ -780,14 +835,17 @@ impl AppWindow {
                 ed.doc_mut().exit_vim_visual();
                 ed.sync_list_len();
                 cx.notify();
-                Some((id, single, active, spot))
+                Some((id, scope, single, active, spot))
             });
-            let Some((vid, single, active, spot)) = created else {
+            let Some((vid, scope, single, active, spot)) = created else {
                 return;
             };
             let fx = self
                 .ui
                 .open_alternatives_at(vid.clone(), single, active, spot);
+            if let Some(alt) = self.ui.active_alternatives_mut() {
+                alt.set_scope_vid(scope, vid.clone());
+            }
             self.apply_effects(fx, w, cx);
             Some(vid)
         };
@@ -883,12 +941,13 @@ impl AppWindow {
                 }
                 if let Some(alt) = win.ui.active_alternatives_mut() {
                     alt.finish_asking(None);
+                    alt.has_draft = false;
                     alt.focused_row = active_idx;
                 }
+                win.sync_sidebar_props(cx);
                 win.sync_alt_field_text(cx);
                 win.alternatives_panel
                     .update(cx, |p, cx| p.focus_field(w, cx));
-                win.sync_sidebar_props(cx);
                 win.app
                     .effects
                     .play_cycle(&win.prefs, &win.sound, sound::Tone::High);
@@ -921,10 +980,11 @@ impl AppWindow {
         });
         if let Some(alt) = self.ui.active_alternatives_mut() {
             alt.finish_asking(None);
+            alt.has_draft = true;
             alt.focused_row = next_draft_row;
         }
-        self.sync_alt_field_text(cx);
         self.sync_sidebar_props(cx);
+        self.sync_alt_field_text(cx);
     }
 
     #[cfg(feature = "test-support")]

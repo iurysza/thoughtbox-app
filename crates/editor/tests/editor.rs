@@ -702,3 +702,206 @@ fn shrinking_word_variant_keeps_spot_aligned_across_scope_cycle() {
         vec!["something", "so"]
     );
 }
+
+#[test]
+fn nested_word_inside_sentence_syncs_enclosing_variants_and_preserves_both_scopes() {
+    let mut e = ed(
+        "what My goal wasn't to predict the future, just to get a clearer picture of the trajectory.",
+    );
+    let spot = editor::Pos::new(0, 0);
+    e.select(0..0);
+
+    // Pre-existing multi-variant Paragraph group (matching Iury's 4-screenshot setup).
+    let para_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Paragraph)
+        .unwrap();
+    assert_eq!(e.add_variant(&para_id, "Another paragraph."), Some(1));
+    assert!(e.activate(&para_id, 0));
+
+    // 1. Add Word alternative: ["what", "something"], active = "something".
+    let word_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    assert_eq!(e.add_variant(&word_id, "something"), Some(1));
+    assert!(e.text().starts_with("something My goal"));
+    assert!(
+        e.groups()
+            .get(&para_id)
+            .unwrap()
+            .shown()
+            .starts_with("something My goal"),
+        "Paragraph active variant must stay in sync with inner Word swap"
+    );
+
+    // 2. Switch to Sentence and add 2nd variant "what".
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    assert_eq!(e.add_variant(&sent_id, "what"), Some(1));
+    assert_eq!(e.text(), "what");
+    assert_eq!(e.groups().get(&para_id).unwrap().shown(), "what");
+    assert!(
+        e.groups().contains(&word_id),
+        "inner Word group from Sentence variant 0 must remain preserved"
+    );
+
+    // 3. Switch to Word on Sentence variant 1 ("what"), add a Word alternative "which".
+    let word2_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    assert_ne!(word2_id, word_id);
+    assert_eq!(e.add_variant(&word2_id, "which"), Some(1));
+    assert_eq!(e.text(), "which");
+    assert_eq!(
+        e.groups().get(&sent_id).unwrap().variants[1],
+        "which",
+        "editing/adding inner Word variant must sync enclosing Sentence active variant"
+    );
+    assert_eq!(
+        e.groups().get(&para_id).unwrap().shown(),
+        "which",
+        "editing/adding inner Word variant must sync enclosing Paragraph active variant"
+    );
+
+    // 4. Switch Sentence back to variant 0 -> original Word group ["what", "something"] restored!
+    assert!(e.activate(&sent_id, 0));
+    assert!(e.text().starts_with("something My goal"));
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word_id.clone())
+    );
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["what", "something"]
+    );
+
+    // 5. Cycle & edit inner Word inside Sentence variant 0 -> Sentence & Paragraph stay in sync!
+    assert!(e.activate(&word_id, 0));
+    assert!(e.edit_variant(&word_id, 0, "actually"));
+    assert!(e.text().starts_with("actually My goal"));
+    assert!(
+        e.groups().get(&sent_id).unwrap().variants[0].starts_with("actually My goal"),
+        "Sentence variant 0 must sync when inner Word is cycled and edited"
+    );
+    assert!(
+        e.groups()
+            .get(&para_id)
+            .unwrap()
+            .shown()
+            .starts_with("actually My goal")
+    );
+
+    // 6. Toggle Sentence to variant 1 and back to 0 -> NEVER snaps back to stale old words!
+    assert!(e.activate(&sent_id, 1));
+    assert_eq!(e.text(), "which");
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word2_id.clone())
+    );
+    assert_eq!(
+        e.groups().get(&word2_id).unwrap().variants,
+        vec!["what", "which"]
+    );
+
+    assert!(e.activate(&sent_id, 0));
+    assert!(e.text().starts_with("actually My goal"));
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["actually", "something"]
+    );
+    assert_eq!(e.groups().get(&word_id).unwrap().active, 0);
+}
+
+#[test]
+fn sentence_variant_without_period_resolves_existing_sentence_not_swallowing_next() {
+    let mut e = ed("what My goal wasn't to predict. Second sentence here.");
+    let spot = editor::Pos::new(0, 0);
+    e.select(0..0);
+
+    let word_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    assert_eq!(e.add_variant(&word_id, "something"), Some(1));
+
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    // Add a short Sentence variant WITHOUT a trailing period while a 2nd sentence follows.
+    assert_eq!(e.add_variant(&sent_id, "what"), Some(1));
+    assert_eq!(e.text(), "what Second sentence here.");
+
+    // Switch to Word on "what" (singleton), then back to Sentence: must resolve `sent_id`,
+    // NOT create a new sentence group that swallows " Second sentence here."!
+    let word2_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    let back_sent = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    e.release_singleton_group(&word2_id);
+    assert_eq!(back_sent, sent_id);
+    assert_eq!(
+        e.groups().get(&sent_id).unwrap().variants,
+        vec!["something My goal wasn't to predict.", "what"]
+    );
+
+    // Switching Sentence back to variant 0 still restores `word_id` intact.
+    assert!(e.activate(&sent_id, 0));
+    assert_eq!(
+        e.text(),
+        "something My goal wasn't to predict. Second sentence here."
+    );
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word_id.clone())
+    );
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["what", "something"]
+    );
+}
+
+#[test]
+fn short_sentence_variant_with_deeper_spot_keeps_sentence_and_inner_word_intact() {
+    let mut e = ed("A very long first sentence with something inside. Second sentence here.");
+    let word_start = e.text().find("something").unwrap();
+    let spot = editor::Pos::new(0, word_start);
+    e.select(word_start..word_start);
+
+    let word_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Word)
+        .unwrap();
+    assert_eq!(e.add_variant(&word_id, "anything"), Some(1));
+
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .unwrap();
+    assert_eq!(e.add_variant(&sent_id, "what"), Some(1));
+    assert_eq!(e.text(), "what Second sentence here.");
+
+    // Sentence shrank to `0..4`, well before `spot` (32). Clamping inside `sent_id`'s place
+    // targets "what" inside Sentence 1, NOT "here" in Sentence 2.
+    let place = e.group_place(&sent_id).unwrap();
+    assert_eq!((place.start, place.end), (0, 4));
+    let clamped = editor::Pos::new(place.block, place.start);
+    let word2_id = e
+        .create_group_at_with_scope(clamped, editor::Scope::Word)
+        .unwrap();
+    assert_eq!(e.groups().get(&word2_id).unwrap().shown(), "what");
+    let back_sent = e
+        .create_group_at_with_scope(clamped, editor::Scope::Sentence)
+        .unwrap();
+    e.release_singleton_group(&word2_id);
+    assert_eq!(back_sent, sent_id);
+
+    // Restoring Sentence variant 0 makes `spot` (32) hit `word_id` again.
+    assert!(e.activate(&sent_id, 0));
+    assert_eq!(
+        e.create_group_at_with_scope(spot, editor::Scope::Word),
+        Some(word_id.clone())
+    );
+    assert_eq!(
+        e.groups().get(&word_id).unwrap().variants,
+        vec!["something", "anything"]
+    );
+}

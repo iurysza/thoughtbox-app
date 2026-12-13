@@ -99,27 +99,39 @@ impl Editor {
         true
     }
 
-    fn preserve_inner_runs(
-        blocks: &[Block],
-        group: &mut VariantGroup,
-        id: &str,
-        old_active: usize,
-    ) {
-        if group.scope == Scope::Word {
-            return;
-        }
-        let Some(runs) = blocks::extract_group_runs(blocks, id) else {
+    fn preserve_inner_runs(blocks: &[Block], groups: &mut Groups, id: &str, old_active: usize) {
+        let Some(scope) = groups.get(id).map(|g| g.scope) else {
             return;
         };
-        let has_nested = match group.scope {
+        if scope == Scope::Word {
+            return;
+        }
+        let Some(raw_runs) = blocks::extract_group_runs(blocks, id) else {
+            return;
+        };
+        // Strip transient single-variant inner ids so only real multi-variant nested groups are
+        // frozen into `saved_runs`.
+        let runs: Vec<crate::model::Run> = raw_runs
+            .into_iter()
+            .map(|r| crate::model::Run {
+                vid: r.vid.filter(|v| groups.multi(Some(v.as_str()))),
+                sentence_vid: r
+                    .sentence_vid
+                    .filter(|v| v == id || groups.multi(Some(v.as_str()))),
+                ..r
+            })
+            .collect();
+        let has_nested = match scope {
             Scope::Paragraph => runs.iter().any(crate::model::Run::any_vid),
             Scope::Sentence => runs.iter().any(|r| r.vid.is_some()),
             Scope::Word => false,
         };
-        if has_nested {
-            group.save_runs(old_active, runs);
-        } else {
-            group.clear_saved_runs(old_active);
+        if let Some(group) = groups.get_mut(id) {
+            if has_nested {
+                group.save_runs(old_active, runs);
+            } else {
+                group.clear_saved_runs(old_active);
+            }
         }
     }
 
@@ -186,16 +198,19 @@ impl Editor {
         let mut index = None;
         let key = format!("edit:{id}:{count}");
         self.change(Some(&key), true, |d| {
-            let Some(grown) = d.groups.get_mut(id) else {
-                return;
+            let old_active = match d.groups.get(id) {
+                Some(g) => g.active,
+                None => return,
             };
-            let old_active = grown.active;
-            index = grown.add(text, ai);
+            index = d.groups.get_mut(id).and_then(|g| g.add(text, ai));
             let Some(i) = index else { return };
             if !show {
                 return;
             }
-            Self::preserve_inner_runs(&d.blocks, grown, id, old_active);
+            Self::preserve_inner_runs(&d.blocks, &mut d.groups, id, old_active);
+            let Some(grown) = d.groups.get_mut(id) else {
+                return;
+            };
             grown.set_active(i);
             let shown = grown.variants[i].clone();
             let scope = grown.scope;
@@ -262,11 +277,12 @@ impl Editor {
         let (anchor, head) = (self.anchor, self.head);
         self.change(None, loses, |d| {
             let mut restored: Option<Vec<crate::model::Run>> = None;
-            if let Some(g) = d.groups.get_mut(id) {
-                let old_active = g.active;
-                Self::preserve_inner_runs(&d.blocks, g, id, old_active);
-                g.set_active(index);
-                restored = g.saved_runs_for(index, &to).map(Vec::from);
+            if let Some(old_active) = d.groups.get(id).map(|g| g.active) {
+                Self::preserve_inner_runs(&d.blocks, &mut d.groups, id, old_active);
+                if let Some(g) = d.groups.get_mut(id) {
+                    g.set_active(index);
+                    restored = g.saved_runs_for(index, &to).map(Vec::from);
+                }
             }
             let (shown, end) = blocks::show_variant_with_runs(
                 &d.blocks,
