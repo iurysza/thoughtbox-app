@@ -13,12 +13,11 @@ use gpui::{prelude::*, *};
 use super::{reduced, rise, ui_scale};
 use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::design::{
-    dialog,
+    dialog, keycap,
     motion::{Easing, Tween},
 };
 use crate::lab::{CardActionKind, LabCardModel, LabCardPhase};
 use crate::prefs::Prefs;
-use crate::ui::shortcuts::UI_FONT;
 
 pub const CARD_IN: Duration = Duration::from_millis(180);
 const CARD_REDUCED: Duration = Duration::from_millis(140);
@@ -188,9 +187,7 @@ impl Render for LabCardView {
         }
 
         let hover = p.row_lit_hsla();
-        let keycap_bg = p.keycap_bg_hsla();
-        let keycap_edge = p.keycap_edge_hsla();
-        let keycap_fg = hsla_hex_alpha(p.text, 0.78);
+        let pill_style = keycap::PillStyle::lab_card(&p, scale);
         let mut actions = div()
             .flex()
             .flex_wrap()
@@ -199,24 +196,6 @@ impl Render for LabCardView {
             .pt(px(6.0));
         for (i, a) in model.actions.iter().enumerate() {
             let kind = a.action;
-            let has_mac_glyph = a.badge.chars().any(|c| {
-                matches!(
-                    c,
-                    '\u{2318}'
-                        | '\u{21e7}'
-                        | '\u{21b5}'
-                        | '\u{21a9}'
-                        | '\u{23ce}'
-                        | '\u{2325}'
-                        | '\u{2303}'
-                )
-            });
-            let badge_font = if has_mac_glyph { UI_FONT } else { MONO_FONT };
-            let badge_size = if has_mac_glyph {
-                13.5 * scale
-            } else {
-                12.5 * scale
-            };
             actions = actions.child(
                 div()
                     .id(("lab-card-action", i))
@@ -236,25 +215,7 @@ impl Render for LabCardView {
                     .whitespace_nowrap()
                     .hover(move |s| s.bg(hover))
                     .child(a.label)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .min_w(px(22.0 * scale))
-                            .h(px(22.0 * scale))
-                            .px(px(6.0))
-                            .rounded(px(4.5))
-                            .bg(keycap_bg)
-                            .border_1()
-                            .border_color(keycap_edge)
-                            .font_family(badge_font)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(badge_size))
-                            .line_height(px(16.0 * scale))
-                            .text_color(keycap_fg)
-                            .child(a.badge),
-                    )
+                    .child(keycap::pill_styled(a.badge, pill_style))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(LabCardEvent::Action(kind));
                     })),

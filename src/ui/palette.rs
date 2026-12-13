@@ -15,6 +15,7 @@ use gpui::{prelude::*, *};
 
 use super::overlay::{Frame, backdrop_scrim, stop_clicks, ui_scale};
 use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
+use crate::design::keycap;
 use crate::panels::{PanelAction, PanelCallback, command_group};
 use crate::prefs::{DEFAULT_COMMANDS, Prefs};
 use crate::state::{LabPhase, PaletteRow};
@@ -111,6 +112,7 @@ impl Render for Palette {
         let width = width * grow;
         let rise = self.frame.offset(6.0, cx);
 
+        let esc_cb = Arc::clone(&p.on_action);
         let search = div()
             .flex()
             .flex_none()
@@ -121,20 +123,13 @@ impl Render for Palette {
             .border_b_1()
             .border_color(pal.edge_hsla())
             .child(div().flex_1().min_w_0().child(p.field.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded(px(5.0))
-                    .border_1()
-                    .border_color(pal.edge_hsla())
-                    .font_family(MONO_FONT)
-                    .text_size(px(11.0 * scale))
-                    .line_height(px(16.0 * scale))
-                    .text_color(pal.dim_text_hsla())
-                    .child("esc"),
-            );
+            .child(keycap::esc_button("palette-esc", pal, scale).on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    esc_cb(PanelAction::CloseOverlays, window, cx);
+                },
+            ));
 
         let mut list = div()
             .id("palette-list")
@@ -256,15 +251,11 @@ impl Palette {
                     .child(item.group.clone()),
             )
             .when(!item.keys.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(12.0 * scale))
-                        .line_height(px(18.0 * scale))
-                        .text_color(dim)
-                        .whitespace_nowrap()
-                        .child(item.keys.clone()),
-                )
+                d.child(if item.enabled {
+                    keycap::pill(&item.keys, pal, scale)
+                } else {
+                    keycap::pill_muted(&item.keys, pal, scale)
+                })
             });
 
         if !item.enabled {
@@ -618,49 +609,10 @@ fn fuzzy(raw: &[char], lower: &[char], compact: &[char]) -> Option<Hit> {
     })
 }
 
-/// `formatKeyBadge` from `keys/lab.ts`: `Cmd+Shift+P` -> `⇧⌘P`.
-pub(crate) fn format_key_badge(keys: &str) -> String {
-    keys.split_whitespace()
-        .map(|chord| {
-            let plus = chord == "+" || chord.ends_with("++");
-            let body = if plus {
-                chord[..chord.len() - 1].trim_end_matches('+')
-            } else {
-                chord
-            };
-            let mut parts: Vec<&str> = body.split('+').collect();
-            let key = if plus {
-                "+"
-            } else {
-                parts.pop().unwrap_or_default()
-            };
-            let prefix: String = [("Ctrl", "⌃"), ("Alt", "⌥"), ("Shift", "⇧"), ("Cmd", "⌘")]
-                .iter()
-                .filter(|(m, _)| parts.contains(m))
-                .map(|(_, s)| *s)
-                .collect();
-            let shown = match key {
-                "Return" => "↵",
-                "Escape" => "Esc",
-                "Tab" => "⇥",
-                "Backspace" => "⌫",
-                "Delete" => "⌦",
-                "Up" => "↑",
-                "Down" => "↓",
-                "Left" => "←",
-                "Right" => "→",
-                other => other,
-            };
-            format!("{prefix}{shown}")
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn match_keys(keys: &[String], q: &str) -> Option<Hit> {
     let mut best: Option<Hit> = None;
     for key in keys {
-        for form in [key.clone(), format_key_badge(key)] {
+        for form in [key.clone(), keycap::format_chord(key)] {
             if let Some(hit) = match_text(&form, q, false, false)
                 && best.as_ref().is_none_or(|b| hit.score > b.score)
             {
@@ -816,7 +768,7 @@ mod tests {
 
     #[test]
     fn key_badge_and_highlight_ranges() {
-        assert_eq!(format_key_badge("Cmd+Shift+Return"), "⇧⌘↵");
+        assert_eq!(keycap::format_chord("Cmd+Shift+Return"), "⇧⌘↩");
         assert_eq!(byte_runs("Export", &[0, 1, 2]), vec![0..3]);
         assert_eq!(byte_runs("é x", &[0, 2]), vec![0..2, 3..4]);
     }

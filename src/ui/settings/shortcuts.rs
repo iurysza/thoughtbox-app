@@ -8,6 +8,7 @@ use gpui::{prelude::*, *};
 
 use crate::app::{SharedApp, keystroke_to_chord};
 use crate::chrome::palette_from_theme;
+use crate::design::keycap;
 use crate::panels::command_group;
 use crate::prefs::{self, DEFAULT_COMMANDS, KeyError, Keybindings, Prefs};
 use crate::text_field::{TextField, TextFieldEvent};
@@ -45,7 +46,7 @@ impl Conflict {
             .collect();
         format!(
             "{} is already used by {}. Replace it?",
-            self.chord,
+            keycap::format_chord(&self.chord),
             names.join(", ")
         )
     }
@@ -125,7 +126,7 @@ fn replace(bindings: &Keybindings, conflict: &Conflict) -> Result<Keybindings, S
         Ok(()) => Ok(next),
         Err(KeyError::MustKeepKey(owner)) => Err(format!(
             "{} is the only shortcut for “{owner}”, which cannot be left without a key.",
-            conflict.chord
+            keycap::format_chord(&conflict.chord)
         )),
         Err(err) => Err(format!("{err}.")),
     }
@@ -194,7 +195,7 @@ fn matches_query(command: &str, keys: &[String], query: &str) -> bool {
     hit(label(command))
         || hit(command_group(command))
         || hit(command)
-        || keys.iter().any(|k| hit(k))
+        || keys.iter().any(|k| hit(k) || hit(&keycap::format_chord(k)))
         || prefs::parse_keys(query.trim()).is_ok_and(|parsed| keys.contains(&parsed))
 }
 
@@ -683,13 +684,7 @@ impl ShortcutPage {
         let command = entry.command;
         let recording = self.banner == Banner::Recording(command);
         let selected = focused && self.selected == Some(command);
-        let text = if recording {
-            "Press a key…".to_owned()
-        } else if entry.keys.is_empty() {
-            "None".to_owned()
-        } else {
-            entry.keys.join(" / ")
-        };
+        let multi = !recording && entry.keys.len() > 1;
         let edge = if recording || selected {
             look.accent
         } else if entry.custom {
@@ -697,34 +692,81 @@ impl ShortcutPage {
         } else {
             look.edge
         };
-        let recorder = div()
-            .id(format!("shortcut-record-{command}"))
-            .debug_selector(|| format!("shortcut-record-{command}"))
-            .min_w(px(108.))
-            .h(px(24.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .bg(if recording {
-                look.accent.opacity(0.16)
+        let recorder = if multi {
+            let pill_border = if entry.custom {
+                look.accent.opacity(0.5)
             } else {
-                look.selected
-            })
-            .border_1()
-            .when(recording || selected, |d| d.border_2())
-            .border_color(edge)
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if entry.keys.is_empty() && !recording {
-                look.note
+                look.edge
+            };
+            let style = keycap::PillStyle {
+                font_size: 12.5,
+                min_width: 34.0,
+                height: 24.0,
+                pad_x: 9.0,
+                radius: 6.0,
+                token_gap: 2.0,
+                fg: look.text,
+                bg: look.selected,
+                border: pill_border,
+            };
+            div()
+                .id(format!("shortcut-record-{command}"))
+                .debug_selector(|| format!("shortcut-record-{command}"))
+                .min_w(px(108.))
+                .h(px(26.))
+                .px(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .when(selected, |d| d.border_2().border_color(look.accent))
+                .cursor_pointer()
+                .child(keycap::multi_chord_pills(
+                    &entry.keys,
+                    style,
+                    look.note.opacity(0.6),
+                ))
+                .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)))
+        } else {
+            let content = if recording {
+                div()
+                    .font_family(keycap::UI_FONT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.))
+                    .text_color(look.text)
+                    .child("Press a key…")
+            } else if entry.keys.is_empty() {
+                div()
+                    .font_family(keycap::UI_FONT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.))
+                    .text_color(look.note)
+                    .child("None")
             } else {
-                look.text
-            })
-            .cursor_pointer()
-            .child(text)
-            .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)));
+                keycap::inline(&entry.keys[0], look.text, 12.5)
+            };
+            div()
+                .id(format!("shortcut-record-{command}"))
+                .debug_selector(|| format!("shortcut-record-{command}"))
+                .min_w(px(108.))
+                .h(px(24.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(if recording {
+                    look.accent.opacity(0.16)
+                } else {
+                    look.selected
+                })
+                .border_1()
+                .when(recording || selected, |d| d.border_2())
+                .border_color(edge)
+                .cursor_pointer()
+                .child(content)
+                .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)))
+        };
         let can_clear = !must_keep(command) && !entry.keys.is_empty();
         let clear = button(
             look,
@@ -958,7 +1000,7 @@ mod tests {
         assert_eq!(conflict.owners, ["lab"]);
         assert_eq!(
             conflict.message(),
-            "Cmd+K is already used by “The Lab”. Replace it?"
+            "⌘K is already used by “The Lab”. Replace it?"
         );
         let Outcome::Apply(next) = confirm(&keys, &conflict) else {
             panic!("replace applies");

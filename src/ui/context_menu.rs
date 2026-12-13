@@ -3,9 +3,8 @@
 use gpui::{prelude::*, *};
 
 use super::overlay::{Frame, deep_shadow, on_click, stop_clicks, ui_scale};
-use super::palette::format_key_badge;
 use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
-use crate::design::menu;
+use crate::design::{keycap, menu};
 use crate::panels::{PanelAction, PanelCallback};
 use crate::prefs::Prefs;
 use crate::state::{ContextMenuState, MenuRow};
@@ -56,7 +55,7 @@ pub(crate) fn rows(state: &ContextMenuState, prefs: &Prefs) -> Vec<MenuRow> {
             .keys_for(command)
             .into_iter()
             .next()
-            .map(|k| format_key_badge(&k))
+            .map(|k| keycap::format_chord(&k))
             .unwrap_or_default(),
     })
     .collect()
@@ -157,18 +156,17 @@ impl Render for ContextMenu {
                     off_text
                 })
                 .child(div().flex_1().min_w_0().truncate().child(item.label))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0 * scale))
-                        .text_color(if item.enabled {
+                .when(!item.keys.is_empty(), |d| {
+                    d.child(keycap::inline(
+                        &item.keys,
+                        if item.enabled {
                             palette.dim_text_hsla()
                         } else {
                             off_keys
-                        })
-                        .whitespace_nowrap()
-                        .child(item.keys),
-                );
+                        },
+                        12.0 * scale,
+                    ))
+                });
             panel = panel.child(if item.enabled {
                 on_click(
                     row.hover(move |s| s.bg(hover_bg)),

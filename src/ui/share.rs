@@ -8,6 +8,7 @@ use gpui::{prelude::*, *};
 
 use super::overlay::{Frame, backdrop_scrim, on_click, stop_clicks, ui_scale};
 use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
+use crate::design::keycap;
 use crate::panels::{PanelAction, PanelCallback};
 use crate::prefs::Prefs;
 use crate::share::{ShareMenuItem, menu_items};
@@ -401,12 +402,7 @@ impl Render for Share {
                         .child(row.label.clone()),
                 )
                 .when(!row.keys.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.5 * scale))
-                            .text_color(keys_color)
-                            .child(row.keys.clone()),
-                    )
+                    d.child(keycap::inline(&row.keys, keys_color, 12.0 * scale))
                 });
             if row.enabled {
                 on_click(el.hover(move |s| s.bg(row_lit)), row_action(row), on_action)

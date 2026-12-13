@@ -570,9 +570,21 @@ pub fn tooltip_view(
     } else {
         1.0
     };
-    let font_size = 9.92 * scale;
+    let is_chord_tip = !tip.is_note && crate::design::keycap::is_chord(&tip.text);
+    let font_size = if is_chord_tip {
+        11.5 * scale
+    } else {
+        9.92 * scale
+    };
     let line_height = 14.0 * scale;
-    let est_width = (tip.text.chars().count() as f32 * font_size * 0.64).max(24.0);
+    let display_len = if is_chord_tip {
+        crate::design::keycap::format_chord(&tip.text)
+            .chars()
+            .count()
+    } else {
+        tip.text.chars().count()
+    };
+    let est_width = (display_len as f32 * font_size * 0.72).max(24.0);
     let (cx, cy) = tip.control.anchor_center(viewport);
     let vw = f32::from(viewport.width);
     let above = cy - TOOLTIP_ABOVE_OFFSET - line_height * 0.5 >= 0.0;
@@ -596,16 +608,24 @@ pub fn tooltip_view(
     } else {
         hsla_hex(palette.tip)
     };
-    div()
+    let base = div()
         .absolute()
         .left(px(left))
         .top(px(top_center - line_height * 0.5 + slide_dy))
-        .font_family(MONO_FONT)
-        .text_size(px(font_size))
-        .line_height(px(line_height))
-        .text_color(color.opacity(tip.alpha))
-        .whitespace_nowrap()
-        .child(tip.text.clone())
+        .whitespace_nowrap();
+    if is_chord_tip {
+        base.child(crate::design::keycap::inline(
+            &tip.text,
+            color.opacity(tip.alpha),
+            font_size,
+        ))
+    } else {
+        base.font_family(MONO_FONT)
+            .text_size(px(font_size))
+            .line_height(px(line_height))
+            .text_color(color.opacity(tip.alpha))
+            .child(tip.text.clone())
+    }
 }
 
 #[cfg(test)]

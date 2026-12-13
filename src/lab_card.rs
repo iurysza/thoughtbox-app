@@ -58,8 +58,8 @@ const fn act(label: &'static str, badge: &'static str, action: CardActionKind) -
 }
 
 const ESC: &str = "Esc";
-const APPLY: &str = "\u{2318}\u{21b5}";
-const WALK: &str = "\u{21e7}\u{2318}\u{21b5}";
+const APPLY: &str = "\u{2318}\u{21a9}";
+const WALK: &str = "\u{21e7}\u{2318}\u{21a9}";
 
 fn percent_change(before: usize, after: usize) -> i64 {
     if before == 0 {

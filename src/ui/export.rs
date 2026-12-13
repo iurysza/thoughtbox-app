@@ -570,27 +570,16 @@ impl Render for Export {
                     .child("Trimmed"),
             );
         }
-        head_right = head_right.child(on_click(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(7.0))
-                .py(px(2.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(palette.keycap_edge_hsla())
-                .bg(palette.keycap_bg_hsla())
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(11.0 * scale))
-                .line_height(px(11.0 * 1.4 * scale))
-                .text_color(dim)
-                .hover(move |s| s.bg(row_lit).text_color(text))
-                .child("Esc"),
-            PanelAction::CloseOverlays,
-            on_action,
-        ));
+        let close_cb = std::sync::Arc::clone(on_action);
+        head_right = head_right.child(
+            crate::design::keycap::esc_button("export-close", palette, scale).on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    close_cb(PanelAction::CloseOverlays, window, cx);
+                },
+            ),
+        );
 
         let head = div()
             .flex_none()

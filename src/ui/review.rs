@@ -947,19 +947,45 @@ impl Render for ReviewPanel {
             .child(body)
             .child(self.scrollbar.render(&self.scroll));
 
+        let next_key = self
+            .props
+            .prefs
+            .keybindings
+            .keys_for("review.next")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "Ctrl+Shift+]".to_string());
+        let apply_key = self
+            .props
+            .prefs
+            .keybindings
+            .keys_for("review.apply")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "Ctrl+Shift+Return".to_string());
+        let resolve_key = self
+            .props
+            .prefs
+            .keybindings
+            .keys_for("review.resolve")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "Ctrl+Shift+E".to_string());
         let footer = div().h(px(68.0)).flex_shrink_0().relative().child(
             div()
                 .absolute()
                 .left(px(20.0))
                 .right(px(20.0))
-                .bottom(px(52.0))
-                .font_family(MONO_FONT)
-                .text_size(px(10.0 * scale))
-                .line_height(px(14.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .child("⌃⇧] next · ⌃⇧↵ apply · ⌃⇧E resolve"),
+                .bottom(px(50.0))
+                .child(crate::design::keycap::footer_hints(
+                    &[
+                        (&next_key, "next"),
+                        (&apply_key, "apply"),
+                        (&resolve_key, "resolve"),
+                    ],
+                    &palette,
+                    scale,
+                )),
         );
 
         let panel_glass = palette.panel_glass_hsla(

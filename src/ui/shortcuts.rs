@@ -8,12 +8,11 @@ use gpui::{prelude::*, *};
 
 use super::overlay::{Frame, backdrop_scrim, stop_clicks, ui_scale};
 use super::palette::GROUP_ORDER;
-use crate::chrome::{MONO_FONT, ThemePalette};
+use crate::chrome::ThemePalette;
+use crate::design::keycap;
+pub(crate) use crate::design::keycap::UI_FONT;
 use crate::panels::{PanelAction, PanelCallback, command_group};
 use crate::prefs::{DEFAULT_COMMANDS, Prefs};
-
-/// The system sans the original uses for `--ui` (`-apple-system`).
-pub(crate) const UI_FONT: &str = ".AppleSystemUIFont";
 
 /// Commands marked `card: false` in `keys/defaults.ts`; `vim.toggle` is not in `DEFAULTS` at all.
 const CARD_EXCLUDED: &[&str] = &[
@@ -244,9 +243,9 @@ fn shortcut_row(pal: &ThemePalette, label: &str, keys: &str, scale: f32, divided
         .items_center()
         .justify_between()
         .gap(px(16.0))
-        .min_h(px(23.0 * scale))
+        .min_h(px(28.0 * scale))
         .px(px(12.0))
-        .py(px(1.0))
+        .py(px(3.0))
         .when(divided, |d| {
             d.border_t_1().border_color(pal.card_divider_hsla())
         })
@@ -260,22 +259,7 @@ fn shortcut_row(pal: &ThemePalette, label: &str, keys: &str, scale: f32, divided
                 .text_color(pal.text_hsla())
                 .child(label.to_string()),
         )
-        .child(
-            div()
-                .flex_none()
-                .px(px(6.0))
-                .py(px(1.0))
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(pal.keycap_edge_hsla())
-                .bg(pal.keycap_bg_hsla())
-                .font_family(MONO_FONT)
-                .text_size(px(11.5 * scale))
-                .line_height(px(11.5 * scale * 1.35))
-                .text_color(pal.dim_text_hsla())
-                .whitespace_nowrap()
-                .child(keys.to_string()),
-        )
+        .child(keycap::pill(keys, pal, scale))
 }
 
 /// `#card .card-close .kbd`: `Esc` keycap that lights on hover and closes the card.
@@ -285,29 +269,11 @@ fn close_button(
     id: &'static str,
     cb: &PanelCallback,
 ) -> Stateful<Div> {
-    let (hover_bg, hover_text) = (pal.row_lit_hsla(), pal.text_hsla());
     let cb = Arc::clone(cb);
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(pal.keycap_edge_hsla())
-        .bg(pal.keycap_bg_hsla())
-        .font_family(MONO_FONT)
-        .font_weight(FontWeight::MEDIUM)
-        .text_size(px(11.0 * scale))
-        .line_height(px(11.0 * scale * 1.4))
-        .text_color(pal.dim_text_hsla())
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg).text_color(hover_text))
-        .child("Esc")
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            cx.stop_propagation();
-            cb(PanelAction::CloseOverlays, window, cx);
-        })
+    keycap::esc_button(id, pal, scale).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        cb(PanelAction::CloseOverlays, window, cx);
+    })
 }
 
 /// `#card { box-shadow: 0 20px 56px var(--shadow-deep) }`.
