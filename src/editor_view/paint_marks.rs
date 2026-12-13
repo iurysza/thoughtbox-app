@@ -1,21 +1,21 @@
 //! Organic wavy alternative underlines & paragraph gutter bars (`web/src/editor/wobble.ts`,
-//! `web/src/editor/decor.ts`), pixel-seated variant dots, hover tints, review highlights /
-//! right-margin bars, inline code pills (`web/styles/editor.css:347-356`), and tracked heading
-//! glyph painting (`web/styles/editor.css:300-314`).
+//! `web/src/editor/decor.ts`), pixel-seated variant dots, hover tints, inline code pills
+//! (`web/styles/editor.css:347-356`), and tracked heading glyph painting (`web/styles/editor.css:300-314`).
 
 use std::f32::consts::TAU;
 use std::ops::Range;
+use std::time::Instant;
 
-use editor::{GroupSpan, Line, Scope, Span};
+use editor::{GroupSpan, Line, Scope, Span, VimMode};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, WrappedLine, fill, point, px, size};
 
 use super::links::RunColorCursor;
 use super::metrics;
 use super::text::{StyledRun, TextLayout};
-use crate::chrome::{ThemePalette, hsla_hex_alpha};
-use crate::control::review::{
-    Kind as ReviewKind, ReviewItem, Scope as ReviewScope, Status as ReviewStatus,
-};
+use super::view::{CaretLead, EditorView};
+use crate::anim::{Easing, HOVER_TINT_FADE};
+use crate::chrome::{ThemePalette, hsla_hex, hsla_hex_alpha};
+use crate::prefs::{self, Motion};
 
 /// Hover or caret tint underlay (`web/src/editor/decor.ts:400-437`, `editor.css:121-133`).
 #[derive(Clone, Debug)]
@@ -56,14 +56,6 @@ pub struct ParagraphAltMark {
     pub scale: f32,
 }
 
-/// Paragraph-scoped review right-margin bar + optional active wash (`decor.ts:453-492`).
-#[derive(Clone, Debug)]
-pub struct ParagraphReviewMark {
-    pub wash: Option<Hsla>,
-    pub bar_color: Hsla,
-    pub bar_radius: f32,
-}
-
 /// Inline alternative underline + dot indicator painted over intact text.
 #[derive(Clone, Debug)]
 pub struct AltMark {
@@ -75,15 +67,6 @@ pub struct AltMark {
     pub line_color: Hsla,
     pub dot_color: Hsla,
     pub ring_color: Hsla,
-}
-
-/// Inline review wash + underline painted behind intact text.
-#[derive(Clone, Debug)]
-pub struct ReviewMark {
-    pub range: Range<usize>,
-    pub wash: Hsla,
-    pub line: Hsla,
-    pub dashed: bool,
 }
 
 const KAPPA: f32 = 0.552_284_8;
@@ -121,10 +104,6 @@ pub(crate) const PARAGRAPH_STROKE_W: f32 = 2.0;
 /// `web/src/editor/decor.ts:122-125` — hover/caret tint reach around baseline.
 const TINT_WORD: (f32, f32, f32, f32, f32, f32) = (1.0, 0.5, 20.45, 9.3, 8.0, 8.0);
 const TINT_SENTENCE: (f32, f32, f32, f32, f32, f32) = (0.0, -1.0, 20.55, 15.5, 13.0, 12.0);
-
-/// `web/src/editor/decor.ts:486-490` — right-margin paragraph review bar geometry.
-pub(crate) const REVIEW_BAR_OFFSET_X: f32 = 14.0;
-pub(crate) const REVIEW_BAR_WIDTH: f32 = 3.0;
 
 /// FNV-1a + mulberry32 deterministic RNG matching `web/src/editor/wobble.ts:1-20`.
 struct SeededRng {
@@ -242,27 +221,6 @@ pub(crate) fn compute_paragraph_bar_geom(
         dot_centers_y,
         grid,
     }
-}
-
-/// Computed geometry of a paragraph-scoped review's highlight rect and right-margin bar
-/// (`web/src/editor/decor.ts:453-492`).
-pub(crate) fn compute_paragraph_review_geom(
-    bounds: Bounds<Pixels>,
-    first_glyph_top: f32,
-    last_glyph_bottom: f32,
-) -> (Bounds<Pixels>, Bounds<Pixels>) {
-    let top = first_glyph_top - 2.0;
-    let bottom = last_glyph_bottom + 2.0;
-    let height = (bottom - top).max(8.0);
-    let hl = Bounds::new(
-        point(bounds.left() - px(4.0), px(top)),
-        size(bounds.size.width + px(8.0), px(height)),
-    );
-    let bar = Bounds::new(
-        point(bounds.right() + px(REVIEW_BAR_OFFSET_X), px(top + 2.0)),
-        size(px(REVIEW_BAR_WIDTH), px((height - 4.0).max(6.0))),
-    );
-    (hl, bar)
 }
 
 /// Parameters for a horizontal or vertical wobbly pen stroke with smooth lead/trail fade
@@ -697,62 +655,6 @@ pub(super) fn paint_hover_tint(
     }
 }
 
-/// Paints inline and paragraph-scoped review highlights + right-margin bars
-/// (`web/src/editor/decor.ts:453-513`, `web/styles/editor.css:141-201`).
-pub(super) fn paint_reviews(
-    w: &mut Window,
-    layout: &TextLayout,
-    bounds: Bounds<Pixels>,
-    lh: Pixels,
-    font_size: f32,
-    inline_reviews: &[ReviewMark],
-    paragraph_reviews: &[ParagraphReviewMark],
-) {
-    let rev_glyph_h = (font_size * metrics::CARET_HEIGHT_RATIO).min(f32::from(lh));
-    for rev in inline_reviews {
-        for r in layout.rects_for(rev.range.clone()) {
-            let g_top = f32::from(r.origin.y) + (f32::from(lh) - rev_glyph_h) * 0.5;
-            let pill = Bounds::new(
-                point(r.origin.x - px(1.5), px(g_top - 2.0)),
-                size(r.size.width + px(3.0), px(rev_glyph_h + 4.0)),
-            );
-            w.paint_quad(fill(pill, rev.wash).corner_radii(px(3.0)));
-            let ul_y = px(g_top + rev_glyph_h + 1.5);
-            let ul_x0 = f32::from(r.origin.x) - 1.5;
-            let ul_w = f32::from(r.size.width) + 3.0;
-            if rev.dashed {
-                let mut x = ul_x0;
-                let end = ul_x0 + ul_w;
-                while x < end {
-                    let seg_w = (end - x).min(4.0);
-                    w.paint_quad(fill(
-                        Bounds::new(point(px(x), ul_y), size(px(seg_w), px(1.5))),
-                        rev.line,
-                    ));
-                    x += 7.0;
-                }
-            } else {
-                w.paint_quad(fill(
-                    Bounds::new(point(px(ul_x0), ul_y), size(px(ul_w), px(1.5))),
-                    rev.line,
-                ));
-            }
-        }
-    }
-
-    if !paragraph_reviews.is_empty()
-        && let Some((first_top, last_bottom)) = layout.first_and_last_glyph_bounds()
-    {
-        let (hl_rect, bar_rect) = compute_paragraph_review_geom(bounds, first_top, last_bottom);
-        for pr in paragraph_reviews {
-            if let Some(wash) = pr.wash {
-                w.paint_quad(fill(hl_rect, wash).corner_radii(px(4.0)));
-            }
-            w.paint_quad(fill(bar_rect, pr.bar_color).corner_radii(px(pr.bar_radius)));
-        }
-    }
-}
-
 /// Paints rounded bordered inline code chips (`web/styles/editor.css:347-356`).
 pub(super) fn paint_code_pills(
     w: &mut Window,
@@ -820,83 +722,6 @@ pub(super) fn paint_tracked_line(
     }
 }
 
-/// Resolved inline review highlight span in document byte offsets.
-#[derive(Clone, Debug)]
-pub(super) struct InlineReviewSpan {
-    pub(super) range: Range<usize>,
-    pub(super) wash: Hsla,
-    pub(super) line: Hsla,
-    pub(super) dashed: bool,
-}
-
-/// Splits visible reviews into inline spans and paragraph-scoped right-margin bars
-/// (`web/src/editor/decor.ts:442-562`, `web/styles/base.css:87-92`).
-pub(super) fn partition_reviews(
-    reviews: &[ReviewItem],
-    active_review: Option<&str>,
-    doc_lines: &[Line],
-    doc_text: &str,
-    palette: &ThemePalette,
-) -> (Vec<InlineReviewSpan>, Vec<(usize, ParagraphReviewMark)>) {
-    let mut inline = Vec::new();
-    let mut paragraph = Vec::new();
-    for r in reviews {
-        let Some(anchor) = &r.anchor else {
-            continue;
-        };
-        if r.scope == ReviewScope::Document || anchor.detached {
-            continue;
-        }
-        let active = active_review == Some(r.id.as_str());
-        if r.status != ReviewStatus::Open && !active {
-            continue;
-        }
-        let res_mul = if r.status != ReviewStatus::Open {
-            0.45
-        } else {
-            1.0
-        };
-        let is_suggestion = r.kind == ReviewKind::Suggestion;
-        if r.scope == ReviewScope::Paragraph {
-            paragraph.push((
-                anchor.block,
-                ParagraphReviewMark {
-                    wash: active.then(|| hsla_hex_alpha(palette.review, 0.14 * res_mul)),
-                    bar_color: hsla_hex_alpha(
-                        palette.review,
-                        (if active { 0.94 } else { 0.58 }) * res_mul,
-                    ),
-                    bar_radius: if is_suggestion { 1.0 } else { 2.0 },
-                },
-            ));
-        } else if !anchor.quote.is_empty() {
-            let found = doc_lines
-                .get(anchor.block)
-                .and_then(|line| {
-                    doc_text[line.range.clone()]
-                        .find(anchor.quote.as_str())
-                        .map(|rel| line.range.start + rel)
-                })
-                .or_else(|| doc_text.find(anchor.quote.as_str()));
-            if let Some(pos) = found {
-                inline.push(InlineReviewSpan {
-                    range: pos..pos + anchor.quote.len(),
-                    wash: hsla_hex_alpha(
-                        palette.review,
-                        (if active { 0.26 } else { 0.14 }) * res_mul,
-                    ),
-                    line: hsla_hex_alpha(
-                        palette.review,
-                        (if active { 0.95 } else { 0.62 }) * res_mul,
-                    ),
-                    dashed: is_suggestion,
-                });
-            }
-        }
-    }
-    (inline, paragraph)
-}
-
 /// Resolves the active Alternatives panel's target byte range (including singleton groups).
 pub(super) fn resolve_active_panel_range(
     active_vid: Option<&str>,
@@ -935,34 +760,110 @@ pub(super) fn resolve_active_panel_range(
         })
 }
 
-/// Resolves the hovered or Vim-careted/Visual alternative group, preferring narrowest scope first
-/// (Word -> Sentence -> Paragraph) matching `web/src/features/alternatives.ts:440-447`.
-/// In Visual / VisualLine mode, tints the single intersecting alternative group (if any).
+/// Resolves a singleton (1-variant) inline `Word` or `Sentence` alternative group while the
+/// Alternatives panel is open on it (`decor.ts:278, 324-352, 606-624`), so its wavy underline
+/// and `max(variants, active_panel_rows)` dots render before a second variant is committed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_singleton_inline_alt(
+    active_panel_vid: Option<&str>,
+    active_panel_rows: usize,
+    existing_groups: &[GroupSpan],
+    doc_groups: &editor::Groups,
+    group_range: Option<Range<usize>>,
+    block_start: usize,
+    block_end: usize,
+    palette: &ThemePalette,
+) -> Option<AltMark> {
+    let vid = active_panel_vid?;
+    if existing_groups.iter().any(|g| g.id == vid) {
+        return None;
+    }
+    let group = doc_groups.get(vid)?;
+    if !matches!(group.scope, Scope::Word | Scope::Sentence) {
+        return None;
+    }
+    let count = group.variants.len().max(active_panel_rows);
+    if count < 2 {
+        return None;
+    }
+    let range = group_range?;
+    if range.end <= block_start || range.start >= block_end {
+        return None;
+    }
+    let block_len = block_end.saturating_sub(block_start);
+    let lo = range.start.saturating_sub(block_start).min(block_len);
+    let hi = range.end.saturating_sub(block_start).min(block_len);
+    if lo >= hi {
+        return None;
+    }
+    let (line_color, dot_color) = match group.scope {
+        Scope::Word => (
+            hsla_hex_alpha(palette.accent, prefs::strength::WORD_LINE),
+            palette.accent_hsla(),
+        ),
+        Scope::Sentence => (
+            hsla_hex_alpha(palette.sentence_dot, prefs::strength::SENTENCE_LINE),
+            hsla_hex(palette.sentence_dot),
+        ),
+        Scope::Paragraph => return None,
+    };
+    Some(AltMark {
+        seed: vid.to_string(),
+        range: lo..hi,
+        scope: group.scope,
+        variants: count,
+        active: group.active,
+        line_color,
+        dot_color,
+        ring_color: hsla_hex(palette.ring),
+    })
+}
+
+/// Caret/selection query for hover-tint fallback (`web/src/features/alternatives.ts:553-603`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CaretTintQuery<'a> {
+    None,
+    /// Vim Normal block cursor standing on a character (`start <= pos && pos < end`).
+    BlockCursor(usize),
+    /// Non-Vim / Insert keyboard-led line caret (`start <= pos && pos <= end`).
+    KeyboardLineCaret(usize),
+    /// Vim Visual / VisualLine active selection.
+    VisualSelection(&'a Range<usize>),
+}
+
+/// Resolves the hovered or careted/Visual alternative group, preferring narrowest scope first
+/// (Word -> Sentence -> Paragraph) matching `web/src/features/alternatives.ts:440-447, 553-603`.
 pub(super) fn resolve_hover_target(
     groups: &[GroupSpan],
     hover_byte: Option<usize>,
-    vim_caret: Option<usize>,
-    vim_visual: Option<&Range<usize>>,
+    caret: CaretTintQuery<'_>,
 ) -> Option<(Range<usize>, Scope)> {
-    let find_at = |pos: usize| -> Option<(Range<usize>, Scope)> {
+    let find_at = |pos: usize, inclusive_end: bool| -> Option<(Range<usize>, Scope)> {
+        let matches_pos = |r: &Range<usize>| {
+            if inclusive_end {
+                r.start <= pos && pos <= r.end
+            } else {
+                r.start <= pos && pos < r.end
+            }
+        };
         groups
             .iter()
-            .find(|g| matches!(g.scope, Scope::Word) && g.range.start <= pos && pos < g.range.end)
+            .find(|g| matches!(g.scope, Scope::Word) && matches_pos(&g.range))
             .or_else(|| {
-                groups.iter().find(|g| {
-                    matches!(g.scope, Scope::Sentence) && g.range.start <= pos && pos < g.range.end
-                })
+                groups
+                    .iter()
+                    .find(|g| matches!(g.scope, Scope::Sentence) && matches_pos(&g.range))
             })
             .or_else(|| {
-                groups.iter().find(|g| {
-                    matches!(g.scope, Scope::Paragraph) && g.range.start <= pos && pos < g.range.end
-                })
+                groups
+                    .iter()
+                    .find(|g| matches!(g.scope, Scope::Paragraph) && matches_pos(&g.range))
             })
             .map(|g| (g.range.clone(), g.scope))
     };
     let find_visual = |sel: &Range<usize>| -> Option<(Range<usize>, Scope)> {
         if sel.is_empty() {
-            return find_at(sel.start);
+            return find_at(sel.start, false);
         }
         if let Some(exact) = groups
             .iter()
@@ -990,9 +891,102 @@ pub(super) fn resolve_hover_target(
         Some((first.range.clone(), first.scope))
     };
     hover_byte
-        .and_then(find_at)
-        .or_else(|| vim_caret.and_then(find_at))
-        .or_else(|| vim_visual.and_then(find_visual))
+        .and_then(|pos| find_at(pos, false))
+        .or_else(|| match caret {
+            CaretTintQuery::None => None,
+            CaretTintQuery::BlockCursor(pos) => find_at(pos, false),
+            CaretTintQuery::KeyboardLineCaret(pos) => find_at(pos, true),
+            CaretTintQuery::VisualSelection(sel) => find_visual(sel),
+        })
+}
+
+impl EditorView {
+    /// True while the 120 ms hover/caret tint opacity fade-in is in flight.
+    pub fn is_hover_tint_animating(&self, now: Instant) -> bool {
+        !self.opts.render_mode.is_smoke_snapshot()
+            && self.last_hover_tint_key.is_some()
+            && self.hover_tint_anim.is_active_at(now)
+    }
+
+    /// Marks the caret as keyboard-led (e.g. after cycling alternatives via `Ctrl+N`/`Ctrl+P`)
+    /// so non-Vim users get caret tinting on the active alternative group (`alternatives.ts:621`).
+    pub fn mark_keyboard_led(&mut self) {
+        self.caret_lead = CaretLead::KeyboardNav;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hover_tint_state(&self, now: Instant) -> (Option<(Range<usize>, Scope)>, f32) {
+        let alpha = if self.last_hover_tint_key.is_some() {
+            self.hover_tint_anim.value_at(now).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (self.last_hover_tint_key.clone(), alpha)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn painted_inline_alts(&self) -> Vec<super::view::PaintedInlineAlt> {
+        self.painted_inline_alts_geom.borrow().clone()
+    }
+
+    /// Resolves hover/caret tint target and advances its 120 ms ease fade-in (`editor.css:121-128`),
+    /// returning `(target, opacity)` with zero redraws once settled.
+    pub(super) fn sync_hover_tint(
+        &mut self,
+        groups: &[GroupSpan],
+        selection: &Range<usize>,
+        editor_focused: bool,
+        is_smoke: bool,
+        now: Instant,
+        w: &mut Window,
+    ) -> (Option<(Range<usize>, Scope)>, f32) {
+        let hovered_alt = if !self.opts.mode.is_read_only()
+            && self.opts.marks.is_shown()
+            && self.opts.panel_dim_t < 0.01
+        {
+            let caret_query = if !editor_focused {
+                CaretTintQuery::None
+            } else if matches!(self.doc.vim_mode(), VimMode::Normal) && selection.is_empty() {
+                CaretTintQuery::BlockCursor(selection.start)
+            } else if matches!(self.doc.vim_mode(), VimMode::Visual | VimMode::VisualLine) {
+                CaretTintQuery::VisualSelection(selection)
+            } else if self.caret_lead == CaretLead::KeyboardNav && selection.is_empty() {
+                CaretTintQuery::KeyboardLineCaret(selection.start)
+            } else {
+                CaretTintQuery::None
+            };
+            resolve_hover_target(groups, self.hover, caret_query)
+        } else {
+            None
+        };
+
+        let instant_tint = is_smoke || self.opts.prefs.motion == Motion::Reduced;
+        if hovered_alt != self.last_hover_tint_key {
+            self.last_hover_tint_key = hovered_alt.clone();
+            if hovered_alt.is_some() {
+                if instant_tint {
+                    self.hover_tint_anim.set_settled_at(1.0, now);
+                } else {
+                    self.hover_tint_anim.set_settled_at(0.0, now);
+                    self.hover_tint_anim
+                        .animate_to_at(1.0, HOVER_TINT_FADE, Easing::Ease, now);
+                }
+            } else {
+                self.hover_tint_anim.set_settled_at(0.0, now);
+            }
+        } else if hovered_alt.is_some() && instant_tint {
+            self.hover_tint_anim.set_settled_at(1.0, now);
+        }
+        let alpha = if hovered_alt.is_some() {
+            if !instant_tint && self.hover_tint_anim.is_active_at(now) {
+                w.request_animation_frame();
+            }
+            self.hover_tint_anim.value_at(now).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (hovered_alt, alpha)
+    }
 }
 
 #[cfg(test)]
@@ -1037,18 +1031,6 @@ mod tests {
     }
 
     #[test]
-    fn paragraph_review_bar_sits_14px_right_of_block() {
-        let block = Bounds::new(point(px(280.0), px(180.0)), size(px(720.0), px(140.0)));
-        let (hl, bar) = compute_paragraph_review_geom(block, 188.0, 312.0);
-        assert!((f32::from(hl.left()) - 276.0).abs() < 1e-4);
-        assert!((f32::from(hl.size.width) - 728.0).abs() < 1e-4);
-        assert!((f32::from(bar.left()) - (280.0 + 720.0 + 14.0)).abs() < 1e-4);
-        assert!((f32::from(bar.size.width) - 3.0).abs() < 1e-4);
-        assert!((f32::from(bar.top()) - 188.0).abs() < 1e-4);
-        assert!((f32::from(bar.size.height) - (312.0 - 188.0)).abs() < 1e-4);
-    }
-
-    #[test]
     fn hover_target_prefers_narrower_scope_and_includes_paragraph() {
         let groups = vec![
             GroupSpan {
@@ -1070,17 +1052,27 @@ mod tests {
         ];
         // Hovering inside the word picks Word over the enclosing Paragraph.
         assert_eq!(
-            resolve_hover_target(&groups, Some(12), None, None),
+            resolve_hover_target(&groups, Some(12), CaretTintQuery::None),
             Some((10..15, Scope::Word))
         );
         // Hovering elsewhere in the paragraph picks Paragraph (renders ONE single block rect).
         assert_eq!(
-            resolve_hover_target(&groups, Some(30), None, None),
+            resolve_hover_target(&groups, Some(30), CaretTintQuery::None),
             Some((0..60, Scope::Paragraph))
         );
         // Vim normal mode caret falls back when pointer is not hovering a group.
         assert_eq!(
-            resolve_hover_target(&groups, None, Some(30), None),
+            resolve_hover_target(&groups, None, CaretTintQuery::BlockCursor(30)),
+            Some((0..60, Scope::Paragraph))
+        );
+        // Keyboard-led non-Vim line caret matches inclusive end (`15` at end of `10..15`).
+        assert_eq!(
+            resolve_hover_target(&groups, None, CaretTintQuery::KeyboardLineCaret(15)),
+            Some((10..15, Scope::Word))
+        );
+        // Block cursor at `15` does NOT match `10..15`, falling through to enclosing paragraph.
+        assert_eq!(
+            resolve_hover_target(&groups, None, CaretTintQuery::BlockCursor(15)),
             Some((0..60, Scope::Paragraph))
         );
         // Vim Visual selection tints a single intersecting group and refuses ambiguous multi-group spans.
@@ -1093,7 +1085,11 @@ mod tests {
             ai: false,
         }];
         assert_eq!(
-            resolve_hover_target(&single_groups, None, None, Some(&(8..13))),
+            resolve_hover_target(
+                &single_groups,
+                None,
+                CaretTintQuery::VisualSelection(&(8..13))
+            ),
             Some((10..15, Scope::Word))
         );
         let two_words = vec![
@@ -1115,86 +1111,81 @@ mod tests {
             },
         ];
         assert_eq!(
-            resolve_hover_target(&two_words, None, None, Some(&(2..10))),
+            resolve_hover_target(&two_words, None, CaretTintQuery::VisualSelection(&(2..10))),
             None
         );
     }
 
     #[test]
-    fn partition_reviews_splits_paragraph_margin_bars_and_inline_marks() {
+    fn singleton_inline_alt_resolves_for_word_and_sentence_when_panel_has_two_rows() {
         use crate::chrome::WRITE_ON_DARK;
-        use crate::control::review::Anchor;
-        use editor::LineKind;
+        use editor::{Groups, VariantGroup};
 
-        let text = "First paragraph here.\nSecond paragraph here.";
-        let lines = vec![
-            Line {
-                range: 0..21,
-                kind: LineKind::Paragraph,
-                group: None,
+        let mut groups = Groups::default();
+        groups.insert(
+            "v-word",
+            VariantGroup {
+                variants: vec!["keeps".into()],
+                active: 0,
+                scope: Scope::Word,
+                ai: Vec::new(),
+                saved_runs: Vec::new(),
             },
-            Line {
-                range: 22..44,
-                kind: LineKind::Paragraph,
-                group: None,
-            },
-        ];
-        let reviews = vec![
-            ReviewItem {
-                id: "r-para-open".into(),
-                kind: ReviewKind::Comment,
-                scope: ReviewScope::Paragraph,
-                body: "Tighten opening.".into(),
-                status: ReviewStatus::Open,
-                created_at: 1,
-                author: None,
-                suggestion: None,
-                anchor: Some(Anchor::new(0, 0, 21, "First paragraph here.")),
-            },
-            ReviewItem {
-                id: "r-para-active".into(),
-                kind: ReviewKind::Suggestion,
-                scope: ReviewScope::Paragraph,
-                body: "Rewrite second.".into(),
-                status: ReviewStatus::Open,
-                created_at: 2,
-                author: None,
-                suggestion: Some("Better second.".into()),
-                anchor: Some(Anchor::new(1, 0, 22, "Second paragraph here.")),
-            },
-            ReviewItem {
-                id: "r-inline-sug".into(),
-                kind: ReviewKind::Suggestion,
-                scope: ReviewScope::Inline,
-                body: "Swap word.".into(),
-                status: ReviewStatus::Open,
-                created_at: 3,
-                author: None,
-                suggestion: Some("intro".into()),
-                anchor: Some(Anchor::new(0, 6, 15, "paragraph")),
-            },
-        ];
-
-        let (inline, para) = partition_reviews(
-            &reviews,
-            Some("r-para-active"),
-            &lines,
-            text,
-            &WRITE_ON_DARK,
         );
-        // Only the inline review produces an inline underline; paragraph reviews produce margin bars.
-        assert_eq!(inline.len(), 1);
-        assert_eq!(inline[0].range, 6..15);
-        assert!(inline[0].dashed);
+        groups.insert(
+            "v-sent",
+            VariantGroup {
+                variants: vec!["Hello world.".into()],
+                active: 0,
+                scope: Scope::Sentence,
+                ai: Vec::new(),
+                saved_runs: Vec::new(),
+            },
+        );
 
-        assert_eq!(para.len(), 2);
-        assert_eq!(para[0].0, 0);
-        assert!(para[0].1.wash.is_none());
-        assert!((para[0].1.bar_radius - 2.0).abs() < 1e-4);
+        let word_mark = resolve_singleton_inline_alt(
+            Some("v-word"),
+            2,
+            &[],
+            &groups,
+            Some(10..15),
+            0,
+            30,
+            &WRITE_ON_DARK,
+        )
+        .expect("singleton word group should paint with 2 dots");
+        assert_eq!(word_mark.range, 10..15);
+        assert_eq!(word_mark.scope, Scope::Word);
+        assert_eq!(word_mark.variants, 2);
+        assert_eq!(word_mark.active, 0);
 
-        assert_eq!(para[1].0, 1);
-        assert!(para[1].1.wash.is_some());
-        assert!((para[1].1.bar_radius - 1.0).abs() < 1e-4);
-        assert!(para[1].1.bar_color.a > para[0].1.bar_color.a);
+        let sent_mark = resolve_singleton_inline_alt(
+            Some("v-sent"),
+            3,
+            &[],
+            &groups,
+            Some(0..12),
+            0,
+            30,
+            &WRITE_ON_DARK,
+        )
+        .expect("singleton sentence group should paint with 3 dots");
+        assert_eq!(sent_mark.scope, Scope::Sentence);
+        assert_eq!(sent_mark.variants, 3);
+
+        // If active_panel_rows < 2, do not paint singleton mark.
+        assert!(
+            resolve_singleton_inline_alt(
+                Some("v-word"),
+                1,
+                &[],
+                &groups,
+                Some(10..15),
+                0,
+                30,
+                &WRITE_ON_DARK,
+            )
+            .is_none()
+        );
     }
 }

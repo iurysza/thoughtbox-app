@@ -9,6 +9,7 @@ mod links;
 pub mod metrics;
 mod paint_marks;
 mod render;
+mod review_fx;
 mod scan;
 mod selection;
 mod shaped_cache;
@@ -18,12 +19,12 @@ mod vim_fx;
 mod wrap;
 
 pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};
-#[cfg(feature = "test-support")]
-pub use view::FrameStats;
 pub use view::{
     AlternateMarks, BlockSelection, CaretVisibility, EditorLabView, EditorMode, EditorView,
     EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode,
 };
+#[cfg(feature = "test-support")]
+pub use view::{FrameStats, PaintedInlineAlt};
 
 /// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI.
 pub fn load_fonts(cx: &mut gpui::App) {

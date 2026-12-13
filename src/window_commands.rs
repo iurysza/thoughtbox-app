@@ -371,6 +371,7 @@ impl AppWindow {
                     let ok = ed.doc_mut().cycle(delta);
                     if ok {
                         let to = ed.doc().target().map(|t| t.text);
+                        ed.mark_keyboard_led();
                         ed.sync_list_len();
                         cx.notify();
                         Some((from, to))
@@ -554,11 +555,6 @@ impl AppWindow {
             "stash" => self.stash_selection(w, cx),
             "overflow" => {
                 let fx = self.ui.toggle_overflow(cur_focus);
-                if self.ui.right_drawer != crate::state::RightDrawer::None {
-                    let now = cx.background_executor().now();
-                    self.tooltip
-                        .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
-                }
                 self.tooltip
                     .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);
@@ -569,11 +565,6 @@ impl AppWindow {
             }
             "review" => {
                 let fx = self.ui.toggle_review(cur_focus);
-                if self.ui.right_drawer != crate::state::RightDrawer::None {
-                    let now = cx.background_executor().now();
-                    self.tooltip
-                        .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
-                }
                 self.tooltip
                     .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);

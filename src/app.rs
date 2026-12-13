@@ -229,6 +229,92 @@ pub mod test_support {
         window.refresh();
     }
 
+    /// Seeds a paragraph-scoped review item into the workspace control store and returns its id.
+    pub fn seed_paragraph_review(
+        ws: &mut Workspace,
+        block: usize,
+        replace: Option<String>,
+        body: String,
+        author: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        let mut created_id = None;
+        match ws.app.workspace.lock() {
+            Ok(mut control) => {
+                let mut params = serde_json::Map::new();
+                params.insert("block".into(), serde_json::json!(block));
+                params.insert("body".into(), serde_json::json!(body));
+                if let Some(author) = author {
+                    params.insert("author".into(), serde_json::json!(author));
+                }
+                let method = if let Some(rep) = replace {
+                    params.insert("replace".into(), serde_json::json!(rep));
+                    "review.suggest"
+                } else {
+                    "review.comment"
+                };
+                if let Err(err) = control.handle(method, &params) {
+                    eprintln!("thoughtbox: seed_paragraph_review {method} failed: {err:?}");
+                }
+                if let Some(win) = control.window(&ws.window_id) {
+                    ws.cached_reviews = win.reviews.clone();
+                    ws.cached_active_review = win.active_id.clone();
+                    created_id = win.reviews.last().map(|r| r.id.clone());
+                }
+            }
+            Err(err) => eprintln!("thoughtbox: workspace lock poisoned: {err}"),
+        }
+        let reviews = ws.cached_reviews.clone();
+        ws.editor.update(cx, |ed, cx| {
+            ed.doc_mut().set_reviews(reviews);
+            cx.notify();
+        });
+        ws.sync_sidebar_props(cx);
+        window.refresh();
+        created_id
+    }
+
+    /// Returns painted window bounds of a paragraph `.review-bar` by review id.
+    pub fn editor_review_bar_bounds(
+        ws: &Workspace,
+        id: &str,
+        cx: &App,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        ws.editor.read(cx).review_bar_bounds(id)
+    }
+
+    /// Returns `(window_hovered_review_id, review_panel_hovered_id)`.
+    pub fn hovered_review_id(ws: &Workspace, cx: &App) -> (Option<String>, Option<String>) {
+        (
+            ws.hovered_review_id.clone(),
+            ws.review_panel.read(cx).hovered_id().map(str::to_string),
+        )
+    }
+
+    /// Returns whether a one-shot `review-pulse` or `review-applied-flash` animation is active.
+    pub fn editor_review_flash_active(ws: &Workspace, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        ws.editor.read(cx).is_review_flash_animating(now)
+    }
+
+    /// Returns the editor's active hover/caret tint target and current opacity in `0.0..=1.0`.
+    pub fn editor_hover_tint(
+        ws: &Workspace,
+        cx: &App,
+    ) -> (Option<(std::ops::Range<usize>, editor::Scope)>, f32) {
+        let now = cx.background_executor().now();
+        ws.editor.read(cx).hover_tint_state(now)
+    }
+
+    /// Returns the inline alternative marks painted in the last frame.
+    pub fn editor_painted_inline_alts(
+        ws: &Workspace,
+        cx: &App,
+    ) -> Vec<crate::editor_view::PaintedInlineAlt> {
+        ws.editor.read(cx).painted_inline_alts()
+    }
+
     /// Overflow scratchpad scroll offset (positive = scrolled down) and its max.
     pub fn overflow_scroll(ws: &Workspace, cx: &App) -> (f32, f32) {
         let p = ws.overflow_panel.read(cx);

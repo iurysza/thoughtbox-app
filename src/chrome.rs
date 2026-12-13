@@ -545,11 +545,8 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     };
     let overflow_color = icon_color(ChromeControl::Overflow, overflow_active);
 
-    if !review_active && !overflow_active {
-        root = root.child(shortcuts_button(shortcuts_color));
-    }
-
-    root.child(save_button(save_color))
+    root.child(shortcuts_button(shortcuts_color))
+        .child(save_button(save_color))
         .child(open_button(open_color))
         .child(share_button(share_color))
         .child(lab_button(lab_label_color, lab_dash_color))

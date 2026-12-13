@@ -104,9 +104,11 @@ impl Render for Palette {
         let vh = f32::from(viewport.height);
 
         // `top: min(18vh, 140px)`, `width: min(560px, 100vw - 32px)`.
+        // CSS `#palette .list` uses default `content-box`, so `max-height: 360px` plus
+        // `padding: 6px` yields `372px` outer height in border-box (Taffy/GPUI).
         let top = (vh * 0.18).min(140.0);
         let width = 560.0_f32.min(vw - 32.0).max(0.0);
-        let list_max = 360.0_f32.min(vh - top - 88.0).max(0.0);
+        let list_max = 372.0_f32.min(vh - top - 76.0).max(0.0);
         // Entrance: `translateY(-6px) scale(0.97)` -> none, skipped under reduced motion.
         let grow = self.frame.scale(0.97, cx);
         let width = width * grow;
@@ -227,9 +229,9 @@ impl Palette {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .min_h(px(34.0 * scale))
+            .min_h(px(33.5 * scale))
             .px(px(10.0))
-            .py(px(5.0))
+            .py(px(4.5))
             .rounded(px(8.0))
             .when(current && item.enabled, |d| d.bg(pal.row_lit_hsla()))
             .font_family(MONO_FONT)

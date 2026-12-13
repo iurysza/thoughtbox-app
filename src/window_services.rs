@@ -360,6 +360,7 @@ impl AppWindow {
                 palette,
                 reviews: self.cached_reviews.clone(),
                 active_id: self.cached_active_review.clone(),
+                hovered_id: self.hovered_review_id.clone(),
                 para_map,
                 apply_guards,
             };
@@ -1072,115 +1073,5 @@ impl AppWindow {
             self.sync_sidebar_props(cx);
             self.after_edit(cx);
         }
-    }
-
-    pub(crate) fn apply_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        let apply_info = if let Ok(ws) = self.app.workspace.lock()
-            && let Some(win) = ws.window(&self.window_id)
-        {
-            win.reviews
-                .iter()
-                .find(|r| r.id == id && r.status == ReviewStatus::Open)
-                .and_then(|r| {
-                    let rep = r.suggestion.clone()?;
-                    let quote = r.anchor.as_ref()?.quote.clone();
-                    Some((r.id.clone(), quote, rep))
-                })
-        } else {
-            None
-        };
-        if let Some((rid, quote, replacement)) = apply_info {
-            let applied = self.editor.update(cx, |ed, cx| {
-                let Some(pos) = ed.doc().text().find(&quote) else {
-                    return false;
-                };
-                ed.doc_mut().select(pos..pos + quote.len());
-                ed.doc_mut().insert(&replacement);
-                ed.sync_list_len();
-                cx.notify();
-                true
-            });
-            if applied {
-                if let Ok(mut ws) = self.app.workspace.lock()
-                    && let Some(win) = ws.window_mut(&self.window_id)
-                {
-                    for item in &mut win.reviews {
-                        if item.id == rid {
-                            item.status = ReviewStatus::Applied;
-                        }
-                    }
-                    if win.active_id.as_deref() == Some(rid.as_str()) {
-                        win.active_id = win
-                            .reviews
-                            .iter()
-                            .find(|r| r.status == ReviewStatus::Open)
-                            .map(|r| r.id.clone());
-                    }
-                }
-                self.after_edit(cx);
-                self.sync_sidebar_props(cx);
-            }
-        }
-    }
-
-    pub(crate) fn resolve_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Ok(mut ws) = self.app.workspace.lock()
-            && let Some(win) = ws.window_mut(&self.window_id)
-        {
-            for item in &mut win.reviews {
-                if item.id == id {
-                    item.status = ReviewStatus::Resolved;
-                }
-            }
-            if win.active_id.as_deref() == Some(id) {
-                win.active_id = win
-                    .reviews
-                    .iter()
-                    .find(|r| r.status == ReviewStatus::Open)
-                    .map(|r| r.id.clone());
-            }
-        }
-        self.after_edit(cx);
-        self.sync_sidebar_props(cx);
-    }
-
-    pub(crate) fn delete_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Ok(mut ws) = self.app.workspace.lock()
-            && let Some(win) = ws.window_mut(&self.window_id)
-        {
-            win.reviews.retain(|item| item.id != id);
-            if win.active_id.as_deref() == Some(id) {
-                win.active_id = win.reviews.first().map(|r| r.id.clone());
-            }
-        }
-        self.after_edit(cx);
-    }
-
-    pub(crate) fn focus_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        let quote = if let Ok(mut ws) = self.app.workspace.lock()
-            && let Some(win) = ws.window_mut(&self.window_id)
-        {
-            win.active_id = Some(id.to_string());
-            win.reviews
-                .iter()
-                .find(|r| r.id == id)
-                .and_then(|r| r.anchor.as_ref().map(|a| a.quote.clone()))
-        } else {
-            None
-        };
-        if let Some(quote) = quote {
-            self.editor.update(cx, |ed, cx| {
-                if let Some(pos) = ed.doc().text().find(&quote) {
-                    ed.doc_mut().select(pos..pos + quote.len());
-                    ed.reveal_caret();
-                    cx.notify();
-                }
-            });
-        }
-        self.ui.read = false;
-        self.ui.right_drawer = RightDrawer::Review;
-        self.cached_active_review = Some(id.to_string());
-        self.sync_sidebar_props(cx);
-        self.sync_workspace(cx);
     }
 }

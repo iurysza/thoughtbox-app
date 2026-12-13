@@ -27,6 +27,7 @@ const REVIEW_INS_HEX: u32 = 0x74c68a;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewEvent {
     Select(String),
+    Hover(Option<String>),
     Apply(String),
     Dismiss(String),
     Resolve(String),
@@ -42,6 +43,7 @@ pub struct ReviewProps {
     pub palette: ThemePalette,
     pub reviews: Vec<ReviewItem>,
     pub active_id: Option<String>,
+    pub hovered_id: Option<String>,
     /// Maps raw block index -> 1-based non-blank display paragraph number (`review.ts:344`).
     pub para_map: Vec<usize>,
     /// Review id -> reason string when `Apply` is blocked by the anchor/content guard (`review.ts:402-405`).
@@ -59,6 +61,7 @@ impl Default for ReviewProps {
             palette,
             reviews: Vec::new(),
             active_id: None,
+            hovered_id: None,
             para_map: Vec::new(),
             apply_guards: HashMap::new(),
         }
@@ -119,6 +122,11 @@ impl ReviewPanel {
     pub fn active_index(&self) -> Option<usize> {
         let active = self.props.active_id.as_deref()?;
         self.props.reviews.iter().position(|r| r.id == active)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hovered_id(&self) -> Option<&str> {
+        self.props.hovered_id.as_deref()
     }
 
     pub fn sync_props(&mut self, next: ReviewProps, cx: &mut Context<Self>) {
@@ -264,8 +272,9 @@ impl ReviewPanel {
         scale: f32,
         arrive_t: f32,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let is_active = self.props.active_id.as_deref() == Some(item.id.as_str());
+        let is_hovered = self.props.hovered_id.as_deref() == Some(item.id.as_str());
         let is_resolved = item.status != Status::Open;
         let is_suggestion = item.kind == Kind::Suggestion;
         let is_detached = item.anchor.as_ref().is_some_and(|a| a.detached);
@@ -273,6 +282,8 @@ impl ReviewPanel {
 
         let card_bg = if is_active {
             hsla_hex_alpha(palette.review, 0.10)
+        } else if is_hovered {
+            hsla_hex_alpha(palette.text, 0.06)
         } else {
             hsla_hex_alpha(palette.text, 0.03)
         };
@@ -283,6 +294,8 @@ impl ReviewPanel {
         };
         let card_border = if is_active {
             hsla_hex_alpha(palette.review, 0.42)
+        } else if is_hovered {
+            hsla_hex_alpha(palette.review, 0.28)
         } else {
             hsla_hex_alpha(palette.text, 0.09)
         };
@@ -395,7 +408,9 @@ impl ReviewPanel {
             .child(badges);
 
         let id_select = item.id.clone();
+        let id_hover = item.id.clone();
         let mut card = div()
+            .id(SharedString::from(format!("review-card-{}", item.id)))
             .w_full()
             .px(px(11.0))
             .py(px(9.0))
@@ -405,6 +420,13 @@ impl ReviewPanel {
             .border_color(card_border)
             .cursor_pointer()
             .hover(move |s| s.bg(card_hover))
+            .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
+                if hovered {
+                    cx.emit(ReviewEvent::Hover(Some(id_hover.clone())));
+                } else if this.props.hovered_id.as_deref() == Some(id_hover.as_str()) {
+                    cx.emit(ReviewEvent::Hover(None));
+                }
+            }))
             .when(is_resolved, |d| d.opacity(0.65))
             .when(is_arriving, |d| {
                 d.opacity(arrive_t).mt(px(-4.0 * (1.0 - arrive_t)))

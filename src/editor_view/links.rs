@@ -439,11 +439,11 @@ impl EditorView {
         false
     }
 
-    /// Active text-area cursor style for the last pointer position (`PointingHand` over links,
-    /// else `IBeam`).
+    /// Active text-area cursor style for the last pointer position (`PointingHand` over links
+    /// or paragraph review bars, else `IBeam`).
     #[cfg(feature = "test-support")]
     pub fn cursor_style(&self) -> gpui::CursorStyle {
-        if self.hovered_link.is_some() {
+        if self.hovered_link.is_some() || self.hovered_review_bar.is_some() {
             gpui::CursorStyle::PointingHand
         } else {
             gpui::CursorStyle::IBeam

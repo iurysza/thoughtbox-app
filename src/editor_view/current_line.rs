@@ -154,6 +154,93 @@ pub(super) fn should_paint_current_line(
         && !matches!(vim_mode, VimMode::Visual | VimMode::VisualLine)
 }
 
+/// Paints the Vim Normal/Visual block caret behind the active glyph (`web/styles/editor.css:457`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_block_caret(
+    text: &str,
+    caret: usize,
+    caret_row_end: bool,
+    caret_alpha: f32,
+    text_origin: gpui::Point<Pixels>,
+    lh: Pixels,
+    spec: &super::text::TextSpec,
+    layout: &super::text::TextLayout,
+    window: &mut Window,
+) {
+    let p = if text.is_empty() {
+        text_origin
+    } else if caret_row_end {
+        layout.position_at_row_end(caret)
+    } else {
+        layout.position_for(caret)
+    };
+    let caret_h = px((spec.size * super::metrics::CARET_HEIGHT_RATIO).min(spec.line_height));
+    let top = p.y + (lh - caret_h) * 0.5;
+    let w = if !text.is_empty() && caret < text.len() {
+        let next_c = editor::vim::next_grapheme_offset(text, caret, 1);
+        let ri = layout.row_for(caret);
+        if let Some(row) = layout.rows.get(ri) {
+            let x0 = layout.x_in_row(row, caret);
+            let x1 = layout.x_in_row(row, next_c.min(row.range.end));
+            let adv = f32::from(x1 - x0).abs();
+            if adv >= 2.0 {
+                px(adv.max(4.0))
+            } else {
+                px(spec.size * 0.6)
+            }
+        } else {
+            px(spec.size * 0.6)
+        }
+    } else {
+        px(spec.size * 0.6)
+    };
+    window.paint_quad(
+        fill(
+            Bounds::new(point(p.x, top), size(w, caret_h)),
+            spec.block_caret_color.opacity(caret_alpha),
+        )
+        .corner_radii(px(1.5)),
+    );
+    window.paint_quad(fill(
+        Bounds::new(point(p.x, top + caret_h - px(1.5)), size(w, px(1.5))),
+        spec.selection_rail.opacity(caret_alpha),
+    ));
+}
+
+/// Paints the non-Vim / Insert line caret over text.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_line_caret(
+    text: &str,
+    caret: usize,
+    caret_row_end: bool,
+    caret_alpha: f32,
+    text_origin: gpui::Point<Pixels>,
+    lh: Pixels,
+    spec: &super::text::TextSpec,
+    layout: &super::text::TextLayout,
+    window: &mut Window,
+) {
+    let p = if text.is_empty() {
+        text_origin
+    } else if caret_row_end {
+        layout.position_at_row_end(caret)
+    } else {
+        layout.position_for(caret)
+    };
+    let caret_h = px((spec.size * super::metrics::CARET_HEIGHT_RATIO).min(spec.line_height));
+    let top = p.y + (lh - caret_h) * 0.5;
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                point(p.x, top),
+                size(px(crate::design::motion::CARET_WIDTH_PT), caret_h),
+            ),
+            spec.caret_color.opacity(caret_alpha),
+        )
+        .corner_radii(px(1.0)),
+    );
+}
+
 /// Computes the visual-row index containing `local_byte` across wrapped rows, respecting
 /// wrap-boundary placement (`at_row_end`).
 pub(super) fn row_index_for_local_caret(

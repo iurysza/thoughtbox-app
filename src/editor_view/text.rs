@@ -17,13 +17,12 @@ use gpui::*;
 
 use super::bidi;
 use super::metrics;
-pub use super::paint_marks::{
-    AltMark, HoverTint, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
-};
+pub use super::paint_marks::{AltMark, HoverTint, ParagraphAltMark};
 use super::paint_marks::{
-    paint_code_pills, paint_hover_tint, paint_inline_alts, paint_paragraph_alt, paint_reviews,
-    paint_tracked_line,
+    paint_code_pills, paint_hover_tint, paint_inline_alts, paint_paragraph_alt, paint_tracked_line,
 };
+pub use super::review_fx::{PaintedReviewBar, ParagraphReviewMark, ReviewFlashMark, ReviewMark};
+use super::review_fx::{paint_review_underlays, prepaint_review_bars};
 use super::shaped_cache::{ShapedBlock, ShapedBlockCache, ShapedLookup};
 use super::wrap::{row_starts, shape_css_wrapped_segments};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
@@ -108,7 +107,7 @@ impl TextLayout {
         point(self.bounds.left() + x, self.bounds.top() + r.y)
     }
 
-    fn x_in_row(&self, r: &Row, index: usize) -> Pixels {
+    pub(super) fn x_in_row(&self, r: &Row, index: usize) -> Pixels {
         let (start, line) = &self.lines[r.hard];
         let i = index.saturating_sub(*start).min(line.len());
         let l = &line.unwrapped_layout;
@@ -418,6 +417,8 @@ pub struct RichTextElement {
     pub decor_scale: f32,
     pub reviews: Vec<ReviewMark>,
     pub paragraph_reviews: Vec<ParagraphReviewMark>,
+    pub review_flashes: Vec<ReviewFlashMark>,
+    pub review_bars_out: Option<Rc<RefCell<Vec<PaintedReviewBar>>>>,
     pub lab_marks: Vec<LabMark>,
     pub lab_trim_ranges: Vec<Range<usize>>,
     pub lab_reveal: crate::lab_scan::LabRevealState,
@@ -477,6 +478,8 @@ impl RichTextElement {
             decor_scale: 1.0,
             reviews: Vec::new(),
             paragraph_reviews: Vec::new(),
+            review_flashes: Vec::new(),
+            review_bars_out: None,
             lab_marks: Vec::new(),
             lab_trim_ranges: Vec::new(),
             lab_reveal: crate::lab_scan::LabRevealState::Settled,
@@ -751,7 +754,7 @@ pub struct MeasuredBlock {
 
 pub struct RichTextPrepaint {
     sx: Pixels,
-    link_hitboxes: Vec<Hitbox>,
+    pointer_hitboxes: Vec<Hitbox>,
 }
 
 impl Element for RichTextElement {
@@ -914,14 +917,26 @@ impl Element for RichTextElement {
             px(0.0)
         };
 
-        let link_hitboxes = self
+        let mut pointer_hitboxes: Vec<Hitbox> = self
             .link_ranges
             .iter()
             .flat_map(|r| layout.rects_for(r.clone()))
             .map(|r| window.insert_hitbox(r, HitboxBehavior::Normal))
             .collect();
+        prepaint_review_bars(
+            self.id,
+            bounds,
+            &layout,
+            &self.paragraph_reviews,
+            self.review_bars_out.as_ref(),
+            &mut pointer_hitboxes,
+            window,
+        );
         self.cache.borrow_mut().insert(self.id, layout);
-        RichTextPrepaint { sx, link_hitboxes }
+        RichTextPrepaint {
+            sx,
+            pointer_hitboxes,
+        }
     }
 
     fn paint(
@@ -940,7 +955,7 @@ impl Element for RichTextElement {
         };
         let (lh, sx) = (layout.line_height, prepaint.sx);
         let text_origin = point(bounds.left() - sx, bounds.top());
-        for hitbox in &prepaint.link_hitboxes {
+        for hitbox in &prepaint.pointer_hitboxes {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
 
@@ -963,8 +978,8 @@ impl Element for RichTextElement {
                 );
             }
 
-            // 2. UNDERLAY: Review highlights (inline wash+underline & paragraph wash+margin bar).
-            paint_reviews(
+            // 2. UNDERLAY: Review highlights (inline wash+underline, paragraph wash+bar) & flashes.
+            paint_review_underlays(
                 window,
                 layout,
                 bounds,
@@ -972,6 +987,7 @@ impl Element for RichTextElement {
                 self.spec.size,
                 &self.reviews,
                 &self.paragraph_reviews,
+                &self.review_flashes,
             );
 
             // 3. UNDERLAY: Lab suggestion wash (`lab.css:472-475`, active walk item only).
@@ -1037,46 +1053,17 @@ impl Element for RichTextElement {
                 && self.caret_alpha > 0.01
                 && let Some(c) = self.caret
             {
-                let p = if self.text.is_empty() {
-                    text_origin
-                } else if self.caret_row_end {
-                    layout.position_at_row_end(c)
-                } else {
-                    layout.position_for(c)
-                };
-                let caret_h =
-                    px((self.spec.size * metrics::CARET_HEIGHT_RATIO).min(self.spec.line_height));
-                let top = p.y + (lh - caret_h) * 0.5;
-                let w = if !self.text.is_empty() && c < self.text.len() {
-                    let next_c = editor::vim::next_grapheme_offset(&self.text, c, 1);
-                    let ri = layout.row_for(c);
-                    if let Some(row) = layout.rows.get(ri) {
-                        let x0 = layout.x_in_row(row, c);
-                        let x1 = layout.x_in_row(row, next_c.min(row.range.end));
-                        let adv = f32::from(x1 - x0).abs();
-                        if adv >= 2.0 {
-                            px(adv.max(4.0))
-                        } else {
-                            px(self.spec.size * 0.6)
-                        }
-                    } else {
-                        px(self.spec.size * 0.6)
-                    }
-                } else {
-                    px(self.spec.size * 0.6)
-                };
-                window.paint_quad(
-                    fill(
-                        Bounds::new(point(p.x, top), size(w, caret_h)),
-                        self.spec.block_caret_color.opacity(self.caret_alpha),
-                    )
-                    .corner_radii(px(1.5)),
+                super::current_line::paint_block_caret(
+                    &self.text,
+                    c,
+                    self.caret_row_end,
+                    self.caret_alpha,
+                    text_origin,
+                    lh,
+                    &self.spec,
+                    layout,
+                    window,
                 );
-                // `web/styles/editor.css:457` — `#vim-caret { border-bottom: 1.5px solid var(--accent); }`.
-                window.paint_quad(fill(
-                    Bounds::new(point(p.x, top + caret_h - px(1.5)), size(w, px(1.5))),
-                    self.spec.selection_rail.opacity(self.caret_alpha),
-                ));
             }
 
             // 6. TEXT: Paint intact shaped lines (with CSS letter-spacing for headings).
@@ -1166,25 +1153,16 @@ impl Element for RichTextElement {
                 && self.caret_alpha > 0.01
                 && let Some(c) = self.caret
             {
-                let p = if self.text.is_empty() {
-                    text_origin
-                } else if self.caret_row_end {
-                    layout.position_at_row_end(c)
-                } else {
-                    layout.position_for(c)
-                };
-                let caret_h =
-                    px((self.spec.size * metrics::CARET_HEIGHT_RATIO).min(self.spec.line_height));
-                let top = p.y + (lh - caret_h) * 0.5;
-                window.paint_quad(
-                    fill(
-                        Bounds::new(
-                            point(p.x, top),
-                            size(px(crate::design::motion::CARET_WIDTH_PT), caret_h),
-                        ),
-                        self.spec.caret_color.opacity(self.caret_alpha),
-                    )
-                    .corner_radii(px(1.0)),
+                super::current_line::paint_line_caret(
+                    &self.text,
+                    c,
+                    self.caret_row_end,
+                    self.caret_alpha,
+                    text_origin,
+                    lh,
+                    &self.spec,
+                    layout,
+                    window,
                 );
             }
         };

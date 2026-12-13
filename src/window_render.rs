@@ -81,7 +81,9 @@ impl Render for AppWindow {
                 || self.explosions.is_active(now)
                 || self.editor.read(cx).is_lab_scan_animating()
                 || self.editor.read(cx).is_yank_flash_animating(now)
-                || self.editor.read(cx).is_smooth_scroll_animating(now))
+                || self.editor.read(cx).is_smooth_scroll_animating(now)
+                || self.editor.read(cx).is_review_flash_animating(now)
+                || self.editor.read(cx).is_hover_tint_animating(now))
         {
             w.request_animation_frame();
         }
@@ -109,6 +111,7 @@ impl Render for AppWindow {
             panel_dim_t: panel_t,
             reviews: reviews.clone(),
             active_review: active_review_id.clone(),
+            hovered_review: self.hovered_review_id.clone(),
             lab: lab_view,
             caret: if self.caret_enabled && self.ui.active_alternatives().is_none() {
                 CaretVisibility::Shown
@@ -131,7 +134,9 @@ impl Render for AppWindow {
             if !is_smoke
                 && (ed.is_lab_scan_animating()
                     || ed.is_yank_flash_animating(now)
-                    || ed.is_smooth_scroll_animating(now))
+                    || ed.is_smooth_scroll_animating(now)
+                    || ed.is_review_flash_animating(now)
+                    || ed.is_hover_tint_animating(now))
             {
                 cx.notify();
             }
@@ -573,20 +578,18 @@ impl Render for AppWindow {
                         .cursor_pointer(),
                 );
             }
-            if self.ui.right_drawer == crate::state::RightDrawer::None {
-                root = root.child(
-                    div()
-                        .id("chrome-shortcuts-btn")
-                        .absolute()
-                        .right(px(chrome::SHORTCUTS_RIGHT))
-                        .top(px(chrome::SHORTCUTS_TOP))
-                        .w(px(chrome::ICON_WIDE_WIDTH))
-                        .h(px(chrome::ICON_WIDE_HEIGHT))
-                        .cursor_pointer()
-                        .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
-                        .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
-                );
-            }
+            root = root.child(
+                div()
+                    .id("chrome-shortcuts-btn")
+                    .absolute()
+                    .right(px(chrome::SHORTCUTS_RIGHT))
+                    .top(px(chrome::SHORTCUTS_TOP))
+                    .w(px(chrome::ICON_WIDE_WIDTH))
+                    .h(px(chrome::ICON_WIDE_HEIGHT))
+                    .cursor_pointer()
+                    .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
+                    .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
+            );
             root = root
                 .child(
                     div()

@@ -246,13 +246,6 @@ impl TooltipState {
         }
     }
 
-    /// Clears hover state only if it points at `control` (e.g. Shortcuts unmounting when a right drawer opens).
-    pub fn clear_hover_if(&mut self, control: ChromeControl, now: Instant) {
-        if self.hovered == Some(control) {
-            self.clear_hover(now);
-        }
-    }
-
     pub fn say(
         &mut self,
         control: ChromeControl,

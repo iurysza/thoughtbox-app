@@ -11,7 +11,8 @@ use editor::{Editor, GroupSpan, Line, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
 
 use super::links::HoveredLink;
-use super::paint_marks::resolve_hover_target;
+use super::paint_marks::{CaretTintQuery, resolve_hover_target};
+use super::review_fx::{PaintedReviewBar, ReviewFlash};
 use super::shaped_cache::{ShapedBlockCache, compute_list_splice, new_shaped_block_cache};
 use super::text::{LayoutCache, LineBox, hit_test};
 use super::vim_fx::{SmoothScroll, YankFlash};
@@ -36,6 +37,16 @@ pub struct FrameStats {
     pub full_doc_scans: usize,
 }
 
+/// Recorded inline alternative underline/dot mark painted in the most recent frame (test probe).
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaintedInlineAlt {
+    pub id: String,
+    pub range: Range<usize>,
+    pub scope: Scope,
+    pub variants: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct CachedDoc {
     pub(super) rev: u64,
@@ -56,6 +67,8 @@ pub enum EditorViewEvent {
     ClickedLabPassage { offset: usize },
     HoveredLinkChanged,
     OpenLink(String),
+    HoveredReviewChanged(Option<String>),
+    ClickedReviewBar(String),
 }
 
 /// Edit vs Read-only mode for [`EditorView`].
@@ -166,6 +179,7 @@ pub struct EditorViewOptions {
     pub panel_dim_t: f32,
     pub reviews: Vec<ReviewItem>,
     pub active_review: Option<String>,
+    pub hovered_review: Option<String>,
     pub lab: EditorLabView,
     pub caret: CaretVisibility,
     pub render_mode: RenderMode,
@@ -177,6 +191,15 @@ pub(super) enum DragMode {
     Char,
     Word(usize, usize),
     Line(usize, usize),
+}
+
+/// Whether the line caret arrived via keyboard navigation/cycling vs pointer click or typing
+/// (`web/src/features/alternatives.ts:553-664`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CaretLead {
+    #[default]
+    PointerOrTyping,
+    KeyboardNav,
 }
 
 #[derive(Clone)]
@@ -209,6 +232,14 @@ pub struct EditorView {
     pub(super) painted_scroll_y: f32,
     pub(super) hover: Option<usize>,
     pub(super) hovered_link: Option<HoveredLink>,
+    pub(super) hovered_review_bar: Option<String>,
+    pub(super) review_bars: Rc<RefCell<Vec<PaintedReviewBar>>>,
+    pub(super) review_flashes: Vec<ReviewFlash>,
+    pub(super) caret_lead: CaretLead,
+    pub(super) last_hover_tint_key: Option<(Range<usize>, Scope)>,
+    pub(super) hover_tint_anim: Tween,
+    #[cfg(feature = "test-support")]
+    pub(super) painted_inline_alts_geom: Rc<RefCell<Vec<PaintedInlineAlt>>>,
     pub(super) marked: Option<Range<usize>>,
     pub(super) blink: CaretBlink,
     pub(super) blink_task: Option<Task<()>>,
@@ -272,6 +303,14 @@ impl EditorView {
             painted_scroll_y: 0.0,
             hover: None,
             hovered_link: None,
+            hovered_review_bar: None,
+            review_bars: Rc::new(RefCell::new(Vec::new())),
+            review_flashes: Vec::new(),
+            caret_lead: CaretLead::PointerOrTyping,
+            last_hover_tint_key: None,
+            hover_tint_anim: Tween::settled_at(0.0, cx.background_executor().now()),
+            #[cfg(feature = "test-support")]
+            painted_inline_alts_geom: Rc::new(RefCell::new(Vec::new())),
             marked: None,
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
@@ -760,6 +799,7 @@ impl EditorView {
             self.doc.select(r);
         }
         self.doc.insert(s);
+        self.caret_lead = CaretLead::PointerOrTyping;
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
@@ -854,6 +894,7 @@ impl EditorView {
 
     /// Keyboard caret move: select, then reveal the caret with the scroll margin.
     pub(super) fn go(&mut self, i: usize, extend: bool, row_end: bool, cx: &mut Context<Self>) {
+        self.caret_lead = CaretLead::KeyboardNav;
         self.select_to(i, extend, row_end, cx);
         self.reveal_caret();
     }
@@ -969,7 +1010,7 @@ impl EditorView {
             Some(c) if c.rev == self.doc_rev => c.groups.as_slice(),
             _ => return None,
         };
-        resolve_hover_target(groups, hover_byte, None, None)
+        resolve_hover_target(groups, hover_byte, CaretTintQuery::None)
     }
 
     /// Moves focus and caret (preserving an existing selection that contains `position`)
@@ -1054,6 +1095,7 @@ impl EntityInputHandler for EditorView {
         if self.doc.composition_range().is_some() {
             let br = r.map(|r| from16(self.doc.text(), r));
             let changed = self.doc.composition_commit(br, s);
+            self.caret_lead = CaretLead::PointerOrTyping;
             self.marked = None;
             self.anchor = None;
             self.at_row_end = false;
@@ -1093,6 +1135,7 @@ impl EntityInputHandler for EditorView {
         }
         let br = r.map(|r| from16(self.doc.text(), r));
         let marked = self.doc.composition_update(br, s);
+        self.caret_lead = CaretLead::PointerOrTyping;
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;

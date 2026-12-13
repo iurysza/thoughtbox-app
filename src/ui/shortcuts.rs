@@ -97,7 +97,7 @@ impl Render for Shortcuts {
             .flex_col()
             .gap(px(12.0))
             .px(px(18.0))
-            .pt(px(13.0))
+            .pt(px(13.5))
             .pb(px(16.0));
         let all = rows(&p.prefs);
         for group in GROUP_ORDER {
@@ -243,9 +243,9 @@ fn shortcut_row(pal: &ThemePalette, label: &str, keys: &str, scale: f32, divided
         .items_center()
         .justify_between()
         .gap(px(16.0))
-        .min_h(px(28.0 * scale))
+        .min_h(px(23.0 * scale))
         .px(px(12.0))
-        .py(px(3.0))
+        .py(px(1.0))
         .when(divided, |d| {
             d.border_t_1().border_color(pal.card_divider_hsla())
         })

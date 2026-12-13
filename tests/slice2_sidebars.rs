@@ -2259,3 +2259,326 @@ fn slice2_alternatives_deeper_spot_short_sentence_and_panel_undo_delegate(cx: &m
         undone.markdown
     );
 }
+
+/// Interactive paragraph `.review-bar` hover & click + one-shot `review-pulse` &
+/// `review-applied-flash` animations (`decor.ts:261-276, 723-794`, `editor.css:175-218`).
+#[gpui::test]
+fn slice2_paragraph_review_bar_hover_click_pulse_and_applied_flash(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    let prefs = Prefs {
+        sound: false,
+        ..Prefs::default()
+    };
+    // Wide enough that opening the 328px Review drawer leaves the right-margin `.review-bar`
+    // uncovered so pointer hover syncs live between EditorView and ReviewPanel.
+    let handle = cx
+        .update(|app_cx| {
+            app::open_window(
+                app_cx,
+                Launch {
+                    markdown: "First paragraph to review cleanly.".to_string(),
+                    prefs,
+                    size: size(px(1500.0), px(807.0)),
+                },
+            )
+        })
+        .expect("hermetic test workspace window should open");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    let review_id = handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_paragraph_review(
+                ws,
+                0,
+                Some("Sharper rewritten paragraph.".into()),
+                "Tighten whole paragraph.".into(),
+                Some("Reviewer".into()),
+                w,
+                app_cx,
+            )
+        })
+        .expect("workspace open")
+        .expect("paragraph review id");
+    vcx.run_until_parked();
+
+    // Seeding a review auto-opens the Review sidebar; close it so we test clicking `.review-bar`
+    // while the Review drawer is closed.
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    advance_ms(&mut vcx, 200);
+
+    // Precondition: Review sidebar is closed, paragraph `.review-bar` is painted in right margin.
+    assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::None);
+    let bar_bounds = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_review_bar_bounds(ws, &review_id, app_cx)
+        })
+        .expect("workspace open")
+        .expect("paragraph review bar should be painted");
+
+    // Hover within the generous `-8px` horizontal hit zone of the bar (5px left of bar_bounds.left()).
+    let hit_pt = point(
+        bar_bounds.left() - px(5.0),
+        bar_bounds.top() + bar_bounds.size.height * 0.5,
+    );
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: hit_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    vcx.run_until_parked();
+
+    let (cursor, hovered_pair) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            (
+                test_support::editor_cursor_style(ws, app_cx),
+                test_support::hovered_review_id(ws, app_cx),
+            )
+        })
+        .expect("workspace open");
+    assert_eq!(cursor, gpui::CursorStyle::PointingHand);
+    assert_eq!(hovered_pair.0.as_deref(), Some(review_id.as_str()));
+
+    // Clicking the `.review-bar` opens Review sidebar, activates that item, and fires `review-pulse`.
+    click_at(&mut vcx, hit_pt, 1, Modifiers::none());
+    let after_click = snap(&mut vcx, handle);
+    assert_eq!(after_click.right_drawer, RightDrawer::Review);
+    assert_eq!(
+        after_click.active_review_id.as_deref(),
+        Some(review_id.as_str())
+    );
+    assert!(
+        handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "clicking .review-bar must trigger one-shot review-pulse ('focus')"
+    );
+    // Review panel syncs hovered card id when open.
+    let (_, panel_hovered) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::hovered_review_id(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert_eq!(panel_hovered.as_deref(), Some(review_id.as_str()));
+
+    // Wait > 280 ms: review-pulse auto-expires cleanly and stops animating.
+    advance_ms(&mut vcx, 320);
+    assert!(
+        !handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "review-pulse must settle cleanly after 280 ms"
+    );
+
+    // Apply the suggestion (`Ctrl+Shift+Return`): replaces text and triggers 260 ms applied flash.
+    vcx.simulate_keystrokes("ctrl-shift-enter");
+    vcx.run_until_parked();
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .contains("Sharper rewritten paragraph.")
+    );
+    assert!(
+        handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "applying a review suggestion must trigger review-applied-flash"
+    );
+    advance_ms(&mut vcx, 300);
+    assert!(
+        !handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "review-applied-flash must settle cleanly after 260 ms"
+    );
+}
+
+/// Reduced-motion durations for `review-pulse` (180 ms) & `review-applied-flash` (160 ms).
+#[gpui::test]
+fn slice2_review_flashes_respect_reduced_motion_timings(cx: &mut TestAppContext) {
+    let prefs = Prefs {
+        motion: thoughtbox::prefs::Motion::Reduced,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Quick brown fox.", prefs);
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![test_support::SeedReview {
+                    quote: Some("Quick".into()),
+                    replace: Some("Swift".into()),
+                    body: "Stronger adjective.".into(),
+                    author: Some("Reviewer".into()),
+                }],
+                w,
+                app_cx,
+            );
+        })
+        .expect("seed review");
+    vcx.run_until_parked();
+
+    // `Ctrl+Shift+]` focuses review item and triggers reduced 180 ms pulse.
+    vcx.simulate_keystrokes("ctrl-shift-]");
+    vcx.run_until_parked();
+    assert!(
+        handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open")
+    );
+    advance_ms(&mut vcx, 120);
+    assert!(
+        handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open")
+    );
+    advance_ms(&mut vcx, 80);
+    assert!(
+        !handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "reduced-motion review-pulse must expire by 180 ms"
+    );
+
+    // `Ctrl+Shift+Return` applies and triggers reduced 160 ms applied flash.
+    vcx.simulate_keystrokes("ctrl-shift-enter");
+    vcx.run_until_parked();
+    assert!(
+        handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open")
+    );
+    advance_ms(&mut vcx, 180);
+    assert!(
+        !handle
+            .update(&mut vcx, |ws, _, app_cx| {
+                test_support::editor_review_flash_active(ws, app_cx)
+            })
+            .expect("workspace open"),
+        "reduced-motion review-applied-flash must expire by 160 ms"
+    );
+}
+
+/// Non-Vim keyboard-led caret tinting (`alternatives.ts:598-664`), 120 ms opacity fade-in
+/// (`editor.css:121-128`), and singleton 1-variant inline Word/Sentence marks while Alternatives
+/// panel is open (`decor.ts:278, 324-352, 606-624`).
+#[gpui::test]
+fn slice2_keyboard_led_caret_tint_fade_and_singleton_inline_marks(cx: &mut TestAppContext) {
+    let md = concat!(
+        "This one keeps the others.\n",
+        "<!-- write_on {\"version\":1,\"html\":\"<p>This one <span data-vid=\\\"w1\\\">keeps</span> the others.</p>\",",
+        "\"groups\":{\"w1\":{\"scope\":\"word\",\"variants\":[\"keeps\",\"holds\",\"saves\"],\"active\":0}}} -->\n"
+    );
+    let (mut vcx, handle) = open_test_workspace(cx, md);
+
+    // Click at start of line (`mousedown` sets `led = false`): no caret tint on `"keeps"`.
+    let line0 = *snap(&mut vcx, handle)
+        .visible_lines
+        .first()
+        .expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(2.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    let (tint0, _) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_hover_tint(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert_eq!(tint0, None);
+
+    // Arrow right into `"keeps"` (non-Vim keyboard navigation sets `led = true` and starts 120 ms fade-in).
+    for _ in 0..10 {
+        vcx.simulate_keystrokes("right");
+    }
+    vcx.run_until_parked();
+    let (tint_entered, alpha_start) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_hover_tint(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert!(
+        tint_entered.is_some(),
+        "arrowing into an alternative group in non-Vim mode must activate keyboard-led caret tint"
+    );
+    assert!(
+        alpha_start < 1.0,
+        "entering hover/caret tint must start 120 ms fade-in below full opacity (got {alpha_start})"
+    );
+    assert!(snap(&mut vcx, handle).animating);
+
+    // After 150 ms, fade-in settles cleanly at opacity 1.0 with zero redraw storm.
+    advance_ms(&mut vcx, 150);
+    let (tint_settled, alpha_end) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_hover_tint(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert!(tint_settled.is_some());
+    assert!((alpha_end - 1.0).abs() < 1e-3);
+    assert!(
+        !snap(&mut vcx, handle).animating,
+        "hover tint fade must stop requesting animation frames once settled"
+    );
+
+    // Typing a character clears `led = false` -> caret tint turns off while typing.
+    vcx.simulate_input("s");
+    vcx.run_until_parked();
+    let (tint_typing, _) = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_hover_tint(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert_eq!(
+        tint_typing, None,
+        "typing text must clear keyboard-led caret tint"
+    );
+
+    // Singleton 1-variant inline Word mark: place caret on `"others"` (not yet a group),
+    // open Alternatives (`Ctrl+Shift+A` -> 1 variant + draft row = 2 rows), verify inline mark paints with 2 dots.
+    vcx.simulate_keystrokes("cmd-right left left left");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    advance_ms(&mut vcx, 250);
+    let opened = snap(&mut vcx, handle);
+    let active_vid = opened
+        .left_drawer
+        .as_ref()
+        .map(|a| a.vid.clone())
+        .expect("Alternatives panel should open on singleton word");
+    let painted = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_painted_inline_alts(ws, app_cx)
+        })
+        .expect("workspace open");
+    let singleton_mark = painted
+        .iter()
+        .find(|m| m.id == active_vid)
+        .expect("1-variant inline Word group must paint underline + dots while Alternatives panel has >= 2 rows");
+    assert_eq!(singleton_mark.scope, editor::Scope::Word);
+    assert!(
+        singleton_mark.variants >= 2,
+        "singleton inline mark must paint max(variants, active_panel_rows) >= 2 dots, got {}",
+        singleton_mark.variants
+    );
+}

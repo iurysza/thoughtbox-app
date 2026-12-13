@@ -34,6 +34,7 @@ mod window_commands;
 mod window_init;
 mod window_lab;
 mod window_render;
+mod window_review;
 mod window_services;
 mod workspace;
 

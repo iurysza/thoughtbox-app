@@ -153,6 +153,7 @@ pub struct AppWindow {
     pub(crate) lab_run: u64,
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
+    pub(crate) hovered_review_id: Option<String>,
     pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
@@ -249,6 +250,8 @@ impl Workspace {
         };
         let yank_flash_active = ed.is_yank_flash_animating(now);
         let smooth_scroll_active = ed.is_smooth_scroll_animating(now);
+        let review_flash_active = ed.is_review_flash_animating(now);
+        let hover_tint_active = ed.is_hover_tint_animating(now);
         let animating = alt_panel.is_animating(now)
             || ovf_panel.is_animating(now)
             || rev_panel.is_animating(now)
@@ -260,7 +263,9 @@ impl Workspace {
             || self.explosions.is_active(now)
             || ed.is_lab_scan_animating()
             || yank_flash_active
-            || smooth_scroll_active;
+            || smooth_scroll_active
+            || review_flash_active
+            || hover_tint_active;
         let (words, chars, selection_active) =
             crate::chrome::count_document_and_selection(ed.doc());
         let wordcount_text =

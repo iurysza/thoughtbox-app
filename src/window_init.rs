@@ -207,6 +207,15 @@ pub(crate) fn build_app_window(
                 EditorViewEvent::OpenLink(href) => {
                     win.app.effects.open_url(href, cx);
                 }
+                EditorViewEvent::HoveredReviewChanged(id) => {
+                    if win.hovered_review_id != *id {
+                        win.hovered_review_id = id.clone();
+                        win.sync_sidebar_props(cx);
+                    }
+                }
+                EditorViewEvent::ClickedReviewBar(id) => {
+                    win.focus_review_by_id(id, cx);
+                }
             }
             cx.notify();
         });
@@ -602,6 +611,12 @@ pub(crate) fn build_app_window(
                     ReviewEvent::Select(id) => {
                         win.handle_panel_action(PanelAction::FocusReview(id.clone()), w, cx);
                     }
+                    ReviewEvent::Hover(id) => {
+                        if win.hovered_review_id != *id {
+                            win.hovered_review_id = id.clone();
+                            win.sync_sidebar_props(cx);
+                        }
+                    }
                     ReviewEvent::Apply(id) => {
                         win.handle_panel_action(PanelAction::ApplyReview(id.clone()), w, cx);
                     }
@@ -869,6 +884,7 @@ pub(crate) fn build_app_window(
             lab_run: 0,
             cached_reviews: Vec::new(),
             cached_active_review: None,
+            hovered_review_id: None,
             overlay_motion: Motion::Hidden,
             tooltip: chrome::TooltipState::new(init_now),
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),

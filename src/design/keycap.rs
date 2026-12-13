@@ -216,15 +216,16 @@ pub struct PillStyle {
 }
 
 impl PillStyle {
-    /// Standard pill for Keyboard Shortcuts card, Command Palette rows, and headers.
+    /// Standard pill for Keyboard Shortcuts card and Command Palette rows, sized to match
+    /// `popovers.css #card .shortcut .keys` so all groups and rows fit cleanly above the fold.
     pub fn standard(palette: &ThemePalette, scale: f32) -> Self {
         Self {
-            font_size: 12.0 * scale,
-            min_width: 22.0 * scale,
-            height: 22.0 * scale,
-            pad_x: 6.5,
-            radius: 5.5,
-            token_gap: 2.0,
+            font_size: 11.5 * scale,
+            min_width: 20.0 * scale,
+            height: 19.0 * scale,
+            pad_x: 6.0,
+            radius: 5.0,
+            token_gap: 1.5,
             fg: hsla_hex_alpha(palette.text, 0.78),
             bg: palette.keycap_bg_hsla(),
             border: palette.keycap_edge_hsla(),
@@ -238,21 +239,6 @@ impl PillStyle {
             bg: hsla_hex_alpha(palette.text, 0.025),
             border: hsla_hex_alpha(palette.text, 0.07),
             ..Self::standard(palette, scale)
-        }
-    }
-
-    /// Compact pill embedded inside an action button (Link popover Save/Remove, Lab pass card).
-    pub fn embedded(fg: Hsla, bg: Hsla, border: Hsla, scale: f32) -> Self {
-        Self {
-            font_size: 12.0 * scale,
-            min_width: 20.0 * scale,
-            height: 20.0 * scale,
-            pad_x: 5.5,
-            radius: 4.5,
-            token_gap: 1.5,
-            fg,
-            bg,
-            border,
         }
     }
 

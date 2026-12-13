@@ -12,16 +12,17 @@ use super::current_line::paint_current_line_highlight;
 use super::keymap as k;
 use super::links::{BlockRunsInput, build_block_runs};
 use super::metrics;
-use super::paint_marks::{
-    InlineReviewSpan, partition_reviews, resolve_active_panel_range, resolve_hover_target,
+use super::paint_marks::{resolve_active_panel_range, resolve_singleton_inline_alt};
+use super::review_fx::{
+    InlineReviewSpan, ReviewFlashSample, ReviewFxKind, ReviewFxTarget,
+    collect_block_review_flashes, collect_block_reviews, partition_reviews,
 };
 use super::scan::{measure_text_bounds, paint_scan_shader};
 use super::selection::{EditorSelectionPaint, SelectionColors, paint_editor_selection};
 use super::text::{
-    AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
-    RichTextElement, TextSpec,
+    AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, RichTextElement, TextSpec,
 };
-use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
+use super::view::{CaretLead, DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::lab_scan::{LabRevealState, ScanChoreography, ScanLookConfig};
 use crate::prefs;
@@ -40,8 +41,10 @@ struct BlockRenderCtx<'a> {
     groups: &'a [GroupSpan],
     inline_reviews: &'a [InlineReviewSpan],
     paragraph_reviews: &'a [(usize, ParagraphReviewMark)],
+    review_flashes: &'a [(ReviewFxKind, ReviewFxTarget, ReviewFlashSample)],
     active_panel_range: Option<&'a Range<usize>>,
     hovered_alt: Option<&'a (Range<usize>, Scope)>,
+    hover_tint_alpha: f32,
     caret_alpha: f32,
     editor_focused: bool,
     lab_reveal: LabRevealState,
@@ -49,26 +52,16 @@ struct BlockRenderCtx<'a> {
 
 impl EditorView {
     fn build_block_element(&self, block_idx: usize, ctx: &BlockRenderCtx<'_>) -> AnyElement {
-        let palette = ctx.palette;
-        let inline_reviews = ctx.inline_reviews;
-        let paragraph_reviews = ctx.paragraph_reviews;
-        let active_panel_range = ctx.active_panel_range;
-        let hovered_alt = ctx.hovered_alt;
-        let caret_alpha = ctx.caret_alpha;
-        let editor_focused = ctx.editor_focused;
         let Some(block) = ctx.lines.get(block_idx) else {
             return div().into_any_element();
         };
-        let start = block.range.start;
-        let block_end = block.range.end;
+        let palette = ctx.palette;
+        let (start, block_end) = (block.range.start, block.range.end);
         let text = &self.doc.text()[block.range.clone()];
-        let spans = ctx.spans;
-        let groups = ctx.groups;
         let selection = self.doc.selection();
         let show_alts = !self.opts.mode.is_read_only() && self.opts.marks.is_shown();
-        let vim_mode = self.doc.vim_mode();
         let block_caret = matches!(
-            vim_mode,
+            self.doc.vim_mode(),
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine
         );
 
@@ -105,14 +98,15 @@ impl EditorView {
         let quote_text_hsla = hsla_hex_alpha(palette.text, metrics::QUOTE_TEXT_ALPHA);
         let accent_hsla = palette.accent_hsla();
         let panel_t = self.opts.panel_dim_t;
-        let block_has_panel_target =
-            active_panel_range.is_some_and(|r| r.start < block_end && start < r.end);
+        let block_has_panel_target = ctx
+            .active_panel_range
+            .is_some_and(|r| r.start < block_end && start < r.end);
 
         // Build intact styled runs (NEVER split for selection/review/lab backgrounds!).
         let mut code_ranges: Vec<Range<usize>> = Vec::new();
         let mut link_ranges: Vec<Range<usize>> = Vec::new();
-        let span_idx = spans.partition_point(|s| s.range.end <= start);
-        for s in &spans[span_idx..] {
+        let span_idx = ctx.spans.partition_point(|s| s.range.end <= start);
+        for s in &ctx.spans[span_idx..] {
             if s.range.start >= block_end {
                 break;
             }
@@ -135,18 +129,18 @@ impl EditorView {
             is_code,
             base_font: &base_font,
             palette,
-            spans,
+            spans: ctx.spans,
             span_idx,
             lab_settled: ctx.lab_reveal.is_settled(),
             lab: &self.opts.lab,
-            active_panel_range,
+            active_panel_range: ctx.active_panel_range,
             block_has_panel_target,
             panel_t,
         });
 
         let mut spec = TextSpec::from_palette(palette, self.opts.prefs.font.clone(), fs, lh);
         spec.color = if level > 0 {
-            let dim = if active_panel_range.is_some() && !block_has_panel_target {
+            let dim = if ctx.active_panel_range.is_some() && !block_has_panel_target {
                 1.0 - 0.64 * panel_t
             } else {
                 1.0
@@ -172,6 +166,7 @@ impl EditorView {
         el.link_ranges = link_ranges;
         el.heading_level = level;
         el.decor_scale = decor_scale;
+        el.review_bars_out = Some(self.review_bars.clone());
         el.shaped_cache = Some(self.shaped_cache.clone());
         #[cfg(feature = "test-support")]
         {
@@ -186,13 +181,13 @@ impl EditorView {
         };
         if self.opts.caret.is_shown()
             && self.opts.active_panel_vid.is_none()
-            && editor_focused
+            && ctx.editor_focused
             && (block_caret || selection.is_empty())
             && (start..=block_end).contains(&caret_byte)
         {
             el.caret = Some(caret_byte - start);
             el.caret_row_end = !block_caret && self.at_row_end;
-            el.caret_alpha = caret_alpha;
+            el.caret_alpha = ctx.caret_alpha;
             el.block_caret = block_caret;
         }
 
@@ -209,11 +204,13 @@ impl EditorView {
         // Hover / caret tint (`decor.ts:400-437`, `editor.css:121-133`).
         // Opening Alternatives only dims other blocks (`panel.ts:212-217`); it NEVER paints
         // an accent wash behind the target paragraph or line.
-        if let Some((hr, scope)) = hovered_alt
+        if let Some((hr, scope)) = ctx.hovered_alt
+            && ctx.hover_tint_alpha > 0.002
             && hr.end > start
             && hr.start < block_end
         {
-            let tint_color = hsla_hex_alpha(palette.hover, prefs::strength::HOVER);
+            let tint_color =
+                hsla_hex_alpha(palette.hover, prefs::strength::HOVER * ctx.hover_tint_alpha);
             el.hover_tint = Some(match scope {
                 Scope::Paragraph => HoverTint::paragraph(tint_color, block.kind, indent),
                 Scope::Word | Scope::Sentence => {
@@ -243,16 +240,12 @@ impl EditorView {
             let sentence_line_color =
                 hsla_hex_alpha(palette.sentence_dot, prefs::strength::SENTENCE_LINE);
             let ring_color = hsla_hex(palette.ring);
-            let mut painted_active_inline = false;
-            for g in groups {
+            for g in ctx.groups {
                 if matches!(g.scope, Scope::Paragraph)
                     || g.range.end <= start
                     || g.range.start >= block_end
                 {
                     continue;
-                }
-                if self.opts.active_panel_vid.as_deref() == Some(g.id.as_str()) {
-                    painted_active_inline = true;
                 }
                 let lo = g.range.start.saturating_sub(start).min(text.len());
                 let hi = g.range.end.saturating_sub(start).min(text.len());
@@ -272,34 +265,32 @@ impl EditorView {
                     ring_color,
                 });
             }
-            // Show underline + dots for an active singleton Word/Sentence panel target too
-            // (`panel.js:250-253`, matching Paragraph singletons below).
-            if !painted_active_inline
-                && let Some(active_vid) = self.opts.active_panel_vid.as_deref()
-                && let Some(group) = self.doc.groups().get(active_vid)
-                && matches!(group.scope, Scope::Word | Scope::Sentence)
-                && let Some(range) = self.doc.group_range(active_vid)
-                && range.end > start
-                && range.start < block_end
-            {
-                let count = dots_for(active_vid, group.variants.len());
-                if count >= 2 {
-                    let lo = range.start.saturating_sub(start).min(text.len());
-                    let hi = range.end.saturating_sub(start).min(text.len());
-                    let (line_color, dot_color) = match group.scope {
-                        Scope::Word => (word_line_color, accent_hsla),
-                        Scope::Sentence => (sentence_line_color, hsla_hex(palette.sentence_dot)),
-                        Scope::Paragraph => unreachable!(),
-                    };
-                    el.alts.push(AltMark {
-                        seed: active_vid.to_string(),
-                        range: lo..hi,
-                        scope: group.scope,
-                        variants: count,
-                        active: group.active,
-                        line_color,
-                        dot_color,
-                        ring_color,
+            // Singleton (1-variant) inline Word/Sentence group while the Alternatives panel is open
+            // (`decor.ts:278, 324-352, 606-624`).
+            if let Some(singleton) = resolve_singleton_inline_alt(
+                self.opts.active_panel_vid.as_deref(),
+                self.opts.active_panel_rows,
+                ctx.groups,
+                self.doc.groups(),
+                self.opts
+                    .active_panel_vid
+                    .as_deref()
+                    .and_then(|vid| self.doc.group_range(vid)),
+                start,
+                block_end,
+                palette,
+            ) {
+                el.alts.push(singleton);
+            }
+            #[cfg(feature = "test-support")]
+            if !el.alts.is_empty() {
+                let mut out = self.painted_inline_alts_geom.borrow_mut();
+                for alt in &el.alts {
+                    out.push(super::view::PaintedInlineAlt {
+                        id: alt.seed.clone(),
+                        range: (start + alt.range.start)..(start + alt.range.end),
+                        scope: alt.scope,
+                        variants: alt.variants,
                     });
                 }
             }
@@ -321,25 +312,25 @@ impl EditorView {
             }
         }
 
-        // Inline review highlights + paragraph-scoped right-margin bars (`decor.ts:453-513`).
-        for rev in inline_reviews {
-            if rev.range.end <= start || rev.range.start >= block_end {
-                continue;
-            }
-            let lo = rev.range.start.saturating_sub(start).min(text.len());
-            let hi = rev.range.end.saturating_sub(start).min(text.len());
-            el.reviews.push(ReviewMark {
-                range: lo..hi,
-                wash: rev.wash,
-                line: rev.line,
-                dashed: rev.dashed,
-            });
-        }
-        for (rev_block, mark) in paragraph_reviews {
-            if *rev_block == block_idx {
-                el.paragraph_reviews.push(mark.clone());
-            }
-        }
+        // Inline review highlights, paragraph-scoped right-margin bars, and one-shot review flashes.
+        let (block_inline_reviews, block_para_reviews) = collect_block_reviews(
+            ctx.inline_reviews,
+            ctx.paragraph_reviews,
+            block_idx,
+            start,
+            block_end,
+            text.len(),
+        );
+        el.reviews = block_inline_reviews;
+        el.paragraph_reviews = block_para_reviews;
+        el.review_flashes = collect_block_review_flashes(
+            ctx.review_flashes,
+            block_idx,
+            start,
+            block_end,
+            text.len(),
+            palette,
+        );
 
         // Lab highlights (`web/styles/lab.css:442-475`).
         // - Trim cuts (`replacement.is_empty()`): dimmed to 0.22 opacity (progressively per row
@@ -452,6 +443,7 @@ impl Render for EditorView {
             self.hovered_link = None;
         }
         self.cache.borrow_mut().clear();
+        self.review_bars.borrow_mut().clear();
         #[cfg(test)]
         {
             self.render_count += 1;
@@ -462,6 +454,7 @@ impl Render for EditorView {
             self.frame_full_doc_scans = self.pending_doc_scans;
             self.pending_doc_scans = 0;
             self.selection_rects_geom.borrow_mut().clear();
+            self.painted_inline_alts_geom.borrow_mut().clear();
             self.current_line_geom.set(None);
         }
         self.block_selection_geom.set(None);
@@ -538,10 +531,16 @@ impl Render for EditorView {
             (vh_total * metrics::PAGE_BOTTOM_PAD_VH).max(metrics::PAGE_BOTTOM_PAD_MIN_PX);
 
         let doc_text = self.doc.text();
+        let hovered_review_ref = self
+            .opts
+            .hovered_review
+            .as_deref()
+            .or(self.hovered_review_bar.as_deref());
         let (inline_reviews_vec, paragraph_reviews_vec) = if !self.opts.mode.is_read_only() {
             partition_reviews(
                 &self.opts.reviews,
                 self.opts.active_review.as_deref(),
+                hovered_review_ref,
                 &doc_lines,
                 doc_text,
                 &palette,
@@ -551,6 +550,8 @@ impl Render for EditorView {
         };
         let inline_reviews = Rc::new(inline_reviews_vec);
         let paragraph_reviews = Rc::new(paragraph_reviews_vec);
+
+        let review_flashes = Rc::new(self.sample_review_flashes(is_smoke, now, w));
 
         let selection = self.doc.selection();
         let active_panel_range: Option<Range<usize>> = if self.opts.panel_dim_t > 0.01 {
@@ -570,21 +571,8 @@ impl Render for EditorView {
         } else {
             None
         };
-        let hovered_alt: Option<(Range<usize>, Scope)> = if !self.opts.mode.is_read_only()
-            && self.opts.marks.is_shown()
-            && self.opts.panel_dim_t < 0.01
-        {
-            let vim_caret = (matches!(self.doc.vim_mode(), VimMode::Normal)
-                && editor_focused
-                && selection.is_empty())
-            .then_some(selection.start);
-            let vim_visual = (matches!(self.doc.vim_mode(), VimMode::Visual | VimMode::VisualLine)
-                && editor_focused)
-                .then_some(&selection);
-            resolve_hover_target(&groups, self.hover, vim_caret, vim_visual)
-        } else {
-            None
-        };
+        let (hovered_alt, hover_tint_alpha) =
+            self.sync_hover_tint(&groups, &selection, editor_focused, is_smoke, now, w);
 
         let key_ctx = match self.doc.vim_mode() {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => "EditorVim",
@@ -600,6 +588,7 @@ impl Render for EditorView {
         let block_count = self.block_spans.len().max(1);
         let inline_reviews_list = inline_reviews.clone();
         let paragraph_reviews_list = paragraph_reviews.clone();
+        let review_flashes_list = review_flashes.clone();
         let doc_lines_list = doc_lines.clone();
         let doc_spans_list = doc_spans.clone();
         let groups_list = groups.clone();
@@ -635,8 +624,10 @@ impl Render for EditorView {
                 groups: &groups_list,
                 inline_reviews: &inline_reviews_list,
                 paragraph_reviews: &paragraph_reviews_list,
+                review_flashes: &review_flashes_list,
                 active_panel_range: active_panel_range.as_ref(),
                 hovered_alt: hovered_alt.as_ref(),
+                hover_tint_alpha,
                 caret_alpha,
                 editor_focused,
                 lab_reveal,
@@ -666,11 +657,13 @@ impl Render for EditorView {
             .on_hover(cx.listener(|this, &hovered: &bool, _, cx| {
                 if !hovered {
                     this.clear_hovered_link(cx);
+                    this.clear_hovered_review_bar(cx);
                 }
             }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.cancel_smooth_scroll();
                 this.clear_hovered_link(cx);
+                this.clear_hovered_review_bar(cx);
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
             // Focus-scoped GPUI actions (ONLY fire when EditorView has focus!).
@@ -802,6 +795,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Backspace, _, cx| {
                 this.doc.backspace();
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -811,6 +805,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Delete, _, cx| {
                 this.doc.delete_forward();
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -829,6 +824,7 @@ impl Render for EditorView {
                         this.doc.backspace();
                     }
                 }
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -846,6 +842,7 @@ impl Render for EditorView {
                         this.doc.delete_forward();
                     }
                 }
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -863,6 +860,7 @@ impl Render for EditorView {
                         this.doc.backspace();
                     }
                 }
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -871,6 +869,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Enter, _, cx| {
                 this.doc.enter();
+                this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
                 this.reveal_caret();
@@ -880,6 +879,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::SelectAll, _, cx| {
                 this.doc.select_all();
+                this.caret_lead = CaretLead::KeyboardNav;
                 this.anchor = Some(0);
                 cx.emit(EditorViewEvent::SelectionChanged);
                 cx.notify();
@@ -911,6 +911,7 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &k::Paste, _, cx| {
                 if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     this.doc.paste(&clip);
+                    this.caret_lead = CaretLead::PointerOrTyping;
                     this.blink.reset_at(cx.background_executor().now());
                     this.sync_list_len();
                     this.reveal_caret();
@@ -944,10 +945,15 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.caret_lead = CaretLead::PointerOrTyping;
+                    if this.handle_review_bar_mouse_down(e, w, cx) {
+                        return;
+                    }
                     // macOS Control+Click is a secondary click: open the context menu.
                     if e.modifiers.control && !e.modifiers.platform {
                         this.cancel_smooth_scroll();
-                    this.clear_hovered_link(cx);
+                        this.clear_hovered_link(cx);
+                        this.clear_hovered_review_bar(cx);
                         if this.prepare_context_menu_at(e.position, w, cx) {
                             cx.emit(EditorViewEvent::ContextMenu {
                                 position: e.position,
@@ -1031,8 +1037,10 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.caret_lead = CaretLead::PointerOrTyping;
                     this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
+                    this.clear_hovered_review_bar(cx);
                     if this.prepare_context_menu_at(e.position, w, cx) {
                         cx.emit(EditorViewEvent::ContextMenu {
                             position: e.position,
@@ -1046,6 +1054,7 @@ impl Render for EditorView {
                     this.drag_moved = true;
                     this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
+                    this.clear_hovered_review_bar(cx);
                     this.block_sel_anim
                         .set_settled_at(1.0, cx.background_executor().now());
                     this.update_drag_autoscroll(e.position, w, cx);
@@ -1057,12 +1066,13 @@ impl Render for EditorView {
                     let next_alt = this.effective_hover_alt_at(Some(i));
                     let alt_changed = prev_alt != next_alt;
                     let link_changed = this.hovered_link != hit_link;
+                    let bar_changed = this.sync_review_bar_hover(e.position, cx);
                     this.hover = Some(i);
                     if link_changed {
                         this.hovered_link = hit_link;
                         cx.emit(EditorViewEvent::HoveredLinkChanged);
                     }
-                    if alt_changed || link_changed {
+                    if alt_changed || link_changed || bar_changed {
                         cx.notify();
                     }
                 }

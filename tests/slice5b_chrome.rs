@@ -99,6 +99,9 @@ fn alternates_center() -> Point<Pixels> {
 fn overflow_center() -> Point<Pixels> {
     point(px(WIN_W - 22.0 - 13.0), px(WIN_H - 23.0 - 9.0))
 }
+fn shortcuts_center() -> Point<Pixels> {
+    point(px(WIN_W - 22.0 - 13.0), px(28.0 + 23.0 + 9.0))
+}
 fn neutral_center() -> Point<Pixels> {
     point(px(WIN_W * 0.5), px(WIN_H * 0.5))
 }
@@ -496,4 +499,41 @@ fn slice5_exact_baseline_lab_menu_and_chrome_parity(cx: &mut TestAppContext) {
     );
     advance_ms(&mut vcx_li, 320);
     assert!(!snap(&mut vcx_li, handle_li).animating);
+}
+
+// ============================================================================
+// #20: Top-right Keyboard Shortcuts icon remains visible & clickable over Review/Overflow drawers
+// ============================================================================
+
+#[gpui::test]
+fn slice5_shortcuts_button_stays_visible_and_clickable_over_right_drawers(cx: &mut TestAppContext) {
+    let (mut vcx, handle) =
+        open_workspace(cx, "Paragraph for drawer overlap test.", Prefs::default());
+
+    // Open Overflow drawer (`Ctrl+Shift+D`) and click top-right Shortcuts icon.
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.run_until_parked();
+    assert!(snap(&mut vcx, handle).chrome.overflow_active);
+
+    click_at(&mut vcx, shortcuts_center(), 1);
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::Shortcuts,
+        "Shortcuts icon must stay clickable above open Overflow drawer"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+
+    // Switch to Review drawer (`Ctrl+Shift+C`) and click top-right Shortcuts icon again.
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.run_until_parked();
+    assert!(snap(&mut vcx, handle).chrome.review_active);
+
+    click_at(&mut vcx, shortcuts_center(), 1);
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::Shortcuts,
+        "Shortcuts icon must stay clickable above open Review drawer"
+    );
 }

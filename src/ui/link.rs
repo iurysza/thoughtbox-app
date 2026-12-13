@@ -99,7 +99,7 @@ impl Render for Link {
             .flex_1()
             .min_w_0()
             .h(px(30.0 * scale))
-            .px(px(8.0))
+            .px(px(9.0))
             .rounded(px(7.0))
             .bg(hsla_hex_alpha(palette.text, 0.055))
             .border_1()
@@ -115,34 +115,27 @@ impl Render for Link {
         let button = |label: &'static str,
                       chord: &'static str,
                       color: Hsla,
+                      key_color: Hsla,
                       bg: Hsla,
-                      hover: Hsla,
-                      key_style: keycap::PillStyle| {
+                      hover: Hsla| {
             div()
                 .relative()
                 .flex_shrink_0()
                 .h(px(30.0 * scale))
-                .pl(px(10.0))
-                .pr(px(6.0))
+                .px(px(9.0))
                 .rounded(px(7.0))
                 .bg(bg)
                 .hover(move |d| d.bg(hover))
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(5.0))
                 .font_family(MONO_FONT)
                 .font_weight(FontWeight::MEDIUM)
                 .text_size(px(12.0 * scale))
                 .text_color(color)
                 .child(label)
-                .child(keycap::pill_styled(chord, key_style))
+                .child(keycap::inline(chord, key_color, 11.0 * scale))
         };
-        let save_key_style = keycap::PillStyle::embedded(
-            hsla_hex_alpha(palette.text, 0.86),
-            hsla_hex_alpha(palette.text, 0.08),
-            hsla_hex_alpha(palette.text, 0.16),
-            scale,
-        );
         let save = on_click(
             button(
                 if state.has_existing_link {
@@ -152,9 +145,9 @@ impl Render for Link {
                 },
                 "Cmd+Return",
                 palette.text_hsla(),
+                hsla_hex_alpha(palette.text, 0.62),
                 hsla_hex_alpha(palette.accent, 0.22),
                 hsla_hex_alpha(palette.accent, 0.34),
-                save_key_style,
             ),
             PanelAction::SetLink(state.url.clone()),
             on_action,
@@ -176,20 +169,14 @@ impl Render for Link {
             .child(input)
             .child(save);
         if state.has_existing_link {
-            let remove_key_style = keycap::PillStyle::embedded(
-                palette.lab_hsla(),
-                hsla_hex_alpha(palette.lab, 0.14),
-                hsla_hex_alpha(palette.lab, 0.28),
-                scale,
-            );
             let remove = on_click(
                 button(
                     "Remove",
                     "Cmd+Backspace",
                     palette.lab_hsla(),
+                    hsla_hex_alpha(palette.lab, 0.62),
                     hsla_hex_alpha(palette.lab, 0.14),
                     hsla_hex_alpha(palette.lab, 0.26),
-                    remove_key_style,
                 ),
                 PanelAction::RemoveLink,
                 on_action,

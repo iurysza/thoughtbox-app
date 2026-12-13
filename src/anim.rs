@@ -27,6 +27,14 @@ pub const AI_ROW_STAGGER: Duration = Duration::from_millis(65);
 pub const ROW_SHAKE: Duration = Duration::from_millis(280);
 /// Review card arrival (`160 ms`, `--ease-out`).
 pub const REVIEW_CARD_ARRIVE: Duration = Duration::from_millis(160);
+/// Hover/caret tint opacity fade-in (`120 ms`, `ease`, `editor.css:125`).
+pub const HOVER_TINT_FADE: Duration = Duration::from_millis(120);
+/// Review item focus pulse (`280 ms` normal / `180 ms` reduced motion, `decor.ts:734`).
+pub const REVIEW_PULSE_FOCUS: Duration = Duration::from_millis(280);
+pub const REVIEW_PULSE_FOCUS_REDUCED: Duration = Duration::from_millis(180);
+/// Applied review suggestion flash (`260 ms` normal / `160 ms` reduced motion, `decor.ts:785`).
+pub const REVIEW_APPLIED_FLASH: Duration = Duration::from_millis(260);
+pub const REVIEW_APPLIED_FLASH_REDUCED: Duration = Duration::from_millis(160);
 /// Animated `??` asking first glyph cycle (`0.9 s`).
 pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
 /// Animated `??` asking second glyph cycle (`1.15 s`).
@@ -80,6 +88,7 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Easing {
+    Ease,
     EaseOut,
     Drawer,
     EaseInOut,
@@ -89,6 +98,7 @@ impl Easing {
     pub fn apply(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
+            Self::Ease => cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
             Self::EaseOut => cubic_bezier(0.23, 1.0, 0.32, 1.0, t),
             Self::Drawer => cubic_bezier(0.32, 0.72, 0.0, 1.0, t),
             Self::EaseInOut => cubic_bezier(0.77, 0.0, 0.175, 1.0, t),
