@@ -1,7 +1,6 @@
 //! Command dispatch, panel action handling, and overlay keyboard routing for [`AppWindow`].
 
 use std::path::Path;
-use std::thread;
 
 use editor::Scope;
 use gpui::*;
@@ -13,7 +12,7 @@ use crate::state::{
     ShareRow, SourceOverlayState,
 };
 use crate::ui::{context_menu, palette, share as share_menu};
-use crate::{AppWindow, keystroke_to_chord, open_document_window, share, updates};
+use crate::{AppWindow, keystroke_to_chord, open_document_window, share, updates, window_io};
 
 impl AppWindow {
     pub(crate) fn handle_panel_action(
@@ -31,28 +30,17 @@ impl AppWindow {
                 self.message = "Checking GitHub releases…".into();
                 let current = env!("CARGO_PKG_VERSION").to_string();
                 let allow_live = self.app.effects.allow_update_check();
+                let executor = cx.background_executor().clone();
                 cx.spawn_in(w, async move |this, cx| {
-                    let msg = if !allow_live {
-                        format!("Thought Box {current} (offline)")
+                    let msg = if allow_live {
+                        window_io::check_updates_message(
+                            executor,
+                            updates::DEFAULT_FEED.into(),
+                            current,
+                        )
+                        .await
                     } else {
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        let cur_copy = current.clone();
-                        thread::spawn(move || {
-                            let state = updates::check_updates(updates::DEFAULT_FEED, &cur_copy);
-                            if let Err(err) = tx.send(state) {
-                                eprintln!("thoughtbox: update check channel closed: {err}");
-                            }
-                        });
-                        match rx.recv() {
-                            Ok(updates::UpdateState::UpToDate) => {
-                                format!("Thought Box {current} is up to date.")
-                            }
-                            Ok(updates::UpdateState::Available { version, .. }) => {
-                                format!("Update {version} available on GitHub Releases.")
-                            }
-                            Ok(updates::UpdateState::Failed(err)) => format!("Update check: {err}"),
-                            _ => "Update check complete.".into(),
-                        }
+                        format!("Thought Box {current} (offline)")
                     };
                     if let Err(err) = this.update(cx, |win, cx| {
                         win.message = msg;
@@ -938,18 +926,18 @@ impl AppWindow {
             .and_then(Path::parent)
             .unwrap_or(Path::new("."));
         let path = cx.prompt_for_new_path(dir, Some(&filename));
+        let executor = cx.background_executor().clone();
         cx.spawn_in(w, async move |this, cx| {
             let Some(dest) = path.await.ok().and_then(Result::ok).flatten() else {
                 return;
             };
-            let result = std::fs::write(dest, content);
-            let _ = this.update(cx, |win, cx| {
-                win.message = match result {
-                    Ok(()) => "Exported".into(),
-                    Err(err) => format!("Export failed: {err}"),
-                };
+            let msg = window_io::export_message(executor, dest, content).await;
+            if let Err(err) = this.update(cx, |win, cx| {
+                win.message = msg;
                 cx.notify();
-            });
+            }) {
+                eprintln!("thoughtbox: export window closed: {err}");
+            }
         })
         .detach();
     }

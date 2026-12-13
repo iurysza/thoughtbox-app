@@ -96,6 +96,29 @@ PRINT_MACROS = [
     ("println!", re.compile(r"\bprintln!\s*\(")),
 ]
 
+# UI-thread modules: GPUI views, window command handlers and chrome all run on the
+# foreground executor, so blocking file, channel or sleep calls there freeze the app.
+UI_THREAD_PREFIXES = ("src/ui/", "src/editor_view/")
+UI_THREAD_FILES = {
+    "src/chrome.rs",
+    "src/chrome_fx.rs",
+    "src/chrome_icons.rs",
+    "src/menubar.rs",
+    "src/panels.rs",
+    "src/share_x.rs",
+    "src/text_field.rs",
+    "src/theme_transition.rs",
+}
+BLOCKING_IO_PATTERNS = [
+    ("std::fs::write/read*", re.compile(r"\bfs::(?:write|read|read_to_string|read_dir)\s*\(")),
+    ("Receiver::recv", re.compile(r"\.recv\s*\(\s*\)")),
+    ("std::thread::sleep", re.compile(r"\bthread::sleep\s*\(")),
+]
+BLOCKING_IO_ALLOW = "arch:allow-blocking-io:"
+# Cloning a whole `Editor` copies its undo history; UI code must use
+# `clone_without_history()` (see 54c862a).
+EDITOR_CLONE_RE = re.compile(r"\bEditor::clone\b|\bdoc(?:_mut)?(?:\s*\(\s*\))?\s*\.clone\s*\(\s*\)")
+EDITOR_CLONE_ALLOW = "arch:allow-editor-clone:"
 ALLOW_RE = re.compile(r"#(!?)\[allow\(([^)]+)\)\]")
 BOOL_OPEN_RE = re.compile(r"\b([a-z0-9_]+_open)\s*:\s*bool\b")
 SILENT_ERR_RE = re.compile(
@@ -132,6 +155,7 @@ class Metrics:
     open_bool_fields: dict[str, int] = field(default_factory=dict)
     oversized_files: dict[str, int] = field(default_factory=dict)
     boundary_debt: dict[str, int] = field(default_factory=dict)
+    ui_blocking_io: dict[str, int] = field(default_factory=dict)
 
 
 def strip_comments_and_strings(src: str) -> str:
@@ -392,6 +416,49 @@ def check_imports(rel: str, layer: str, prod: str, violations: list[Violation], 
                     )
 
 
+def is_ui_thread_module(rel: str) -> bool:
+    if rel in UI_THREAD_FILES or rel.startswith(UI_THREAD_PREFIXES):
+        return True
+    return rel.startswith("src/window_") and rel.endswith(".rs")
+
+
+def has_allow_marker(raw_lines: list[str], line: int, marker: str) -> bool:
+    """A `// <marker> <reason>` comment on the same or the preceding line, reason required."""
+    for text in raw_lines[max(0, line - 2) : line]:
+        idx = text.find(marker)
+        if idx >= 0 and "//" in text[:idx] and text[idx + len(marker) :].strip():
+            return True
+    return False
+
+
+def check_ui_thread_hygiene(
+    rel: str, prod: str, raw_lines: list[str], violations: list[Violation], metrics: Metrics
+) -> None:
+    """Counts unannotated blocking I/O (ratcheted per file) and fails on full Editor clones."""
+    if not is_ui_thread_module(rel):
+        return
+    blocking = 0
+    for _label, rx in BLOCKING_IO_PATTERNS:
+        for m in rx.finditer(prod):
+            if not has_allow_marker(raw_lines, line_of(prod, m.start()), BLOCKING_IO_ALLOW):
+                blocking += 1
+    if blocking:
+        metrics.ui_blocking_io[rel] = blocking
+    for m in EDITOR_CLONE_RE.finditer(prod):
+        ln = line_of(prod, m.start())
+        if has_allow_marker(raw_lines, ln, EDITOR_CLONE_ALLOW):
+            continue
+        violations.append(
+            Violation(
+                "ui-editor-clone",
+                rel,
+                ln,
+                "cloning an `Editor` copies its undo history; use `clone_without_history()` "
+                f"or annotate `// {EDITOR_CLONE_ALLOW} <why>`",
+            )
+        )
+
+
 def check_cargo_dependencies(violations: list[Violation]) -> None:
     editor_toml = (ROOT / "crates" / "editor" / "Cargo.toml").read_text()
     dep_section = re.split(r"^\[dependencies\]\s*$", editor_toml, flags=re.M)
@@ -503,6 +570,7 @@ METRIC_KEYS = (
     "open_bool_fields",
     "oversized_files",
     "boundary_debt",
+    "ui_blocking_io",
 )
 
 
@@ -657,6 +725,9 @@ def main() -> int:
         # 1. Import boundaries
         check_imports(rel, layer, prod, violations, metrics)
 
+        # 1b. UI-thread hygiene: no blocking I/O, no full Editor clones
+        check_ui_thread_hygiene(rel, prod, raw_lines, violations, metrics)
+
         # 2. Module size check (ratcheted for legacy monoliths)
         total_lines = len(raw_lines)
         if total_lines > MAX_NEW_FILE_LINES:
@@ -727,6 +798,7 @@ def main() -> int:
         "open_bool_fields": metrics.open_bool_fields,
         "oversized_files": metrics.oversized_files,
         "boundary_debt": metrics.boundary_debt,
+        "ui_blocking_io": metrics.ui_blocking_io,
     }
 
     if args.update_baseline:
@@ -784,6 +856,13 @@ def main() -> int:
         "silent error-swallowing pattern(s) (`if let Ok(..)`, `let _ =`, `.ok();`)",
     )
     check_ratchet("open_bool_fields", metrics.open_bool_fields, "boolean-soup-state", "`*_open: bool` state field(s)")
+    check_ratchet(
+        "ui_blocking_io",
+        metrics.ui_blocking_io,
+        "ui-thread-blocking-io",
+        "blocking `fs::write/read*`, `.recv()` or `thread::sleep` in a UI-thread module "
+        f"(move it to `cx.background_executor().spawn(..)` or annotate `// {BLOCKING_IO_ALLOW} <why>`)",
+    )
     check_ratchet("oversized_files", metrics.oversized_files, "god-module-size", f"file exceeds {MAX_NEW_FILE_LINES} lines")
 
     hard_failures = [v for v in violations if not v.ratcheted]

@@ -117,6 +117,72 @@ mod tests {
             [],
         )
 
+    def _hygiene(self, rel: str, src: str) -> tuple[list, "check_arch.Metrics"]:
+        cleaned = check_arch.strip_comments_and_strings(src)
+        prod = check_arch.strip_cfg_test_blocks(cleaned)
+        violations: list[check_arch.Violation] = []
+        metrics = check_arch.Metrics()
+        check_arch.check_ui_thread_hygiene(rel, prod, src.splitlines(), violations, metrics)
+        return violations, metrics
+
+    def test_ui_thread_scope(self) -> None:
+        for rel in ("src/window_commands.rs", "src/ui/review.rs", "src/editor_view/view.rs", "src/chrome.rs"):
+            self.assertTrue(check_arch.is_ui_thread_module(rel), rel)
+        for rel in ("src/storage.rs", "src/updates.rs", "src/control/server.rs", "src/bin/writeon.rs"):
+            self.assertFalse(check_arch.is_ui_thread_module(rel), rel)
+
+    def test_blocking_io_in_ui_module_is_counted(self) -> None:
+        src = (
+            "fn a() {\n"
+            "    std::fs::write(p, b);\n"
+            "    let s = fs::read_to_string(p);\n"
+            "    let v = rx.recv();\n"
+            "    std::thread::sleep(d);\n"
+            "}\n"
+        )
+        violations, metrics = self._hygiene("src/window_commands.rs", src)
+        self.assertEqual(violations, [])
+        self.assertEqual(metrics.ui_blocking_io["src/window_commands.rs"], 4)
+
+    def test_blocking_io_ignored_outside_ui_and_in_tests_and_recv_timeout(self) -> None:
+        src = "fn a() { std::fs::write(p, b); rx.recv_timeout(d); }\n"
+        _, metrics = self._hygiene("src/storage.rs", src)
+        self.assertEqual(metrics.ui_blocking_io, {})
+        src = "fn a() { rx.recv_timeout(d); rx.try_recv(); }\n#[cfg(test)]\nmod tests {\n    fn t() { std::fs::read(p); }\n}\n"
+        _, metrics = self._hygiene("src/ui/review.rs", src)
+        self.assertEqual(metrics.ui_blocking_io, {})
+
+    def test_blocking_io_allow_marker_needs_reason(self) -> None:
+        src = (
+            "fn a() {\n"
+            "    // arch:allow-blocking-io: runs on the background executor\n"
+            "    std::fs::write(p, b);\n"
+            "    std::fs::write(p, b); // arch:allow-blocking-io: background thread\n"
+            "    // arch:allow-blocking-io:\n"
+            "    std::fs::write(p, b);\n"
+            "}\n"
+        )
+        _, metrics = self._hygiene("src/window_io.rs", src)
+        self.assertEqual(metrics.ui_blocking_io["src/window_io.rs"], 1)
+
+    def test_editor_clone_in_ui_module_fails(self) -> None:
+        src = (
+            "fn a() {\n"
+            "    let d = self.editor.read(cx).doc().clone();\n"
+            "    let e = Editor::clone(&doc);\n"
+            "    let f = ed.doc.clone();\n"
+            "    let ok = self.editor.read(cx).doc().clone_without_history();\n"
+            "    let fine = self.editor.clone();\n"
+            "    // arch:allow-editor-clone: snapshot for undo test\n"
+            "    let g = doc.clone();\n"
+            "}\n"
+        )
+        violations, _ = self._hygiene("src/window_render.rs", src)
+        self.assertEqual([v.line for v in violations], [2, 3, 4])
+        self.assertTrue(all(v.rule == "ui-editor-clone" for v in violations))
+        violations, _ = self._hygiene("src/storage.rs", src)
+        self.assertEqual(violations, [])
+
 
 if __name__ == "__main__":
     unittest.main()

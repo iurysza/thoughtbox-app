@@ -52,5 +52,10 @@
     "src/window_commands.rs": 2,
     "src/window_services.rs": 11
   },
+  "ui_blocking_io": {
+    "src/editor_view/mod.rs": 1,
+    "src/ui/settings/general.rs": 1,
+    "src/ui/settings/key_file.rs": 2
+  },
   "unwrap_count": {}
 }
