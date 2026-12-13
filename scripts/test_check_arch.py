@@ -93,6 +93,30 @@ mod tests {
         self.assertEqual(paths, ["src/editor_view/text.rs", "src/editor_view/view.rs"])
         self.assertTrue(all(v.rule == "unapproved-baseline-slot" for v in violations))
 
+    def test_check_baseline_update_ratchets_dead_code_warnings(self) -> None:
+        head = {"src/share.rs", "src/ai_client.rs"}
+        old = {
+            "dead_code_warnings": {"src/share.rs": 33, "src/ai_client.rs": 12},
+            "unwrap_count": {"src/share.rs": 2},
+        }
+        shrunk = {
+            "dead_code_warnings": {"src/share.rs": 19, "src/ai_client.rs": 7},
+            "unwrap_count": {},
+        }
+        self.assertEqual(check_arch.check_baseline_update(old, shrunk, head), [])
+
+        raised = {
+            "dead_code_warnings": {"src/share.rs": 34, "src/ai_client.rs": 7},
+            "unwrap_count": {},
+        }
+        errs = check_arch.check_baseline_update(old, raised, head)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("dead_code_warnings[src/share.rs]: 33 -> 34", errs[0])
+        self.assertEqual(
+            check_arch.check_baseline_update(old, raised, head, allow_increase=True),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

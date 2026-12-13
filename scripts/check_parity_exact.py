@@ -27,6 +27,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture-rs", action="store_true", help="Capture fresh RS renders before comparing")
     parser.add_argument("--rs-bin", default=str(ROOT / "target" / "debug" / "thoughtbox"), help="Path to thoughtbox binary")
+    parser.add_argument("--jobs", type=int, default=None, help="Parallel capture worker count (default: PARITY_JOBS or min(6, cpu_count))")
     parser.add_argument("--seed-budgets", action="store_true", help="Seed parity_exact_budgets.json from observed diffs (initial setup only)")
     parser.add_argument("--seed-missing", action="store_true", help="Add newly captured screens to parity_exact_budgets.json without modifying existing budgets")
     parser.add_argument("--ratchet", action="store_true", help="On a full pass, strictly lower budgets to min(current, round(achieved + 0.15, 2))")
@@ -34,10 +35,16 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.capture_rs:
-        res = subprocess.run(
-            ["bash", str(ROOT / "scripts" / "capture_like_for_like.sh"), "--capture-rs", "--rs-bin", args.rs_bin],
-            cwd=ROOT,
-        )
+        cap_cmd = [
+            "bash",
+            str(ROOT / "scripts" / "capture_like_for_like.sh"),
+            "--capture-rs",
+            "--rs-bin",
+            args.rs_bin,
+        ]
+        if args.jobs is not None:
+            cap_cmd.extend(["--jobs", str(args.jobs)])
+        res = subprocess.run(cap_cmd, cwd=ROOT)
         if res.returncode != 0:
             return res.returncode
 

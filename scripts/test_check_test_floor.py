@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from scripts.check_test_floor import evaluate_floor
+import json
+import tempfile
+from pathlib import Path
+
+from scripts.check_test_floor import evaluate_floor, main, ratchet_floor
 
 
 class CheckTestFloorTests(unittest.TestCase):
@@ -175,6 +179,67 @@ class CheckTestFloorTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertTrue(any("step 'slice2' did not report" in e for e in errors))
+
+    def _full_steps(self) -> dict[str, int]:
+        return dict(self.FLOOR["steps"])
+
+    def test_fails_on_untracked_step(self) -> None:
+        steps = self._full_steps()
+        steps["lab_core"] = 13
+        ok, errors, summary = evaluate_floor(
+            self.FLOOR,
+            observed_total=340,
+            observed_steps=steps,
+            skipped=set(),
+            observed_ignored_total=0,
+            observed_ignored_steps={},
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("'lab_core' is not tracked" in e for e in errors))
+        self.assertIn("lab_core=13/UNTRACKED", summary)
+
+    def test_ratchet_grows_floors_shrinks_ceilings_and_adds_steps(self) -> None:
+        steps = self._full_steps()
+        steps["ui"] = 30
+        steps["unit"] = 100  # a drop must never lower the floor
+        steps["lab_core"] = 13
+        new, changes = ratchet_floor(
+            self.FLOOR, steps, set(), {"slice2": 2, "lab_core": 0}
+        )
+        self.assertEqual(new["steps"]["ui"], 30)
+        self.assertEqual(new["steps"]["unit"], 184)
+        self.assertEqual(new["steps"]["lab_core"], 13)
+        self.assertEqual(new["max_ignored"]["slice2"], 2)
+        self.assertEqual(new["max_ignored"]["lab_core"], 0)
+        self.assertEqual(new["max_total_ignored"], 2)
+        self.assertEqual(new["min_total_passed"], sum(new["steps"].values()))
+        self.assertTrue(any("added step 'lab_core'" in c for c in changes))
+
+    def test_ratchet_never_raises_ignored_ceiling_or_touches_skipped(self) -> None:
+        steps = self._full_steps()
+        steps.pop("smoke")
+        new, _ = ratchet_floor(self.FLOOR, steps, {"smoke"}, {"slice2": 9})
+        self.assertEqual(new["max_ignored"]["slice2"], 6)
+        self.assertEqual(new["steps"]["smoke"], 1)
+
+    def test_ratchet_cli_refuses_lossy_run_and_adds_new_step(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "floor.json"
+            path.write_text(json.dumps(self.FLOOR))
+            base = ["--floor", str(path), "--ratchet", "--ignored-total", "0"]
+            lossy = [f"--step={k}={v}" for k, v in self._full_steps().items() if k != "unit"]
+            self.assertEqual(main(base + ["--total", "10", "--step", "unit=1", *lossy]), 1)
+            self.assertEqual(json.loads(path.read_text()), self.FLOOR)
+
+            good = [f"--step={k}={v}" for k, v in self._full_steps().items()]
+            rc = main(base + ["--total", "340", *good, "--step", "lab_card=2"])
+            self.assertEqual(rc, 0)
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["steps"]["lab_card"], 2)
+            self.assertEqual(saved["max_ignored"]["lab_card"], 0)
+            # Same run now passes the plain gate.
+            plain = ["--floor", str(path), "--total", "340", *good, "--step", "lab_card=2"]
+            self.assertEqual(main(plain), 0)
 
 
 if __name__ == "__main__":

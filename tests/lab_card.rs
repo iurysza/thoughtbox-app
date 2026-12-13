@@ -23,8 +23,10 @@ fn open_workspace(
     vim_mode: bool,
 ) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
     cx.update(app::init);
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = vim_mode;
+    let prefs = Prefs {
+        vim_mode,
+        ..Prefs::default()
+    };
     let handle = cx
         .update(|app_cx| {
             app::open_window(

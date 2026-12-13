@@ -41,13 +41,16 @@ pub(crate) struct LinkProps {
     pub on_action: PanelCallback,
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) type ControlBounds = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
+
 pub(crate) struct Link {
     pub frame: Frame,
     pub props: Option<LinkProps>,
     #[cfg(feature = "test-support")]
     pub geometry: Rc<RefCell<LinkPopoverGeometry>>,
     #[cfg(feature = "test-support")]
-    pub controls: Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>,
+    pub controls: ControlBounds,
 }
 
 impl Link {
@@ -258,10 +261,7 @@ fn measure(
 }
 
 #[cfg(feature = "test-support")]
-fn measure_control(
-    controls: Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>,
-    id: &'static str,
-) -> impl IntoElement {
+fn measure_control(controls: ControlBounds, id: &'static str) -> impl IntoElement {
     canvas(
         move |bounds, _, _| controls.borrow_mut().push((id.into(), bounds)),
         |_, (), _, _| {},

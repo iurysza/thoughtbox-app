@@ -5,7 +5,12 @@ Prevents silent test loss (for example, moving code from a bin target into lib a
 forgetting `--lib` in `cargo test`) and prevents hiding failures behind `#[ignore]`.
 Fails non-zero if:
   - any non-skipped step's passing count or overall total drops below `scripts/test_floor.json`, OR
-  - any non-skipped step's ignored count or overall ignored total rises above `scripts/test_floor.json`.
+  - any non-skipped step's ignored count or overall ignored total rises above `scripts/test_floor.json`, OR
+  - a run observes a step that `scripts/test_floor.json` does not track (a new tests/*.rs
+    target must be added to the floor, e.g. with `--ratchet`, so it cannot sit outside it).
+
+`--ratchet` rewrites the floor from a run: passing floors only grow, ignored ceilings only
+shrink, and newly observed steps are added. It refuses to ratchet a run that lost tests.
 """
 
 from __future__ import annotations
@@ -67,6 +72,13 @@ def evaluate_floor(
                 f"(ignored count went UP by {ign - max_ignored_steps[name]})"
             )
 
+    for name in sorted(set(observed_steps) - set(step_floors) - skipped):
+        errors.append(
+            f"step '{name}' is not tracked in the test floor "
+            f"(observed {observed_steps[name]} passed); add it with --ratchet"
+        )
+        parts.append(f"{name}={observed_steps[name]}/UNTRACKED")
+
     # Also fail if any unconfigured step unexpectedly introduces ignored tests when ceiling is tracked.
     if max_total_ignored is not None:
         for name, ign in sorted(ignored_steps.items()):
@@ -100,6 +112,53 @@ def evaluate_floor(
         + ")"
     )
     return (len(errors) == 0), errors, summary
+
+
+UNTRACKED_MARKER = "is not tracked in the test floor"
+
+
+def ratchet_floor(
+    floor: dict[str, Any],
+    observed_steps: dict[str, int],
+    skipped: set[str],
+    observed_ignored_steps: dict[str, int] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Return (new_floor, changes). Passing floors only grow, ignored ceilings only
+    shrink, newly observed steps are added. Skipped steps are left untouched."""
+    ignored_steps = observed_ignored_steps or {}
+    new = dict(floor)
+    steps = {k: int(v) for k, v in floor.get("steps", {}).items()}
+    max_ign = {k: int(v) for k, v in floor.get("max_ignored", {}).items()}
+    changes: list[str] = []
+    for name, count in sorted(observed_steps.items()):
+        if name in skipped:
+            continue
+        ign = ignored_steps.get(name, 0)
+        if name not in steps:
+            steps[name] = count
+            max_ign[name] = ign
+            changes.append(f"added step '{name}': floor {count}, ignored ceiling {ign}")
+            continue
+        if count > steps[name]:
+            changes.append(f"step '{name}' floor {steps[name]} -> {count}")
+            steps[name] = count
+        old_ign = max_ign.get(name)
+        if old_ign is None or ign < old_ign:
+            changes.append(f"step '{name}' ignored ceiling {old_ign} -> {ign}")
+            max_ign[name] = ign
+    new_total = sum(steps.values())
+    old_total = int(floor.get("min_total_passed", 0))
+    if new_total > old_total:
+        changes.append(f"min_total_passed {old_total} -> {new_total}")
+        new["min_total_passed"] = new_total
+    new_ign_total = sum(max_ign.values())
+    old_ign_total = floor.get("max_total_ignored")
+    if old_ign_total is None or new_ign_total < int(old_ign_total):
+        changes.append(f"max_total_ignored {old_ign_total} -> {new_ign_total}")
+        new["max_total_ignored"] = new_ign_total
+    new["steps"] = steps
+    new["max_ignored"] = max_ign
+    return new, changes
 
 
 def parse_step_arg(raw: str) -> tuple[str, int]:
@@ -157,6 +216,11 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Step intentionally skipped (e.g. smoke under --no-smoke)",
     )
+    parser.add_argument(
+        "--ratchet",
+        action="store_true",
+        help="Rewrite the floor: grow passing floors, shrink ignored ceilings, add new steps",
+    )
     args = parser.parse_args(argv)
 
     if not args.floor.is_file():
@@ -172,6 +236,25 @@ def main(argv: list[str] | None = None) -> int:
         observed_ignored_total=args.ignored_total,
         observed_ignored_steps=dict(args.ignored_step),
     )
+    if args.ratchet:
+        blocking = [e for e in errors if UNTRACKED_MARKER not in e]
+        if blocking:
+            print(f"test-floor FAIL (not ratcheting): {summary}", file=sys.stderr)
+            for err in blocking:
+                print(f"  - {err}", file=sys.stderr)
+            return 1
+        new_floor, changes = ratchet_floor(
+            floor, dict(args.step), set(args.skip), dict(args.ignored_step)
+        )
+        if changes:
+            args.floor.write_text(json.dumps(new_floor, indent=2) + "\n", encoding="utf-8")
+            print(f"test-floor RATCHET: {len(changes)} change(s) -> {args.floor}")
+            for c in changes:
+                print(f"  - {c}")
+        else:
+            print(f"test-floor RATCHET: no changes ({summary})")
+        return 0
+
     if ok:
         print(f"test-floor PASS: {summary}")
         return 0

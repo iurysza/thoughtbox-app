@@ -396,8 +396,8 @@ fn slice2_alternatives_ai_outside_effect_and_row_arrive_160ms(cx: &mut TestAppCo
 fn slice2_alternatives_retarget_fades_rows_130ms(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Morning waits.\n\nCoffee cools.");
     let initial = snap(&mut vcx, handle);
-    let first = initial.visible_lines.first().expect("line 0").clone();
-    let last = initial.visible_lines.last().expect("last line").clone();
+    let first = *initial.visible_lines.first().expect("line 0");
+    let last = *initial.visible_lines.last().expect("last line");
 
     click_at(
         &mut vcx,
@@ -1269,8 +1269,10 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
         ("cmd-0", Expect::NoLeak),
     ];
 
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx, handle) = open_test_workspace_with_prefs(
         cx,
         "Morning sunlight hits the desk.\n\nSecond paragraph stays intact.",
@@ -1550,11 +1552,7 @@ fn slice2_alternatives_draft_text_survives_up_down(cx: &mut TestAppContext) {
 fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
     let initial = snap(&mut vcx, handle);
-    let line0 = initial
-        .visible_lines
-        .first()
-        .expect("visible line 0")
-        .clone();
+    let line0 = *initial.visible_lines.first().expect("visible line 0");
     let morning_pos = point(
         line0.origin.x + px(16.0),
         line0.origin.y + line0.size.height * 0.5,
@@ -1684,11 +1682,10 @@ fn slice2_overflow_long_text_scrolls_inside_drawer(cx: &mut TestAppContext) {
 fn slice2_alternatives_live_edit_without_enter_and_no_trailing_bullet(cx: &mut TestAppContext) {
     use thoughtbox::state::RowKind;
     let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
-    let line0 = snap(&mut vcx, handle)
+    let line0 = *snap(&mut vcx, handle)
         .visible_lines
         .first()
-        .expect("line 0")
-        .clone();
+        .expect("line 0");
     click_at(
         &mut vcx,
         point(
@@ -1708,7 +1705,7 @@ fn slice2_alternatives_live_edit_without_enter_and_no_trailing_bullet(cx: &mut T
         "typing must apply live, got {:?}",
         live.markdown
     );
-    let kinds: Vec<_> = live.sidebar_rows.iter().map(|r| r.kind.clone()).collect();
+    let kinds: Vec<_> = live.sidebar_rows.iter().map(|r| r.kind).collect();
     assert_eq!(
         live.sidebar_rows.len(),
         2,
@@ -1771,8 +1768,10 @@ fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAp
         "\"Another grey December week in Berlin.\",",
         "\"The year is winding down under grey Berlin skies.\"],\"active\":0}}} -->\n"
     );
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, md, prefs);
 
     let initial = snap(&mut vcx, handle);
@@ -1783,11 +1782,10 @@ fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAp
     );
 
     // Click inside the paragraph with 4 alternatives and open Alternatives.
-    let para_line = initial
+    let para_line = *initial
         .visible_lines
         .last()
-        .expect("paragraph line must be laid out")
-        .clone();
+        .expect("paragraph line must be laid out");
     let para_pt = point(
         para_line.origin.x + px(24.0),
         para_line.origin.y + para_line.size.height * 0.5,

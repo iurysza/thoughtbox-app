@@ -111,8 +111,10 @@ fn neutral_center() -> Point<Pixels> {
 fn slice5_read_mode_toggle_hides_chrome_and_vim_badge_keeps_wordcount_clickable(
     cx: &mut TestAppContext,
 ) {
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx, handle) = open_workspace(cx, "Hello world from Thought Box.", prefs);
 
     let s0 = snap(&mut vcx, handle);
@@ -284,8 +286,10 @@ fn slice5_vim_mode_badge_visibility_and_read_mode_suppression(cx: &mut TestAppCo
     assert_eq!(snap(&mut vcx_off, handle_off).chrome.vim_badge, None);
 
     // Vim on -> NORMAL, INSERT, VISUAL, and suppressed in Read Mode.
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx, handle) = open_workspace(cx, "Hello Vim world", prefs);
     assert_eq!(
         snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
@@ -476,8 +480,10 @@ fn slice5_exact_baseline_lab_menu_and_chrome_parity(cx: &mut TestAppContext) {
     );
 
     // 2. Runaway LinkedIn gag button activates when `prefs.linkedin_joke` is enabled and flees on approach.
-    let mut prefs = Prefs::default();
-    prefs.linkedin_joke = true;
+    let mut prefs = Prefs {
+        linkedin_joke: true,
+        ..Prefs::default()
+    };
     prefs.set_theme("write-on-light");
     let (mut vcx_li, handle_li) = open_workspace(cx, "Light theme chrome check.", prefs);
     // Approach default LinkedIn center (136, WIN_H - 32): triggers 280 ms hop animation.

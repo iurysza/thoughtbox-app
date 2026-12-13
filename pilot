@@ -23,10 +23,15 @@ COMMANDS
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
   test ui                  Headless GPUI interactive E2E tests (tests/ui_interactions.rs)
   test slice2              Headless GPUI Slice 2 sidebar tests (tests/slice2_sidebars.rs)
+  test slice3              Headless GPUI Slice 3 overlay tests (tests/slice3_overlays.rs)
   test slice4              Headless GPUI Slice 4 native settings tests (tests/slice4_settings.rs)
   test slice5b             Headless GPUI Slice 5b chrome & read-mode tests (tests/slice5b_chrome.rs)
   test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
-  verify                   Full gate: check + build + unit + editor + cli + ui + smoke + parity + parity-exact,
+  test lab_core            Lab menu, walkthrough and card model tests (tests/lab_core.rs)
+  test lab_card            Headless GPUI Lab card tests (tests/lab_card.rs)
+  test <stem>              Any other tests/<stem>.rs is discovered automatically
+  test list                List every discovered integration test target (step, file, features)
+  verify                   Full gate: check + build + unit + editor + every tests/*.rs + parity + parity-exact,
                            evidence in build/results/verify/ (--evidence <dir>, --no-smoke, --no-parity, --strict)
   doctor                   Check toolchain, sources, build freshness, running hosts
 
@@ -160,6 +165,62 @@ emit() {
 
 usage_error() { fail_msg "$1"; exit 2; }
 
+# Integration test targets are discovered from tests/*.rs so a new file can never sit
+# outside ./pilot verify. Known stems keep their historical step names; any other
+# tests/<stem>.rs runs as step <stem>. Order: known steps first, then new stems sorted.
+KNOWN_TEST_ORDER=(golden_snapshots cli ui_interactions slice2_sidebars slice3_overlays slice4_settings slice5b_chrome smoke)
+test_step_name() {
+  case "$1" in
+    golden_snapshots) printf snapshots ;;
+    ui_interactions) printf ui ;;
+    slice2_sidebars) printf slice2 ;;
+    slice3_overlays) printf slice3 ;;
+    slice4_settings) printf slice4 ;;
+    slice5b_chrome) printf slice5b ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# needs_test_support <stem>: true when Cargo.toml requires the feature for the target
+# or the test file gates itself / uses test-only APIs behind it.
+needs_test_support() {
+  local stem=$1
+  if awk -v n="$stem" '
+      /^\[\[test\]\]/ { inblk=1; hit=0; next }
+      /^\[/ { inblk=0 }
+      inblk && $0 ~ "^name *= *\"" n "\"" { hit=1 }
+      inblk && hit && /required-features.*test-support/ { found=1 }
+      END { exit found ? 0 : 1 }' "$ROOT/Cargo.toml"; then
+    return 0
+  fi
+  grep -Eq 'feature *= *"test-support"|test_support' "$ROOT/tests/$stem.rs"
+}
+# discover_tests: prints "<step> <stem> <0|1 needs test-support>" per tests/*.rs.
+discover_tests() {
+  local stem f seen=" "
+  for stem in "${KNOWN_TEST_ORDER[@]}"; do
+    [ -f "$ROOT/tests/$stem.rs" ] || continue
+    seen+="$stem "
+    if needs_test_support "$stem"; then printf '%s %s 1\n' "$(test_step_name "$stem")" "$stem"; else printf '%s %s 0\n' "$(test_step_name "$stem")" "$stem"; fi
+  done
+  for f in "$ROOT"/tests/*.rs; do
+    [ -f "$f" ] || continue
+    stem=$(basename "$f" .rs)
+    case "$seen" in *" $stem "*) continue ;; esac
+    if needs_test_support "$stem"; then printf '%s %s 1\n' "$(test_step_name "$stem")" "$stem"; else printf '%s %s 0\n' "$(test_step_name "$stem")" "$stem"; fi
+  done
+}
+# run_test_target <step> <stem> <feat> [env assignments...]
+run_test_target() {
+  local name=$1 stem=$2 feat=$3; shift 3
+  local feats=()
+  [ "$feat" = 1 ] && feats=(--features test-support)
+  if [ $# -gt 0 ]; then
+    step "$name" env "$@" "${CARGO[@]}" test ${feats[@]+"${feats[@]}"} --test "$stem"
+  else
+    step "$name" "${CARGO[@]}" test ${feats[@]+"${feats[@]}"} --test "$stem"
+  fi
+}
+
 run_check() {
   local only=${1:-} strict=${2:-0}
   case "$only" in ""|fmt|arch|dead-code|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|clippy)" ;; esac
@@ -178,7 +239,12 @@ run_check() {
       step dead-code python3 "$ROOT/scripts/check_arch.py" --dead-code-only
     fi
   fi
-  if [ -z "$only" ] || [ "$only" = clippy ]; then step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings -A dead_code; fi
+  if [ -z "$only" ] || [ "$only" = clippy ]; then
+    # Lint both the default build and the test-support build, so feature-gated code and
+    # the test-support-only test targets (ui, slice*, lab_card) are also held to -D warnings.
+    step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings -A dead_code
+    step clippy-test-support "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets --features thoughtbox/test-support -- -D warnings -A dead_code
+  fi
 }
 
 cmd_check() {
@@ -208,29 +274,26 @@ cmd_build() {
 }
 
 cmd_test() {
-  case "${1:-}" in
-    cli) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test cli: $1"
-      step cli "${CARGO[@]}" test --test cli; emit "test cli" "test cli"; return ;;
-    snapshots) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test snapshots: $1"
-      step snapshots "${CARGO[@]}" test --test golden_snapshots; emit "test snapshots" "test snapshots"; return ;;
-    ui) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test ui: $1"
-      [ -f "$ROOT/tests/ui_interactions.rs" ] || usage_error "tests/ui_interactions.rs not yet present"
-      step ui "${CARGO[@]}" test --features test-support --test ui_interactions; emit "test ui" "test ui"; return ;;
-    slice2) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice2: $1"
-      [ -f "$ROOT/tests/slice2_sidebars.rs" ] || usage_error "tests/slice2_sidebars.rs not yet present"
-      step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars; emit "test slice2" "test slice2"; return ;;
-    slice3) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice3: $1"
-      [ -f "$ROOT/tests/slice3_overlays.rs" ] || usage_error "tests/slice3_overlays.rs not yet present"
-      step slice3 "${CARGO[@]}" test --features test-support --test slice3_overlays; emit "test slice3" "test slice3"; return ;;
-    slice4) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice4: $1"
-      [ -f "$ROOT/tests/slice4_settings.rs" ] || usage_error "tests/slice4_settings.rs not yet present"
-      step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings; emit "test slice4" "test slice4"; return ;;
-    slice5b) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice5b: $1"
-      [ -f "$ROOT/tests/slice5b_chrome.rs" ] || usage_error "tests/slice5b_chrome.rs not yet present"
-      step slice5b "${CARGO[@]}" test --features test-support --test slice5b_chrome; emit "test slice5b" "test slice5b"; return ;;
-    smoke) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test smoke: $1"
-      step smoke "${CARGO[@]}" test --test smoke; emit "test smoke" "test smoke"; return ;;
-  esac
+  if [ "${1:-}" = list ]; then
+    shift; [ $# -eq 0 ] || usage_error "unexpected argument for test list: $1"
+    local n st ft
+    while read -r n st ft; do
+      printf '%-12s tests/%s.rs%s\n' "$n" "$st" "$([ "$ft" = 1 ] && printf ' (--features test-support)')"
+    done < <(discover_tests)
+    return 0
+  fi
+  if [ -n "${1:-}" ] && [ "${1#-}" = "$1" ]; then
+    local want=$1 name stem feat line targets=()
+    while IFS= read -r line; do targets+=("$line"); done < <(discover_tests)
+    for line in "${targets[@]+"${targets[@]}"}"; do
+      read -r name stem feat <<<"$line"
+      if [ "$want" = "$name" ] || [ "$want" = "$stem" ]; then
+        shift; [ $# -eq 0 ] || usage_error "unexpected argument for test $want: $1"
+        run_test_target "$name" "$stem" "$feat"
+        emit "test $name" "test $name"; return
+      fi
+    done
+  fi
   local check=1 filter=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -266,40 +329,22 @@ cmd_verify() {
   step build "${CARGO[@]}" build -p thoughtbox --bins
   step unit "${CARGO[@]}" test -p thoughtbox --lib --bins
   step editor "${CARGO[@]}" test -p editor
-  step snapshots "${CARGO[@]}" test --test golden_snapshots
-  step cli "${CARGO[@]}" test --test cli
-  local untested_items=()
-  if [ -f "$ROOT/tests/ui_interactions.rs" ]; then
-    step ui "${CARGO[@]}" test --features test-support --test ui_interactions
-  else
-    untested_items+=('"ui"')
-  fi
-  if [ -f "$ROOT/tests/slice2_sidebars.rs" ]; then
-    step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars
-  else
-    untested_items+=('"slice2"')
-  fi
-  if [ -f "$ROOT/tests/slice3_overlays.rs" ]; then
-    step slice3 "${CARGO[@]}" test --features test-support --test slice3_overlays
-  else
-    untested_items+=('"slice3"')
-  fi
-  if [ -f "$ROOT/tests/slice4_settings.rs" ]; then
-    step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings
-  else
-    untested_items+=('"slice4"')
-  fi
-  if [ -f "$ROOT/tests/slice5b_chrome.rs" ]; then
-    step slice5b "${CARGO[@]}" test --features test-support --test slice5b_chrome
-  else
-    untested_items+=('"slice5b"')
-  fi
-  if [ "$smoke" = 1 ]; then
-    step smoke env THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" "${CARGO[@]}" test --test smoke
-  else
-    untested_items+=('"smoke"')
-    info "$(paint 33 'warn:') smoke render skipped (--no-smoke); verify reports it as untested"
-  fi
+  local untested_items=() name stem feat line targets=()
+  # Read discovery up front so test processes never inherit the discovery pipe as stdin.
+  while IFS= read -r line; do targets+=("$line"); done < <(discover_tests)
+  for line in "${targets[@]+"${targets[@]}"}"; do
+    read -r name stem feat <<<"$line"
+    if [ "$name" = smoke ]; then
+      if [ "$smoke" = 1 ]; then
+        run_test_target smoke "$stem" "$feat" THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" </dev/null
+      else
+        untested_items+=('"smoke"')
+        info "$(paint 33 'warn:') smoke render skipped (--no-smoke); verify reports it as untested"
+      fi
+      continue
+    fi
+    run_test_target "$name" "$stem" "$feat" </dev/null
+  done
   if [ "$parity" = 1 ]; then
     step parity python3 "$ROOT/scripts/check_parity.py" --capture
     if [ -f "$ROOT/scripts/parity_exact_budgets.json" ]; then

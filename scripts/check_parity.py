@@ -51,7 +51,18 @@ def main() -> int:
     parser.add_argument(
         "--capture",
         action="store_true",
-        help="Run scripts/visual_parity.sh first to capture fresh PNGs",
+        help="Run scripts/visual_parity.sh first to capture fresh PNGs (gating screens only unless --all)",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="With --capture, capture all 29 screens including advisory and unbudgeted screens",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="Parallel capture worker count (default: PARITY_JOBS or min(6, cpu_count))",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     parser.add_argument(
@@ -62,7 +73,15 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.capture:
-        res = subprocess.run(["bash", str(ROOT / "scripts" / "visual_parity.sh")], cwd=ROOT)
+        cap_cmd = [
+            "bash",
+            str(ROOT / "scripts" / "visual_parity.sh"),
+            "--all" if args.all else "--gating-only",
+            "--no-diff",
+        ]
+        if args.jobs is not None:
+            cap_cmd.extend(["--jobs", str(args.jobs)])
+        res = subprocess.run(cap_cmd, cwd=ROOT)
         if res.returncode != 0:
             return res.returncode
 
@@ -84,6 +103,10 @@ def main() -> int:
         max_pct = float(cfg["max_unmasked_pct"])
         exact_twin = cfg.get("exact_twin")
         advisory = bool(exact_twin and exact_twin in gated_exact)
+
+        # When capturing gating-only screens, skip advisory screens rather than diffing stale PNGs.
+        if args.capture and not args.all and advisory:
+            continue
 
         if not baseline.exists():
             err = {"screen": name, "error": f"missing baseline {baseline}", "advisory": advisory}

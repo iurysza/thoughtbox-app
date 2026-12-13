@@ -29,6 +29,9 @@ pub(crate) struct ExportProps {
     pub on_action: PanelCallback,
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) type ControlBounds = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
+
 pub(crate) struct Export {
     pub(crate) frame: Frame,
     pub(crate) scroll: ScrollHandle,
@@ -36,7 +39,7 @@ pub(crate) struct Export {
     /// Window bounds of each header/footer control, keyed `source.tab.*`, `source.copy`,
     /// `source.export`; refreshed on every paint.
     #[cfg(feature = "test-support")]
-    pub(crate) controls: Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>,
+    pub(crate) controls: ControlBounds,
 }
 
 impl Export {
@@ -471,10 +474,7 @@ fn rich_preview(doc: &editor::Editor, palette: &ThemePalette, prefs: &Prefs, sca
 // Rendering
 
 #[cfg(feature = "test-support")]
-fn measure(
-    controls: &Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>,
-    id: &'static str,
-) -> impl IntoElement {
+fn measure(controls: &ControlBounds, id: &'static str) -> impl IntoElement {
     let controls = controls.clone();
     canvas(
         move |bounds, _, _| {

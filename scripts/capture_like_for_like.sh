@@ -16,8 +16,8 @@
 # Usage:
 #   ./scripts/capture_like_for_like.sh --preflight
 #   ./scripts/capture_like_for_like.sh --capture-orig
-#   ./scripts/capture_like_for_like.sh --capture-rs [--rs-bin <path>]
-#   ./scripts/capture_like_for_like.sh --all [--rs-bin <path>]
+#   ./scripts/capture_like_for_like.sh --capture-rs [--rs-bin <path>] [--jobs <n>]
+#   ./scripts/capture_like_for_like.sh --all [--rs-bin <path>] [--jobs <n>]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,6 +31,7 @@ MODE=""
 WITH_SELECTION=1
 WITH_PALETTE_QUERY=1
 WITH_SETTINGS=1
+JOBS="${PARITY_JOBS:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,6 +41,8 @@ while [ $# -gt 0 ]; do
     --all) MODE="all"; shift ;;
     --rs-bin) RS_BIN="$2"; shift 2 ;;
     --orig-app) ORIG_APP_SRC="$2"; shift 2 ;;
+    --jobs) JOBS="$2"; shift 2 ;;
+    --jobs=*) JOBS="${1#--jobs=}"; shift ;;
     --with-selection) WITH_SELECTION=1; shift ;;
     --with-palette-query) WITH_PALETTE_QUERY=1; shift ;;
     --with-settings) WITH_SETTINGS=1; shift ;;
@@ -54,7 +57,8 @@ done
 
 [ -n "$MODE" ] || { echo "error: pass one of --preflight | --capture-orig | --capture-rs | --all" >&2; exit 2; }
 
-exec python3 -u - "$ROOT" "$ORIG_APP_SRC" "$HARNESS_JS" "$SCENARIO_JS" "$ORIG_OUT" "$RS_OUT" "$RS_BIN" "$MODE" "$WITH_SELECTION" "$WITH_PALETTE_QUERY" "$WITH_SETTINGS" <<'PY'
+exec python3 -u - "$ROOT" "$ORIG_APP_SRC" "$HARNESS_JS" "$SCENARIO_JS" "$ORIG_OUT" "$RS_OUT" "$RS_BIN" "$MODE" "$WITH_SELECTION" "$WITH_PALETTE_QUERY" "$WITH_SETTINGS" "$JOBS" <<'PY'
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -65,6 +69,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 root = pathlib.Path(sys.argv[1])
@@ -78,6 +83,18 @@ mode = sys.argv[8]
 with_selection = sys.argv[9] == "1"
 with_palette_query = sys.argv[10] == "1"
 with_settings = sys.argv[11] == "1"
+jobs_arg = sys.argv[12].strip() if len(sys.argv) > 12 else ""
+
+DEFAULT_JOBS = min(6, os.cpu_count() or 4)
+if jobs_arg:
+    try:
+        RS_JOBS = int(jobs_arg)
+    except ValueError as exc:
+        raise SystemExit(f"error: invalid --jobs / PARITY_JOBS value {jobs_arg!r}") from exc
+    if RS_JOBS < 1:
+        raise SystemExit(f"error: --jobs / PARITY_JOBS must be >= 1, got {RS_JOBS}")
+else:
+    RS_JOBS = DEFAULT_JOBS
 
 REAL_HOME = pathlib.Path(os.path.expanduser("~")).resolve()
 REAL_APP_SUPPORT_DIRS = [
@@ -256,7 +273,15 @@ def cleanup_isolated(
 
 
 def inspect_lsof_forbidden(pid: int) -> list[str]:
-    proc = subprocess.run(["lsof", "-n", "-P", "-F", "n", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+    try:
+        proc = subprocess.run(
+            ["lsof", "-n", "-P", "-F", "n", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
     forbidden_prefixes = [str(d) for d in REAL_APP_SUPPORT_DIRS]
     forbidden_exact = {str(p) for p in REAL_PREFS_PLISTS}
     hits = []
@@ -267,6 +292,70 @@ def inspect_lsof_forbidden(pid: int) -> list[str]:
         if any(p == pref or p.startswith(pref + "/") for pref in forbidden_prefixes) or p in forbidden_exact:
             hits.append(p)
     return sorted(set(hits))
+
+
+def detect_external_user_apps(exclude_prefix: pathlib.Path | None = None) -> list[tuple[int, str]]:
+    """Detect already-running Thought Box RS / thoughtbox / WriteOn user apps outside our process tree."""
+    try:
+        proc = subprocess.run(
+            ["ps", "-axo", "pid=,ppid=,ucomm=,args="],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+
+    rows: list[tuple[int, int, str, str]] = []
+    parent_of: dict[int, int] = {}
+    children_of: dict[int, list[int]] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 3:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+        except ValueError:
+            continue
+        ucomm = parts[2]
+        args = parts[3] if len(parts) > 3 else ""
+        rows.append((pid, ppid, ucomm, args))
+        parent_of[pid] = ppid
+        children_of.setdefault(ppid, []).append(pid)
+
+    # Exclude ourselves, all ancestors, and all descendants.
+    own_tree: set[int] = set()
+    cur = os.getpid()
+    while cur and cur not in own_tree:
+        own_tree.add(cur)
+        cur = parent_of.get(cur, 0)
+    stack = [os.getpid()]
+    while stack:
+        node = stack.pop()
+        for child in children_of.get(node, []):
+            if child not in own_tree:
+                own_tree.add(child)
+                stack.append(child)
+
+    exclude_str = str(exclude_prefix) if exclude_prefix is not None else None
+    found: list[tuple[int, str]] = []
+    for pid, _ppid, ucomm, args in rows:
+        if pid in own_tree:
+            continue
+        if exclude_str and exclude_str in args:
+            continue
+        ucomm_low = ucomm.lower()
+        is_user_app = (
+            ucomm_low in {"thoughtboxrs", "thoughtbox", "writeon"}
+            or "Thought Box RS.app/Contents/MacOS/" in args
+            or "Thoughtbox.app/Contents/MacOS/" in args
+        )
+        if is_user_app:
+            found.append((pid, ucomm))
+    return sorted(set(found))
 
 
 def run_orig_harness(scenario_body: str, out_dir: pathlib.Path, *, preflight: bool) -> dict:
@@ -383,14 +472,39 @@ def run_rs_captures() -> None:
     if not rs_bin.exists():
         raise SystemExit(f"error: RS binary not found at {rs_bin}")
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix=f"thoughtbox-lfl-rs-{os.getpid()}-"))
+    resolved_tmp = tmp_dir.resolve()
+    external_apps = detect_external_user_apps(exclude_prefix=tmp_dir)
     before_snap = snapshot_real_library()
+    active_procs: set[subprocess.Popen] = set()
+    procs_lock = threading.Lock()
+    all_lsof_hits: list[tuple[str, str]] = []
+    capture_failed = False
+
+    def cleanup_procs() -> None:
+        with procs_lock:
+            procs = list(active_procs)
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in procs:
+            if p.poll() is None:
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+
+    def on_sig(signum, _frame):
+        cleanup_procs()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGINT, on_sig)
+    signal.signal(signal.SIGTERM, on_sig)
+
     try:
-        rs_home = tmp_dir / "home-rs"
-        rs_home.mkdir(parents=True, exist_ok=True)
         rs_exec = tmp_dir / "thoughtbox-isolated"
         shutil.copy2(rs_bin, rs_exec)
         rs_exec.chmod(0o755)
-        env = build_isolated_env(rs_home, is_rs=True)
 
         rs_out.mkdir(parents=True, exist_ok=True)
         welcome_f = tmp_dir / "welcome.md"
@@ -435,7 +549,23 @@ def run_rs_captures() -> None:
                 "18-settings-general.png", "780x520", "780x520",
                 ["--panel", "settings-window", "--settings-tab", "general", str(welcome_f)],
             ))
-        for filename, logical_sz, out_sz, extra in jobs:
+
+        def run_one(idx: int, spec: tuple[str, str, str, list[str]]) -> dict:
+            filename, logical_sz, out_sz, extra = spec
+            job_home = tmp_dir / f"home-rs-{idx:02d}"
+            job_home.mkdir(parents=True, exist_ok=True)
+            job_env = build_isolated_env(job_home, is_rs=True)
+            resolved_home = pathlib.Path(job_env["HOME"]).resolve()
+            resolved_cf = pathlib.Path(job_env["CFFIXED_USER_HOME"]).resolve()
+            if (
+                resolved_home == REAL_HOME
+                or resolved_cf == REAL_HOME
+                or not resolved_home.is_relative_to(resolved_tmp)
+                or not resolved_cf.is_relative_to(resolved_tmp)
+            ):
+                raise RuntimeError(
+                    f"isolated HOME check failed for {filename}: HOME={resolved_home}, CFFIXED_USER_HOME={resolved_cf}"
+                )
             out_png = rs_out / filename
             cmd = [
                 str(rs_exec),
@@ -444,18 +574,100 @@ def run_rs_captures() -> None:
                 "--output-size", out_sz,
                 *extra,
             ]
-            subprocess.run(cmd, env=env, check=True, timeout=30)
-        print(f"RS offscreen capture complete: {len(jobs)} screens -> {rs_out}")
+            proc = subprocess.Popen(
+                cmd,
+                env=job_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            with procs_lock:
+                active_procs.add(proc)
+            lsof_hits: list[str] = []
+            try:
+                try:
+                    stdout, stderr = proc.communicate(timeout=0.45)
+                except subprocess.TimeoutExpired:
+                    if proc.poll() is None:
+                        lsof_hits = inspect_lsof_forbidden(proc.pid)
+                    try:
+                        stdout, stderr = proc.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        stdout, stderr = proc.communicate(timeout=5)
+                        return {
+                            "idx": idx,
+                            "filename": filename,
+                            "returncode": -1,
+                            "stdout": stdout,
+                            "stderr": (stderr or "") + "\n(timed out after 30s)",
+                            "lsof_hits": lsof_hits,
+                        }
+                return {
+                    "idx": idx,
+                    "filename": filename,
+                    "returncode": proc.returncode,
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "lsof_hits": lsof_hits,
+                }
+            finally:
+                with procs_lock:
+                    active_procs.discard(proc)
+
+        workers = min(RS_JOBS, len(jobs))
+        results: list[dict] = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(run_one, idx, spec) for idx, spec in enumerate(jobs)]
+            for fut in as_completed(futures):
+                results.append(fut.result())
+
+        results.sort(key=lambda r: r["idx"])
+        for r in results:
+            for hit in r["lsof_hits"]:
+                all_lsof_hits.append((r["filename"], hit))
+
+        failures = [r for r in results if r["returncode"] != 0]
+        if failures:
+            capture_failed = True
+            print(f"RS offscreen capture FAILED ({len(failures)}/{len(jobs)} screens failed):", file=sys.stderr)
+            for f in failures:
+                detail = (f["stderr"] or f["stdout"] or "").strip()
+                print(f"  FAIL {f['filename']} (exit {f['returncode']}): {detail}", file=sys.stderr)
+            sys.exit(1)
+
+        print(f"RS offscreen capture complete: {len(jobs)} screens ({workers} workers) -> {rs_out}")
     finally:
+        cleanup_procs()
         shutil.rmtree(tmp_dir, ignore_errors=True)
+        if all_lsof_hits:
+            print("SNAPSHOT GUARD FAIL during RS capture (spawned --smoke opened real Library paths):", file=sys.stderr)
+            for fname, hit in all_lsof_hits:
+                print(f"  {fname}: {hit}", file=sys.stderr)
+            sys.exit(1)
         after_snap = snapshot_real_library()
         diffs = diff_snapshots(before_snap, after_snap)
         if diffs:
-            print("SNAPSHOT GUARD FAIL during RS capture:", file=sys.stderr)
-            for d in diffs:
-                print(f"  {d}", file=sys.stderr)
-            sys.exit(1)
-        print("SNAPSHOT GUARD PASS (capture-rs): 0 differences in real Library")
+            if external_apps:
+                pids_str = ", ".join(f"{pid} ({name})" for pid, name in external_apps)
+                print(
+                    f"SNAPSHOT GUARD PASS (external Thought Box RS PID {pids_str} active; "
+                    f"isolated HOME verified; {len(diffs)} external Library change(s) ignored)"
+                )
+            else:
+                print("SNAPSHOT GUARD FAIL during RS capture:", file=sys.stderr)
+                for d in diffs:
+                    print(f"  {d}", file=sys.stderr)
+                sys.exit(1)
+        elif not capture_failed:
+            if external_apps:
+                pids_str = ", ".join(f"{pid} ({name})" for pid, name in external_apps)
+                print(
+                    f"SNAPSHOT GUARD PASS (capture-rs): 0 differences in real Library "
+                    f"(external Thought Box RS PID {pids_str} active; isolated HOME verified)"
+                )
+            else:
+                print("SNAPSHOT GUARD PASS (capture-rs): 0 differences in real Library")
 
 
 if mode == "preflight":

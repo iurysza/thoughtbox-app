@@ -927,16 +927,14 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
     let text = "Morning waits.\n\nCoffee cools.";
     let (mut vcx, handle) = open_test_workspace(cx, text);
     let initial = snap(&mut vcx, handle);
-    let first_line = initial
+    let first_line = *initial
         .visible_lines
         .first()
-        .expect("visible line 0 ('Morning waits.')")
-        .clone();
-    let last_line = initial
+        .expect("visible line 0 ('Morning waits.')");
+    let last_line = *initial
         .visible_lines
         .last()
-        .expect("last visible line ('Coffee cools.')")
-        .clone();
+        .expect("last visible line ('Coffee cools.')");
     assert!(
         last_line.origin.y > first_line.origin.y,
         "expected 'Coffee cools.' on a distinct line below 'Morning waits.'"
@@ -1175,8 +1173,10 @@ fn alternatives_live_draft_up_return_adds_no_duplicate(cx: &mut TestAppContext) 
 /// creates or focuses the empty draft row (`ORIGINAL-BEHAVIOUR.md §2`).
 #[gpui::test]
 fn sidebar_field_keys_bypass_vim(cx: &mut TestAppContext) {
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let text = "Morning sunlight hits the desk.\n\nSecond paragraph stays below.";
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, text, prefs);
 
@@ -1642,8 +1642,10 @@ fn perf_50k_words_typing_and_scroll_stay_virtualized(cx: &mut TestAppContext) {
 /// `OutsideEffect::OpenUrl` targeting the X compose URL and perform no other outside effects.
 #[gpui::test]
 fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) {
-    let mut prefs = Prefs::default();
-    prefs.sound = false;
+    let prefs = Prefs {
+        sound: false,
+        ..Prefs::default()
+    };
     let body = "Calm notes from a morning run.";
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, body, prefs);
 
@@ -2110,8 +2112,8 @@ fn finding8_multiline_selection_rects_are_contiguous_without_vertical_gaps(
         "test fixture must wrap across at least 3 visual lines, got {}",
         initial.visible_lines.len()
     );
-    let line0 = initial.visible_lines[0].clone();
-    let line2 = initial.visible_lines[2].clone();
+    let line0 = initial.visible_lines[0];
+    let line2 = initial.visible_lines[2];
 
     let start_pos = point(
         line0.origin.x + px(95.0),
@@ -2445,7 +2447,7 @@ fn vim_j_auto_scrolls_long_doc_with_margin(cx: &mut TestAppContext) {
 fn control_click_opens_context_menu(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
     let initial = snap(&mut vcx, handle);
-    let line0 = initial.visible_lines.first().expect("line 0").clone();
+    let line0 = *initial.visible_lines.first().expect("line 0");
     let pos = point(
         line0.origin.x + px(115.0),
         line0.origin.y + line0.size.height * 0.5,
@@ -2504,7 +2506,7 @@ fn right_click_through_lab_menu_scroll_close_and_read_mode_persistence(cx: &mut 
     let body = "Morning sunlight hits the desk.\n\nSecond paragraph for scrolling.\n\nThird line.";
     let (mut vcx, handle) = open_test_workspace(cx, body);
     let initial = snap(&mut vcx, handle);
-    let line0 = initial.visible_lines.first().expect("line 0").clone();
+    let line0 = *initial.visible_lines.first().expect("line 0");
     let word_sunlight = point(
         line0.origin.x + px(115.0),
         line0.origin.y + line0.size.height * 0.5,
@@ -2634,7 +2636,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
     tick_frames(&mut vcx, 14);
 
     let bounds = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_text_bounds(ws, cx))
+        .read_with(&vcx, test_support::lab_text_bounds)
         .unwrap()
         .expect("editor must measure laid-out text bounds");
     assert!(
@@ -2648,7 +2650,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
         bounds.viewport_bottom
     );
     let waiting_state = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();
     match waiting_state {
         ScanState::Waiting {
@@ -2674,7 +2676,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
         })
         .unwrap();
     let after_deliver = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();
     assert!(
         matches!(after_deliver, ScanState::FadingBeforeReveal { .. }),
@@ -2683,7 +2685,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
 
     tick_frames(&mut vcx, 16);
     let during_reveal = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();
     assert!(
         matches!(during_reveal, ScanState::Revealing { .. }),
@@ -2693,7 +2695,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
     // Advance into bottom fade-out (~208ms of 240ms), then past fade-out -> cleanly Idle.
     tick_frames(&mut vcx, 72);
     let during_fadeout = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();
     assert!(
         matches!(during_fadeout, ScanState::FadingOut { .. }),
@@ -2701,7 +2703,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
     );
     tick_frames(&mut vcx, 20);
     let settled_state = handle
-        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();
     assert_eq!(
         settled_state,
@@ -2804,8 +2806,10 @@ fn link_hover_shows_pointing_hand_in_edit_and_read_mode_prose_shows_ibeam(cx: &m
 
 #[gpui::test]
 fn chrome_status_bar_and_margins_never_show_ibeam_cursor(cx: &mut TestAppContext) {
-    let mut prefs = Prefs::default();
-    prefs.vim_mode = true;
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), prefs);
     handle
         .update(&mut vcx, |ws, _, app_cx| {
@@ -3002,8 +3006,10 @@ fn multi_block_selection_paints_single_unified_frame_without_overlap(cx: &mut Te
     );
 
     // 3. Vim VisualLine across two adjacent blocks paints one unified frame + rail.
-    let mut vim_prefs = Prefs::default();
-    vim_prefs.vim_mode = true;
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
     let (mut vcx_vim, handle_vim) = open_test_workspace_with_prefs(
         cx,
         "# Heading line\nAdjacent subtitle\n\nTrailing paragraph.",

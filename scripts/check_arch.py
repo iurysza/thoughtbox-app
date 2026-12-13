@@ -540,6 +540,28 @@ def validate_baseline_slots(baseline: dict, head_files: set[str]) -> list[Violat
     return out
 
 
+def check_baseline_update(
+    old_baseline: dict,
+    new_snapshot: dict,
+    head_files: set[str],
+    allow_increase: bool = False,
+) -> list[str]:
+    """Validate that `new_snapshot` does not add unapproved slots or raise debt (unless allowed)."""
+    errors: list[str] = []
+    for v in validate_baseline_slots(new_snapshot, head_files):
+        errors.append(f"Refusing to add baseline slot: {v.message}")
+    if old_baseline and not allow_increase:
+        for category in METRIC_KEYS:
+            cur_map = new_snapshot.get(category, {})
+            old_map = old_baseline.get(category, {})
+            for k, v in sorted(cur_map.items()):
+                if v > old_map.get(k, 0):
+                    errors.append(
+                        f"Refusing to raise baseline for {category}[{k}]: {old_map.get(k, 0)} -> {v} (pass --allow-increase)"
+                    )
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Static architecture & code-hygiene gate")
     parser.add_argument("--json", action="store_true", help="Emit JSON report on stdout")
@@ -569,6 +591,20 @@ def main() -> int:
         if rc != 0:
             print(stderr, file=sys.stderr)
             return rc
+        if args.update_baseline:
+            old_baseline = load_baseline()
+            updated = dict(old_baseline)
+            updated["dead_code_warnings"] = dc_counts
+            errors = check_baseline_update(
+                old_baseline, updated, head_files, allow_increase=args.allow_increase
+            )
+            if errors:
+                for err in errors:
+                    print(err, file=sys.stderr)
+                return 2
+            BASELINE_PATH.write_text(json.dumps(updated, indent=2, sort_keys=True) + "\n")
+            print(f"Updated dead_code_warnings in {BASELINE_PATH.relative_to(ROOT)}")
+            return 0
         dc_base = baseline.get("dead_code_warnings", {})
         dc_failures: list[Violation] = (
             [] if args.strict else validate_baseline_slots({"dead_code_warnings": dc_base, "approved_relocations": baseline.get("approved_relocations", [])}, head_files)
@@ -694,23 +730,18 @@ def main() -> int:
     }
 
     if args.update_baseline:
-        old = old_baseline
-        slot_errors = validate_baseline_slots(current_snapshot, head_files)
-        if slot_errors:
-            for v in slot_errors:
-                print(f"Refusing to add baseline slot: {v.message}", file=sys.stderr)
+        rc, dc_counts, stderr = collect_rustc_dead_code()
+        if rc != 0:
+            print(stderr, file=sys.stderr)
+            return rc
+        current_snapshot["dead_code_warnings"] = dc_counts
+        errors = check_baseline_update(
+            old_baseline, current_snapshot, head_files, allow_increase=args.allow_increase
+        )
+        if errors:
+            for err in errors:
+                print(err, file=sys.stderr)
             return 2
-        if old and not args.allow_increase:
-            for category in METRIC_KEYS:
-                cur_map = current_snapshot.get(category, {})
-                old_map = old.get(category, {})
-                for k, v in cur_map.items():
-                    if v > old_map.get(k, 0):
-                        print(
-                            f"Refusing to raise baseline for {category}[{k}]: {old_map.get(k, 0)} -> {v} (pass --allow-increase)",
-                            file=sys.stderr,
-                        )
-                        return 2
         BASELINE_PATH.write_text(json.dumps(current_snapshot, indent=2, sort_keys=True) + "\n")
         print(f"Updated {BASELINE_PATH.relative_to(ROOT)}")
         return 0
