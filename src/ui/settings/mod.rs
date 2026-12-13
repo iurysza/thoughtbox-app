@@ -7,6 +7,7 @@ mod general;
 mod icons;
 pub(crate) mod key_file;
 mod shortcuts;
+mod shortcuts_model;
 mod widgets;
 
 use gpui::{prelude::*, *};
@@ -120,7 +121,9 @@ pub(crate) fn smoke(
                     Section::Appearance => view.appearance.open_smoke_menu(name),
                     Section::General => view.general.open_smoke_menu(name),
                     Section::Ai => view.ai.open_smoke_menu(name, cx),
-                    Section::Shortcuts => {}
+                    Section::Shortcuts => view
+                        .shortcuts
+                        .update(cx, |page, cx| page.open_smoke_state(name, cx)),
                 }
             }
             cx.notify();
@@ -558,6 +561,9 @@ pub struct SettingsSnapshot {
     pub sidebar_focused: bool,
     pub search_focused: bool,
     pub shortcuts_status: &'static str,
+    pub reverse_search_active: bool,
+    pub reverse_search_chord: Option<String>,
+    pub visible_shortcuts: Vec<&'static str>,
     pub scroll_y: f32,
     pub animating: bool,
 }
@@ -571,6 +577,9 @@ impl SettingsWindow {
             sidebar_focused: self.sidebar.read(cx).focus.is_focused(w),
             search_focused: self.section == Section::Shortcuts && shortcuts.search_focused(w, cx),
             shortcuts_status: shortcuts.status(),
+            reverse_search_active: shortcuts.reverse_search_active(),
+            reverse_search_chord: shortcuts.reverse_search_chord(),
+            visible_shortcuts: shortcuts.visible_command_ids(),
             scroll_y: -f32::from(self.scroll.offset().y),
             animating: !cx.reduce_motion()
                 && self.fade.is_active_at(cx.background_executor().now()),

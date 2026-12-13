@@ -9,225 +9,20 @@ use gpui::{prelude::*, *};
 use crate::app::{SharedApp, keystroke_to_chord};
 use crate::chrome::palette_from_theme;
 use crate::design::keycap;
-use crate::panels::command_group;
-use crate::prefs::{self, DEFAULT_COMMANDS, KeyError, Keybindings, Prefs};
+use crate::prefs::{self, Keybindings, Prefs};
 use crate::text_field::{TextField, TextFieldEvent};
 
 use super::SettingsWindow;
 use super::key_file;
-use super::widgets::{
-    ButtonVariant, CONTROL_HEIGHT, Look, RADIUS_CARD, RADIUS_CONTROL, action_button, card,
-    card_divider, card_surface, section_heading, setting_row, text_input_shell, toggle_switch,
+use super::shortcuts_model::{
+    Banner, Entry, EscapeStep, Outcome, SearchFilter, SearchMode, confirm, escape_step, label,
+    must_keep, record, visible,
 };
-
-/// Group order of `keys/catalog.ts`.
-const GROUPS: [&str; 8] = [
-    "Writing",
-    "Alternatives",
-    "Review",
-    "Overflow & Lab",
-    "View",
-    "File",
-    "Window & App",
-    "Other",
-];
-
-/// A recorded chord another command already holds, waiting for Cancel or Replace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Conflict {
-    command: &'static str,
-    chord: String,
-    owners: Vec<&'static str>,
-}
-
-impl Conflict {
-    fn message(&self) -> String {
-        let names: Vec<String> = self
-            .owners
-            .iter()
-            .map(|c| format!("“{}”", label(c)))
-            .collect();
-        format!(
-            "{} is already used by {}. Replace it?",
-            keycap::format_chord(&self.chord),
-            names.join(", ")
-        )
-    }
-}
-
-/// The banner and recorder state (`ShortcutsBannerState`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-enum Banner {
-    #[default]
-    Idle,
-    Recording(&'static str),
-    Conflict(Conflict),
-    Notice(String),
-}
-
-/// What a recorded chord or a Replace click does to the bindings.
-#[derive(Debug, PartialEq)]
-enum Outcome {
-    Unchanged,
-    Notice(String),
-    Prompt(Conflict),
-    Apply(Keybindings),
-}
-
-/// What Escape does on this page. The slice contract: Escape closes Settings unless a
-/// recorder is running; a pending conflict acts as the recorder's modal and is cancelled.
-/// The search filter is left alone (the Swift baseline cleared it first).
-#[derive(Debug, PartialEq, Eq)]
-enum EscapeStep {
-    CancelRecording,
-    CancelConflict(&'static str),
-    Pass,
-}
-
-fn escape_step(banner: &Banner) -> EscapeStep {
-    match banner {
-        Banner::Recording(_) => EscapeStep::CancelRecording,
-        Banner::Conflict(c) => EscapeStep::CancelConflict(c.command),
-        _ => EscapeStep::Pass,
-    }
-}
-
-fn label(command: &str) -> &str {
-    prefs::command_def(command).map_or(command, |d| d.label)
-}
-
-fn overlaps(held: &str, chord: &str) -> bool {
-    held == chord
-        || held.starts_with(&format!("{chord} "))
-        || chord.starts_with(&format!("{held} "))
-}
-
-fn owners(bindings: &Keybindings, command: &str, chord: &str) -> Vec<&'static str> {
-    DEFAULT_COMMANDS
-        .iter()
-        .filter(|d| d.command != command)
-        .filter(|d| {
-            bindings
-                .keys_for(d.command)
-                .iter()
-                .any(|k| overlaps(k, chord))
-        })
-        .map(|d| d.command)
-        .collect()
-}
-
-fn must_keep(command: &str) -> bool {
-    matches!(
-        Keybindings::default().set(command, &[]),
-        Err(KeyError::MustKeepKey(_))
-    )
-}
-
-fn replace(bindings: &Keybindings, conflict: &Conflict) -> Result<Keybindings, String> {
-    let mut next = bindings.clone();
-    match next.set_replacing(conflict.command, &[conflict.chord.as_str()]) {
-        Ok(()) => Ok(next),
-        Err(KeyError::MustKeepKey(owner)) => Err(format!(
-            "{} is the only shortcut for “{owner}”, which cannot be left without a key.",
-            keycap::format_chord(&conflict.chord)
-        )),
-        Err(err) => Err(format!("{err}.")),
-    }
-}
-
-fn assign(bindings: &Keybindings, command: &str, chord: &str) -> Outcome {
-    let mut next = bindings.clone();
-    match next.set(command, &[chord]) {
-        Ok(()) => Outcome::Apply(next),
-        Err(err) => Outcome::Notice(format!("{err}.")),
-    }
-}
-
-/// A chord pressed while `command` records (`handleRecordedEvent`).
-fn record(bindings: &Keybindings, command: &'static str, chord: &str) -> Outcome {
-    if let Some(reason) = prefs::reserved_reason(chord, command) {
-        return Outcome::Notice(reason);
-    }
-    if bindings.keys_for(command) == [chord] && !bindings.keys.contains_key(command) {
-        return Outcome::Unchanged;
-    }
-    let held_by = owners(bindings, command, chord);
-    if held_by.is_empty() {
-        return assign(bindings, command, chord);
-    }
-    let conflict = Conflict {
-        command,
-        chord: chord.to_owned(),
-        owners: held_by,
-    };
-    match replace(bindings, &conflict) {
-        Ok(_) => Outcome::Prompt(conflict),
-        Err(message) => Outcome::Notice(message),
-    }
-}
-
-/// Replace on a pending conflict, checked again against the current bindings
-/// (`confirmConflict`): new owners ask again instead of being overwritten silently.
-fn confirm(bindings: &Keybindings, pending: &Conflict) -> Outcome {
-    if let Some(reason) = prefs::reserved_reason(&pending.chord, pending.command) {
-        return Outcome::Notice(reason);
-    }
-    let fresh = owners(bindings, pending.command, &pending.chord);
-    if fresh.is_empty() {
-        return assign(bindings, pending.command, &pending.chord);
-    }
-    let conflict = Conflict {
-        owners: fresh,
-        ..pending.clone()
-    };
-    match replace(bindings, &conflict) {
-        Err(message) => Outcome::Notice(message),
-        Ok(_) if conflict.owners.iter().any(|o| !pending.owners.contains(o)) => {
-            Outcome::Prompt(conflict)
-        }
-        Ok(next) => Outcome::Apply(next),
-    }
-}
-
-fn matches_query(command: &str, keys: &[String], query: &str) -> bool {
-    let wanted = query.trim().to_lowercase();
-    if wanted.is_empty() {
-        return true;
-    }
-    let hit = |text: &str| text.to_lowercase().contains(&wanted);
-    hit(label(command))
-        || hit(command_group(command))
-        || hit(command)
-        || keys.iter().any(|k| hit(k) || hit(&keycap::format_chord(k)))
-        || prefs::parse_keys(query.trim()).is_ok_and(|parsed| keys.contains(&parsed))
-}
-
-struct Entry {
-    command: &'static str,
-    keys: Vec<String>,
-    custom: bool,
-}
-
-/// Visible rows grouped in catalog order.
-fn visible(bindings: &Keybindings, query: &str) -> Vec<(&'static str, Vec<Entry>)> {
-    GROUPS
-        .iter()
-        .map(|group| {
-            let entries = DEFAULT_COMMANDS
-                .iter()
-                .filter(|d| command_group(d.command) == *group)
-                .map(|d| Entry {
-                    command: d.command,
-                    keys: bindings.keys_for(d.command),
-                    custom: bindings.keys.contains_key(d.command),
-                })
-                .filter(|e| matches_query(e.command, &e.keys, query))
-                .collect::<Vec<_>>();
-            (*group, entries)
-        })
-        .filter(|(_, entries)| !entries.is_empty())
-        .collect()
-}
+use super::widgets::{
+    ButtonVariant, CONTROL_HEIGHT, Look, RADIUS_CARD, RADIUS_CONTROL, RADIUS_INNER, action_button,
+    card, card_divider, card_surface, close_icon, keyboard_icon, section_heading, setting_row,
+    text_input_shell, toggle_button, toggle_switch,
+};
 
 pub(super) struct ShortcutPage {
     parent: WeakEntity<SettingsWindow>,
@@ -235,6 +30,7 @@ pub(super) struct ShortcutPage {
     focus: FocusHandle,
     search: Entity<TextField>,
     query: String,
+    search_mode: SearchMode,
     banner: Banner,
     /// The recorder that keyboard keys act on while the page has focus.
     selected: Option<&'static str>,
@@ -287,6 +83,7 @@ impl ShortcutPage {
             focus: cx.focus_handle().tab_stop(true),
             search,
             query: String::new(),
+            search_mode: SearchMode::Text,
             banner: Banner::Idle,
             selected: None,
             window: None,
@@ -296,11 +93,15 @@ impl ShortcutPage {
         }
     }
 
-    /// Cmd+F. A running recorder takes the chord, as the original window gives the
-    /// active recorder every key first. Otherwise the search field takes focus.
+    /// Cmd+F. A running recorder or active reverse-search takes the chord first;
+    /// otherwise the search field takes focus.
     pub(super) fn find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.banner, Banner::Recording(_)) {
             self.recorded("Cmd+F", cx);
+            return;
+        }
+        if matches!(self.search_mode, SearchMode::ByKey(_)) {
+            self.capture_reverse_chord("Cmd+F".to_owned(), cx);
             return;
         }
         self.search.update(cx, |field, cx| field.focus_end(w, cx));
@@ -309,12 +110,18 @@ impl ShortcutPage {
 
     /// Plain Escape. Returns false when the window should close instead.
     pub(super) fn escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        match escape_step(&self.banner) {
+        match escape_step(&self.banner, &self.search_mode) {
             EscapeStep::CancelRecording => self.banner = Banner::Idle,
             EscapeStep::CancelConflict(command) => {
                 self.banner = Banner::Idle;
                 self.selected = Some(command);
                 self.focus.focus(w, cx);
+            }
+            EscapeStep::ClearReverseChord => {
+                self.search_mode = SearchMode::ByKey(None);
+            }
+            EscapeStep::ExitReverseSearch => {
+                self.search_mode = SearchMode::Text;
             }
             EscapeStep::Pass => return false,
         }
@@ -322,10 +129,30 @@ impl ShortcutPage {
         true
     }
 
-    /// The section is left: a recorder or a pending conflict does not survive it.
+    /// The section is left: a recorder, conflict, or reverse-search capture does not survive it.
     pub(super) fn deactivate(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
         if matches!(self.banner, Banner::Recording(_) | Banner::Conflict(_)) {
             self.banner = Banner::Idle;
+            changed = true;
+        }
+        if !matches!(self.search_mode, SearchMode::Text) {
+            self.search_mode = SearchMode::Text;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Deterministic smoke-render seeding via `--settings-menu <name>`.
+    pub(super) fn open_smoke_state(&mut self, name: &str, cx: &mut Context<Self>) {
+        if name == "reverse-recording" {
+            self.search_mode = SearchMode::ByKey(None);
+            cx.notify();
+        } else if let Some(raw) = name.strip_prefix("reverse:") {
+            let chord = prefs::parse_chord(raw).unwrap_or_else(|_| raw.to_owned());
+            self.search_mode = SearchMode::ByKey(Some(chord));
             cx.notify();
         }
     }
@@ -341,6 +168,24 @@ impl ShortcutPage {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    pub(super) fn reverse_search_active(&self) -> bool {
+        matches!(self.search_mode, SearchMode::ByKey(_))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn reverse_search_chord(&self) -> Option<String> {
+        match &self.search_mode {
+            SearchMode::ByKey(chord) => chord.clone(),
+            SearchMode::Text => None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn visible_command_ids(&self) -> Vec<&'static str> {
+        self.visible_commands()
+    }
+
     pub(super) fn search_focused(&self, w: &Window, cx: &App) -> bool {
         self.search.read(cx).focus_handle().is_focused(w)
     }
@@ -349,18 +194,71 @@ impl ShortcutPage {
         self.shared.prefs.lock().ok().map(|p| p.keybindings.clone())
     }
 
+    fn active_filter(&self) -> SearchFilter<'_> {
+        match &self.search_mode {
+            SearchMode::Text => SearchFilter::Text(&self.query),
+            SearchMode::ByKey(None) => SearchFilter::Text(""),
+            SearchMode::ByKey(Some(chord)) => SearchFilter::Chord(chord.as_str()),
+        }
+    }
+
     fn capture(&mut self, window: WindowId, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if !matches!(self.banner, Banner::Recording(_)) || self.window != Some(window) {
+        if self.window != Some(window) {
             return false;
         }
-        let m = ks.modifiers;
-        if ks.key == "escape" && !(m.control || m.platform || m.alt) {
-            self.banner = Banner::Idle;
-            cx.notify();
-        } else if let Some(chord) = keystroke_to_chord(ks) {
-            self.recorded(&chord, cx);
+        if matches!(self.banner, Banner::Recording(_)) {
+            let m = ks.modifiers;
+            if ks.key == "escape" && !(m.control || m.platform || m.alt) {
+                self.banner = Banner::Idle;
+                cx.notify();
+            } else if let Some(chord) = keystroke_to_chord(ks) {
+                self.recorded(&chord, cx);
+            }
+            return true;
         }
-        true
+        if matches!(self.search_mode, SearchMode::ByKey(_)) {
+            if let Some(chord) = keystroke_to_chord(ks) {
+                self.capture_reverse_chord(chord, cx);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn capture_reverse_chord(&mut self, chord: String, cx: &mut Context<Self>) {
+        self.search_mode = SearchMode::ByKey(Some(chord));
+        cx.notify();
+    }
+
+    fn toggle_reverse_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.search_mode, SearchMode::ByKey(_)) {
+            self.search_mode = SearchMode::Text;
+        } else {
+            if matches!(self.banner, Banner::Recording(_) | Banner::Conflict(_)) {
+                self.banner = Banner::Idle;
+            }
+            self.window = Some(w.window_handle().window_id());
+            self.search_mode = SearchMode::ByKey(None);
+            self.focus.focus(w, cx);
+        }
+        cx.notify();
+    }
+
+    fn clear_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.search_mode {
+            SearchMode::Text => {
+                self.query.clear();
+                self.search.update(cx, |field, cx| {
+                    field.set_text_to_end("", cx);
+                    field.focus_end(w, cx);
+                });
+            }
+            SearchMode::ByKey(chord) => {
+                *chord = None;
+                self.focus.focus(w, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn recorded(&mut self, chord: &str, cx: &mut Context<Self>) {
@@ -410,6 +308,7 @@ impl ShortcutPage {
     }
 
     fn press_recorder(&mut self, command: &'static str, w: &mut Window, cx: &mut Context<Self>) {
+        self.search_mode = SearchMode::Text;
         self.selected = Some(command);
         self.focus.focus(w, cx);
         if self.banner == Banner::Recording(command) {
@@ -484,7 +383,7 @@ impl ShortcutPage {
 
     fn visible_commands(&self) -> Vec<&'static str> {
         let bindings = self.bindings().unwrap_or_default();
-        visible(&bindings, &self.query)
+        visible(&bindings, self.active_filter())
             .into_iter()
             .flat_map(|(_, entries)| entries.into_iter().map(|e| e.command))
             .collect()
@@ -506,6 +405,7 @@ impl ShortcutPage {
         let m = e.keystroke.modifiers;
         if !self.focus.is_focused(w)
             || matches!(self.banner, Banner::Recording(_))
+            || matches!(self.search_mode, SearchMode::ByKey(_))
             || m.control
             || m.platform
             || m.alt
@@ -829,6 +729,166 @@ impl ShortcutPage {
             )
     }
 
+    fn search_bar(&self, look: Look, w: &Window, cx: &mut Context<Self>) -> Div {
+        let reverse_active = matches!(self.search_mode, SearchMode::ByKey(_));
+        let has_clearable = match &self.search_mode {
+            SearchMode::Text => !self.query.is_empty(),
+            SearchMode::ByKey(chord) => chord.is_some(),
+        };
+        let clear_btn = has_clearable.then(|| {
+            div()
+                .id("shortcuts-search-clear")
+                .debug_selector(|| "shortcuts-search-clear".into())
+                .flex_none()
+                .size(px(18.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_INNER))
+                .cursor_pointer()
+                .hover(move |s| s.bg(look.hover_surface))
+                .child(close_icon(look.note))
+                .on_click(cx.listener(|page, _, w, cx| {
+                    cx.stop_propagation();
+                    page.clear_search(w, cx);
+                }))
+        });
+
+        let search_box = match &self.search_mode {
+            SearchMode::Text => {
+                text_input_shell(look, self.search_focused(w, cx), self.search.clone())
+                    .id("shortcuts-search")
+                    .debug_selector(|| "shortcuts-search".into())
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.0))
+                    .when(has_clearable, |d| d.pr(px(5.0)))
+                    .children(clear_btn)
+            }
+            SearchMode::ByKey(captured) => {
+                let inner = match captured {
+                    None => div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(6.0))
+                                        .rounded_full()
+                                        .bg(look.accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(look.text.opacity(0.85))
+                                        .truncate()
+                                        .child("Press a shortcut…"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.0))
+                                .text_color(look.note.opacity(0.8))
+                                .whitespace_nowrap()
+                                .child("Esc to exit"),
+                        ),
+                    Some(chord) => {
+                        let badge_style = keycap::PillStyle {
+                            font_size: 12.0,
+                            min_width: 24.0,
+                            height: 20.0,
+                            pad_x: 7.0,
+                            radius: RADIUS_INNER,
+                            token_gap: 2.0,
+                            fg: look.text,
+                            bg: look.accent.opacity(if look.dark { 0.24 } else { 0.13 }),
+                            border: look.accent.opacity(if look.dark { 0.55 } else { 0.42 }),
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .w_full()
+                            .min_w_0()
+                            .child(keycap::pill_styled(chord, badge_style))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(11.5))
+                                    .text_color(look.note)
+                                    .truncate()
+                                    .child("Press another shortcut…"),
+                            )
+                    }
+                };
+                text_input_shell(look, true, inner)
+                    .id("shortcuts-search")
+                    .debug_selector(|| "shortcuts-search".into())
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.0))
+                    .border_color(look.accent)
+                    .when(captured.is_some(), |d| d.pl(px(5.0)))
+                    .when(has_clearable, |d| d.pr(px(5.0)))
+                    .children(clear_btn)
+                    .on_click(cx.listener(|page, _, w, cx| {
+                        page.window = Some(w.window_handle().window_id());
+                        page.focus.focus(w, cx);
+                        cx.notify();
+                    }))
+            }
+        };
+
+        let icon_color = if reverse_active {
+            look.accent_fg
+        } else {
+            look.note
+        };
+        let toggle = toggle_button(
+            look,
+            "shortcuts-reverse-search",
+            reverse_active,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .whitespace_nowrap()
+                .child(keyboard_icon(icon_color))
+                .child("By key"),
+            cx.listener(|page, _, w, cx| page.toggle_reverse_search(w, cx)),
+        )
+        .debug_selector(|| "shortcuts-reverse-search".into())
+        .flex_none();
+        let toggle = crate::design::motion::with_tooltip(
+            toggle,
+            if reverse_active {
+                "Exit key search"
+            } else {
+                "Search by pressing a shortcut"
+            },
+        );
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .child(search_box)
+            .child(toggle)
+    }
+
     fn editor(
         &self,
         prefs: &Prefs,
@@ -837,18 +897,29 @@ impl ShortcutPage {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let focused = self.focus.is_focused(w);
-        let groups = visible(&prefs.keybindings, &self.query);
+        let groups = visible(&prefs.keybindings, self.active_filter());
         let any_custom = !prefs.keybindings.keys.is_empty();
         let mut list = card_surface(look);
         if groups.is_empty() {
-            list = list.child(
-                div()
+            let empty_view = match &self.search_mode {
+                SearchMode::ByKey(Some(chord)) => div()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_size(px(12.))
+                    .text_color(look.note)
+                    .child("No shortcut uses")
+                    .child(keycap::inline(chord, look.text, 12.0)),
+                _ => div()
                     .px(px(14.))
                     .py(px(12.))
                     .text_size(px(11.))
                     .text_color(look.note)
                     .child("No matching shortcuts."),
-            );
+            };
+            list = list.child(empty_view);
         }
         for (index, (group, entries)) in groups.iter().enumerate() {
             if index != 0 {
@@ -898,11 +969,7 @@ impl ShortcutPage {
                     .child(section_heading(look, "App Shortcuts"))
                     .child(reset_all),
             )
-            .child(
-                text_input_shell(look, self.search_focused(w, cx), self.search.clone())
-                    .id("shortcuts-search")
-                    .debug_selector(|| "shortcuts-search".into()),
-            )
+            .child(self.search_bar(look, w, cx))
             .children(self.banner_view(look, cx))
             .child(list)
     }
@@ -967,103 +1034,5 @@ impl Render for ShortcutPage {
             .child(self.vim_card(&prefs, look, cx))
             .child(self.editor(&prefs, look, w, cx))
             .child(self.configuration_card(look, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    #[test]
-    fn plain_keys_and_reserved_chords_become_notices() {
-        let keys = Keybindings::default();
-        assert!(matches!(record(&keys, "read", "G"), Outcome::Notice(_)));
-        assert!(matches!(record(&keys, "read", "Cmd+C"), Outcome::Notice(_)));
-    }
-
-    #[test]
-    fn the_same_default_key_changes_nothing() {
-        let keys = Keybindings::default();
-        assert_eq!(record(&keys, "read", "Ctrl+Shift+R"), Outcome::Unchanged);
-    }
-
-    #[test]
-    fn a_free_chord_applies_and_a_held_one_asks() {
-        let keys = Keybindings::default();
-        let Outcome::Apply(next) = record(&keys, "read", "F5") else {
-            panic!("free chord applies");
-        };
-        assert_eq!(next.keys_for("read"), ["F5"]);
-        let Outcome::Prompt(conflict) = record(&keys, "read", "Cmd+K") else {
-            panic!("held chord asks");
-        };
-        assert_eq!(conflict.owners, ["lab"]);
-        assert_eq!(
-            conflict.message(),
-            "⌘K is already used by “The Lab”. Replace it?"
-        );
-        let Outcome::Apply(next) = confirm(&keys, &conflict) else {
-            panic!("replace applies");
-        };
-        assert_eq!(next.keys_for("read"), ["Cmd+K"]);
-        assert!(next.keys_for("lab").is_empty());
-    }
-
-    #[test]
-    fn replace_asks_again_when_a_new_owner_appeared() {
-        let keys = Keybindings::default();
-        let Outcome::Prompt(conflict) = record(&keys, "read", "Cmd+K") else {
-            panic!("held chord asks");
-        };
-        let mut changed = keys.clone();
-        changed.set_replacing("palette", &["Cmd+K"]).unwrap();
-        let Outcome::Prompt(again) = confirm(&changed, &conflict) else {
-            panic!("new owner asks again");
-        };
-        assert_eq!(again.owners, ["palette"]);
-    }
-
-    #[test]
-    fn the_last_key_of_a_must_keep_command_is_not_taken() {
-        let mut keys = Keybindings::default();
-        keys.set("quit", &["Ctrl+Alt+Q"]).unwrap();
-        let Outcome::Notice(message) = record(&keys, "read", "Ctrl+Alt+Q") else {
-            panic!("must-keep owner blocks");
-        };
-        assert!(message.contains("only shortcut for “Quit”"), "{message}");
-        assert!(must_keep("quit") && !must_keep("read"));
-    }
-
-    #[test]
-    fn escape_only_cancels_a_recorder_or_its_conflict() {
-        let conflict = Banner::Conflict(Conflict {
-            command: "read",
-            chord: "Cmd+K".into(),
-            owners: vec!["lab"],
-        });
-        assert_eq!(
-            escape_step(&Banner::Recording("read")),
-            EscapeStep::CancelRecording
-        );
-        assert_eq!(escape_step(&conflict), EscapeStep::CancelConflict("read"));
-        assert_eq!(escape_step(&Banner::Notice("x".into())), EscapeStep::Pass);
-        assert_eq!(escape_step(&Banner::Idle), EscapeStep::Pass);
-    }
-
-    #[test]
-    fn search_matches_label_group_command_and_keys() {
-        let keys = Keybindings::default();
-        let commands = |q: &str| -> Vec<&str> {
-            visible(&keys, q)
-                .into_iter()
-                .flat_map(|(_, e)| e.into_iter().map(|e| e.command))
-                .collect()
-        };
-        assert!(commands("read mode").contains(&"read"));
-        assert!(commands("ctrl+shift+r").contains(&"read"));
-        assert!(commands("review").contains(&"review.next"));
-        assert!(commands("zzz-nothing").is_empty());
-        assert_eq!(commands("").len(), DEFAULT_COMMANDS.len());
     }
 }

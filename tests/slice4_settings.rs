@@ -527,3 +527,109 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
         "scan-preview-tactile-scanner".to_string()
     )));
 }
+
+#[gpui::test]
+fn shortcuts_reverse_search_captures_filters_clears_and_exits_cleanly(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    ui.simulate_keystrokes("end");
+    assert_eq!(snapshot(cx, settings).section, "Shortcuts");
+
+    let all_count = snapshot(cx, settings).visible_shortcuts.len();
+    assert!(all_count > 20);
+    assert!(!snapshot(cx, settings).reverse_search_active);
+
+    // Toggle reverse search ON: enters key-capture mode and waits for a shortcut.
+    click_control(&mut ui, "shortcuts-reverse-search");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.reverse_search_chord, None);
+    assert_eq!(state.visible_shortcuts.len(), all_count);
+
+    // Press Cmd+K -> filters strictly to The Lab, staying ready for another shortcut.
+    ui.simulate_keystrokes("cmd-k");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+K"));
+    assert_eq!(state.visible_shortcuts, vec!["lab"]);
+
+    // Press another shortcut back-to-back (Ctrl+/) -> filters strictly to Ghost or Revive.
+    ui.simulate_keystrokes("ctrl-/");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Ctrl+/"));
+    assert_eq!(state.visible_shortcuts, vec!["ghost"]);
+
+    // Single-key shortcut (Tab) matches Insert Tab without moving focus away.
+    ui.simulate_keystrokes("tab");
+    let state = snapshot(cx, settings);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Tab"));
+    assert_eq!(state.visible_shortcuts, vec!["text.tab"]);
+
+    // Window-bound shortcut (Cmd+W) is intercepted without closing Settings.
+    ui.simulate_keystrokes("cmd-w");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+    let state = snapshot(cx, settings);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+W"));
+    assert_eq!(state.visible_shortcuts, vec!["close"]);
+
+    // Unbound shortcut produces an empty filtered list cleanly.
+    ui.simulate_keystrokes("cmd-shift-j");
+    let state = snapshot(cx, settings);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+Shift+J"));
+    assert!(state.visible_shortcuts.is_empty());
+
+    // Clicking × clears the recorded chord and restores the full list while staying in key mode.
+    click_control(&mut ui, "shortcuts-search-clear");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.reverse_search_chord, None);
+    assert_eq!(state.visible_shortcuts.len(), all_count);
+
+    // Pressing Esc with no recorded chord exits reverse search without closing Settings.
+    ui.simulate_keystrokes("escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+    let state = snapshot(cx, settings);
+    assert!(!state.reverse_search_active);
+    assert_eq!(state.visible_shortcuts.len(), all_count);
+
+    // Clicking a row's rebind recorder automatically turns reverse-search capture OFF.
+    click_control(&mut ui, "shortcuts-reverse-search");
+    ui.simulate_keystrokes("cmd-k");
+    assert_eq!(snapshot(cx, settings).visible_shortcuts, vec!["lab"]);
+    click_control(&mut ui, "shortcut-record-lab");
+    let state = snapshot(cx, settings);
+    assert!(!state.reverse_search_active);
+    assert_eq!(state.shortcuts_status, "recording");
+
+    // Clicking the reverse-search toggle cancels an active row recorder cleanly.
+    click_control(&mut ui, "shortcuts-reverse-search");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.shortcuts_status, "idle");
+
+    // Esc clears a recorded chord first, then exits reverse search, then closes Settings.
+    ui.simulate_keystrokes("cmd-k");
+    assert_eq!(snapshot(cx, settings).visible_shortcuts, vec!["lab"]);
+    ui.simulate_keystrokes("escape");
+    let state = snapshot(cx, settings);
+    assert!(state.reverse_search_active);
+    assert_eq!(state.reverse_search_chord, None);
+    assert_eq!(state.visible_shortcuts.len(), all_count);
+    ui.simulate_keystrokes("escape");
+    assert!(!snapshot(cx, settings).reverse_search_active);
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+
+    // Normal text search clear button restores the full list in 1 click.
+    ui.simulate_keystrokes("cmd-f");
+    ui.simulate_input("The Lab");
+    assert!(snapshot(cx, settings).visible_shortcuts.len() < 5);
+    click_control(&mut ui, "shortcuts-search-clear");
+    assert_eq!(snapshot(cx, settings).visible_shortcuts.len(), all_count);
+
+    // Final Esc closes Settings window.
+    ui.simulate_keystrokes("escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_none()));
+}

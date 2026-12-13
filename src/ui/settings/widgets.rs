@@ -242,6 +242,59 @@ pub(super) fn check_icon(color: Hsla) -> Div {
     )
 }
 
+/// Crisp 14px vector keyboard icon for shortcut reverse-search controls.
+pub(super) fn keyboard_icon(color: Hsla) -> Div {
+    div().size(px(14.0)).flex_none().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let pt = |x, y| bounds.origin + point(px(x), px(y));
+                window.paint_quad(quad(
+                    Bounds::new(pt(1.0, 3.0), size(px(12.0), px(8.0))),
+                    px(2.0),
+                    transparent_black(),
+                    px(1.2),
+                    color,
+                    BorderStyle::Solid,
+                ));
+                for x in [3.4, 5.4, 7.4, 9.4] {
+                    window.paint_quad(
+                        fill(Bounds::new(pt(x, 5.2), size(px(1.2), px(1.2))), color)
+                            .corner_radii(px(0.4)),
+                    );
+                }
+                window.paint_quad(
+                    fill(Bounds::new(pt(4.4, 7.6), size(px(5.2), px(1.2))), color)
+                        .corner_radii(px(0.4)),
+                );
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Crisp 10px vector `×` icon for inline search clear controls.
+pub(super) fn close_icon(color: Hsla) -> Div {
+    div().size(px(10.0)).flex_none().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let pt = |x, y| bounds.origin + point(px(x), px(y));
+                let mut pb = round_stroke(1.45);
+                pb.move_to(pt(2.25, 2.25));
+                pb.line_to(pt(7.75, 7.75));
+                pb.move_to(pt(7.75, 2.25));
+                pb.line_to(pt(2.25, 7.75));
+                match pb.build() {
+                    Ok(path) => window.paint_path(path, color),
+                    Err(err) => eprintln!("thoughtbox: could not draw close icon: {err}"),
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Structure: section headings, cards, dividers, setting rows, nav items
 // ---------------------------------------------------------------------------
@@ -823,6 +876,22 @@ pub(super) fn action_button(
     } else {
         base.opacity(0.45).cursor_default()
     }
+}
+
+/// Canonical 28px toggle button: Secondary surface when inactive, Primary accent fill when active.
+pub(super) fn toggle_button(
+    look: Look,
+    id: impl Into<ElementId>,
+    active: bool,
+    content: impl IntoElement,
+    action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let variant = if active {
+        ButtonVariant::Primary
+    } else {
+        ButtonVariant::Secondary
+    };
+    action_button(look, id, variant, true, content, action)
 }
 
 /// Canonical 28px text input shell; shows a clean accent focus border ONLY while editing.
