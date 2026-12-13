@@ -12,7 +12,7 @@ use std::time::Instant;
 use gpui::{prelude::*, *};
 
 use super::DrawerVisibility;
-use crate::chrome::{HAND_FONT, MONO_FONT, ThemePalette, hsla_hex_alpha};
+use crate::chrome::{HAND_FONT, ThemePalette, hsla_hex_alpha};
 use crate::design::{
     dialog,
     motion::{DRAWER_IN, DRAWER_OUT, DRAWER_WIDTH, Easing, Tween},
@@ -376,6 +376,14 @@ impl Render for OverflowPanel {
                 .size_0(),
             );
 
+        let use_key = self
+            .props
+            .prefs
+            .keybindings
+            .keys_for("use")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "Ctrl+Return".to_string());
         let hint = div()
             .absolute()
             .bottom_0()
@@ -387,12 +395,12 @@ impl Render for OverflowPanel {
                     .absolute()
                     .left(px(22.0))
                     .right(px(22.0))
-                    .bottom(px(70.5))
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.0 * scale))
-                    .line_height(px(14.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child("ctrl+↵ or drag into the page to use"),
+                    .bottom(px(68.5))
+                    .child(crate::design::keycap::footer_hints(
+                        &[(&use_key, "or drag into the page to use")],
+                        &palette,
+                        scale,
+                    )),
             );
 
         let inner = div()
