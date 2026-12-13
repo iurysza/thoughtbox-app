@@ -1,0 +1,788 @@
+//! Document-wide selection classification, geometry, and underlay painting ported from
+//! `web/src/editor/selection-paint.ts` and `web/styles/editor.css:57-114`.
+//!
+//! Painted once per frame in an underlay canvas BEFORE the virtualized block list so:
+//! - Blockwise selections (triple-click, Vim VisualLine, full-block spans, Cmd+A) paint ONE
+//!   unified rounded frame + continuous left rail spanning all selected blocks — never per-block
+//!   padded frames that overlap vertically.
+//! - Inline selections across wrapped lines or multiple paragraphs compute one unified pill
+//!   layout across every selected visual line, keeping flush seams between adjacent lines/blocks
+//!   and never mixing a block frame with inline pills.
+
+use std::cell::Cell;
+#[cfg(feature = "test-support")]
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use editor::{Line, LineKind};
+use gpui::{Bounds, ContentMask, Corners, Hsla, Pixels, Window, fill, point, px, size};
+
+use super::metrics;
+use super::text::LayoutCache;
+use super::view::BlockSelection;
+use crate::chrome::{ThemePalette, hsla_hex_alpha};
+
+/// Palette-derived colors for selection frames, rails, and inline pills (`web/styles/base.css:65-68`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SelectionColors {
+    pub pill: Hsla,
+    pub edge: Hsla,
+    pub wash: Hsla,
+    pub rail: Hsla,
+}
+
+impl SelectionColors {
+    pub(super) fn from_palette(palette: &ThemePalette) -> Self {
+        Self {
+            pill: hsla_hex_alpha(palette.accent, 0.20),
+            edge: hsla_hex_alpha(palette.accent, 0.24),
+            wash: hsla_hex_alpha(palette.accent, 0.13),
+            rail: hsla_hex_alpha(palette.accent, 0.84),
+        }
+    }
+}
+
+/// One raw visual-line selection rectangle in window coordinates (glyph height, not full line-height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RawLineRect {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InlinePillKind {
+    Single,
+    Multiline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct InlinePillBox {
+    pub bounds: Bounds<Pixels>,
+    pub corners: Corners<Pixels>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InlinePillLayout {
+    pub kind: InlinePillKind,
+    pub boxes: Vec<InlinePillBox>,
+}
+
+/// Maps a document byte offset to `(block_index, byte_offset_within_block)`.
+pub(super) fn byte_to_block_pos(lines: &[Line], byte: usize) -> Option<(usize, usize)> {
+    if lines.is_empty() {
+        return None;
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if byte <= line.range.end {
+            return Some((i, byte.saturating_sub(line.range.start)));
+        }
+    }
+    let last = lines.len() - 1;
+    let last_line = &lines[last];
+    Some((
+        last,
+        last_line.range.end.saturating_sub(last_line.range.start),
+    ))
+}
+
+/// Classifies whether `selection` should paint as ONE unified blockwise frame + rail
+/// (`web/src/editor/selection-paint.ts:56-89`) and returns the inclusive `(first_block, last_block)`
+/// span when it should.
+///
+/// Rules (faithful to original `isBlockwiseSelection` + `blockwiseSpan`):
+/// - Vim `VisualLine` (`linewise == true`) is always blockwise, even on a single blank line.
+/// - Non-linewise selections must be non-empty, start at offset 0 of `start_block`, and either:
+///   - cover the entire single non-empty block (triple-click / `--select block:N`), OR
+///   - span multiple blocks and end at offset 0 of `end_block` (trimmed back to `end_block - 1`,
+///     matching WebKit triple-click, Shift+Down, and Cmd+A with a trailing blank line) or at/past
+///     the end of `end_block`.
+/// - Partial selections starting or ending mid-block ALWAYS return `None`, so every block in the
+///   selection paints consistently as inline pills (never mixing a block frame with inline pills).
+pub(super) fn blockwise_selection_span(
+    selection: &Range<usize>,
+    lines: &[Line],
+    linewise: bool,
+) -> Option<(usize, usize)> {
+    if lines.is_empty() {
+        return None;
+    }
+    let (start_block, start_off) = byte_to_block_pos(lines, selection.start)?;
+    let (end_block, end_off) = byte_to_block_pos(lines, selection.end)?;
+
+    if linewise {
+        return Some((start_block, end_block.max(start_block)));
+    }
+    if selection.is_empty() || start_off != 0 {
+        return None;
+    }
+    let end_line = lines.get(end_block)?;
+    let end_len = end_line.range.end.saturating_sub(end_line.range.start);
+
+    if end_block == start_block {
+        return (end_len > 0 && end_off >= end_len).then_some((start_block, end_block));
+    }
+
+    if end_off == 0 {
+        return Some((start_block, end_block - 1));
+    }
+    if end_off >= end_len {
+        return Some((start_block, end_block));
+    }
+    None
+}
+
+/// Collapses same-line fragments into one visual-line rectangle (`selection-paint.ts:119-138`).
+pub(super) fn merge_line_rects(rects: &[RawLineRect]) -> Vec<RawLineRect> {
+    let mut merged: Vec<RawLineRect> = Vec::new();
+    for &r in rects {
+        let width = r.right - r.left;
+        let height = r.bottom - r.top;
+        if !(height > 0.0 && width > 0.5) {
+            continue;
+        }
+        let mid = r.top + height * 0.5;
+        if let Some(prev) = merged.last_mut() {
+            let prev_mid = (prev.top + prev.bottom) * 0.5;
+            if (mid - prev_mid).abs() <= 4.0_f32.max(height * 0.35) {
+                prev.left = prev.left.min(r.left);
+                prev.right = prev.right.max(r.right);
+                prev.top = prev.top.min(r.top);
+                prev.bottom = prev.bottom.max(r.bottom);
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
+}
+
+/// Computes single-line bordered pill or multi-line flush-seam pills across all selected visual
+/// lines (`web/src/editor/selection-paint.ts:140-229`).
+pub(super) fn layout_inline_pills(
+    lines: &[RawLineRect],
+    force_multiline: bool,
+) -> InlinePillLayout {
+    if lines.is_empty() {
+        return InlinePillLayout {
+            kind: InlinePillKind::Single,
+            boxes: Vec::new(),
+        };
+    }
+
+    if lines.len() == 1 && !force_multiline {
+        let line = lines[0];
+        let pad_x = metrics::SELECTION_PILL_PAD_X_PX;
+        let pad_y = metrics::SELECTION_PILL_SINGLE_PAD_Y_PX;
+        let radius = px(metrics::SELECTION_PILL_RADIUS_PX);
+        let left = ((line.left - pad_x) * 10.0).round() / 10.0;
+        let top = ((line.top - pad_y) * 10.0).round() / 10.0;
+        let width = (((line.right - line.left + pad_x * 2.0).max(8.0)) * 10.0).round() / 10.0;
+        let height = (((line.bottom - line.top + pad_y * 2.0).max(10.0)) * 10.0).round() / 10.0;
+        return InlinePillLayout {
+            kind: InlinePillKind::Single,
+            boxes: vec![InlinePillBox {
+                bounds: Bounds::new(point(px(left), px(top)), size(px(width), px(height))),
+                corners: Corners::all(radius),
+            }],
+        };
+    }
+
+    let pad_x = metrics::SELECTION_PILL_PAD_X_PX;
+    let radius = metrics::SELECTION_PILL_MULTILINE_RADIUS_PX;
+
+    struct Band {
+        left: f32,
+        right: f32,
+        top: f32,
+        bottom: f32,
+        raw_top: f32,
+        raw_bottom: f32,
+        raw_height: f32,
+    }
+
+    let mut bands: Vec<Band> = lines
+        .iter()
+        .map(|line| {
+            let left = (line.left - pad_x).round();
+            let width = (line.right - line.left + pad_x * 2.0).max(8.0).round();
+            let raw_height = line.bottom - line.top;
+            let outer_pad_y = (raw_height * 0.14).round().clamp(2.0, 4.0);
+            Band {
+                left,
+                right: left + width,
+                top: (line.top - outer_pad_y).round(),
+                bottom: (line.bottom + outer_pad_y).round(),
+                raw_top: line.top,
+                raw_bottom: line.bottom,
+                raw_height,
+            }
+        })
+        .collect();
+
+    let mut touch_below = vec![false; bands.len()];
+    for i in 0..bands.len().saturating_sub(1) {
+        let gap = bands[i + 1].raw_top - bands[i].raw_bottom;
+        let max_h = bands[i].raw_height.max(bands[i + 1].raw_height);
+        let overlap_x =
+            bands[i].right.min(bands[i + 1].right) - bands[i].left.max(bands[i + 1].left);
+        // Consecutive visual lines (wrapped or adjacent blocks) sit well under one glyph height
+        // apart; blank paragraph separators leave a gap wider than a full line.
+        if gap <= max_h * 0.9 && overlap_x >= 2.0 {
+            touch_below[i] = true;
+            let seam = ((bands[i].raw_bottom + bands[i + 1].raw_top) * 0.5).round();
+            bands[i].bottom = seam;
+            bands[i + 1].top = seam;
+        } else if bands[i].bottom > bands[i + 1].top {
+            // Tightly stacked blocks with horizontally disjoint spans: keep rounded corners
+            // (`touch_below == false`) while preventing any vertical projection overlap.
+            let seam = ((bands[i].raw_bottom + bands[i + 1].raw_top) * 0.5).round();
+            bands[i].bottom = seam;
+            bands[i + 1].top = seam;
+        }
+    }
+
+    let corner = |overhang: f32| -> Pixels {
+        if overhang >= 3.0 {
+            px(radius.min(overhang.floor()))
+        } else {
+            px(0.0)
+        }
+    };
+
+    let boxes = bands
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let prev = (i > 0 && touch_below[i - 1]).then(|| &bands[i - 1]);
+            let next = touch_below[i].then(|| &bands[i + 1]);
+            let corners = Corners {
+                top_left: prev.map_or(px(radius), |p| corner(p.left - b.left)),
+                top_right: prev.map_or(px(radius), |p| corner(b.right - p.right)),
+                bottom_right: next.map_or(px(radius), |n| corner(b.right - n.right)),
+                bottom_left: next.map_or(px(radius), |n| corner(n.left - b.left)),
+            };
+            InlinePillBox {
+                bounds: Bounds::new(
+                    point(px(b.left), px(b.top)),
+                    size(px(b.right - b.left), px((b.bottom - b.top).max(10.0))),
+                ),
+                corners,
+            }
+        })
+        .collect();
+
+    InlinePillLayout {
+        kind: InlinePillKind::Multiline,
+        boxes,
+    }
+}
+
+/// Paints an [`InlinePillLayout`] (used by both [`EditorView`] and [`RichTextElement`] text fields).
+pub(super) fn paint_inline_pill_layout(
+    layout: &InlinePillLayout,
+    pill_color: Hsla,
+    edge_color: Hsla,
+    window: &mut Window,
+) {
+    match layout.kind {
+        InlinePillKind::Single => {
+            for b in &layout.boxes {
+                window.paint_quad(
+                    fill(b.bounds, pill_color)
+                        .corner_radii(b.corners)
+                        .border_widths(px(1.0))
+                        .border_color(edge_color),
+                );
+            }
+        }
+        InlinePillKind::Multiline => {
+            for b in &layout.boxes {
+                window.paint_quad(fill(b.bounds, pill_color).corner_radii(b.corners));
+            }
+        }
+    }
+}
+
+fn block_outer_pad_y(kind: LineKind) -> f32 {
+    match kind {
+        LineKind::Code => metrics::CODE_BLOCK_PAD_Y_PX,
+        LineKind::Quote => 6.0,
+        _ => 0.0,
+    }
+}
+
+/// Computes the ONE unified blockwise selection frame + continuous left rail spanning
+/// `first_block..=last_block` (`web/src/editor/selection-paint.ts:332-352`).
+///
+/// When `first_block` or `last_block` is scrolled off-screen in the virtualized list, the frame
+/// extends cleanly past the viewport edge so the clipped frame continues seamlessly off-screen.
+#[allow(clippy::too_many_arguments)]
+fn compute_blockwise_frame(
+    first_block: usize,
+    last_block: usize,
+    lines: &[Line],
+    cache: &LayoutCache,
+    viewport: Bounds<Pixels>,
+    col_left: Pixels,
+    col_w: Pixels,
+    block_sel_t: f32,
+) -> Option<BlockSelection> {
+    let map = cache.borrow();
+    let mut vis_first: Option<usize> = None;
+    let mut vis_last: Option<usize> = None;
+    for &bi in map.keys() {
+        if bi >= first_block && bi <= last_block {
+            vis_first = Some(vis_first.map_or(bi, |cur| cur.min(bi)));
+            vis_last = Some(vis_last.map_or(bi, |cur| cur.max(bi)));
+        }
+    }
+    let (vf, vl) = (vis_first?, vis_last?);
+    let first_layout = map.get(&vf)?;
+    let last_layout = map.get(&vl)?;
+
+    let pad_x = px(metrics::SELECTION_FRAME_PAD_X_PX);
+    let pad_y = px(metrics::SELECTION_FRAME_PAD_Y_PX);
+    let offscreen_bleed = px(metrics::SELECTION_FRAME_RADIUS_PX + 2.0);
+
+    let frame_top = if vf == first_block {
+        let extra = lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind));
+        first_layout.bounds.top() - px(extra) - pad_y
+    } else {
+        viewport.top() - offscreen_bleed
+    };
+    let frame_bottom = if vl == last_block {
+        let extra = lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind));
+        last_layout.bounds.bottom() + px(extra) + pad_y
+    } else {
+        viewport.bottom() + offscreen_bleed
+    };
+
+    let t = block_sel_t.clamp(0.0, 1.0);
+    let target_h = (frame_bottom - frame_top).max(px(12.0));
+    let start_h = (first_layout.line_height + pad_y * 2.0).min(target_h);
+    let cur_h = start_h + (target_h - start_h) * t;
+    let cur_top = frame_top + (target_h - cur_h) * 0.5;
+
+    let frame = Bounds::new(
+        point(col_left - pad_x, cur_top),
+        size(col_w + pad_x * 2.0, cur_h),
+    );
+    let rail_inset = px((f32::from(cur_h) * 0.15).floor().clamp(2.0, 6.0));
+    let rail = Bounds::new(
+        point(col_left - pad_x, cur_top + rail_inset),
+        size(
+            px(metrics::SELECTION_RAIL_WIDTH_PX),
+            (cur_h - rail_inset * 2.0).max(px(4.0)),
+        ),
+    );
+    Some(BlockSelection { frame, rail })
+}
+
+/// Inputs for painting the document-wide selection underlay in `EditorView`.
+pub(super) struct EditorSelectionPaint {
+    pub selection: Range<usize>,
+    pub linewise: bool,
+    pub block_sel_t: f32,
+    pub col_left: f32,
+    pub col_w: f32,
+    pub colors: SelectionColors,
+    pub lines: Rc<Vec<Line>>,
+    pub cache: LayoutCache,
+    pub block_selection_out: Rc<Cell<Option<BlockSelection>>>,
+    #[cfg(feature = "test-support")]
+    pub selection_rects_out: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+}
+
+/// Paints the active document selection once across all visible blocks (underneath text).
+pub(super) fn paint_editor_selection(
+    params: &EditorSelectionPaint,
+    viewport: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    if params.selection.is_empty() && !params.linewise {
+        return;
+    }
+
+    window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
+        if let Some((first_block, last_block)) =
+            blockwise_selection_span(&params.selection, &params.lines, params.linewise)
+        {
+            if let Some(bs) = compute_blockwise_frame(
+                first_block,
+                last_block,
+                &params.lines,
+                &params.cache,
+                viewport,
+                viewport.origin.x + px(params.col_left),
+                px(params.col_w),
+                params.block_sel_t,
+            ) {
+                window.paint_quad(
+                    fill(bs.frame, params.colors.wash)
+                        .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
+                        .border_widths(px(1.0))
+                        .border_color(params.colors.edge),
+                );
+                window.paint_quad(fill(bs.rail, params.colors.rail).corner_radii(px(2.0)));
+                params.block_selection_out.set(Some(bs));
+            }
+            return;
+        }
+
+        if params.selection.is_empty() {
+            return;
+        }
+
+        let map = params.cache.borrow();
+        let mut visible_ids: Vec<usize> = map.keys().copied().collect();
+        visible_ids.sort_unstable();
+        let min_vis = visible_ids.first().copied();
+        let max_vis = visible_ids.last().copied();
+
+        // Detect if non-empty selected text exists outside the currently visible blocks so a
+        // scrolled partial tail keeps borderless multiline styling instead of flashing a border.
+        let mut has_offscreen_selected_text = false;
+        if let (Some(lo_vis), Some(hi_vis)) = (min_vis, max_vis) {
+            for (bi, line) in params.lines.iter().enumerate() {
+                if bi >= lo_vis && bi <= hi_vis {
+                    continue;
+                }
+                if line.range.is_empty() {
+                    continue;
+                }
+                if params.selection.start < line.range.end
+                    && params.selection.end > line.range.start
+                {
+                    has_offscreen_selected_text = true;
+                    break;
+                }
+            }
+        }
+
+        let mut raw_rects: Vec<RawLineRect> = Vec::new();
+        for bi in visible_ids {
+            let Some(line) = params.lines.get(bi) else {
+                continue;
+            };
+            let block_len = line.range.end.saturating_sub(line.range.start);
+            if block_len == 0
+                || params.selection.end <= line.range.start
+                || params.selection.start >= line.range.end
+            {
+                continue;
+            }
+            let lo = params
+                .selection
+                .start
+                .saturating_sub(line.range.start)
+                .min(block_len);
+            let hi = params
+                .selection
+                .end
+                .saturating_sub(line.range.start)
+                .min(block_len);
+            if lo >= hi {
+                continue;
+            }
+            let Some(layout) = map.get(&bi) else {
+                continue;
+            };
+            let lh = f32::from(layout.line_height);
+            let glyph_h = (layout.font_size * metrics::CARET_HEIGHT_RATIO).min(lh);
+            for r in layout.rects_for(lo..hi) {
+                let raw_top = f32::from(r.origin.y) + (lh - glyph_h) * 0.5;
+                raw_rects.push(RawLineRect {
+                    left: f32::from(r.origin.x),
+                    right: f32::from(r.origin.x + r.size.width),
+                    top: raw_top,
+                    bottom: raw_top + glyph_h,
+                });
+            }
+        }
+        drop(map);
+
+        let merged = merge_line_rects(&raw_rects);
+        if merged.is_empty() {
+            return;
+        }
+        let pill_layout = layout_inline_pills(&merged, has_offscreen_selected_text);
+        paint_inline_pill_layout(&pill_layout, params.colors.pill, params.colors.edge, window);
+        #[cfg(feature = "test-support")]
+        {
+            let mut out = params.selection_rects_out.borrow_mut();
+            for b in &pill_layout.boxes {
+                out.push(b.bounds);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_lines(texts: &[&str]) -> Vec<Line> {
+        let mut at = 0usize;
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                if i > 0 {
+                    at += 1; // '\n' separator
+                }
+                let start = at;
+                at += s.len();
+                Line {
+                    range: start..at,
+                    kind: if s.is_empty() {
+                        LineKind::Blank
+                    } else {
+                        LineKind::Paragraph
+                    },
+                    group: None,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blockwise_span_matches_original_selection_paint_rules() {
+        let lines = make_lines(&["First line", "", "Second line", ""]);
+        // Offsets:
+        // block 0: 0..10 ("First line")
+        // block 1: 11..11 ("")
+        // block 2: 12..23 ("Second line")
+        // block 3: 24..24 ("")
+
+        // Vim VisualLine: always blockwise, even on single blank line
+        assert_eq!(
+            blockwise_selection_span(&(0..10), &lines, true),
+            Some((0, 0))
+        );
+        assert_eq!(
+            blockwise_selection_span(&(11..11), &lines, true),
+            Some((1, 1))
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..24), &lines, true),
+            Some((0, 3))
+        );
+
+        // Single-block triple-click
+        assert_eq!(
+            blockwise_selection_span(&(0..10), &lines, false),
+            Some((0, 0))
+        );
+        assert_eq!(
+            blockwise_selection_span(&(12..23), &lines, false),
+            Some((2, 2))
+        );
+
+        // Multi-block full span and Cmd+A with trailing blank line trimmed
+        assert_eq!(
+            blockwise_selection_span(&(0..23), &lines, false),
+            Some((0, 2))
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..24), &lines, false),
+            Some((0, 2))
+        );
+
+        // Shift+Down from start of block 0 to start of block 1 / block 2
+        assert_eq!(
+            blockwise_selection_span(&(0..11), &lines, false),
+            Some((0, 0))
+        );
+        assert_eq!(
+            blockwise_selection_span(&(0..12), &lines, false),
+            Some((0, 1))
+        );
+
+        // Partial selections NEVER classify as blockwise (prevents mixed frame + pills)
+        assert_eq!(blockwise_selection_span(&(3..10), &lines, false), None);
+        assert_eq!(blockwise_selection_span(&(4..23), &lines, false), None);
+        assert_eq!(blockwise_selection_span(&(0..17), &lines, false), None);
+        assert_eq!(blockwise_selection_span(&(0..5), &lines, false), None);
+        assert_eq!(blockwise_selection_span(&(0..0), &lines, false), None);
+    }
+
+    #[test]
+    fn blockwise_span_for_adjacent_heading_and_paragraph() {
+        let lines = make_lines(&["My Agentic Coding workflow", "Late 2026 version"]);
+        // block 0: 0..26, block 1: 27..44
+        // Full both blocks -> ONE unified span (0, 1)
+        assert_eq!(
+            blockwise_selection_span(&(0..44), &lines, false),
+            Some((0, 1))
+        );
+        // Start of heading to mid-subtitle -> NOT blockwise (consistent inline pills)
+        assert_eq!(blockwise_selection_span(&(0..35), &lines, false), None);
+        // Mid-heading to end of subtitle -> NOT blockwise
+        assert_eq!(blockwise_selection_span(&(3..44), &lines, false), None);
+    }
+
+    #[test]
+    fn merge_line_rects_collapses_same_line_fragments_and_filters_slivers() {
+        let merged = merge_line_rects(&[
+            RawLineRect {
+                left: 100.0,
+                right: 180.0,
+                top: 20.0,
+                bottom: 48.0,
+            },
+            RawLineRect {
+                left: 180.0,
+                right: 260.0,
+                top: 21.0,
+                bottom: 47.0,
+            },
+            RawLineRect {
+                left: 260.0,
+                right: 260.2,
+                top: 20.0,
+                bottom: 48.0,
+            },
+            RawLineRect {
+                left: 100.0,
+                right: 210.0,
+                top: 56.0,
+                bottom: 84.0,
+            },
+        ]);
+        assert_eq!(
+            merged,
+            vec![
+                RawLineRect {
+                    left: 100.0,
+                    right: 260.0,
+                    top: 20.0,
+                    bottom: 48.0,
+                },
+                RawLineRect {
+                    left: 100.0,
+                    right: 210.0,
+                    top: 56.0,
+                    bottom: 84.0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn layout_inline_pills_flush_seams_no_overlap_and_blank_line_gaps() {
+        // Single-line pill
+        let single = layout_inline_pills(
+            &[RawLineRect {
+                left: 140.0,
+                right: 220.0,
+                top: 70.0,
+                bottom: 96.0,
+            }],
+            false,
+        );
+        assert_eq!(single.kind, InlinePillKind::Single);
+        assert_eq!(single.boxes.len(), 1);
+        assert_eq!(single.boxes[0].corners, Corners::all(px(5.0)));
+
+        // Multi-line across wrapped lines + blank line + adjacent paragraph
+        let multi = layout_inline_pills(
+            &[
+                RawLineRect {
+                    left: 180.0,
+                    right: 820.0,
+                    top: 70.0,
+                    bottom: 96.0,
+                },
+                RawLineRect {
+                    left: 100.0,
+                    right: 860.0,
+                    top: 106.0,
+                    bottom: 132.0,
+                },
+                RawLineRect {
+                    left: 100.0,
+                    right: 440.0,
+                    top: 178.0,
+                    bottom: 204.0,
+                },
+                RawLineRect {
+                    left: 100.0,
+                    right: 620.0,
+                    top: 214.0,
+                    bottom: 240.0,
+                },
+            ],
+            false,
+        );
+        assert_eq!(multi.kind, InlinePillKind::Multiline);
+        assert_eq!(multi.boxes.len(), 4);
+
+        let b = &multi.boxes;
+        // Flush seam between line 0 & line 1 (zero overlap, zero gap)
+        assert_eq!(b[0].bounds.bottom(), b[1].bounds.top());
+        assert_eq!(
+            b[0].corners,
+            Corners {
+                top_left: px(4.0),
+                top_right: px(4.0),
+                bottom_right: px(0.0),
+                bottom_left: px(0.0),
+            }
+        );
+        assert_eq!(b[1].corners, Corners::all(px(4.0)));
+
+        // Preserves blank-line gap between line 1 & line 2
+        assert!(f32::from(b[2].bounds.top() - b[1].bounds.bottom()) > 20.0);
+
+        // Flush seam between adjacent paragraphs (line 2 & line 3)
+        assert_eq!(b[2].bounds.bottom(), b[3].bounds.top());
+        assert_eq!(
+            b[2].corners,
+            Corners {
+                top_left: px(4.0),
+                top_right: px(4.0),
+                bottom_right: px(0.0),
+                bottom_left: px(0.0),
+            }
+        );
+        assert_eq!(
+            b[3].corners,
+            Corners {
+                top_left: px(0.0),
+                top_right: px(4.0),
+                bottom_right: px(4.0),
+                bottom_left: px(4.0),
+            }
+        );
+
+        // Tightly stacked heading + subtitle with disjoint horizontal ranges: zero vertical overlap
+        let tight_disjoint = layout_inline_pills(
+            &[
+                RawLineRect {
+                    left: 500.0,
+                    right: 620.0,
+                    top: 100.0,
+                    bottom: 144.0,
+                },
+                RawLineRect {
+                    left: 100.0,
+                    right: 200.0,
+                    top: 150.0,
+                    bottom: 179.0,
+                },
+            ],
+            false,
+        );
+        assert_eq!(tight_disjoint.boxes.len(), 2);
+        assert!(
+            tight_disjoint.boxes[1].bounds.top() >= tight_disjoint.boxes[0].bounds.bottom(),
+            "disjoint tight lines must never overlap vertically: {:?}",
+            tight_disjoint.boxes
+        );
+        assert_eq!(tight_disjoint.boxes[0].corners, Corners::all(px(4.0)));
+        assert_eq!(tight_disjoint.boxes[1].corners, Corners::all(px(4.0)));
+    }
+}

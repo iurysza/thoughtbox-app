@@ -2881,3 +2881,266 @@ fn chrome_status_bar_and_margins_never_show_ibeam_cursor(cx: &mut TestAppContext
         })
         .unwrap();
 }
+
+/// Multi-block blockwise selections (heading + paragraph, adjacent paragraphs, Cmd+A, and Vim
+/// VisualLine across paragraphs) must paint ONE unified selection frame + continuous left rail
+/// spanning the full selection — never overlapping per-block frames or mixed inline pills.
+#[gpui::test]
+fn multi_block_selection_paints_single_unified_frame_without_overlap(cx: &mut TestAppContext) {
+    let text = concat!(
+        "# My Agentic Coding workflow\n",
+        "Late 2026 version\n",
+        "\n",
+        "Today I'd like to take a look at how that article has aged. I wasn't trying to predict anything, but it's useful to understand the trajectory.\n",
+        "You see, ideally you should have a clear picture, at least of the direction things are moving, so you're better prepared for what's to come."
+    );
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.visible_lines.len() >= 5,
+        "expected heading, subtitle, blank line, and multi-line paragraphs, got {}",
+        initial.visible_lines.len()
+    );
+
+    let heading_line = initial.visible_lines[0];
+    let subtitle_line = initial.visible_lines[1];
+    let last_line = *initial.visible_lines.last().unwrap();
+
+    // 1. Triple-click heading and drag down into adjacent subtitle (`DragMode::Line`).
+    let heading_pt = point(
+        heading_line.origin.x + px(24.0),
+        heading_line.origin.y + heading_line.size.height * 0.5,
+    );
+    let subtitle_pt = point(
+        subtitle_line.origin.x + px(24.0),
+        subtitle_line.origin.y + subtitle_line.size.height * 0.5,
+    );
+    vcx.simulate_event(MouseDownEvent {
+        position: heading_pt,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 3,
+        first_mouse: false,
+    });
+    vcx.simulate_mouse_move(subtitle_pt, MouseButton::Left, Modifiers::none());
+    vcx.simulate_event(MouseUpEvent {
+        position: subtitle_pt,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 3,
+    });
+    vcx.run_until_parked();
+    advance_ms(&mut vcx, 120);
+
+    let heading_para = snap(&mut vcx, handle);
+    assert_eq!(
+        heading_para.selection,
+        0.."My Agentic Coding workflow\nLate 2026 version".len(),
+        "triple-click + drag across heading & subtitle must select both full blocks"
+    );
+    let bs = heading_para
+        .block_selection
+        .expect("heading + subtitle full-block selection must paint a unified blockwise frame");
+    assert!(
+        heading_para.selection_rects.is_empty(),
+        "blockwise selection must not mix inline pills: {:?}",
+        heading_para.selection_rects
+    );
+    let expected_top = f32::from(heading_line.origin.y) - 7.0;
+    let expected_bottom = f32::from(subtitle_line.origin.y + subtitle_line.size.height) + 7.0;
+    assert!(
+        (f32::from(bs.frame.top()) - expected_top).abs() <= 1.0,
+        "unified frame top ({:?}) should start 7px above heading ({expected_top})",
+        bs.frame.top()
+    );
+    assert!(
+        (f32::from(bs.frame.bottom()) - expected_bottom).abs() <= 1.0,
+        "unified frame bottom ({:?}) should end 7px below subtitle ({expected_bottom})",
+        bs.frame.bottom()
+    );
+    assert!(
+        (f32::from(bs.rail.origin.x) - f32::from(bs.frame.origin.x)).abs() <= 0.5,
+        "rail must sit flush on unified frame left edge: rail={:?}, frame={:?}",
+        bs.rail,
+        bs.frame
+    );
+    assert!(
+        f32::from(bs.rail.size.height) >= f32::from(bs.frame.size.height) - 13.0,
+        "rail must span continuously along the unified frame height: rail={:?}, frame={:?}",
+        bs.rail,
+        bs.frame
+    );
+
+    // 2. Cmd+A across all blocks (heading + subtitle + blank + two adjacent paragraphs).
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.run_until_parked();
+    advance_ms(&mut vcx, 120);
+    handle
+        .update(&mut vcx, |_, w, cx| {
+            w.simulate_next_frame(cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let all = snap(&mut vcx, handle);
+    let all_bs = all
+        .block_selection
+        .expect("Cmd+A must paint one unified blockwise frame across the entire document");
+    assert!(
+        all.selection_rects.is_empty(),
+        "Cmd+A must not paint inline pills alongside blockwise frame: {:?}",
+        all.selection_rects
+    );
+    assert!(
+        (f32::from(all_bs.frame.top()) - expected_top).abs() <= 1.0
+            && (f32::from(all_bs.frame.bottom())
+                - (f32::from(last_line.origin.y + last_line.size.height) + 7.0))
+                .abs()
+                <= 1.0,
+        "Cmd+A unified frame {:?} should span from heading top ({expected_top}) to last line bottom ({})",
+        all_bs.frame,
+        f32::from(last_line.origin.y + last_line.size.height) + 7.0
+    );
+
+    // 3. Vim VisualLine across two adjacent blocks paints one unified frame + rail.
+    let mut vim_prefs = Prefs::default();
+    vim_prefs.vim_mode = true;
+    let (mut vcx_vim, handle_vim) = open_test_workspace_with_prefs(
+        cx,
+        "# Heading line\nAdjacent subtitle\n\nTrailing paragraph.",
+        vim_prefs,
+    );
+    let vim_init = snap(&mut vcx_vim, handle_vim);
+    let v_line0 = vim_init.visible_lines[0];
+    let v_line1 = vim_init.visible_lines[1];
+    vcx_vim.simulate_keystrokes("g g shift-v j");
+    vcx_vim.run_until_parked();
+    advance_ms(&mut vcx_vim, 120);
+    handle_vim
+        .update(&mut vcx_vim, |_, w, cx| {
+            w.simulate_next_frame(cx);
+        })
+        .unwrap();
+    vcx_vim.run_until_parked();
+    let vim_sel = snap(&mut vcx_vim, handle_vim);
+    let vim_bs = vim_sel
+        .block_selection
+        .expect("Vim VisualLine across two blocks must paint one unified blockwise frame");
+    assert!(
+        vim_sel.selection_rects.is_empty(),
+        "Vim VisualLine must not paint inline pills: {:?}",
+        vim_sel.selection_rects
+    );
+    assert!(
+        (f32::from(vim_bs.frame.top()) - (f32::from(v_line0.origin.y) - 7.0)).abs() <= 1.0
+            && (f32::from(vim_bs.frame.bottom())
+                - (f32::from(v_line1.origin.y + v_line1.size.height) + 7.0))
+                .abs()
+                <= 1.0,
+        "Vim VisualLine frame {:?} should span block 0..=1 cleanly",
+        vim_bs.frame
+    );
+}
+
+/// Partial cross-paragraph selections (both start-of-block-1 to mid-block-2 and mid-block-1 to
+/// mid-block-2) must paint consistent inline pills across all blocks — NEVER mixing a blockwise
+/// frame with inline pills and NEVER overlapping vertically between adjacent blocks.
+#[gpui::test]
+fn partial_cross_paragraph_selection_uses_consistent_inline_pills_without_overlap(
+    cx: &mut TestAppContext,
+) {
+    let text = concat!(
+        "Today I'd like to take a look at how that article has aged. I wasn't trying to predict anything, but it's useful to understand the trajectory.\n",
+        "You see, ideally you should have a clear picture, at least of the direction things are moving, so you're better prepared for what's to come."
+    );
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.visible_lines.len() >= 4,
+        "expected two adjacent wrapped paragraphs (>= 4 visual lines), got {}",
+        initial.visible_lines.len()
+    );
+
+    let first_row = initial.visible_lines[0];
+    // Pick a full-width row inside paragraph 2 (second-to-last row) so x+120px lands mid-line.
+    let second_para_row = initial.visible_lines[initial.visible_lines.len() - 2];
+
+    // Case 1: Start of paragraph 1 (offset 0) into middle of paragraph 2.
+    // Previously this falsely painted a blockwise frame on paragraph 1 + inline pills on paragraph 2!
+    let start_of_para1 = point(
+        first_row.origin.x + px(1.0),
+        first_row.origin.y + first_row.size.height * 0.5,
+    );
+    let mid_para2 = point(
+        second_para_row.origin.x + px(120.0),
+        second_para_row.origin.y + second_para_row.size.height * 0.5,
+    );
+    click_at(&mut vcx, start_of_para1, 1, Modifiers::none());
+    click_at(&mut vcx, mid_para2, 1, Modifiers::shift());
+
+    let start_to_mid = snap(&mut vcx, handle);
+    assert_eq!(
+        start_to_mid.selection.start, 0,
+        "selection must start at offset 0 of paragraph 1 to test the mixed frame/pill regression"
+    );
+    assert!(
+        start_to_mid.markdown[start_to_mid.selection.clone()].contains('\n')
+            && start_to_mid.selection.end < start_to_mid.markdown.len(),
+        "selection must cross paragraph boundary and stop mid-paragraph 2: {:?}",
+        start_to_mid.selection
+    );
+    assert!(
+        start_to_mid.block_selection.is_none(),
+        "partial cross-paragraph selection starting at offset 0 must NEVER paint a blockwise frame: {:?}",
+        start_to_mid.block_selection
+    );
+    assert!(
+        start_to_mid.selection_rects.len() >= 3,
+        "expected inline pill rects across all selected visual lines, got {:?}",
+        start_to_mid.selection_rects
+    );
+    for pair in start_to_mid.selection_rects.windows(2) {
+        let gap = f32::from(pair[1].origin.y) - f32::from(pair[0].bottom());
+        assert!(
+            (-0.01..=1.0).contains(&gap),
+            "adjacent-paragraph inline pills must meet flush without vertical overlap or gaps (gap={gap:.2}px: {:?} -> {:?})",
+            pair[0],
+            pair[1]
+        );
+    }
+
+    // Case 2: Mid-paragraph 1 to mid-paragraph 2 across adjacent paragraphs.
+    let mid_para1 = point(
+        first_row.origin.x + px(140.0),
+        first_row.origin.y + first_row.size.height * 0.5,
+    );
+    click_at(&mut vcx, mid_para1, 1, Modifiers::none());
+    click_at(&mut vcx, mid_para2, 1, Modifiers::shift());
+
+    let mid_to_mid = snap(&mut vcx, handle);
+    assert!(
+        mid_to_mid.selection.start > 0
+            && mid_to_mid.markdown[mid_to_mid.selection.clone()].contains('\n')
+            && mid_to_mid.selection.end < mid_to_mid.markdown.len(),
+        "mid-to-mid selection must span across paragraphs: {:?}",
+        mid_to_mid.selection
+    );
+    assert!(
+        mid_to_mid.block_selection.is_none(),
+        "mid-to-mid cross-paragraph selection must not paint a blockwise frame: {:?}",
+        mid_to_mid.block_selection
+    );
+    assert!(
+        mid_to_mid.selection_rects.len() >= 3,
+        "expected inline pills for mid-to-mid cross-paragraph selection, got {:?}",
+        mid_to_mid.selection_rects
+    );
+    for pair in mid_to_mid.selection_rects.windows(2) {
+        let gap = f32::from(pair[1].origin.y) - f32::from(pair[0].bottom());
+        assert!(
+            (-0.01..=1.0).contains(&gap),
+            "mid-to-mid inline pills must meet flush without vertical overlap or gaps (gap={gap:.2}px: {:?} -> {:?})",
+            pair[0],
+            pair[1]
+        );
+    }
+}

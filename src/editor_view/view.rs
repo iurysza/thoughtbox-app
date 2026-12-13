@@ -255,7 +255,7 @@ pub struct EditorView {
     pub(super) blink_task: Option<Task<()>>,
     pub(super) last_caret_alpha: f32,
     pub(super) block_sel_anim: Tween,
-    pub(super) last_block_sel: Option<Range<usize>>,
+    pub(super) last_block_sel: Option<(usize, usize)>,
     pub(super) scan: Rc<RefCell<crate::lab_scan::ScanChoreography>>,
     pub(super) last_text_bounds: Rc<Cell<Option<crate::lab_scan::ScanTextBounds>>>,
     pub(super) smoke_scan_progress: Option<f32>,
@@ -503,22 +503,14 @@ impl EditorView {
     ) -> f32 {
         let sel = self.doc.selection();
         let vim_line = matches!(self.doc.vim_mode(), VimMode::VisualLine);
-        let current_block_sel = if sel.is_empty() {
-            None
-        } else {
-            let has_full_block = lines.iter().any(|b| {
-                let len = b.range.end.saturating_sub(b.range.start);
-                vim_line || (sel.start <= b.range.start && sel.end >= b.range.end && len > 0)
-            });
-            has_full_block.then_some(sel)
-        };
+        let current_block_sel = super::selection::blockwise_selection_span(&sel, lines, vim_line);
         if self.opts.render_mode.is_smoke_snapshot() || self.drag_moved {
             self.last_block_sel = current_block_sel;
             self.block_sel_anim.set_settled_at(1.0, now);
             return 1.0;
         }
         if current_block_sel != self.last_block_sel {
-            self.last_block_sel = current_block_sel.clone();
+            self.last_block_sel = current_block_sel;
             if current_block_sel.is_some() {
                 self.block_sel_anim.set_settled_at(0.0, now);
                 self.block_sel_anim.animate_to_at(

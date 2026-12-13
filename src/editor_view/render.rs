@@ -15,6 +15,7 @@ use super::paint_marks::{
     InlineReviewSpan, partition_reviews, resolve_active_panel_range, resolve_hover_target,
 };
 use super::scan::{measure_text_bounds, paint_scan_shader};
+use super::selection::{EditorSelectionPaint, SelectionColors, paint_editor_selection};
 use super::text::{
     AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
     RichTextElement, TextSpec,
@@ -76,7 +77,6 @@ struct BlockRenderCtx<'a> {
     active_panel_range: Option<&'a Range<usize>>,
     hovered_alt: Option<&'a (Range<usize>, Scope)>,
     caret_alpha: f32,
-    block_sel_t: f32,
     editor_focused: bool,
     lab_reveal: LabRevealState,
 }
@@ -122,13 +122,6 @@ impl EditorView {
         let show_alts = !self.opts.mode.is_read_only() && self.opts.marks.is_shown();
         let vim_mode = self.doc.vim_mode();
         let block_caret = matches!(vim_mode, VimMode::Normal);
-        // Whole-paragraph selection (triple-click or Vim VisualLine) paints blockwise frame + rail
-        // matching `web/src/editor/selection-paint.ts:56-72` & `03-after-triple-click-orig.png`.
-        let is_blockwise_sel = matches!(vim_mode, VimMode::VisualLine)
-            || (!selection.is_empty()
-                && selection.start <= start
-                && selection.end >= block_end
-                && !text.is_empty());
 
         let level = match block.kind {
             LineKind::Heading(n) => n,
@@ -233,29 +226,9 @@ impl EditorView {
         el.link_ranges = link_ranges;
         el.heading_level = level;
         el.decor_scale = decor_scale;
-        el.block_selection_out = Some(self.block_selection_geom.clone());
         #[cfg(feature = "test-support")]
         {
-            el.selection_rects_out = Some(self.selection_rects_geom.clone());
             el.shaped_counter = Some(self.frame_blocks_shaped.clone());
-        }
-
-        // Selection slice for this block (skip empty blank lines between paragraphs so no stray
-        // vertical stub paints in inter-paragraph gaps; `17-drag-range-selection.png`).
-        if !selection.is_empty()
-            && !text.is_empty()
-            && selection.end > start
-            && selection.start <= block_end
-        {
-            let lo = selection.start.saturating_sub(start).min(text.len());
-            let hi = selection.end.saturating_sub(start).min(text.len());
-            if lo < hi {
-                el.selection = Some(lo..hi);
-                el.selection_multiline_context =
-                    selection.start < start || selection.end > block_end;
-                el.line_select = is_blockwise_sel;
-                el.line_select_t = ctx.block_sel_t;
-            }
         }
 
         // Caret (hidden whenever the Alternatives panel is open, `panel.ts:352`).
@@ -615,6 +588,19 @@ impl Render for EditorView {
         let doc_lines_list = doc_lines.clone();
         let doc_spans_list = doc_spans.clone();
         let groups_list = groups.clone();
+        let selection_paint = EditorSelectionPaint {
+            selection: selection.clone(),
+            linewise: matches!(self.doc.vim_mode(), VimMode::VisualLine),
+            block_sel_t,
+            col_left,
+            col_w,
+            colors: SelectionColors::from_palette(&palette),
+            lines: doc_lines.clone(),
+            cache: self.cache.clone(),
+            block_selection_out: self.block_selection_geom.clone(),
+            #[cfg(feature = "test-support")]
+            selection_rects_out: self.selection_rects_geom.clone(),
+        };
 
         let doc_list = list(self.list.clone(), move |ix, _w, cx| {
             if ix == 0 {
@@ -634,7 +620,6 @@ impl Render for EditorView {
                 active_panel_range: active_panel_range.as_ref(),
                 hovered_alt: hovered_alt.as_ref(),
                 caret_alpha,
-                block_sel_t,
                 editor_focused,
                 lab_reveal,
             };
@@ -1010,6 +995,18 @@ impl Render for EditorView {
                     }
                 }
             }))
+            // Unified document-wide selection underlay (paints BEFORE `doc_list` text, AFTER
+            // `doc_list::prepaint` populates `self.cache`, matching `#underlay .selection-layer`).
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, w, _| {
+                        paint_editor_selection(&selection_paint, b, w);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(doc_list)
             // IME registration + top/bottom scroll fade masks + animated Lab scan beam.
             .child(

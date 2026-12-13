@@ -52,6 +52,7 @@ pub struct TextLayout {
     pub lines: Vec<(usize, WrappedLine)>,
     pub rows: Vec<Row>,
     pub line_height: Pixels,
+    pub font_size: f32,
     pub letter_spacing: f32,
 }
 
@@ -312,7 +313,6 @@ pub struct TextSpec {
     pub caret_color: Hsla,
     pub selection_pill: Hsla,
     pub selection_edge: Hsla,
-    pub selection_wash: Hsla,
     pub selection_rail: Hsla,
     pub block_caret_color: Hsla,
     pub code_bg: Hsla,
@@ -339,7 +339,6 @@ impl TextSpec {
             // `web/styles/base.css:65-68`
             selection_pill: hsla_hex_alpha(palette.accent, 0.20),
             selection_edge: hsla_hex_alpha(palette.accent, 0.24),
-            selection_wash: hsla_hex_alpha(palette.accent, 0.13),
             selection_rail: hsla_hex_alpha(palette.accent, 0.84),
             block_caret_color: hsla_hex_alpha(palette.accent, prefs::strength::BLOCK_CARET),
             code_bg: hsla_hex_alpha(palette.text, metrics::CODE_BG_ALPHA),
@@ -372,9 +371,6 @@ pub struct RichTextElement {
     pub placeholder: Option<(SharedString, Hsla)>,
     pub spec: TextSpec,
     pub selection: Option<Range<usize>>,
-    pub selection_multiline_context: bool,
-    pub line_select: bool,
-    pub line_select_t: f32,
     pub caret: Option<usize>,
     pub caret_row_end: bool,
     pub caret_alpha: f32,
@@ -393,9 +389,6 @@ pub struct RichTextElement {
     pub lab_reveal: crate::lab_scan::LabRevealState,
     pub heading_level: u8,
     pub hscroll_state: Option<Rc<Cell<Pixels>>>,
-    pub block_selection_out: Option<Rc<Cell<Option<super::view::BlockSelection>>>>,
-    #[cfg(feature = "test-support")]
-    pub selection_rects_out: Option<Rc<RefCell<Vec<Bounds<Pixels>>>>>,
     #[cfg(feature = "test-support")]
     pub shaped_counter: Option<Rc<Cell<usize>>>,
     pub cache: LayoutCache,
@@ -436,9 +429,6 @@ impl RichTextElement {
             placeholder: None,
             spec,
             selection: None,
-            selection_multiline_context: false,
-            line_select: false,
-            line_select_t: 1.0,
             caret: None,
             caret_row_end: false,
             caret_alpha: 1.0,
@@ -457,9 +447,6 @@ impl RichTextElement {
             lab_reveal: crate::lab_scan::LabRevealState::Settled,
             heading_level: 0,
             hscroll_state: None,
-            block_selection_out: None,
-            #[cfg(feature = "test-support")]
-            selection_rects_out: None,
             #[cfg(feature = "test-support")]
             shaped_counter: None,
             cache,
@@ -727,9 +714,6 @@ impl Element for RichTextElement {
                     placeholder: placeholder.clone(),
                     spec: spec.clone(),
                     selection: None,
-                    selection_multiline_context: false,
-                    line_select: false,
-                    line_select_t: 1.0,
                     caret: None,
                     caret_row_end: false,
                     caret_alpha: 0.0,
@@ -748,9 +732,6 @@ impl Element for RichTextElement {
                     lab_reveal: crate::lab_scan::LabRevealState::Settled,
                     heading_level: 0,
                     hscroll_state: None,
-                    block_selection_out: None,
-                    #[cfg(feature = "test-support")]
-                    selection_rects_out: None,
                     #[cfg(feature = "test-support")]
                     shaped_counter: None,
                     cache: cache.clone(),
@@ -795,6 +776,7 @@ impl Element for RichTextElement {
             lines,
             rows,
             line_height: lh,
+            font_size: self.spec.size,
             letter_spacing: self.spec.letter_spacing,
         };
 
@@ -895,161 +877,38 @@ impl Element for RichTextElement {
                 }
             }
 
-            // 4. UNDERLAY: Selection pills or blockwise frame+rail (NEVER splits text runs!).
-            // Geometry matches `web/src/editor/selection-paint.ts:140-229, 334-351`.
+            // 4. UNDERLAY: Inline selection pills for standalone `RichTextElement` text fields
+            // (`EditorView` paints document-wide selection once in `selection::paint_editor_selection`).
             if let Some(sel) = &self.selection {
-                if self.line_select {
-                    let t = self.line_select_t.clamp(0.0, 1.0);
-                    let pad_x = px(metrics::SELECTION_FRAME_PAD_X_PX);
-                    let pad_y = px(metrics::SELECTION_FRAME_PAD_Y_PX);
-                    let target_h = (bounds.size.height + pad_y * 2.0).max(px(12.0));
-                    let start_h = (lh + pad_y * 2.0).min(target_h);
-                    let cur_h = start_h + (target_h - start_h) * t;
-                    let cur_top = bounds.top() - pad_y + (target_h - cur_h) * 0.5;
-                    let frame = Bounds::new(
-                        point(bounds.left() - pad_x, cur_top),
-                        size(bounds.size.width + pad_x * 2.0, cur_h),
-                    );
-                    let rail_inset = px((f32::from(cur_h) * 0.15).floor().clamp(2.0, 6.0));
-                    let rail = Bounds::new(
-                        point(bounds.left() - pad_x, cur_top + rail_inset),
-                        size(
-                            px(metrics::SELECTION_RAIL_WIDTH_PX),
-                            (cur_h - rail_inset * 2.0).max(px(4.0)),
-                        ),
-                    );
-                    window.paint_quad(
-                        fill(frame, self.spec.selection_wash)
-                            .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
-                            .border_widths(px(1.0))
-                            .border_color(self.spec.selection_edge),
-                    );
-                    window.paint_quad(fill(rail, self.spec.selection_rail).corner_radii(px(2.0)));
-                    if let Some(out) = &self.block_selection_out {
-                        let next = match out.get() {
-                            None => super::view::BlockSelection { frame, rail },
-                            Some(prev) => super::view::BlockSelection {
-                                frame: prev.frame.union(&frame),
-                                rail: prev.rail.union(&rail),
-                            },
-                        };
-                        out.set(Some(next));
-                    }
-                } else if self.text.is_empty() {
+                if self.text.is_empty() {
                     let pill = Bounds::new(
                         point(bounds.left(), bounds.top() + px(3.0)),
                         size(px(8.0), (lh - px(6.0)).max(px(10.0))),
                     );
                     window.paint_quad(fill(pill, self.spec.selection_pill).corner_radii(px(3.0)));
-                    #[cfg(feature = "test-support")]
-                    if let Some(out) = &self.selection_rects_out {
-                        out.borrow_mut().push(pill);
-                    }
                 } else {
-                    let rects = layout.rects_for(sel.clone());
-                    let multiline = rects.len() > 1 || self.selection_multiline_context;
-                    let pad_x = metrics::SELECTION_PILL_PAD_X_PX;
                     let glyph_h = (self.spec.size * metrics::CARET_HEIGHT_RATIO).min(f32::from(lh));
-                    if !multiline {
-                        let pad_y = metrics::SELECTION_PILL_SINGLE_PAD_Y_PX;
-                        for r in rects {
-                            let g_top = f32::from(r.origin.y) + (f32::from(lh) - glyph_h) * 0.5;
-                            let pill = Bounds::new(
-                                point(
-                                    px((f32::from(r.origin.x) - pad_x).round()),
-                                    px(((g_top - pad_y) * 10.0).round() / 10.0),
-                                ),
-                                size(
-                                    px((f32::from(r.size.width) + pad_x * 2.0).max(8.0).round()),
-                                    px((((glyph_h + pad_y * 2.0).max(10.0)) * 10.0).round() / 10.0),
-                                ),
-                            );
-                            window.paint_quad(
-                                fill(pill, self.spec.selection_pill)
-                                    .corner_radii(px(metrics::SELECTION_PILL_RADIUS_PX))
-                                    .border_widths(px(1.0))
-                                    .border_color(self.spec.selection_edge),
-                            );
-                            #[cfg(feature = "test-support")]
-                            if let Some(out) = &self.selection_rects_out {
-                                out.borrow_mut().push(pill);
+                    let raw: Vec<super::selection::RawLineRect> = layout
+                        .rects_for(sel.clone())
+                        .into_iter()
+                        .map(|r| {
+                            let raw_top = f32::from(r.origin.y) + (f32::from(lh) - glyph_h) * 0.5;
+                            super::selection::RawLineRect {
+                                left: f32::from(r.origin.x),
+                                right: f32::from(r.origin.x + r.size.width),
+                                top: raw_top,
+                                bottom: raw_top + glyph_h,
                             }
-                        }
-                    } else {
-                        // `web/src/editor/selection-paint.ts:169-229`: wrapped lines touch at the
-                        // exact vertical midpoint seam with zero inter-line gap, and corners along
-                        // touching edges flatten unless overhanging by >= 3px.
-                        let radius = metrics::SELECTION_PILL_MULTILINE_RADIUS_PX;
-                        let outer_pad_y = (glyph_h * 0.14).round().clamp(2.0, 4.0);
-                        struct Band {
-                            left: f32,
-                            right: f32,
-                            top: f32,
-                            bottom: f32,
-                            raw_top: f32,
-                            raw_bottom: f32,
-                        }
-                        let mut bands: Vec<Band> = rects
-                            .iter()
-                            .map(|r| {
-                                let left = (f32::from(r.origin.x) - pad_x).round();
-                                let w = (f32::from(r.size.width) + pad_x * 2.0).max(8.0).round();
-                                let raw_top =
-                                    f32::from(r.origin.y) + (f32::from(lh) - glyph_h) * 0.5;
-                                let raw_bottom = raw_top + glyph_h;
-                                Band {
-                                    left,
-                                    right: left + w,
-                                    top: (raw_top - outer_pad_y).round(),
-                                    bottom: (raw_bottom + outer_pad_y).round(),
-                                    raw_top,
-                                    raw_bottom,
-                                }
-                            })
-                            .collect();
-                        let mut touch_below = vec![false; bands.len()];
-                        for i in 0..bands.len().saturating_sub(1) {
-                            let gap = bands[i + 1].raw_top - bands[i].raw_bottom;
-                            let overlap_x = bands[i].right.min(bands[i + 1].right)
-                                - bands[i].left.max(bands[i + 1].left);
-                            if gap <= glyph_h * 0.9 && overlap_x >= 2.0 {
-                                touch_below[i] = true;
-                                let seam =
-                                    ((bands[i].raw_bottom + bands[i + 1].raw_top) * 0.5).round();
-                                bands[i].bottom = seam;
-                                bands[i + 1].top = seam;
-                            }
-                        }
-                        let corner = |overhang: f32| -> Pixels {
-                            if overhang >= 3.0 {
-                                px(radius.min(overhang.floor()))
-                            } else {
-                                px(0.0)
-                            }
-                        };
-                        for (i, b) in bands.iter().enumerate() {
-                            let prev = (i > 0 && touch_below[i - 1]).then(|| &bands[i - 1]);
-                            let next = touch_below[i].then(|| &bands[i + 1]);
-                            let radii = gpui::Corners {
-                                top_left: prev.map_or(px(radius), |p| corner(p.left - b.left)),
-                                top_right: prev.map_or(px(radius), |p| corner(b.right - p.right)),
-                                bottom_right: next
-                                    .map_or(px(radius), |n| corner(b.right - n.right)),
-                                bottom_left: next.map_or(px(radius), |n| corner(n.left - b.left)),
-                            };
-                            let pill = Bounds::new(
-                                point(px(b.left), px(b.top)),
-                                size(px(b.right - b.left), px((b.bottom - b.top).max(10.0))),
-                            );
-                            window.paint_quad(
-                                fill(pill, self.spec.selection_pill).corner_radii(radii),
-                            );
-                            #[cfg(feature = "test-support")]
-                            if let Some(out) = &self.selection_rects_out {
-                                out.borrow_mut().push(pill);
-                            }
-                        }
-                    }
+                        })
+                        .collect();
+                    let merged = super::selection::merge_line_rects(&raw);
+                    let pill_layout = super::selection::layout_inline_pills(&merged, false);
+                    super::selection::paint_inline_pill_layout(
+                        &pill_layout,
+                        self.spec.selection_pill,
+                        self.spec.selection_edge,
+                        window,
+                    );
                 }
             }
 

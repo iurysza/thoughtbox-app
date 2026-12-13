@@ -9,6 +9,7 @@ pub mod metrics;
 mod paint_marks;
 mod render;
 mod scan;
+mod selection;
 pub mod text;
 pub mod view;
 mod wrap;
