@@ -13,9 +13,9 @@ use crate::anim::{Easing, TOOLTIP_FADE, Tween};
 use crate::chrome::{
     ALTERNATES_BOTTOM, ALTERNATES_CENTER_OFFSET_X, BOTTOM_LEFT_OFFSET, BOTTOM_RIGHT_OFFSET,
     ICON_SQUARE_SIZE, ICON_WIDE_HEIGHT, ICON_WIDE_WIDTH, LAB_BOTTOM, LAB_CENTER_OFFSET_X,
-    LAB_HEIGHT, LAB_WIDTH, LINKEDIN_DEFAULT_CENTER_X, LINKEDIN_DEFAULT_UP, MONO_FONT, OPEN_LEFT,
-    OVERFLOW_RIGHT, REVIEW_RIGHT, SAVE_LEFT, SHARE_LEFT, SHORTCUTS_RIGHT, SHORTCUTS_TOP,
-    TITLEBAR_HEIGHT, ThemePalette, WORDCOUNT_LEFT, WORDCOUNT_TOP, hsla_hex, hsla_hex_alpha,
+    LAB_HEIGHT, LAB_WIDTH, LINKEDIN_DEFAULT_CENTER_X, LINKEDIN_DEFAULT_UP, MONO_FONT,
+    OVERFLOW_RIGHT, REVIEW_RIGHT, SHARE_LEFT, SHORTCUTS_RIGHT, SHORTCUTS_TOP, TITLEBAR_HEIGHT,
+    ThemePalette, WORDCOUNT_LEFT, WORDCOUNT_TOP, hsla_hex, hsla_hex_alpha,
 };
 use crate::prefs::Keybindings;
 
@@ -24,8 +24,6 @@ use crate::prefs::Keybindings;
 pub enum ChromeControl {
     WordCount,
     Shortcuts,
-    Save,
-    Open,
     Share,
     Lab,
     Alternates,
@@ -42,8 +40,6 @@ impl ChromeControl {
         let first_key = |cmd: &str| -> Option<String> { bindings.keys_for(cmd).into_iter().next() };
         match self {
             Self::WordCount | Self::Shortcuts => None,
-            Self::Save => first_key("save"),
-            Self::Open => first_key("open"),
             Self::Share => first_key("share").or_else(|| Some("Share".to_string())),
             Self::Lab => first_key("lab"),
             Self::Alternates => first_key("alternates"),
@@ -61,14 +57,6 @@ impl ChromeControl {
             Self::Shortcuts => (
                 vw - SHORTCUTS_RIGHT - ICON_WIDE_WIDTH * 0.5,
                 SHORTCUTS_TOP + ICON_WIDE_HEIGHT * 0.5,
-            ),
-            Self::Save => (
-                SAVE_LEFT + ICON_SQUARE_SIZE * 0.5,
-                vh - BOTTOM_LEFT_OFFSET - ICON_SQUARE_SIZE * 0.5,
-            ),
-            Self::Open => (
-                OPEN_LEFT + ICON_SQUARE_SIZE * 0.5,
-                vh - BOTTOM_LEFT_OFFSET - ICON_SQUARE_SIZE * 0.5,
             ),
             Self::Share => (
                 SHARE_LEFT + ICON_SQUARE_SIZE * 0.5,
@@ -800,10 +788,14 @@ mod tests {
         // WordCount and Shortcuts never show `#tooltip`.
         assert_eq!(ChromeControl::WordCount.tip_label(&bindings), None);
         assert_eq!(ChromeControl::Shortcuts.tip_label(&bindings), None);
-        // Save/Open use keysFor[0] (first binding, e.g. Ctrl+S / Ctrl+O), not Cmd-preferred.
+        // Bound chrome buttons use keysFor[0] (first binding, e.g. Cmd+K / Ctrl+Shift+M).
         assert_eq!(
-            ChromeControl::Save.tip_label(&bindings),
-            bindings.keys_for("save").into_iter().next()
+            ChromeControl::Lab.tip_label(&bindings),
+            bindings.keys_for("lab").into_iter().next()
+        );
+        assert_eq!(
+            ChromeControl::Alternates.tip_label(&bindings),
+            bindings.keys_for("alternates").into_iter().next()
         );
         // Only Share has a fallback ("Share") when unbound.
         assert_eq!(
@@ -812,8 +804,8 @@ mod tests {
         );
         // Unbinding a non-Share control yields None (no invented fallback).
         let mut custom = Keybindings::default();
-        custom.set("save", &[]).expect("unbind save");
-        assert_eq!(ChromeControl::Save.tip_label(&custom), None);
+        custom.set("lab", &[]).expect("unbind lab");
+        assert_eq!(ChromeControl::Lab.tip_label(&custom), None);
     }
 
     #[test]
@@ -830,10 +822,10 @@ mod tests {
         assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
         // Controls outside the drawer keep their tips.
         tip.attend_leave(ChromeControl::Overflow, t0);
-        tip.attend_enter(ChromeControl::Save, &bindings, t0);
+        tip.attend_enter(ChromeControl::Share, &bindings, t0);
         assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
         tip.set_right_drawer_open(false);
-        tip.attend_leave(ChromeControl::Save, t0);
+        tip.attend_leave(ChromeControl::Share, t0);
         tip.attend_enter(ChromeControl::Review, &bindings, t0);
         assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
     }
@@ -844,16 +836,16 @@ mod tests {
         let t0 = Instant::now();
         let mut tip = TooltipState::new(t0);
 
-        tip.attend_enter(ChromeControl::Save, &bindings, t0);
+        tip.attend_enter(ChromeControl::Share, &bindings, t0);
         let v1 = tip
             .visible_tooltip(false, false, &bindings, t0)
             .expect("hover tooltip");
         assert!(!v1.instant);
 
         // Leave and re-enter another control within 200 ms -> instant sweep.
-        tip.attend_leave(ChromeControl::Save, t0 + Duration::from_millis(20));
+        tip.attend_leave(ChromeControl::Share, t0 + Duration::from_millis(20));
         tip.attend_enter(
-            ChromeControl::Open,
+            ChromeControl::Lab,
             &bindings,
             t0 + Duration::from_millis(100),
         );
@@ -886,7 +878,7 @@ mod tests {
         // After note expires + >200 ms gap, a new hover must NOT be forced instant.
         tip.clear_hover(t0 + Duration::from_millis(140));
         let after_expiry = t0 + Duration::from_secs(5);
-        tip.attend_enter(ChromeControl::Save, &bindings, after_expiry);
+        tip.attend_enter(ChromeControl::Lab, &bindings, after_expiry);
         let v3 = tip
             .visible_tooltip(false, false, &bindings, after_expiry)
             .expect("fresh hover after note expiry");
@@ -900,6 +892,11 @@ mod tests {
         let mut li = LinkedInGag::new(true, t0);
         assert!(li.is_visible(false));
         assert!(!li.is_visible(true));
+        // Home slot sits right next to Share (21..41) at left=56, bottom=22.
+        assert_eq!(
+            li.position(vp, t0),
+            Some((LINKEDIN_DEFAULT_CENTER_X - 10.0, LINKEDIN_DEFAULT_UP - 10.0))
+        );
 
         let mut now = t0;
         for step in 0..LINKEDIN_ESCAPES {

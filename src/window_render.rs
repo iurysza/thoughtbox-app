@@ -593,30 +593,6 @@ impl Render for AppWindow {
             root = root
                 .child(
                     div()
-                        .id("chrome-save-btn")
-                        .absolute()
-                        .left(px(chrome::SAVE_LEFT))
-                        .bottom(px(chrome::BOTTOM_LEFT_OFFSET))
-                        .w(px(chrome::ICON_SQUARE_SIZE))
-                        .h(px(chrome::ICON_SQUARE_SIZE))
-                        .cursor_pointer()
-                        .on_hover(chrome_hover_listener(ChromeControl::Save, cx))
-                        .on_mouse_down(MouseButton::Left, chrome_click_listener("save", cx)),
-                )
-                .child(
-                    div()
-                        .id("chrome-open-btn")
-                        .absolute()
-                        .left(px(chrome::OPEN_LEFT))
-                        .bottom(px(chrome::BOTTOM_LEFT_OFFSET))
-                        .w(px(chrome::ICON_SQUARE_SIZE))
-                        .h(px(chrome::ICON_SQUARE_SIZE))
-                        .cursor_pointer()
-                        .on_hover(chrome_hover_listener(ChromeControl::Open, cx))
-                        .on_mouse_down(MouseButton::Left, chrome_click_listener("open", cx)),
-                )
-                .child(
-                    div()
                         .id("chrome-share-btn")
                         .absolute()
                         .left(px(chrome::SHARE_LEFT))

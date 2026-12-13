@@ -3134,6 +3134,14 @@ fn chrome_status_bar_and_margins_never_show_ibeam_cursor(cx: &mut TestAppContext
             "bottom chrome strip",
             point(px(win_w * 0.25), px(win_h - 24.0)),
         ),
+        (
+            "former open button slot",
+            point(px(55.0 + 10.0), px(win_h - 22.0 - 10.0)),
+        ),
+        (
+            "former share button slot",
+            point(px(91.0 + 10.0), px(win_h - 22.0 - 10.0)),
+        ),
         ("vim mode badge", point(px(16.0 + 24.0), px(70.0 + 10.0))),
         (
             "status message pill",
@@ -3144,9 +3152,7 @@ fn chrome_status_bar_and_margins_never_show_ibeam_cursor(cx: &mut TestAppContext
     let pointer_points: &[(&str, Point<Pixels>)] = &[
         ("wordcount", point(px(16.0 + 48.0), px(48.0 + 12.0))),
         ("shortcuts", point(px(win_w - 22.0 - 13.0), px(51.0 + 9.0))),
-        ("save", point(px(21.0 + 10.0), px(win_h - 22.0 - 10.0))),
-        ("open", point(px(55.0 + 10.0), px(win_h - 22.0 - 10.0))),
-        ("share", point(px(91.0 + 10.0), px(win_h - 22.0 - 10.0))),
+        ("share", point(px(21.0 + 10.0), px(win_h - 22.0 - 10.0))),
         ("lab", point(px(win_w * 0.5), px(win_h - 13.0 - 13.0))),
         (
             "alternates",

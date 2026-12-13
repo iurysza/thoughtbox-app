@@ -84,14 +84,17 @@ fn advance_ms(vcx: &mut VisualTestContext, ms: u64) {
 fn wordcount_center() -> Point<Pixels> {
     point(px(16.0 + 48.0), px(48.0 + 12.0))
 }
-fn save_center() -> Point<Pixels> {
+fn share_center() -> Point<Pixels> {
     point(px(21.0 + 10.0), px(WIN_H - 22.0 - 10.0))
 }
-fn open_center() -> Point<Pixels> {
+fn former_open_slot_center() -> Point<Pixels> {
     point(px(55.0 + 10.0), px(WIN_H - 22.0 - 10.0))
 }
-fn share_center() -> Point<Pixels> {
+fn former_share_slot_center() -> Point<Pixels> {
     point(px(91.0 + 10.0), px(WIN_H - 22.0 - 10.0))
+}
+fn lab_center() -> Point<Pixels> {
+    point(px(WIN_W * 0.5), px(WIN_H - 13.0 - 13.0))
 }
 fn alternates_center() -> Point<Pixels> {
     point(px(WIN_W * 0.5 + 37.0 + 13.0), px(WIN_H - 17.0 - 9.0))
@@ -356,21 +359,27 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
 
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
-    // First hover on Save -> shows keysFor[0] ("Ctrl+S") with normal entrance (not instant).
-    move_mouse(&mut vcx, save_center());
+    // Save & Open chrome icons are absent: hovering their former slots shows no tooltip.
+    move_mouse(&mut vcx, former_open_slot_center());
+    assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+    move_mouse(&mut vcx, former_share_slot_center());
+    assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+
+    // First hover on Lab -> shows keysFor[0] ("Cmd+K") with normal entrance (not instant).
+    move_mouse(&mut vcx, lab_center());
     let s1 = snap(&mut vcx, handle);
-    assert_eq!(s1.chrome.tooltip_text.as_deref(), Some("Ctrl+S"));
+    assert_eq!(s1.chrome.tooltip_text.as_deref(), Some("Cmd+K"));
     assert!(!s1.chrome.tooltip_instant);
 
-    // Sweep off Save, wait 80 ms (< 200 ms), hover Open -> instant sweep ("Ctrl+O").
+    // Sweep off Lab, wait 80 ms (< 200 ms), hover Alternates -> instant sweep ("Ctrl+Shift+M").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 80);
-    move_mouse(&mut vcx, open_center());
+    move_mouse(&mut vcx, alternates_center());
     let s2 = snap(&mut vcx, handle);
-    assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Ctrl+O"));
+    assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Ctrl+Shift+M"));
     assert!(s2.chrome.tooltip_instant);
 
-    // Sweep off Open, wait 250 ms (> 200 ms), hover Share -> fresh non-instant entrance ("Share").
+    // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> fresh non-instant entrance ("Share").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 250);
     move_mouse(&mut vcx, share_center());
@@ -383,10 +392,10 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
     // Entering Read Mode clears stale hover and suppresses hover tooltips.
-    move_mouse(&mut vcx, save_center());
+    move_mouse(&mut vcx, share_center());
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
-        Some("Ctrl+S")
+        Some("Share")
     );
     vcx.simulate_keystrokes("ctrl-shift-r");
     vcx.run_until_parked();
@@ -420,7 +429,7 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
 
     // Opening Share menu suppresses hover tooltips (`chrome.css:254`)...
     click_at(&mut vcx, share_center(), 1);
-    move_mouse(&mut vcx, save_center());
+    move_mouse(&mut vcx, lab_center());
     assert!(matches!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Share { .. }
@@ -490,8 +499,14 @@ fn slice5_exact_baseline_lab_menu_and_chrome_parity(cx: &mut TestAppContext) {
     };
     prefs.set_theme("write-on-light");
     let (mut vcx_li, handle_li) = open_workspace(cx, "Light theme chrome check.", prefs);
-    // Approach default LinkedIn center (136, WIN_H - 32): triggers 280 ms hop animation.
+    // Former LinkedIn slot (136, WIN_H - 32) is no longer near the shifted home slot.
     move_mouse(&mut vcx_li, point(px(136.0), px(WIN_H - 32.0)));
+    assert!(
+        !snap(&mut vcx_li, handle_li).animating,
+        "former LinkedIn slot should not trigger flee after shifting next to Share"
+    );
+    // Approach default LinkedIn center (66, WIN_H - 32) right next to Share: triggers 280 ms hop animation.
+    move_mouse(&mut vcx_li, point(px(66.0), px(WIN_H - 32.0)));
     let s_li = snap(&mut vcx_li, handle_li);
     assert!(
         s_li.animating,

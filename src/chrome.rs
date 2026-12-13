@@ -35,10 +35,8 @@ pub const WORDCOUNT_LINE_HEIGHT: f32 = 16.0;
 pub const SHORTCUTS_RIGHT: f32 = 22.0;
 pub const SHORTCUTS_TOP: f32 = TITLEBAR_HEIGHT + 23.0;
 
-pub const SAVE_LEFT: f32 = 21.0;
-pub const OPEN_LEFT: f32 = 55.0;
-pub const SHARE_LEFT: f32 = 91.0;
-pub const LINKEDIN_DEFAULT_CENTER_X: f32 = 136.0;
+pub const SHARE_LEFT: f32 = 21.0;
+pub const LINKEDIN_DEFAULT_CENTER_X: f32 = 66.0;
 pub const LINKEDIN_DEFAULT_UP: f32 = 32.0;
 pub const BOTTOM_LEFT_OFFSET: f32 = 22.0;
 
@@ -521,8 +519,6 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     };
 
     let shortcuts_color = icon_color(ChromeControl::Shortcuts, false);
-    let save_color = icon_color(ChromeControl::Save, false);
-    let open_color = icon_color(ChromeControl::Open, false);
     let share_color = icon_color(ChromeControl::Share, state.share_active);
     let alternates_color = icon_color(ChromeControl::Alternates, state.alternates_on);
     let lab_lit = lab_active || state.hovered == Some(ChromeControl::Lab);
@@ -546,8 +542,6 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let overflow_color = icon_color(ChromeControl::Overflow, overflow_active);
 
     root.child(shortcuts_button(shortcuts_color))
-        .child(save_button(save_color))
-        .child(open_button(open_color))
         .child(share_button(share_color))
         .child(lab_button(lab_label_color, lab_dash_color))
         .child(alternates_button(alternates_color))
@@ -643,38 +637,6 @@ fn shortcuts_button(color: Hsla) -> Div {
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| paint_shortcuts_icon(bounds, color, window),
-            )
-            .size_full(),
-        )
-}
-
-fn save_button(color: Hsla) -> Div {
-    div()
-        .absolute()
-        .left(px(SAVE_LEFT))
-        .bottom(px(BOTTOM_LEFT_OFFSET))
-        .w(px(ICON_SQUARE_SIZE))
-        .h(px(ICON_SQUARE_SIZE))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint_save_icon(bounds, color, window),
-            )
-            .size_full(),
-        )
-}
-
-fn open_button(color: Hsla) -> Div {
-    div()
-        .absolute()
-        .left(px(OPEN_LEFT))
-        .bottom(px(BOTTOM_LEFT_OFFSET))
-        .w(px(ICON_SQUARE_SIZE))
-        .h(px(ICON_SQUARE_SIZE))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint_open_icon(bounds, color, window),
             )
             .size_full(),
         )
@@ -960,45 +922,6 @@ fn paint_shortcuts_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window
     }
     add_rect(&mut solid, vb, -4.98, 3.25, 10.05, 1.73);
     paint_builder(solid, color, window);
-}
-
-fn paint_save_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -10.0, -10.0, 20.0, 20.0);
-    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-
-    pb.move_to(vb.pt(-7.58, -7.62));
-    pb.line_to(vb.pt(3.53, -7.62));
-    pb.line_to(vb.pt(7.58, -3.57));
-    pb.line_to(vb.pt(7.58, 7.62));
-    pb.line_to(vb.pt(-7.58, 7.62));
-    pb.close();
-
-    pb.move_to(vb.pt(-3.46, -7.62));
-    pb.line_to(vb.pt(-3.46, -2.78));
-    pb.line_to(vb.pt(2.73, -2.78));
-    pb.line_to(vb.pt(2.73, -7.62));
-
-    pb.move_to(vb.pt(-4.89, 7.62));
-    pb.line_to(vb.pt(-4.89, 2.06));
-    pb.line_to(vb.pt(4.88, 2.06));
-    pb.line_to(vb.pt(4.88, 7.62));
-
-    paint_builder(pb, color, window);
-}
-
-fn paint_open_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -10.5, -10.0, 20.0, 20.0);
-    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-
-    pb.move_to(vb.pt(-7.59, -7.62));
-    pb.line_to(vb.pt(-1.96, -7.62));
-    pb.line_to(vb.pt(0.79, -4.87));
-    pb.line_to(vb.pt(7.57, -4.87));
-    pb.line_to(vb.pt(7.57, 7.62));
-    pb.line_to(vb.pt(-7.59, 7.62));
-    pb.close();
-
-    paint_builder(pb, color, window);
 }
 
 fn paint_share_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
