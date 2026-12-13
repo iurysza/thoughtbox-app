@@ -1,0 +1,26 @@
+=== TEXT ===
+Morning notes
+Write bold, italic, and code cleanly.
+Quiet quote line
+First bullet
+=== SELECTION ===
+81..81 (words=13)
+=== ALTERNATIVES ===
+=== REVIEWS ===
+=== MARKDOWN ===
+# Morning notes
+Write **bold**, *italic*, and `code` cleanly.
+> Quiet quote line
+- First bullet
+=== READABLE ===
+# Morning notes
+Write **bold**, *italic*, and `code` cleanly.
+> Quiet quote line
+- First bullet
+
+=== ENCODED ===
+# Morning notes
+Write **bold**, *italic*, and `code` cleanly.
+> Quiet quote line
+- First bullet
+

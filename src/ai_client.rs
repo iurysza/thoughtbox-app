@@ -505,13 +505,6 @@ impl Wire {
         }
     }
 
-    pub fn title(self) -> &'static str {
-        match self {
-            Wire::OpenAi => "OpenAI-style",
-            Wire::Anthropic => "Anthropic-style",
-        }
-    }
-
     /// The wire an address implies: by its path, else Anthropic's own host, else OpenAI.
     pub fn taken_for(address: &str) -> Wire {
         let Some(web) = Web::parse(address) else {

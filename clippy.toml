@@ -1,0 +1,8 @@
+# Clippy configuration for Thought Box RS.
+# Enforces clean production boundaries while keeping test code ergonomic.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+too-many-lines-threshold = 120
+cognitive-complexity-threshold = 25

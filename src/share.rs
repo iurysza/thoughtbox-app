@@ -86,19 +86,10 @@ impl SharePlatform {
         }
     }
 
-    /// The most characters one post may hold there, for [`split_thread`].
-    pub fn post_limit(self) -> usize {
-        match self {
-            SharePlatform::Twitter => 280,
-            SharePlatform::Threads => 500,
-            SharePlatform::LinkedIn => 3000,
-        }
-    }
-
     pub fn parse(id: &str) -> Option<SharePlatform> {
         SharePlatform::ALL
             .into_iter()
-            .find(|p| p.id() == id || p.command() == id)
+            .find(|p| p.id().eq_ignore_ascii_case(id) || p.command().eq_ignore_ascii_case(id))
     }
 }
 

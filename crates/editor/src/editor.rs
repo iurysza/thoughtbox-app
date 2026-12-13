@@ -580,6 +580,141 @@ impl Editor {
         }
     }
 
+    /// Word range containing `byte` (for double-click selection), staying within one line.
+    pub fn word_range_at(&self, byte: usize) -> Range<usize> {
+        let s = self.text.as_str();
+        if s.is_empty() {
+            return 0..0;
+        }
+        let line = self.line_range_at(byte);
+        let slice = &s[line.clone()];
+        if slice.is_empty() {
+            return line;
+        }
+        let rel = byte.saturating_sub(line.start).min(slice.len());
+        let rel = crate::chars::floor_boundary(slice, rel);
+        // Pick the character under or just before the click.
+        let picked = if rel < slice.len() {
+            slice[rel..].chars().next().map(|c| (rel, c))
+        } else {
+            slice.char_indices().next_back()
+        };
+        let Some((idx, ch)) = picked else {
+            return line;
+        };
+        let class = |c: char| -> u8 {
+            if crate::chars::is_word_char(c) || c == '_' || c == '\'' || c == '\u{2019}' {
+                1
+            } else if crate::chars::is_space(c) {
+                2
+            } else {
+                3
+            }
+        };
+        let target = class(ch);
+        let mut start = idx;
+        for (i, c) in slice[..idx].char_indices().rev() {
+            if class(c) != target {
+                break;
+            }
+            start = i;
+        }
+        let mut end = idx + ch.len_utf8();
+        for c in slice[end..].chars() {
+            if class(c) != target {
+                break;
+            }
+            end += c.len_utf8();
+        }
+        if target == 1 {
+            while let Some(c @ ('\'' | '\u{2019}')) = slice[start..end].chars().next() {
+                start += c.len_utf8();
+            }
+            while let Some(c @ ('\'' | '\u{2019}')) = slice[start..end].chars().next_back() {
+                end -= c.len_utf8();
+            }
+            if start >= end {
+                (start, end) = (idx, idx + ch.len_utf8());
+            }
+        }
+        (line.start + start)..(line.start + end)
+    }
+
+    /// Byte range of the block/paragraph containing `byte` (for triple-click selection).
+    pub fn line_range_at(&self, byte: usize) -> Range<usize> {
+        let clamped = crate::chars::floor_boundary(&self.text, byte);
+        for line in self.lines() {
+            if clamped <= line.range.end {
+                return line.range;
+            }
+        }
+        self.text.len()..self.text.len()
+    }
+
+    /// Previous macOS word boundary (Option+Left / Option+Backspace).
+    pub fn prev_word_boundary(&self, byte: usize) -> usize {
+        let s = self.text.as_str();
+        let mut at = crate::chars::floor_boundary(s, byte);
+        if at == 0 {
+            return 0;
+        }
+        // If right after a newline, cross that single newline.
+        if s[..at].ends_with('\n') {
+            return at - 1;
+        }
+        // Skip spaces/punctuation backwards, then skip word chars backwards.
+        let mut iter = s[..at].char_indices().rev().peekable();
+        while let Some(&(i, c)) = iter.peek() {
+            if c == '\n' {
+                return at;
+            }
+            if crate::chars::is_word_char(c) || c == '_' {
+                break;
+            }
+            at = i;
+            iter.next();
+        }
+        while let Some(&(i, c)) = iter.peek() {
+            if !(crate::chars::is_word_char(c) || c == '_') {
+                break;
+            }
+            at = i;
+            iter.next();
+        }
+        at
+    }
+
+    /// Next macOS word boundary (Option+Right / Option+Delete).
+    pub fn next_word_boundary(&self, byte: usize) -> usize {
+        let s = self.text.as_str();
+        let mut at = crate::chars::floor_boundary(s, byte);
+        if at >= s.len() {
+            return s.len();
+        }
+        if s[at..].starts_with('\n') {
+            return at + 1;
+        }
+        let mut iter = s[at..].char_indices().peekable();
+        while let Some(&(rel, c)) = iter.peek() {
+            if c == '\n' {
+                return at + rel;
+            }
+            if crate::chars::is_word_char(c) || c == '_' {
+                break;
+            }
+            at += c.len_utf8();
+            iter.next();
+        }
+        let base = at;
+        for (rel, c) in s[base..].char_indices() {
+            if !(crate::chars::is_word_char(c) || c == '_') {
+                return base + rel;
+            }
+            at = base + rel + c.len_utf8();
+        }
+        at
+    }
+
     pub fn select_all(&mut self) {
         self.select(0..self.text.len());
     }
@@ -892,7 +1027,17 @@ impl Editor {
     /// Ctrl+Shift+A: makes the target a group (with the text there as its one version) and
     /// returns its id. A group of one is not saved until it has a second version.
     pub fn create_group(&mut self) -> Option<String> {
-        let target = self.target()?;
+        self.create_group_inner(None)
+    }
+
+    /// Creates or resolves an alternative group at the current caret/selection for a specific scope.
+    pub fn create_group_with_scope(&mut self, scope: Scope) -> Option<String> {
+        self.create_group_inner(Some(scope))
+    }
+
+    fn create_group_inner(&mut self, force_scope: Option<Scope>) -> Option<String> {
+        let (s, e) = self.selection_for_target();
+        let target = blocks::resolve_target(&self.blocks, &self.groups, s, e, force_scope)?;
         if let Some(vid) = target.vid {
             return Some(vid);
         }
@@ -922,6 +1067,66 @@ impl Editor {
             };
         });
         Some(made)
+    }
+
+    /// Releases a single-variant group so closing or rescoping the panel leaves no orphan group.
+    pub fn release_singleton_group(&mut self, id: &str) -> bool {
+        let Some(group) = self.groups.get(id) else {
+            return false;
+        };
+        if group.variants.len() > 1 {
+            return false;
+        }
+        let id_owned = id.to_string();
+        self.change(None, false, |d| {
+            d.groups.remove(&id_owned);
+            for block in &mut d.blocks {
+                if block.vid.as_deref() == Some(id_owned.as_str()) {
+                    block.vid = None;
+                }
+                for run in &mut block.runs {
+                    if run.vid.as_deref() == Some(id_owned.as_str()) {
+                        run.vid = None;
+                    }
+                }
+            }
+        });
+        true
+    }
+
+    /// Edits the text of version `index` in group `id` live; if it's active, updates the page.
+    pub fn edit_variant(&mut self, id: &str, index: usize, text: &str) -> bool {
+        let value = crate::chars::trim(text);
+        if value.is_empty() {
+            return false;
+        }
+        let Some(group) = self.groups.get(id) else {
+            return false;
+        };
+        if index >= group.variants.len() || group.variants[index] == value {
+            return false;
+        }
+        if group
+            .variants
+            .iter()
+            .enumerate()
+            .any(|(i, other)| i != index && other == value)
+        {
+            return false;
+        }
+        let is_active = group.active == index;
+        let agree = group.scope == Scope::Word;
+        let key = format!("edit:{id}:{index}");
+        let value_owned = value.to_string();
+        self.change(Some(&key), true, |d| {
+            if let Some(g) = d.groups.get_mut(id) {
+                g.set_text(index, &value_owned);
+            }
+            if is_active {
+                d.blocks = blocks::show_variant(&d.blocks, id, &value_owned, agree).0;
+            }
+        });
+        true
     }
 
     /// Adds a version to group `id` and shows it. Returns its index, or None when the text is

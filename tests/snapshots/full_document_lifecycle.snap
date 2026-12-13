@@ -1,0 +1,48 @@
+=== TEXT ===
+It is an experiment sentence.
+Note: Second line stays intact.
+=== SELECTION ===
+36..36 (words=9)
+=== ALTERNATIVES ===
+0mj5bjm: range=9..19 active=1/2 scope=Word
+=== REVIEWS ===
+rev-1 [Suggestion/Open] anchor=Some("b1:24..30 \"intact\" detached=false") body="Tighten ending" suggestion=Some("sharp")
+=== MARKDOWN ===
+It is an experiment sentence.
+Note: Second line intact.
+=== READABLE ===
+It is an experiment sentence.
+Note: Second line stays intact.
+
+<!-- overflow -->
+
+Cut paragraph saved for later.
+
+<!-- write_on {
+  "version": 1,
+  "html": "
+    <p>It is an <span data-vid="0mj5bjm">experiment</span> sentence.</p>
+    <p>Note: Second line <span data-ghost>stays</span> intact.</p>
+  ",
+  "groups": {
+    "0mj5bjm": {
+      "scope": "word",
+      "variants": [
+        "test",
+        "experiment"
+      ],
+      "active": 1
+    }
+  }
+} -->
+
+=== ENCODED ===
+It is an experiment sentence.
+Note: Second line stays intact.
+
+<!-- overflow -->
+
+Cut paragraph saved for later.
+
+<!-- write_on {"version":1,"html":"<p>It is an <span data-vid=\"0mj5bjm\">experiment</span> sentence.</p><p>Note: Second line <span data-ghost>stays</span> intact.</p>","groups":{"0mj5bjm":{"scope":"word","variants":["test","experiment"],"active":1}},"reviews":[{"id":"rev-1","kind":"suggestion","scope":"inline","body":"Tighten ending","status":"open","createdAt":1700000000000,"author":"reviewer","suggestion":"sharp","anchor":{"block":1,"start":24,"end":30,"quote":"intact","contentHash":"b799be1a","contextBefore":"Note: Second line stays ","contextAfter":"."}}]} -->
+

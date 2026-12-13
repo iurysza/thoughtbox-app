@@ -1,0 +1,1030 @@
+//! Native GPUI document editor entity ported from `refs/quiet-md/src/editor/{view,render}.rs`,
+//! driving the pure [`editor::Editor`] document model.
+//!
+//! Owns its own `FocusHandle`, `KeyContext` (`"Editor"` / `"EditorVim"`), `ListState`
+//! virtualized scrolling, `LayoutCache` hit-testing, multi-click/drag selection, IME
+//! (`EntityInputHandler`), and Thought Box inline marks.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use editor::{Editor, GroupSpan, Line, Span, VimLayout, VimMode, VisualItem, VisualLine};
+use gpui::{prelude::*, *};
+
+use super::text::{LayoutCache, LineBox, hit_test};
+use crate::anim::{CaretBlink, Easing, Tween};
+use crate::control::review::ReviewItem;
+use crate::design::motion;
+use crate::prefs::Prefs;
+use crate::studio::Suggestion;
+use crate::text_field::{from16, to16};
+
+/// Window-coordinate geometry of a painted whole-paragraph blockwise selection frame and rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockSelection {
+    pub frame: Bounds<Pixels>,
+    pub rail: Bounds<Pixels>,
+}
+
+/// Per-frame shaping & document-scan counters exposed on `UiSnapshot` for virtualization proofs.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    pub blocks_shaped: usize,
+    pub full_doc_scans: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct CachedDoc {
+    pub(super) rev: u64,
+    pub(super) lines: Rc<Vec<Line>>,
+    pub(super) spans: Rc<Vec<Span>>,
+    pub(super) groups: Rc<Vec<GroupSpan>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum EditorViewEvent {
+    Edited,
+    SelectionChanged,
+    ContextMenu { position: Point<Pixels> },
+    InvokeCommand(String),
+    CycleTone { from: String, to: String },
+    ClickedWhilePanelOpen,
+}
+
+/// Edit vs Read-only mode for [`EditorView`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorMode {
+    #[default]
+    Edit,
+    ReadOnly,
+}
+
+impl EditorMode {
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::ReadOnly)
+    }
+}
+
+/// Visibility of inline alternative underlines & dots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlternateMarks {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+impl AlternateMarks {
+    pub const fn is_shown(self) -> bool {
+        matches!(self, Self::Shown)
+    }
+}
+
+/// Caret visibility policy for [`EditorView`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaretVisibility {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+impl CaretVisibility {
+    pub const fn is_shown(self) -> bool {
+        matches!(self, Self::Shown)
+    }
+}
+
+/// Interactive rendering vs frozen single-frame `--smoke` PNG capture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderMode {
+    #[default]
+    Interactive,
+    SmokeSnapshot,
+}
+
+impl RenderMode {
+    pub const fn is_smoke_snapshot(self) -> bool {
+        matches!(self, Self::SmokeSnapshot)
+    }
+}
+
+/// Discriminated union for Lab overlays painted inside [`EditorView`].
+#[derive(Clone, Debug, Default)]
+pub enum EditorLabView {
+    #[default]
+    Closed,
+    Scanning {
+        started: Instant,
+    },
+    Active {
+        suggestions: Vec<Suggestion>,
+    },
+}
+
+#[derive(Clone, Default)]
+pub struct EditorViewOptions {
+    pub prefs: Prefs,
+    pub mode: EditorMode,
+    pub marks: AlternateMarks,
+    pub left_inset: f32,
+    pub right_inset: f32,
+    pub active_panel_vid: Option<String>,
+    pub panel_dim_t: f32,
+    pub reviews: Vec<ReviewItem>,
+    pub active_review: Option<String>,
+    pub lab: EditorLabView,
+    pub caret: CaretVisibility,
+    pub render_mode: RenderMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DragMode {
+    None,
+    Char,
+    Word(usize, usize),
+    Line(usize, usize),
+}
+
+#[derive(Clone)]
+pub(super) struct CachedBlockSpan {
+    start: usize,
+    end: usize,
+}
+
+struct CacheVimLayout<'a> {
+    cache: &'a LayoutCache,
+    blocks: &'a [CachedBlockSpan],
+    doc_text: &'a str,
+    half_page: usize,
+    wrapped_jk: bool,
+    char_width: f32,
+}
+
+impl VimLayout for CacheVimLayout<'_> {
+    fn block_lines(&mut self, block: usize) -> Vec<VisualLine> {
+        let Some(span) = self.blocks.get(block) else {
+            return Vec::new();
+        };
+        let map = self.cache.borrow();
+        let Some(layout) = map.get(&block) else {
+            return Vec::new();
+        };
+        let text = &self.doc_text[span.start..span.end];
+        let mut out = Vec::new();
+        for r in &layout.rows {
+            let mut items = Vec::new();
+            let slice_start = r.range.start.min(text.len());
+            let slice_end = r.range.end.min(text.len());
+            if slice_start <= slice_end {
+                for (rel, ch) in text[slice_start..slice_end].char_indices() {
+                    let byte_offset = slice_start + rel;
+                    let p0 = layout.position_for(byte_offset);
+                    let next_b = (byte_offset + ch.len_utf8()).min(slice_end);
+                    let p1 = layout.position_for(next_b);
+                    let left = f32::from(p0.x - layout.bounds.left());
+                    let width = if (f32::from(p1.y) - f32::from(p0.y)).abs() < 2.0 {
+                        f32::from(p1.x - p0.x).max(1.0)
+                    } else {
+                        self.char_width
+                    };
+                    items.push(VisualItem {
+                        offset: byte_offset,
+                        left,
+                        width,
+                    });
+                }
+            }
+            let left = items.first().map_or(0.0, |it| it.left);
+            out.push(VisualLine { left, items });
+        }
+        out
+    }
+
+    fn half_page_lines(&self) -> usize {
+        self.half_page.max(1)
+    }
+
+    fn wrapped_jk(&self) -> bool {
+        self.wrapped_jk
+    }
+}
+
+pub struct EditorView {
+    pub(super) focus: FocusHandle,
+    pub(super) doc: Editor,
+    pub(super) opts: EditorViewOptions,
+    pub(super) list: ListState,
+    pub(super) list_item_count: usize,
+    pub(super) cache: LayoutCache,
+    pub(super) block_spans: Vec<CachedBlockSpan>,
+    pub(super) anchor: Option<usize>,
+    pub(super) at_row_end: bool,
+    pub(super) drag: DragMode,
+    pub(super) drag_moved: bool,
+    pub(super) drag_pointer: Option<Point<Pixels>>,
+    pub(super) drag_scroll_task: Option<Task<()>>,
+    pub(super) hover: Option<usize>,
+    pub(super) marked: Option<Range<usize>>,
+    pub(super) ime_preedit_active: bool,
+    pub(super) blink: CaretBlink,
+    pub(super) blink_task: Option<Task<()>>,
+    pub(super) block_sel_anim: Tween,
+    pub(super) last_block_sel: Option<Range<usize>>,
+    pub(super) doc_rev: u64,
+    pub(super) cached_doc: Option<CachedDoc>,
+    #[cfg(feature = "test-support")]
+    pub(super) frame_blocks_shaped: Rc<Cell<usize>>,
+    #[cfg(feature = "test-support")]
+    pub(super) pending_doc_scans: usize,
+    #[cfg(feature = "test-support")]
+    pub(super) frame_full_doc_scans: usize,
+    pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
+}
+
+impl EventEmitter<EditorViewEvent> for EditorView {}
+
+fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
+    let m = ks.modifiers;
+    let key = match ks.key.as_str() {
+        "enter" => "Enter",
+        "escape" => "Escape",
+        "tab" => "Tab",
+        "space" => "Space",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "up" => "Up",
+        "down" => "Down",
+        "left" => "Left",
+        "right" => "Right",
+        "home" => "Home",
+        "end" => "End",
+        other => other,
+    };
+    if !m.control && !m.platform && !m.alt {
+        if let Some(ch) = ks.key_char.as_deref().filter(|s| s.chars().count() == 1) {
+            return ch.to_string();
+        }
+        if m.shift && key.chars().count() == 1 {
+            return key.to_uppercase();
+        }
+        if m.shift {
+            return format!("Shift+{key}");
+        }
+        return key.to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if m.control {
+        parts.push("Ctrl");
+    }
+    if m.platform {
+        parts.push("Cmd");
+    }
+    if m.alt {
+        parts.push("Alt");
+    }
+    if m.shift {
+        parts.push("Shift");
+    }
+    parts.push(key);
+    parts.join("+")
+}
+
+impl EditorView {
+    pub fn new(doc: Editor, opts: EditorViewOptions, cx: &mut Context<Self>) -> Self {
+        let block_count = doc.lines().len().max(1);
+        // Item 0 = top spacer (18vh), Items 1..=N = blocks, Item N+1 = bottom spacer (45vh)
+        let total = block_count + 2;
+        Self {
+            focus: cx.focus_handle(),
+            doc,
+            opts,
+            list: ListState::new(total, ListAlignment::Top, px(240.0)),
+            list_item_count: total,
+            cache: Rc::new(RefCell::new(HashMap::new())),
+            block_spans: Vec::new(),
+            anchor: None,
+            at_row_end: false,
+            drag: DragMode::None,
+            drag_moved: false,
+            drag_pointer: None,
+            drag_scroll_task: None,
+            hover: None,
+            marked: None,
+            ime_preedit_active: false,
+            blink: CaretBlink::new_at(cx.background_executor().now()),
+            blink_task: None,
+            block_sel_anim: Tween::settled_at(1.0, cx.background_executor().now()),
+            last_block_sel: None,
+            doc_rev: 1,
+            cached_doc: None,
+            #[cfg(feature = "test-support")]
+            frame_blocks_shaped: Rc::new(Cell::new(0)),
+            #[cfg(feature = "test-support")]
+            pending_doc_scans: 0,
+            #[cfg(feature = "test-support")]
+            frame_full_doc_scans: 0,
+            block_selection_geom: Rc::new(Cell::new(None)),
+        }
+    }
+
+    pub fn is_focused(&self, w: &Window) -> bool {
+        self.focus.is_focused(w)
+    }
+
+    pub fn focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w, cx);
+        self.blink.reset_at(cx.background_executor().now());
+        cx.notify();
+    }
+
+    pub fn doc(&self) -> &Editor {
+        &self.doc
+    }
+
+    pub fn doc_mut(&mut self) -> &mut Editor {
+        self.doc_rev = self.doc_rev.wrapping_add(1);
+        &mut self.doc
+    }
+
+    pub(super) fn ensure_doc_cache(&mut self) -> CachedDoc {
+        if let Some(cached) = &self.cached_doc
+            && cached.rev == self.doc_rev
+        {
+            return cached.clone();
+        }
+        let lines = Rc::new(self.doc.lines());
+        let spans = Rc::new(self.doc.spans());
+        let groups = Rc::new(self.doc.alternatives());
+        self.block_spans = lines
+            .iter()
+            .map(|l| CachedBlockSpan {
+                start: l.range.start,
+                end: l.range.end,
+            })
+            .collect();
+        let wanted = self.block_spans.len().max(1) + 2;
+        if wanted != self.list_item_count {
+            self.list.splice(0..self.list_item_count, wanted);
+            self.list_item_count = wanted;
+        }
+        #[cfg(feature = "test-support")]
+        {
+            self.pending_doc_scans += 1;
+        }
+        let cached = CachedDoc {
+            rev: self.doc_rev,
+            lines,
+            spans,
+            groups,
+        };
+        self.cached_doc = Some(cached.clone());
+        cached
+    }
+
+    pub fn set_options_silent(&mut self, opts: EditorViewOptions) {
+        self.opts = opts;
+    }
+
+    pub fn scroll_y(&self) -> f32 {
+        -f32::from(self.list.scroll_px_offset_for_scrollbar().y)
+    }
+
+    pub fn caret_offset(&self) -> usize {
+        self.caret_byte()
+    }
+
+    pub(super) fn compute_caret_alpha(&self, editor_focused: bool, now: Instant) -> f32 {
+        if self.opts.render_mode.is_smoke_snapshot() {
+            return 1.0;
+        }
+        if editor_focused && self.opts.caret.is_shown() && self.doc.selection().is_empty() {
+            self.blink.alpha(now)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn caret_alpha(&self, w: &Window, cx: &App) -> f32 {
+        let editor_focused = self.focus.is_focused(w) || self.opts.render_mode.is_smoke_snapshot();
+        self.compute_caret_alpha(editor_focused, cx.background_executor().now())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn frame_stats(&self) -> FrameStats {
+        FrameStats {
+            blocks_shaped: self.frame_blocks_shaped.get(),
+            full_doc_scans: self.frame_full_doc_scans,
+        }
+    }
+
+    /// Returns the exact frame + rail bounds painted by [`EditorView`] for a whole-paragraph
+    /// blockwise selection, or `None` for word/character pill selections.
+    pub fn block_selection(&self) -> Option<BlockSelection> {
+        self.block_selection_geom.get()
+    }
+
+    /// True while the 95 ms ease-out block-selection frame/rail animation is in flight
+    /// (always false during active pointer dragging and in smoke-snapshot mode).
+    pub fn is_selection_animating(&self, cx: &App) -> bool {
+        !self.opts.render_mode.is_smoke_snapshot()
+            && !self.drag_moved
+            && self
+                .block_sel_anim
+                .is_active_at(cx.background_executor().now())
+    }
+
+    pub(super) fn sync_block_selection_anim(
+        &mut self,
+        lines: &[Line],
+        now: Instant,
+        w: &mut Window,
+    ) -> f32 {
+        let sel = self.doc.selection();
+        let vim_line = matches!(self.doc.vim_mode(), VimMode::VisualLine);
+        let current_block_sel = if sel.is_empty() {
+            None
+        } else {
+            let has_full_block = lines.iter().any(|b| {
+                let len = b.range.end.saturating_sub(b.range.start);
+                vim_line || (sel.start <= b.range.start && sel.end >= b.range.end && len > 0)
+            });
+            has_full_block.then_some(sel)
+        };
+        if self.opts.render_mode.is_smoke_snapshot() || self.drag_moved {
+            self.last_block_sel = current_block_sel;
+            self.block_sel_anim.set_settled_at(1.0, now);
+            return 1.0;
+        }
+        if current_block_sel != self.last_block_sel {
+            self.last_block_sel = current_block_sel.clone();
+            if current_block_sel.is_some() {
+                self.block_sel_anim.set_settled_at(0.0, now);
+                self.block_sel_anim.animate_to_at(
+                    1.0,
+                    motion::SELECTION_FRAME,
+                    Easing::EaseOut,
+                    now,
+                );
+            } else {
+                self.block_sel_anim.set_settled_at(1.0, now);
+            }
+        }
+        if self.block_sel_anim.is_active_at(now) {
+            w.request_animation_frame();
+        }
+        self.block_sel_anim.value_at(now)
+    }
+
+    pub fn visible_lines(&self) -> Vec<LineBox> {
+        let map = self.cache.borrow();
+        let mut keys: Vec<usize> = map.keys().copied().collect();
+        keys.sort_unstable();
+        let mut out = Vec::new();
+        for bi in keys {
+            if let Some(layout) = map.get(&bi) {
+                for row in &layout.rows {
+                    out.push(LineBox {
+                        origin: point(layout.bounds.origin.x, layout.bounds.origin.y + row.y),
+                        size: size(layout.bounds.size.width, row.h),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn simulate_ime_mark(&mut self, preedit: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.replace_and_mark_text_in_range(None, preedit, None, w, cx);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn simulate_ime_commit(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
+        self.replace_text_in_range(None, text, w, cx);
+    }
+
+    pub(super) fn apply_drag_at(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let (i, row_end) = self.hit_doc(pos);
+        match self.drag {
+            DragMode::Char => {
+                self.go(i, true, row_end, cx);
+            }
+            DragMode::Word(a, b) => {
+                let wr = self.doc.word_range_at(i);
+                let lo = a.min(wr.start);
+                let hi = b.max(wr.end);
+                self.anchor = Some(if i < a { b } else { a });
+                self.doc.select(lo..hi);
+                cx.emit(EditorViewEvent::SelectionChanged);
+                cx.notify();
+            }
+            DragMode::Line(a, b) => {
+                let lr = self.doc.line_range_at(i);
+                let lo = a.min(lr.start);
+                let hi = b.max(lr.end);
+                self.anchor = Some(if i < a { b } else { a });
+                self.doc.select(lo..hi);
+                cx.emit(EditorViewEvent::SelectionChanged);
+                cx.notify();
+            }
+            DragMode::None => {}
+        }
+    }
+
+    pub(super) fn update_drag_autoscroll(
+        &mut self,
+        pos: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drag_pointer = Some(pos);
+        let vh = f32::from(w.viewport_size().height);
+        let py = f32::from(pos.y);
+        let edge_delta = if py < 64.0 {
+            Some(-18.0_f32)
+        } else if py > vh - 64.0 {
+            Some(18.0_f32)
+        } else {
+            None
+        };
+        let Some(step) = edge_delta else {
+            self.drag_scroll_task = None;
+            return;
+        };
+        self.list.scroll_by(px(step));
+        if self.drag_scroll_task.is_none() {
+            self.drag_scroll_task = Some(cx.spawn_in(w, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                    let keep_going = this
+                        .update_in(cx, |ed, w, cx| {
+                            if ed.drag == DragMode::None {
+                                ed.drag_scroll_task = None;
+                                return false;
+                            }
+                            let Some(ptr) = ed.drag_pointer else {
+                                ed.drag_scroll_task = None;
+                                return false;
+                            };
+                            let vh = f32::from(w.viewport_size().height);
+                            let py = f32::from(ptr.y);
+                            let step = if py < 64.0 {
+                                -18.0_f32
+                            } else if py > vh - 64.0 {
+                                18.0_f32
+                            } else {
+                                ed.drag_scroll_task = None;
+                                return false;
+                            };
+                            ed.list.scroll_by(px(step));
+                            ed.apply_drag_at(ptr, cx);
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    pub(super) fn stop_drag_autoscroll(&mut self) {
+        self.drag = DragMode::None;
+        self.drag_moved = false;
+        self.drag_pointer = None;
+        self.drag_scroll_task = None;
+    }
+
+    pub fn caret_window_position(&self) -> Option<Point<Pixels>> {
+        let byte = self.caret_byte();
+        let (bi, local) = self.block_local(byte)?;
+        let map = self.cache.borrow();
+        let layout = map.get(&bi)?;
+        Some(if self.at_row_end {
+            layout.position_at_row_end(local)
+        } else {
+            layout.position_for(local)
+        })
+    }
+
+    pub fn reveal_caret(&mut self) {
+        let byte = self.caret_byte();
+        if let Some((bi, _)) = self.block_local(byte) {
+            self.list.scroll_to_reveal_item(bi + 1);
+        }
+    }
+
+    pub fn replace_selection(
+        &mut self,
+        range: Option<Range<usize>>,
+        s: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let marked = self.marked.take();
+        if let Some(r) = range.map(|r| from16(self.doc.text(), r)).or(marked) {
+            self.doc.select(r);
+        }
+        self.doc.insert(s);
+        self.anchor = None;
+        self.at_row_end = false;
+        self.hover = None;
+        self.blink.reset_at(cx.background_executor().now());
+        self.sync_list_len();
+        self.reveal_caret();
+        cx.emit(EditorViewEvent::Edited);
+        cx.notify();
+    }
+
+    pub fn sync_list_len(&mut self) {
+        self.doc_rev = self.doc_rev.wrapping_add(1);
+        drop(self.ensure_doc_cache());
+    }
+
+    pub(super) fn caret_byte(&self) -> usize {
+        let r = self.doc.selection();
+        if self.anchor == Some(r.end) && !r.is_empty() {
+            r.start
+        } else {
+            r.end
+        }
+    }
+
+    fn block_local(&self, byte: usize) -> Option<(usize, usize)> {
+        if self.block_spans.is_empty() {
+            let lines = self.doc.lines();
+            for (i, l) in lines.iter().enumerate() {
+                if byte >= l.range.start && byte <= l.range.end {
+                    return Some((i, byte - l.range.start));
+                }
+            }
+            return None;
+        }
+        for (i, s) in self.block_spans.iter().enumerate() {
+            if byte >= s.start && byte <= s.end {
+                return Some((i, byte - s.start));
+            }
+        }
+        self.block_spans
+            .last()
+            .map(|s| (self.block_spans.len() - 1, s.end - s.start))
+    }
+
+    pub(super) fn hit_doc(&self, p: Point<Pixels>) -> (usize, bool) {
+        let Some((bi, local, row_end)) = hit_test(&self.cache, p) else {
+            return (0, false);
+        };
+        if let Some(span) = self.block_spans.get(bi) {
+            let raw = (span.start + local).min(span.end);
+            (self.doc.text().floor_char_boundary(raw), row_end)
+        } else {
+            (0, false)
+        }
+    }
+
+    pub(super) fn go(&mut self, i: usize, extend: bool, row_end: bool, cx: &mut Context<Self>) {
+        let i = self
+            .doc
+            .text()
+            .floor_char_boundary(i.min(self.doc.text().len()));
+        let a = if extend {
+            *self.anchor.get_or_insert(self.doc.selection().start)
+        } else {
+            self.anchor = None;
+            i
+        };
+        self.at_row_end = row_end;
+        self.doc.select(a.min(i)..a.max(i));
+        self.blink.reset_at(cx.background_executor().now());
+        self.reveal_caret();
+        cx.emit(EditorViewEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    pub(super) fn try_hover_cycle(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
+        let Some(h) = self.hover else {
+            return false;
+        };
+        if self.opts.mode.is_read_only() || !self.opts.marks.is_shown() {
+            return false;
+        }
+        let saved = self.doc.selection();
+        let prev_text = self
+            .doc
+            .alternatives()
+            .into_iter()
+            .find(|g| g.range.start <= h && h < g.range.end)
+            .and_then(|g| {
+                self.doc
+                    .groups()
+                    .get(&g.id)
+                    .map(|gr| gr.shown().to_string())
+            });
+        self.doc.select(h..h);
+        if self.doc.cycle(delta) {
+            let next_start = self.doc.selection().start;
+            self.hover = Some(next_start);
+            if let Some(from) = prev_text
+                && let Some(g) = self
+                    .doc
+                    .alternatives()
+                    .into_iter()
+                    .find(|g| g.range.start <= next_start && next_start <= g.range.end)
+                && let Some(gr) = self.doc.groups().get(&g.id)
+            {
+                cx.emit(EditorViewEvent::CycleTone {
+                    from,
+                    to: gr.shown().to_string(),
+                });
+            }
+            self.sync_list_len();
+            cx.emit(EditorViewEvent::Edited);
+            cx.notify();
+            return true;
+        }
+        self.doc.select(saved);
+        false
+    }
+
+    pub(super) fn move_vertical(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
+        let byte = self.caret_byte();
+        let target: Option<(usize, bool)> = (|| {
+            let (bi, local) = self.block_local(byte)?;
+            let map = self.cache.borrow();
+            let cur_layout = map.get(&bi)?;
+            let ri = cur_layout.row_index_for_caret(local, self.at_row_end);
+            let cur_pos = if self.at_row_end {
+                cur_layout.position_at_row_end(local)
+            } else {
+                cur_layout.position_for(local)
+            };
+            if down {
+                if ri + 1 < cur_layout.rows.len() {
+                    let (ix, end) = cur_layout.caret_in_row(ri + 1, cur_pos.x);
+                    return Some((self.block_spans[bi].start + ix, end));
+                }
+                let next_bi = bi + 1;
+                if next_bi < self.block_spans.len() {
+                    if let Some(nl) = map.get(&next_bi)
+                        && !nl.rows.is_empty()
+                    {
+                        let (ix, end) = nl.caret_in_row(0, cur_pos.x);
+                        return Some((self.block_spans[next_bi].start + ix, end));
+                    }
+                    return Some((self.block_spans[next_bi].start, false));
+                }
+            } else {
+                if ri > 0 {
+                    let (ix, end) = cur_layout.caret_in_row(ri - 1, cur_pos.x);
+                    return Some((self.block_spans[bi].start + ix, end));
+                }
+                if bi > 0 {
+                    let prev_bi = bi - 1;
+                    if let Some(pl) = map.get(&prev_bi)
+                        && !pl.rows.is_empty()
+                    {
+                        let (ix, end) = pl.caret_in_row(pl.rows.len() - 1, cur_pos.x);
+                        return Some((self.block_spans[prev_bi].start + ix, end));
+                    }
+                    return Some((self.block_spans[prev_bi].end, false));
+                }
+            }
+            None
+        })();
+
+        if let Some((ix, end)) = target {
+            self.go(ix, extend, end, cx);
+        }
+    }
+
+    pub(super) fn handle_key_down(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.marked.is_some() {
+            return;
+        }
+        // Configurable Thought Box keybindings (Cmd+B, Ctrl+Shift+A, Cmd+K, etc.).
+        if let Some(chord) = crate::keystroke_to_chord(&e.keystroke)
+            && let Some(command) = self
+                .opts
+                .prefs
+                .keybindings
+                .command_for(&chord)
+                .map(str::to_string)
+            && !(command == "text.tab"
+                && matches!(
+                    self.doc.vim_mode(),
+                    VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+                ))
+        {
+            self.hover = None;
+            cx.emit(EditorViewEvent::InvokeCommand(command));
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+
+        // Vim Normal / Visual / VisualLine (and Escape from Insert).
+        if self.doc.vim_mode() != VimMode::Off {
+            let vim_chord = keystroke_to_vim_chord(&e.keystroke);
+            let is_escape_from_insert =
+                self.doc.vim_mode() == VimMode::Insert && vim_chord == "Escape";
+            if self.doc.vim_mode() != VimMode::Insert || is_escape_from_insert {
+                let half_page = (f32::from(w.viewport_size().height) * 0.5
+                    / self.opts.prefs.line_height().max(12.0))
+                .round()
+                .max(1.0) as usize;
+                let doc_text = self.doc.text().to_string();
+                let spans = self.block_spans.clone();
+                let mut layout = CacheVimLayout {
+                    cache: &self.cache,
+                    blocks: &spans,
+                    doc_text: &doc_text,
+                    half_page,
+                    wrapped_jk: self.opts.prefs.vim_wrapped_lines,
+                    char_width: self.opts.prefs.font_size * 0.6,
+                };
+                if self.doc.key_with_layout(&vim_chord, &mut layout) {
+                    self.sync_list_len();
+                    cx.emit(EditorViewEvent::Edited);
+                } else {
+                    cx.emit(EditorViewEvent::SelectionChanged);
+                }
+                self.blink.reset_at(cx.background_executor().now());
+                self.reveal_caret();
+                self.hover = None;
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl EntityInputHandler for EditorView {
+    fn text_for_range(
+        &mut self,
+        r: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let s = self.doc.text();
+        let br = from16(s, r);
+        *actual = Some(to16(s, br.clone()));
+        Some(s[br].to_owned())
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.doc.text().encode_utf16().count())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let sel = self.doc.selection();
+        Some(UTF16Selection {
+            range: to16(self.doc.text(), sel.clone()),
+            reversed: self.anchor == Some(sel.end) && !sel.is_empty(),
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.clone().map(|r| to16(self.doc.text(), r))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.marked = None;
+        self.ime_preedit_active = false;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.doc.vim_mode(),
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        ) {
+            return;
+        }
+        // If committing over an active IME preedit, roll back ONLY the isolated transient
+        // preedit undo group so prior typing stays intact and the commit is its own undo step.
+        let was_ime_preedit = self.ime_preedit_active && r.is_none();
+        if was_ime_preedit {
+            self.doc.undo();
+            self.ime_preedit_active = false;
+            self.marked = None;
+            if s.is_empty() {
+                self.anchor = None;
+                self.at_row_end = false;
+                self.hover = None;
+                self.blink.reset_at(cx.background_executor().now());
+                self.sync_list_len();
+                self.reveal_caret();
+                cx.notify();
+                return;
+            }
+            self.doc.break_undo_group();
+        }
+        self.replace_selection(r, s, cx);
+        if was_ime_preedit {
+            self.doc.break_undo_group();
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        sel: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.doc.vim_mode(),
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        ) {
+            return;
+        }
+        // Roll back any previous isolated transient preedit step without touching earlier
+        // typing; separate the new preedit with `break_undo_group()`, disable autoformat,
+        // and never emit Edited/sound while composing.
+        if self.ime_preedit_active && r.is_none() {
+            self.doc.undo();
+            self.marked = None;
+            self.ime_preedit_active = false;
+        }
+        if let Some(range) = r.map(|r| from16(self.doc.text(), r)) {
+            self.doc.select(range);
+        }
+        let start = self.doc.selection().start;
+        if !s.is_empty() {
+            self.doc.break_undo_group();
+            let prev_autoformat = self.doc.autoformat_enabled();
+            self.doc.set_autoformat(false);
+            self.doc.insert(s);
+            self.doc.set_autoformat(prev_autoformat);
+            self.doc.break_undo_group();
+        }
+        let end = start + s.len();
+        self.anchor = None;
+        self.at_row_end = false;
+        self.hover = None;
+        self.blink.reset_at(cx.background_executor().now());
+        self.sync_list_len();
+        self.reveal_caret();
+        self.marked = (!s.is_empty()).then_some(start..end);
+        self.ime_preedit_active = !s.is_empty();
+        if let Some(sel16) = sel {
+            let br = from16(s, sel16);
+            self.doc.select(start + br.start..start + br.end);
+        }
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        r: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let br = from16(self.doc.text(), r);
+        let (bi, local_a) = self.block_local(br.start)?;
+        let (_, local_b) = self.block_local(br.end)?;
+        let map = self.cache.borrow();
+        let layout = map.get(&bi)?;
+        let p0 = layout.position_for(local_a);
+        let p1 = layout.position_for(local_b);
+        Some(Bounds::new(
+            p0,
+            size((p1.x - p0.x).max(px(1.0)), layout.line_height),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        p: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let (i, _) = self.hit_doc(p);
+        Some(to16(self.doc.text(), i..i).start)
+    }
+}

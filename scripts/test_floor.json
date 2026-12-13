@@ -1,0 +1,12 @@
+{
+  "comment": "Ratcheted minimum passing test counts for ./pilot verify. Counts may only grow unless the lead approves.",
+  "min_total_passed": 312,
+  "steps": {
+    "unit": 184,
+    "editor": 91,
+    "snapshots": 3,
+    "cli": 11,
+    "ui": 22,
+    "smoke": 1
+  }
+}

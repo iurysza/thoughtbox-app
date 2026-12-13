@@ -1,0 +1,34 @@
+//! Native GPUI editor view layer ported from `refs/quiet-md/src/editor/`,
+//! driving the pure [`editor::Editor`] document model.
+
+pub mod bidi;
+pub mod keymap;
+mod render;
+pub mod text;
+pub mod view;
+
+#[cfg(feature = "test-support")]
+pub use view::FrameStats;
+pub use view::{
+    AlternateMarks, BlockSelection, CaretVisibility, EditorLabView, EditorMode, EditorView,
+    EditorViewEvent, EditorViewOptions, RenderMode,
+};
+
+/// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI.
+pub fn load_fonts(cx: &mut gpui::App) {
+    let fonts: &[&'static [u8]] = &[
+        include_bytes!("../../assets/fonts/IBMPlexMono-Regular.ttf"),
+        include_bytes!("../../assets/fonts/IBMPlexMono-Bold.ttf"),
+        include_bytes!("../../assets/fonts/IBMPlexMono-Italic.ttf"),
+        include_bytes!("../../assets/fonts/IBMPlexMono-BoldItalic.ttf"),
+        include_bytes!("../../assets/fonts/Caveat-Variable.ttf"),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(
+        fonts
+            .iter()
+            .map(|f| std::borrow::Cow::Borrowed(*f))
+            .collect(),
+    ) {
+        eprintln!("thoughtbox: failed to load bundled writing fonts: {err}");
+    }
+}

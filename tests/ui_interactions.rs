@@ -1,0 +1,1653 @@
+//! Headless GPUI interactive E2E tests driven exclusively through real input events
+//! (`VisualTestContext`) and verified through the public `thoughtbox` seam (`UiSnapshot`).
+//!
+//! Test oracle: `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` (source-cited spec of
+//! `/Users/developer/dev/oss/thoughtbox-app`). One test per behavioural rule, named
+//! after the rule, covering defects D1–D5, focus/key routing, motion timings, IME,
+//! and large-document virtualization. Every test asserts a positive side effect so it
+//! cannot pass vacuously if input events are dropped.
+
+use std::time::Duration;
+
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+};
+use thoughtbox::app::test_support::{self, OutsideEffect};
+use thoughtbox::app::{self, Launch};
+use thoughtbox::prefs::Prefs;
+use thoughtbox::state::{ActiveDrawer, ActiveOverlay, FocusTarget};
+use thoughtbox::{UiSnapshot, Workspace};
+
+fn open_test_workspace_with_prefs(
+    cx: &mut TestAppContext,
+    markdown: &str,
+    prefs: Prefs,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    cx.update(app::init);
+    let handle = cx
+        .update(|app_cx| {
+            app::open_window(
+                app_cx,
+                Launch {
+                    markdown: markdown.to_string(),
+                    prefs,
+                    size: size(px(1280.0), px(807.0)),
+                },
+            )
+        })
+        .expect("hermetic test workspace window should open");
+    let vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+fn open_test_workspace(
+    cx: &mut TestAppContext,
+    markdown: &str,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    open_test_workspace_with_prefs(cx, markdown, Prefs::default())
+}
+
+fn snap(vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>) -> UiSnapshot {
+    handle
+        .update(vcx, |view, window, app_cx| view.snapshot(window, app_cx))
+        .expect("workspace window should remain open")
+}
+
+fn ime_mark(vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>, preedit: &str) {
+    handle
+        .update(vcx, |ws, window, app_cx| {
+            test_support::ime_mark(ws, preedit, window, app_cx);
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+}
+
+fn ime_commit(vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>, text: &str) {
+    handle
+        .update(vcx, |ws, window, app_cx| {
+            test_support::ime_commit(ws, text, window, app_cx);
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+}
+
+fn recorded_effects(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+) -> Vec<OutsideEffect> {
+    handle
+        .update(vcx, |ws, _window, app_cx| {
+            test_support::recorded_effects(ws, app_cx)
+        })
+        .expect("workspace window should remain open")
+}
+
+fn click_at(
+    vcx: &mut VisualTestContext,
+    pos: Point<Pixels>,
+    click_count: usize,
+    modifiers: Modifiers,
+) {
+    vcx.simulate_event(MouseDownEvent {
+        position: pos,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position: pos,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+    });
+    vcx.run_until_parked();
+}
+
+fn scroll_at(vcx: &mut VisualTestContext, pos: Point<Pixels>, dy: f32) {
+    vcx.simulate_event(ScrollEvent {
+        position: pos,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    });
+    vcx.run_until_parked();
+}
+
+fn advance_ms(vcx: &mut VisualTestContext, ms: u64) {
+    vcx.cx
+        .background_executor
+        .advance_clock(Duration::from_millis(ms));
+    vcx.run_until_parked();
+}
+
+fn long_document() -> String {
+    (1..=45)
+        .map(|i| format!("Paragraph {i}: The quick brown fox jumps over the lazy dog."))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn n_paragraph_document(paragraphs: usize) -> String {
+    // Each paragraph has 50 words (so 1,000 paragraphs = 50,000 words).
+    let sentence = "one two three four five six seven eight nine ten \
+                    eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty \
+                    twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight twentynine thirty \
+                    thirtyone thirtytwo thirtythree thirtyfour thirtyfive thirtysix thirtyseven thirtyeight thirtynine forty \
+                    fortyone fortytwo fortythree fortyfour fortyfive fortysix fortyseven fortyeight fortynine";
+    (1..=paragraphs)
+        .map(|i| format!("P{i:04} {sentence}"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn fifty_thousand_word_document() -> String {
+    n_paragraph_document(1000)
+}
+
+// ============================================================================
+// D1: Overlay scroll isolation (ORIGINAL-BEHAVIOUR.md §4)
+// ============================================================================
+
+/// D1: First prove editor wheel-scroll works (non-zero offset), then open Command Palette
+/// (`Cmd+P`), wheel in both directions over the palette, and assert editor_scroll_y is
+/// unchanged while overlay_scroll_y is present and moves in both directions.
+#[gpui::test]
+fn d1_overlay_scroll_does_not_scroll_editor(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, &long_document());
+
+    // Negative control: editor wheel scroll actually moves editor_scroll_y first.
+    let initial = snap(&mut vcx, handle);
+    scroll_at(&mut vcx, point(px(640.0), px(400.0)), -220.0);
+    let scrolled_editor = snap(&mut vcx, handle);
+    assert!(
+        (scrolled_editor.editor_scroll_y - initial.editor_scroll_y).abs() > 1.0,
+        "precondition failed: editor wheel scroll did not move editor_scroll_y ({} -> {})",
+        initial.editor_scroll_y,
+        scrolled_editor.editor_scroll_y
+    );
+
+    // Open Command Palette via Cmd+P (ORIGINAL-BEHAVIOUR.md §1–2).
+    vcx.simulate_keystrokes("cmd-p");
+    let before = snap(&mut vcx, handle);
+    assert!(
+        matches!(before.overlay, ActiveOverlay::Palette(_)),
+        "expected Command Palette on cmd-p, got {:?}",
+        before.overlay
+    );
+    let y0 = before
+        .overlay_scroll_y
+        .expect("D1: Palette must expose overlay_scroll_y");
+
+    // Wheel down then up over the centered overlay list.
+    let center = point(px(640.0), px(360.0));
+    scroll_at(&mut vcx, center, -240.0);
+    let after_down = snap(&mut vcx, handle);
+    assert!(
+        (after_down.editor_scroll_y - before.editor_scroll_y).abs() < 0.01,
+        "D1 regression (wheel down): overlay scroll moved editor_scroll_y from {} to {}",
+        before.editor_scroll_y,
+        after_down.editor_scroll_y
+    );
+    let y1 = after_down
+        .overlay_scroll_y
+        .expect("D1: Palette lost overlay_scroll_y after wheel down");
+    assert!(
+        (y1 - y0).abs() > 0.5,
+        "D1 regression: overflowing palette did not scroll on wheel down ({y0} -> {y1})"
+    );
+
+    scroll_at(&mut vcx, center, 120.0);
+    let after_up = snap(&mut vcx, handle);
+    assert!(
+        (after_up.editor_scroll_y - before.editor_scroll_y).abs() < 0.01,
+        "D1 regression (wheel up): overlay scroll moved editor_scroll_y from {} to {}",
+        before.editor_scroll_y,
+        after_up.editor_scroll_y
+    );
+    let y2 = after_up
+        .overlay_scroll_y
+        .expect("D1: Palette lost overlay_scroll_y after wheel up");
+    assert!(
+        (y2 - y1).abs() > 0.5,
+        "D1 regression: overflowing palette did not scroll back on wheel up ({y1} -> {y2})"
+    );
+}
+
+// ============================================================================
+// D2: Word selection, triple-click (settled), and shift-click (§3)
+// ============================================================================
+
+/// D2: Double-click selects the word under the pointer.
+#[gpui::test]
+fn d2_double_click_selects_word(cx: &mut TestAppContext) {
+    let text = "Morning sunlight hits the desk.\n\nSecond paragraph stays below.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial
+        .visible_lines
+        .first()
+        .expect("at least one laid-out line must be visible");
+
+    let word_pos = point(
+        line0.origin.x + px(24.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, word_pos, 2, Modifiers::none());
+
+    let after_double = snap(&mut vcx, handle);
+    let selected_word = &after_double.markdown[after_double.selection.clone()];
+    assert_eq!(
+        selected_word, "Morning",
+        "D2 regression: double-click selected {selected_word:?} (range {:?})",
+        after_double.selection
+    );
+    assert!(
+        after_double.block_selection.is_none(),
+        "word selection must not paint blockwise frame/rail, got {:?}",
+        after_double.block_selection
+    );
+}
+
+/// D2 settled by live capture `oq2-triple-click-unit` (see `OPEN-QUESTIONS-ANSWERED.md`):
+/// triple-clicking inside a wrapped paragraph selects the entire `<p>` paragraph across all
+/// visual lines (not just one visual line) AND paints the blockwise frame + left rail.
+#[gpui::test]
+fn d2_triple_click_selects_unit(cx: &mut TestAppContext) {
+    let wrapped_para = "Morning sunlight hits the desk while the coffee cools. This paragraph wraps across multiple visual lines so triple-click proves whole-paragraph selection rather than a single visual line.";
+    let text = format!("{wrapped_para}\n\nSecond paragraph stays below.");
+    let (mut vcx, handle) = open_test_workspace(cx, &text);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    let pos = point(
+        line0.origin.x + px(24.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, pos, 3, Modifiers::none());
+    let after_triple = snap(&mut vcx, handle);
+    let selected = &after_triple.markdown[after_triple.selection.clone()];
+    assert_eq!(
+        selected, wrapped_para,
+        "D2 regression: triple-click must select the entire wrapped paragraph, got {selected:?} (range {:?})",
+        after_triple.selection
+    );
+    let block_sel = after_triple
+        .block_selection
+        .expect("D2 regression: triple-click whole-paragraph selection must populate block_selection (frame + rail)");
+    assert!(
+        block_sel.frame.size.width > px(0.0) && block_sel.frame.size.height > px(0.0),
+        "block_selection.frame must have non-zero area, got {:?}",
+        block_sel.frame
+    );
+    assert!(
+        block_sel.rail.size.width > px(0.0) && block_sel.rail.size.height > px(0.0),
+        "block_selection.rail must have non-zero area, got {:?}",
+        block_sel.rail
+    );
+    assert!(
+        block_sel.rail.size.width < block_sel.frame.size.width,
+        "block_selection.rail ({:?}) should be a narrow vertical bar relative to frame ({:?})",
+        block_sel.rail,
+        block_sel.frame
+    );
+}
+
+/// D2 companion: Shift-click extends the selection from the existing anchor.
+#[gpui::test]
+fn d2_shift_click_extends_selection(cx: &mut TestAppContext) {
+    let text = "Morning sunlight hits the desk.\n\nSecond paragraph stays below.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.visible_lines.len() >= 2,
+        "expected at least 2 visible lines"
+    );
+    let line0 = &initial.visible_lines[0];
+    let line1 = &initial.visible_lines[1];
+
+    // Anchor strictly mid-line so the resulting range selection is partial-block (not blockwise).
+    let start_pos = point(
+        line0.origin.x + px(48.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, start_pos, 1, Modifiers::none());
+    let anchored = snap(&mut vcx, handle);
+    assert!(
+        anchored.selection.is_empty(),
+        "single click should place a collapsed caret"
+    );
+    assert!(
+        anchored.caret > 0,
+        "mid-line click should place caret past offset 0, got {}",
+        anchored.caret
+    );
+
+    let extend_pos = point(
+        line1.origin.x + px(80.0),
+        line1.origin.y + line1.size.height * 0.5,
+    );
+    click_at(&mut vcx, extend_pos, 1, Modifiers::shift());
+    let extended = snap(&mut vcx, handle);
+
+    assert_eq!(
+        extended.selection.start, anchored.caret,
+        "shift-click should keep the original caret as anchor"
+    );
+    assert!(
+        extended.selection.end > extended.selection.start,
+        "shift-click should extend selection forward, got {:?}",
+        extended.selection
+    );
+    assert!(
+        extended.markdown[extended.selection.clone()].contains('\n'),
+        "shift-click into line 1 should span across the paragraph break"
+    );
+    assert!(
+        extended.block_selection.is_none(),
+        "partial-block shift-click range must not paint blockwise frame/rail, got {:?}",
+        extended.block_selection
+    );
+}
+
+// ============================================================================
+// D3: Drag stability & auto-scroll (ORIGINAL-BEHAVIOUR.md §3 & §5)
+// ============================================================================
+
+/// D3 + §5: Triple-click block selection activates the 95 ms selection frame/rail tween
+/// (`selection_animating == true` right away, `false` after > 95 ms), whereas drag-selecting
+/// across text keeps `selection_animating == false` throughout the drag and keeps laid-out
+/// line origins stable.
+#[gpui::test]
+fn d3_drag_selection_keeps_line_origins_stable_and_disables_frame_animation(
+    cx: &mut TestAppContext,
+) {
+    let text = "First line of calm prose.\n\nSecond line stays locked in place.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+
+    let before = snap(&mut vcx, handle);
+    assert!(
+        before.visible_lines.len() >= 2,
+        "expected at least 2 visible lines, got {}",
+        before.visible_lines.len()
+    );
+    let orig_positions: Vec<Point<Pixels>> =
+        before.visible_lines.iter().map(|l| l.origin).collect();
+
+    // Positive non-vacuity control: prove `selection_animating` actually fires on non-drag
+    // block selection (95 ms ease-out tween per ORIGINAL-BEHAVIOUR.md §3/§5) and settles.
+    let line0_pos = point(
+        before.visible_lines[0].origin.x + px(24.0),
+        before.visible_lines[0].origin.y + before.visible_lines[0].size.height * 0.5,
+    );
+    click_at(&mut vcx, line0_pos, 3, Modifiers::none());
+    let after_triple = snap(&mut vcx, handle);
+    assert!(
+        after_triple.block_selection.is_some(),
+        "triple-click should produce a blockwise selection before checking selection_animating"
+    );
+    assert!(
+        after_triple.selection_animating,
+        "§5 vacuity catch: triple-click block selection must start the 95ms selection_animating tween"
+    );
+    advance_ms(&mut vcx, 120);
+    let after_settle = snap(&mut vcx, handle);
+    assert!(
+        !after_settle.selection_animating,
+        "§5 regression: selection_animating must settle to false after > 95ms"
+    );
+
+    // Clear selection, then drag across both paragraphs: `selection_animating` must stay false.
+    let start_pos = point(
+        before.visible_lines[0].origin.x + px(2.0),
+        before.visible_lines[0].origin.y + before.visible_lines[0].size.height * 0.5,
+    );
+    let mid_pos = point(
+        before.visible_lines[0].origin.x + px(140.0),
+        before.visible_lines[0].origin.y + before.visible_lines[0].size.height * 0.5,
+    );
+    let end_pos = point(
+        before.visible_lines[1].origin.x + px(260.0),
+        before.visible_lines[1].origin.y + before.visible_lines[1].size.height * 0.5,
+    );
+
+    vcx.simulate_mouse_down(start_pos, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(mid_pos, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let during_mid = snap(&mut vcx, handle);
+    assert!(
+        !during_mid.selection.is_empty(),
+        "mid-drag must already have an active selection"
+    );
+
+    vcx.simulate_mouse_move(end_pos, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let during_end = snap(&mut vcx, handle);
+    assert!(
+        during_end.selection.len() > during_mid.selection.len(),
+        "drag into line 1 must extend selection ({} -> {})",
+        during_mid.selection.len(),
+        during_end.selection.len()
+    );
+
+    assert!(
+        !during_mid.selection_animating && !during_end.selection_animating,
+        "§5 regression: selection_animating must be off while dragging"
+    );
+
+    vcx.simulate_mouse_up(end_pos, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let after = snap(&mut vcx, handle);
+    assert_eq!(
+        after.selection, during_end.selection,
+        "mouse up should keep the final drag selection"
+    );
+
+    for (phase, s) in [
+        ("mid-drag", &during_mid),
+        ("end-drag", &during_end),
+        ("post-drag", &after),
+    ] {
+        let positions: Vec<Point<Pixels>> = s.visible_lines.iter().map(|l| l.origin).collect();
+        assert_eq!(
+            positions, orig_positions,
+            "D3 regression ({phase}): visible line origins shifted during drag selection"
+        );
+    }
+}
+
+/// D3 companion: Dragging past the bottom edge auto-scrolls the document, increasing
+/// editor_scroll_y while preserving line x-origin and shifting surviving lines by -scroll_delta.
+#[gpui::test]
+fn d3_drag_past_bottom_edge_auto_scrolls_smoothly(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, &long_document());
+
+    let before = snap(&mut vcx, handle);
+    let line0 = before
+        .visible_lines
+        .first()
+        .expect("at least one visible line");
+    let orig_x = f32::from(line0.origin.x);
+    let start_pos = point(
+        line0.origin.x + px(12.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    let bottom_edge = point(line0.origin.x + px(80.0), px(802.0));
+
+    vcx.simulate_mouse_down(start_pos, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(bottom_edge, MouseButton::Left, Modifiers::none());
+
+    // Advance enough ticks to confirm real auto-scroll while keeping overlapping lines in view.
+    for _ in 0..8 {
+        advance_ms(&mut vcx, 32);
+        if snap(&mut vcx, handle).editor_scroll_y - before.editor_scroll_y > 60.0 {
+            break;
+        }
+    }
+
+    let during = snap(&mut vcx, handle);
+    vcx.simulate_mouse_up(bottom_edge, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+
+    let scroll_delta = during.editor_scroll_y - before.editor_scroll_y;
+    assert!(
+        scroll_delta > 1.0,
+        "drag past bottom edge did not auto-scroll editor_scroll_y ({} -> {})",
+        before.editor_scroll_y,
+        during.editor_scroll_y
+    );
+    assert!(
+        !during.selection.is_empty(),
+        "auto-scrolling drag should maintain an active selection"
+    );
+    assert!(
+        !during.visible_lines.is_empty(),
+        "auto-scrolling drag must still render visible lines"
+    );
+    for l in &during.visible_lines {
+        assert!(
+            (f32::from(l.origin.x) - orig_x).abs() < 0.5,
+            "auto-scroll drag introduced horizontal line shift: {} -> {}",
+            orig_x,
+            f32::from(l.origin.x)
+        );
+    }
+
+    // Mandatory line-matching check: at least 3 surviving lines from `before` must appear in
+    // `during` shifted by `-scroll_delta` (±1.5 px y) with identical x (±0.5 px).
+    let mut matched = 0usize;
+    for b_line in &before.visible_lines {
+        let expected_y = f32::from(b_line.origin.y) - scroll_delta;
+        if let Some(d_match) = during
+            .visible_lines
+            .iter()
+            .find(|l| (f32::from(l.origin.y) - expected_y).abs() < 1.5)
+        {
+            assert!(
+                (f32::from(d_match.origin.x) - f32::from(b_line.origin.x)).abs() < 0.5,
+                "matched surviving line shifted horizontally: {} -> {}",
+                f32::from(b_line.origin.x),
+                f32::from(d_match.origin.x)
+            );
+            matched += 1;
+        }
+    }
+    assert!(
+        matched >= 3,
+        "D3 vacuity catch: expected >= 3 surviving lines shifted by -scroll_delta ({scroll_delta:.1}px), matched only {matched}"
+    );
+}
+
+// ============================================================================
+// D4: Real focus & key-routing model (ORIGINAL-BEHAVIOUR.md §1–2)
+// One test per rule, named after the rule, each with positive non-vacuity checks.
+// ============================================================================
+
+/// D4 rule: Palette receives typed query (`"exp"`), filters/navigates commands, swallows
+/// editor keys and non-native globals (`Cmd+S`, `Ctrl+Shift+D/C`, `Cmd+K`, `Ctrl+U`),
+/// executes the selected command on Enter (`Export` -> `Source`), and toggles closed on `Cmd+P`.
+#[gpui::test]
+fn palette_swallows_editor_keys_and_globals_except_native(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let before = snap(&mut vcx, handle);
+
+    vcx.simulate_keystrokes("cmd-p");
+    let opened = snap(&mut vcx, handle);
+    assert!(matches!(opened.overlay, ActiveOverlay::Palette(_)));
+    assert_ne!(
+        opened.focus,
+        FocusTarget::Editor,
+        "opening Palette must move focus out of Editor"
+    );
+
+    // Positive non-vacuity check: typed query must actually land in Palette state (not dropped).
+    vcx.simulate_input("exp");
+    let typed = snap(&mut vcx, handle);
+    match &typed.overlay {
+        ActiveOverlay::Palette(st) => {
+            assert_eq!(
+                st.query, "exp",
+                "D4 vacuity catch: typed query 'exp' did not reach Palette TextField (got {:?})",
+                st.query
+            );
+        }
+        other => panic!("expected Palette after typing query, got {other:?}"),
+    }
+
+    // Non-native globals (including Cmd+S) must be swallowed without leaving Palette or mutating editor.
+    vcx.simulate_keystrokes("cmd-s ctrl-shift-d ctrl-shift-c cmd-k ctrl-u");
+    let while_open = snap(&mut vcx, handle);
+    match &while_open.overlay {
+        ActiveOverlay::Palette(st) => {
+            assert_eq!(st.query, "exp", "global chords mutated Palette query");
+        }
+        other => panic!("global shortcut escaped Palette and changed overlay to {other:?}"),
+    }
+    assert_eq!(
+        while_open.drawer,
+        ActiveDrawer::None,
+        "global drawer shortcut fired while Palette was open"
+    );
+    assert_eq!(
+        while_open.markdown, before.markdown,
+        "typing inside Palette mutated editor markdown"
+    );
+    assert_eq!(
+        while_open.caret, before.caret,
+        "keys inside Palette moved editor caret"
+    );
+
+    // Positive check: Enter runs the filtered "Export" command -> opens Source overlay.
+    vcx.simulate_keystrokes("enter");
+    let after_enter = snap(&mut vcx, handle);
+    assert!(
+        matches!(after_enter.overlay, ActiveOverlay::Source(_)),
+        "Enter on Palette query 'exp' should execute Export (expected Source overlay, got {:?})",
+        after_enter.overlay
+    );
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+
+    // Spec §1: Cmd+P toggles Palette closed when already open.
+    vcx.simulate_keystrokes("cmd-p");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::Palette(_)
+    ));
+    vcx.simulate_keystrokes("cmd-p");
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::None,
+        "Cmd+P while Palette is open must close Palette (ORIGINAL-BEHAVIOUR.md §1)"
+    );
+}
+
+/// D4 rule: Closing Command Palette restores focus to the editor AND its exact prior selection.
+#[gpui::test]
+fn palette_close_restores_exact_selection(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(24.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    let before = snap(&mut vcx, handle);
+    assert!(
+        !before.selection.is_empty(),
+        "precondition failed: expected non-empty selection before opening palette"
+    );
+
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("a");
+    match snap(&mut vcx, handle).overlay {
+        ActiveOverlay::Palette(st) => {
+            assert_eq!(
+                st.query, "a",
+                "Palette must receive input before close-restore check"
+            );
+        }
+        other => panic!("expected Palette overlay, got {other:?}"),
+    }
+
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.overlay, ActiveOverlay::None);
+    assert_eq!(closed.focus, FocusTarget::Editor);
+    assert_eq!(
+        closed.selection, before.selection,
+        "closing Palette lost exact editor selection ({:?} != {:?})",
+        closed.selection, before.selection
+    );
+}
+
+/// D4 rule: Opening Overflow (`Ctrl+Shift+D`) does NOT move focus; typing still goes to the editor.
+#[gpui::test]
+fn overflow_open_does_not_move_focus_and_typing_goes_to_editor(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Keep typing here.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.drawer, ActiveDrawer::Overflow);
+    assert_eq!(
+        opened.focus,
+        FocusTarget::Editor,
+        "opening Overflow must not steal focus from Editor"
+    );
+
+    vcx.simulate_input("Now ");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Now "),
+        "typing while Overflow is open must still insert into the editor"
+    );
+}
+
+/// D4 rule: Opening Review (`Ctrl+Shift+C`) does NOT move focus away from the editor.
+#[gpui::test]
+fn review_open_does_not_move_focus(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Review drawer stays non-modal.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.drawer, ActiveDrawer::Review);
+    assert_eq!(
+        opened.focus,
+        FocusTarget::Editor,
+        "opening Review must not move focus away from Editor"
+    );
+
+    vcx.simulate_input("Edit ");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Edit "),
+        "typing while Review is open must still insert into the editor"
+    );
+}
+
+/// D4 rule: Clicking into an open sidebar field moves focus OUT of `FocusTarget::Editor`
+/// (catches frozen smoke-mode `editor_focused = true`), typed text lands in Overflow
+/// (`sidebar_input_text`), and the editor body / selection / caret stay untouched.
+/// (Overflow content round-trips through saved Markdown in the original, so we check the
+/// visible editor body, selection, and caret rather than raw full-file markdown equality.)
+#[gpui::test]
+fn clicking_overflow_sidebar_moves_focus_out_of_editor(cx: &mut TestAppContext) {
+    let body = "Editor text stays untouched.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    assert_eq!(snap(&mut vcx, handle).drawer, ActiveDrawer::Overflow);
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::Editor,
+        "opening Overflow must leave focus in Editor before clicking sidebar"
+    );
+
+    // Click inside the right-hand Overflow drawer body (1280px window; drawer sits at right edge).
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    let focused_sidebar = snap(&mut vcx, handle);
+    assert_ne!(
+        focused_sidebar.focus,
+        FocusTarget::Editor,
+        "clicking into Overflow drawer field must move focus away from Editor"
+    );
+
+    vcx.simulate_input("stashed");
+    let after_type = snap(&mut vcx, handle);
+    assert!(
+        after_type
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("stashed"),
+        "typing after clicking Overflow drawer must land in sidebar_input_text, got {:?}",
+        after_type.sidebar_input_text
+    );
+    assert_eq!(
+        after_type.markdown.lines().next(),
+        Some(body),
+        "typing in Overflow drawer must not mutate the editor body paragraph"
+    );
+    assert_eq!(
+        after_type.selection, focused_sidebar.selection,
+        "typing in Overflow drawer must not change editor selection"
+    );
+    assert_eq!(
+        after_type.caret, focused_sidebar.caret,
+        "typing in Overflow drawer must not move editor caret"
+    );
+}
+
+/// D4 rule: Overflow and Review occupy the right drawer and are mutually exclusive.
+#[gpui::test]
+fn overflow_and_review_are_mutually_exclusive(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Right drawer mutual exclusion.");
+
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    assert_eq!(snap(&mut vcx, handle).drawer, ActiveDrawer::Overflow);
+
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    assert_eq!(
+        snap(&mut vcx, handle).drawer,
+        ActiveDrawer::Review,
+        "opening Review must close Overflow"
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    assert_eq!(
+        snap(&mut vcx, handle).drawer,
+        ActiveDrawer::Overflow,
+        "opening Overflow must close Review"
+    );
+}
+
+/// D4 rule: Only one overlay is open at a time; opening a second replaces the first.
+#[gpui::test]
+fn only_one_overlay_open_at_a_time(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Single overlay invariant.");
+
+    vcx.simulate_keystrokes("ctrl-u");
+    assert!(
+        matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Source(_)),
+        "expected Source overlay on ctrl-u"
+    );
+
+    vcx.simulate_keystrokes("cmd-p");
+    assert!(
+        matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Palette(_)),
+        "expected Palette to replace Source overlay"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::None,
+        "previous overlay remained stacked underneath Palette"
+    );
+}
+
+/// D4 rule: Alternatives panel (`Ctrl+Shift+A`) focuses a row, Up/Down move without wrapping,
+/// never move the editor caret, and Esc closes and returns focus to the editor.
+#[gpui::test]
+fn alternatives_up_down_do_not_wrap(cx: &mut TestAppContext) {
+    let text = "Morning sunlight hits the desk.\n\nSecond paragraph stays below.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(24.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    let before = snap(&mut vcx, handle);
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert!(matches!(opened.drawer, ActiveDrawer::Alternatives(_)));
+    assert!(
+        matches!(opened.focus, FocusTarget::AlternativesRow(_)),
+        "opening Alternatives must focus a row, got {:?}",
+        opened.focus
+    );
+
+    vcx.simulate_keystrokes("up up");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(0),
+        "Up in Alternatives panel must clamp at row 0 without wrapping"
+    );
+
+    vcx.simulate_keystrokes("down down down");
+    let at_bottom = snap(&mut vcx, handle);
+    let FocusTarget::AlternativesRow(bottom_idx) = at_bottom.focus else {
+        panic!(
+            "Down moved focus out of Alternatives rows: {:?}",
+            at_bottom.focus
+        );
+    };
+    assert!(
+        bottom_idx >= 1,
+        "expected at least 2 rows (active + draft), got {bottom_idx}"
+    );
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(bottom_idx),
+        "Down at bottom of Alternatives panel must clamp without wrapping"
+    );
+    assert_eq!(
+        at_bottom.caret, before.caret,
+        "Up/Down in Alternatives panel moved editor caret"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.drawer, ActiveDrawer::None);
+    assert_eq!(closed.focus, FocusTarget::Editor);
+}
+
+/// D4 / settled `oq5-alternatives-focus-and-exit` (`OPEN-QUESTIONS-ANSWERED.md §5`):
+/// 1. Typing immediately after opening Alternatives lands in the draft row (`sidebar_input_text`).
+/// 2. `Return` commits and adds/focuses a new empty draft row (`Up` returns to the typed row).
+/// 3. Clicking another word in the editor retargets the panel without closing it.
+/// 4. `Esc` closes the panel and returns focus + live caret to the editor.
+#[gpui::test]
+fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext) {
+    let text = "Morning waits.\n\nCoffee cools.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    let initial = snap(&mut vcx, handle);
+    let first_line = initial
+        .visible_lines
+        .first()
+        .expect("visible line 0 ('Morning waits.')")
+        .clone();
+    let last_line = initial
+        .visible_lines
+        .last()
+        .expect("last visible line ('Coffee cools.')")
+        .clone();
+    assert!(
+        last_line.origin.y > first_line.origin.y,
+        "expected 'Coffee cools.' on a distinct line below 'Morning waits.'"
+    );
+
+    // Click inside "Morning" and open Alternatives.
+    click_at(
+        &mut vcx,
+        point(
+            first_line.origin.x + px(16.0),
+            first_line.origin.y + first_line.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    let opened_vid = match &opened.drawer {
+        ActiveDrawer::Alternatives(st) => st.vid.clone(),
+        other => panic!("expected Alternatives drawer on open, got {other:?}"),
+    };
+    let FocusTarget::AlternativesRow(opened_row) = opened.focus else {
+        panic!(
+            "opening Alternatives must focus a row immediately, got {:?}",
+            opened.focus
+        );
+    };
+
+    // 1. Typing on open lands directly in the draft row.
+    vcx.simulate_input("Dawn");
+    let typed = snap(&mut vcx, handle);
+    assert_eq!(
+        typed.sidebar_input_text.as_deref(),
+        Some("Dawn"),
+        "typing immediately after opening Alternatives must land in sidebar_input_text, got {:?}",
+        typed.sidebar_input_text
+    );
+
+    // 2. Return commits and adds/focuses a new empty draft row; Up returns to "Dawn".
+    vcx.simulate_keystrokes("enter");
+    let after_enter = snap(&mut vcx, handle);
+    let FocusTarget::AlternativesRow(new_draft_row) = after_enter.focus else {
+        panic!(
+            "Return in Alternatives row must focus the new empty draft row, got {:?}",
+            after_enter.focus
+        );
+    };
+    assert!(
+        new_draft_row > opened_row,
+        "Return should append and focus a new draft row below row {opened_row}, got {new_draft_row}"
+    );
+    assert_eq!(
+        after_enter.sidebar_input_text.as_deref(),
+        Some(""),
+        "new draft row focused after Return must be empty, got {:?}",
+        after_enter.sidebar_input_text
+    );
+
+    vcx.simulate_keystrokes("up");
+    let after_up = snap(&mut vcx, handle);
+    assert_eq!(
+        after_up.focus,
+        FocusTarget::AlternativesRow(opened_row),
+        "Up from new draft row should return to the typed row"
+    );
+    assert_eq!(
+        after_up.sidebar_input_text.as_deref(),
+        Some("Dawn"),
+        "navigating Up back to the committed row should expose 'Dawn', got {:?}",
+        after_up.sidebar_input_text
+    );
+
+    // 3. Clicking another word ("Coffee") in the editor retargets the panel without closing it.
+    click_at(
+        &mut vcx,
+        point(
+            last_line.origin.x + px(16.0),
+            last_line.origin.y + last_line.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    let retargeted = snap(&mut vcx, handle);
+    match &retargeted.drawer {
+        ActiveDrawer::Alternatives(st) => {
+            assert_ne!(
+                st.vid, opened_vid,
+                "clicking 'Coffee' must retarget Alternatives to a new group (vid stayed {opened_vid:?})"
+            );
+        }
+        other => panic!(
+            "oq5 regression: clicking another word closed Alternatives instead of retargeting (got {other:?})"
+        ),
+    }
+    assert!(
+        matches!(retargeted.focus, FocusTarget::AlternativesRow(_)),
+        "retargeting Alternatives by clicking another word must focus its draft row, got {:?}",
+        retargeted.focus
+    );
+    assert_eq!(
+        retargeted.sidebar_input_text.as_deref(),
+        Some(""),
+        "retargeted Alternatives panel must open with an empty draft row, got {:?}",
+        retargeted.sidebar_input_text
+    );
+
+    // 4. Esc closes the panel and returns focus + live caret to the editor.
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.drawer, ActiveDrawer::None);
+    assert_eq!(
+        closed.focus,
+        FocusTarget::Editor,
+        "Esc from Alternatives must return focus to Editor"
+    );
+    assert!(
+        closed.caret >= "Morning waits.".len(),
+        "caret should return to the retargeted 'Coffee' paragraph, got offset {}",
+        closed.caret
+    );
+
+    vcx.simulate_input("!");
+    let after_edit = snap(&mut vcx, handle);
+    assert!(
+        after_edit.markdown.contains('!'),
+        "editor must receive typing immediately after Esc closes Alternatives"
+    );
+}
+
+/// D4 / Opus re-review problem 2: Alternatives draft text must not be held in stale shadow state.
+/// Typing "one", Return, typing "two" (uncommitted draft), Up (moves to "one"), Return must NOT
+/// add stale "two" (or duplicate "one") as a new variant; it must simply focus the empty draft row.
+#[gpui::test]
+fn alternatives_stale_draft_up_return_does_not_add_stale_variant(cx: &mut TestAppContext) {
+    let text = "Morning waits.\n\nSecond paragraph.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    assert!(matches!(
+        snap(&mut vcx, handle).drawer,
+        ActiveDrawer::Alternatives(_)
+    ));
+
+    // Commit first variant "one" -> variants = ["Morning", "one"], focus on empty draft row 2.
+    vcx.simulate_input("one");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("one")
+    );
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(2),
+        "Return after 'one' should focus empty draft row 2"
+    );
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("")
+    );
+
+    // Type "two" in the draft row, then press Up to move to existing row 1 ("one"), then Return.
+    vcx.simulate_input("two");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("two")
+    );
+    vcx.simulate_keystrokes("up");
+    let at_one = snap(&mut vcx, handle);
+    assert_eq!(at_one.focus, FocusTarget::AlternativesRow(1));
+    assert_eq!(
+        at_one.sidebar_input_text.as_deref(),
+        Some("one"),
+        "Up from draft row should display row 1 ('one'), got {:?}",
+        at_one.sidebar_input_text
+    );
+
+    // Pressing Return while on existing row 1 must focus the empty draft row WITHOUT adding
+    // stale "two" (or duplicating "one") as a third variant.
+    vcx.simulate_keystrokes("enter");
+    let after_return = snap(&mut vcx, handle);
+    assert_eq!(
+        after_return.focus,
+        FocusTarget::AlternativesRow(2),
+        "stale draft bug: Return on existing row 1 added an extra variant (focus={:?})",
+        after_return.focus
+    );
+    assert_eq!(
+        after_return.sidebar_input_text.as_deref(),
+        Some(""),
+        "Return on existing row should focus an empty draft row, got {:?}",
+        after_return.sidebar_input_text
+    );
+    assert!(
+        !after_return.markdown.contains("two"),
+        "stale draft 'two' leaked into document markdown: {:?}",
+        after_return.markdown
+    );
+
+    // Walk back up from draft row 2: must visit strictly "one" (row 1) -> "Morning" (row 0).
+    vcx.simulate_keystrokes("up");
+    let walk1 = snap(&mut vcx, handle);
+    assert_eq!(walk1.focus, FocusTarget::AlternativesRow(1));
+    assert_eq!(walk1.sidebar_input_text.as_deref(), Some("one"));
+
+    vcx.simulate_keystrokes("up");
+    let walk0 = snap(&mut vcx, handle);
+    assert_eq!(walk0.focus, FocusTarget::AlternativesRow(0));
+    assert_eq!(walk0.sidebar_input_text.as_deref(), Some("Morning"));
+}
+
+/// D4 rule: With Vim mode enabled, keys typed into a focused sidebar field (`AlternativesRow`)
+/// run in `global` mode, bypass Vim Normal-mode editor commands (`d d`, `x`, `j`, `k`), and
+/// land directly in the row (`sidebar_input_text`). Pressing `Enter` in an Alternatives row
+/// creates or focuses the empty draft row (`ORIGINAL-BEHAVIOUR.md §2`).
+#[gpui::test]
+fn sidebar_field_keys_bypass_vim(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.vim_mode = true;
+    let text = "Morning sunlight hits the desk.\n\nSecond paragraph stays below.";
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, text, prefs);
+
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    // Positive precondition: prove Vim Normal mode is genuinely active in the editor (`x` deletes 1 char).
+    vcx.simulate_keystrokes("x");
+    let after_vim_x = snap(&mut vcx, handle);
+    assert_eq!(
+        after_vim_x.markdown.len() + 1,
+        initial.markdown.len(),
+        "precondition failed: Vim Normal mode 'x' did not delete a character in the editor"
+    );
+    vcx.simulate_keystrokes("u");
+    let restored = snap(&mut vcx, handle);
+    assert_eq!(restored.markdown, initial.markdown);
+
+    // Open Alternatives panel on "Morning" (focuses the draft row TextField).
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert!(matches!(opened.drawer, ActiveDrawer::Alternatives(_)));
+    assert!(matches!(opened.focus, FocusTarget::AlternativesRow(_)));
+
+    // Type Vim destructive Normal-mode letters into the sidebar row; they must land in
+    // `sidebar_input_text` rather than executing Vim commands in the editor.
+    vcx.simulate_input("ddxjk");
+    let during = snap(&mut vcx, handle);
+    assert_eq!(
+        during.sidebar_input_text.as_deref(),
+        Some("ddxjk"),
+        "D4 vacuity catch: typed 'ddxjk' did not land in Alternatives sidebar_input_text (got {:?})",
+        during.sidebar_input_text
+    );
+    assert!(
+        during.markdown.contains("Second paragraph stays below."),
+        "D4 regression: Vim Normal-mode keys typed in sidebar row mutated the editor"
+    );
+    assert_eq!(
+        during.caret, restored.caret,
+        "Vim keys typed in sidebar row moved editor caret"
+    );
+    assert!(
+        matches!(during.focus, FocusTarget::AlternativesRow(_)),
+        "focus should stay in AlternativesRow while typing"
+    );
+
+    // Spec §2 (`web/src/features/panel.ts:456-466`): Enter creates or focuses the empty draft row.
+    vcx.simulate_keystrokes("enter");
+    let after_enter = snap(&mut vcx, handle);
+    assert!(
+        matches!(after_enter.focus, FocusTarget::AlternativesRow(_)),
+        "Enter in Alternatives row should keep focus in an AlternativesRow, got {:?}",
+        after_enter.focus
+    );
+    assert_eq!(
+        after_enter.sidebar_input_text.as_deref(),
+        Some(""),
+        "Enter in Alternatives row should create/focus an empty draft row, got {:?}",
+        after_enter.sidebar_input_text
+    );
+    assert!(
+        after_enter
+            .markdown
+            .contains("Second paragraph stays below."),
+        "Enter in sidebar row must not touch unrelated paragraphs"
+    );
+}
+
+// ============================================================================
+// D5: Motion & animation timings (ORIGINAL-BEHAVIOUR.md §5)
+// ============================================================================
+
+/// D5 rule: Drawers animate in over 220 ms and out over 160 ms.
+#[gpui::test]
+fn d5_drawer_animates_220ms_in_and_160ms_out(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Drawer motion timing.");
+
+    // Open Overflow drawer (220 ms in).
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: drawer open should start animating immediately"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: drawer open animation finished too early (at 110 ms < 220 ms)"
+    );
+    advance_ms(&mut vcx, 150);
+    assert!(
+        !snap(&mut vcx, handle).animating,
+        "D5 regression: drawer open animation still running past 260 ms (> 220 ms)"
+    );
+
+    // Close Overflow drawer (160 ms out).
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: drawer close should start animating immediately"
+    );
+    advance_ms(&mut vcx, 80);
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: drawer close animation finished too early (at 80 ms < 160 ms)"
+    );
+    advance_ms(&mut vcx, 120);
+    assert!(
+        !snap(&mut vcx, handle).animating,
+        "D5 regression: drawer close animation still running past 200 ms (> 160 ms)"
+    );
+}
+
+/// D5 rule: Command Palette opens over 150 ms and closes instantly (animating == false next frame).
+#[gpui::test]
+fn d5_palette_opens_over_150ms_and_closes_instantly(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Palette motion timing.");
+
+    vcx.simulate_keystrokes("cmd-p");
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: Palette open should animate over 150 ms"
+    );
+    advance_ms(&mut vcx, 75);
+    assert!(
+        snap(&mut vcx, handle).animating,
+        "D5 regression: Palette open animation finished too early (at 75 ms < 150 ms)"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        !snap(&mut vcx, handle).animating,
+        "D5 regression: Palette open animation still running past 185 ms (> 150 ms)"
+    );
+
+    // Close Palette with Esc — must be instant on the next frame (§5).
+    vcx.simulate_keystrokes("escape");
+    advance_ms(&mut vcx, 16);
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.overlay, ActiveOverlay::None);
+    assert!(
+        !closed.animating,
+        "D5 regression: Palette close must be instant (animating == false)"
+    );
+}
+
+/// Caret blink settled by live capture `oq1-caret-blink` (`OPEN-QUESTIONS-ANSWERED.md §1`):
+/// ~1,000 ms period (~600 ms ON, ~400 ms OFF). Catches frozen smoke-mode `caret_alpha = 1.0`
+/// and dead/one-shot blink timers under the GPUI test clock.
+#[gpui::test]
+fn caret_blinks_over_test_clock(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Caret blink check.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    let at_0ms = snap(&mut vcx, handle);
+    assert!(
+        at_0ms.caret_alpha > 0.5,
+        "caret should be visible immediately after focus click (caret_alpha={})",
+        at_0ms.caret_alpha
+    );
+
+    advance_ms(&mut vcx, 250);
+    let at_250ms = snap(&mut vcx, handle);
+    assert!(
+        at_250ms.caret_alpha > 0.5,
+        "caret should remain ON at 250ms inside ~600ms ON window (caret_alpha={})",
+        at_250ms.caret_alpha
+    );
+
+    advance_ms(&mut vcx, 450);
+    let at_700ms = snap(&mut vcx, handle);
+    assert!(
+        at_700ms.caret_alpha < 0.5,
+        "caret should blink OFF at 700ms inside ~600..1000ms OFF window (caret_alpha={})",
+        at_700ms.caret_alpha
+    );
+
+    advance_ms(&mut vcx, 450);
+    let at_1150ms = snap(&mut vcx, handle);
+    assert!(
+        at_1150ms.caret_alpha > 0.5,
+        "caret should blink back ON at 1150ms in second ~1000ms cycle (caret_alpha={})",
+        at_1150ms.caret_alpha
+    );
+}
+
+// ============================================================================
+// Core editing, IME composition (behind `test-support` feature), undo, scroll & perf
+// ============================================================================
+
+/// IME composition (Opus re-review problem 1):
+/// 1. Typing "ab" then immediately composing "nihon" -> committing "日本" replaces the preedit
+///    cleanly with collapsed selection, and ONE `cmd-z` removes ONLY "日本" while keeping "ab".
+/// 2. Typing "ab" then immediately composing "nihon" -> cancelling via empty commit restores
+///    "ab" intact (rollback must not coalesce with and erase earlier typing).
+#[gpui::test]
+fn ime_composition_marks_then_commits_and_updates_selection(cx: &mut TestAppContext) {
+    // Case A: type "ab", immediately compose "nihon", commit "日本", single Cmd+Z removes only "日本".
+    let (mut vcx, handle) = open_test_workspace(cx, "Hello world");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_input("ab");
+    let after_ab = snap(&mut vcx, handle);
+    assert!(
+        after_ab.markdown.starts_with("abHello world"),
+        "precondition: typing 'ab' should insert before 'Hello world', got {:?}",
+        after_ab.markdown
+    );
+
+    // Start IME immediately (< 700ms coalesce window) so any shared undo step is exposed.
+    ime_mark(&mut vcx, handle, "nihon");
+    let marked = snap(&mut vcx, handle);
+    assert!(
+        marked.markdown.contains("abnihon"),
+        "IME preedit should appear right after 'ab', got {:?}",
+        marked.markdown
+    );
+
+    ime_commit(&mut vcx, handle, "日本");
+    let committed = snap(&mut vcx, handle);
+    assert!(
+        committed.markdown.starts_with("ab日本Hello world"),
+        "IME commit should replace 'nihon' with '日本' after 'ab', got {:?}",
+        committed.markdown
+    );
+    assert!(
+        !committed.markdown.contains("nihon"),
+        "IME commit must replace marked preedit instead of duplicating it: {:?}",
+        committed.markdown
+    );
+    assert!(
+        committed.selection.is_empty(),
+        "selection should be collapsed after IME commit, got {:?}",
+        committed.selection
+    );
+    assert!(
+        committed.caret >= "ab日本".len(),
+        "caret should advance past 'ab' + committed UTF-8 bytes, got {}",
+        committed.caret
+    );
+
+    // One Cmd+Z must undo ONLY the committed IME composition ("日本") and leave "ab" intact.
+    vcx.simulate_keystrokes("cmd-z");
+    let after_undo = snap(&mut vcx, handle);
+    assert_eq!(
+        after_undo.markdown, after_ab.markdown,
+        "IME undo bug: single Cmd+Z must remove only '日本' and keep 'ab' intact (got {:?})",
+        after_undo.markdown
+    );
+
+    // Case B: type "cd", immediately compose "nihon", cancel with empty commit -> "cd" stays intact.
+    vcx.simulate_input("cd");
+    let after_cd = snap(&mut vcx, handle);
+    assert!(
+        after_cd.markdown.contains("cd"),
+        "precondition: typing 'cd' should insert into document, got {:?}",
+        after_cd.markdown
+    );
+    ime_mark(&mut vcx, handle, "nihon");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("nihon"),
+        "IME preedit should appear before cancel"
+    );
+    ime_commit(&mut vcx, handle, "");
+    let after_cancel = snap(&mut vcx, handle);
+    assert_eq!(
+        after_cancel.markdown, after_cd.markdown,
+        "IME cancel bug: cancelling preedit must remove only 'nihon' and preserve earlier typing (got {:?})",
+        after_cancel.markdown
+    );
+}
+
+/// Core editing E2E: typing, undo, and scrolling the editor canvas directly.
+#[gpui::test]
+fn editor_typing_undo_and_wheel_scroll_work_end_to_end(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, &long_document());
+    let initial = snap(&mut vcx, handle);
+
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_input("Hello ");
+    let after_type = snap(&mut vcx, handle);
+    assert!(
+        after_type.markdown.contains("Hello "),
+        "typing should insert text into document"
+    );
+
+    vcx.simulate_keystrokes("cmd-z");
+    let after_undo = snap(&mut vcx, handle);
+    assert_eq!(
+        after_undo.markdown, initial.markdown,
+        "cmd-z should undo inserted text"
+    );
+
+    scroll_at(&mut vcx, point(px(640.0), px(400.0)), -240.0);
+    let after_scroll = snap(&mut vcx, handle);
+    assert!(
+        (after_scroll.editor_scroll_y - after_undo.editor_scroll_y).abs() > 1.0,
+        "wheel scroll over editor should move editor_scroll_y (stayed at {})",
+        after_scroll.editor_scroll_y
+    );
+}
+
+/// Perf guard: opening a 50,000-word document (1,000 paragraphs), typing one character, and
+/// scrolling one page must stay virtualized (`blocks_shaped <= visible_lines + small overscan`,
+/// `full_doc_scans <= 2`) AND scale O(viewport) rather than O(doc_size) compared to a 5x smaller
+/// (10,000-word) control document.
+#[gpui::test]
+fn perf_50k_words_typing_and_scroll_stay_virtualized(cx: &mut TestAppContext) {
+    const OVERSCAN: usize = 32;
+
+    // Negative scaling control: measure a 10,000-word (200-paragraph) document first.
+    let small_doc = n_paragraph_document(200);
+    let (mut small_vcx, small_handle) = open_test_workspace(cx, &small_doc);
+    let small_initial = snap(&mut small_vcx, small_handle);
+    scroll_at(&mut small_vcx, point(px(640.0), px(400.0)), -800.0);
+    let small_scrolled = snap(&mut small_vcx, small_handle);
+
+    let doc = fifty_thousand_word_document();
+    assert!(doc.split_whitespace().count() >= 50_000);
+    let (mut vcx, handle) = open_test_workspace(cx, &doc);
+
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        !initial.visible_lines.is_empty() && initial.visible_lines.len() < 120,
+        "50k-word doc should virtualize visible_lines, got {}",
+        initial.visible_lines.len()
+    );
+    assert!(
+        initial.frame_stats.blocks_shaped > 0,
+        "frame_stats.blocks_shaped must be wired and > 0 on initial paint"
+    );
+    assert!(
+        initial.frame_stats.blocks_shaped <= initial.visible_lines.len() + OVERSCAN,
+        "initial paint shaped {} blocks for {} visible lines (overscan budget +{OVERSCAN})",
+        initial.frame_stats.blocks_shaped,
+        initial.visible_lines.len()
+    );
+    assert!(
+        initial.frame_stats.full_doc_scans <= 2,
+        "initial paint ran {} full_doc_scans (budget <= 2)",
+        initial.frame_stats.full_doc_scans
+    );
+    assert!(
+        initial.frame_stats.blocks_shaped <= small_initial.frame_stats.blocks_shaped + 16,
+        "5x larger doc raised initial blocks_shaped ({} vs 10k-word {})",
+        initial.frame_stats.blocks_shaped,
+        small_initial.frame_stats.blocks_shaped
+    );
+    assert!(
+        initial.frame_stats.full_doc_scans <= small_initial.frame_stats.full_doc_scans,
+        "5x larger doc raised initial full_doc_scans ({} vs 10k-word {})",
+        initial.frame_stats.full_doc_scans,
+        small_initial.frame_stats.full_doc_scans
+    );
+
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_input("Z");
+    let after_type = snap(&mut vcx, handle);
+    assert!(
+        after_type.markdown.starts_with("ZP0001") || after_type.markdown.contains("ZP0001"),
+        "typing one character in 50k-word doc must insert it"
+    );
+    assert!(
+        after_type.frame_stats.blocks_shaped <= after_type.visible_lines.len() + OVERSCAN,
+        "typing one char shaped {} blocks for {} visible lines (overscan budget +{OVERSCAN})",
+        after_type.frame_stats.blocks_shaped,
+        after_type.visible_lines.len()
+    );
+    assert!(
+        after_type.frame_stats.full_doc_scans <= 2,
+        "typing one char ran {} full_doc_scans (budget <= 2)",
+        after_type.frame_stats.full_doc_scans
+    );
+
+    scroll_at(&mut vcx, point(px(640.0), px(400.0)), -800.0);
+    let after_scroll = snap(&mut vcx, handle);
+    assert!(
+        (after_scroll.editor_scroll_y - after_type.editor_scroll_y).abs() > 10.0,
+        "one-page wheel scroll on 50k-word doc must move editor_scroll_y"
+    );
+    assert!(
+        after_scroll.visible_lines.len() < 120,
+        "scrolling 50k-word doc must remain virtualized, got {} visible lines",
+        after_scroll.visible_lines.len()
+    );
+    assert!(
+        after_scroll.frame_stats.blocks_shaped > 0,
+        "frame_stats.blocks_shaped must be > 0 after scrolling one page"
+    );
+    assert!(
+        after_scroll.frame_stats.blocks_shaped <= after_scroll.visible_lines.len() + OVERSCAN,
+        "one-page scroll shaped {} blocks for {} visible lines (overscan budget +{OVERSCAN})",
+        after_scroll.frame_stats.blocks_shaped,
+        after_scroll.visible_lines.len()
+    );
+    assert!(
+        after_scroll.frame_stats.full_doc_scans <= 2,
+        "one-page scroll ran {} full_doc_scans (budget <= 2)",
+        after_scroll.frame_stats.full_doc_scans
+    );
+    assert!(
+        after_scroll.frame_stats.blocks_shaped <= small_scrolled.frame_stats.blocks_shaped + 16,
+        "5x larger doc raised post-scroll blocks_shaped ({} vs 10k-word {})",
+        after_scroll.frame_stats.blocks_shaped,
+        small_scrolled.frame_stats.blocks_shaped
+    );
+    assert!(
+        after_scroll.frame_stats.full_doc_scans <= small_scrolled.frame_stats.full_doc_scans,
+        "5x larger doc raised post-scroll full_doc_scans ({} vs 10k-word {})",
+        after_scroll.frame_stats.full_doc_scans,
+        small_scrolled.frame_stats.full_doc_scans
+    );
+}
+
+/// Hermetic effects guard (Opus re-review problem 4): Share / Post to Twitter (`Ctrl+Shift+P`)
+/// from a hermetic window must NEVER call out to the OS; it must record exactly one
+/// `OutsideEffect::OpenUrl` targeting the X compose URL and perform no other outside effects.
+#[gpui::test]
+fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.sound = false;
+    let body = "Calm notes from a morning run.";
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, body, prefs);
+
+    assert!(
+        recorded_effects(&mut vcx, handle).is_empty(),
+        "no outside effects should be recorded before triggering Share"
+    );
+
+    // Trigger Share -> Post to Twitter/X (`Ctrl+Shift+P` -> PanelAction::ShareTo("Twitter")).
+    vcx.simulate_keystrokes("ctrl-shift-p");
+
+    let effects = recorded_effects(&mut vcx, handle);
+    assert_eq!(
+        effects.len(),
+        1,
+        "expected exactly one recorded outside effect (OpenUrl) and nothing else, got {effects:?}"
+    );
+    match &effects[0] {
+        OutsideEffect::OpenUrl(url) => {
+            assert!(
+                url.starts_with("https://x.com/intent/post"),
+                "expected X compose URL prefix, got {url:?}"
+            );
+            assert!(
+                url.contains("Calm"),
+                "expected X compose URL to contain encoded document prose, got {url:?}"
+            );
+        }
+        other => panic!("expected OutsideEffect::OpenUrl, got {other:?}"),
+    }
+    assert_eq!(
+        snap(&mut vcx, handle).markdown,
+        body,
+        "Share action must not mutate editor markdown"
+    );
+}

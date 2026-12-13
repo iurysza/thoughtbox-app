@@ -4,8 +4,7 @@
 //! follow `web/styles/base.css`, `web/styles/chrome.css`, `web/index.html`,
 //! `web/themes/write-on.json`, `web/themes/write-on-light.json`, and `web/src/theme.ts`.
 
-#![allow(dead_code)]
-
+use crate::state::{ActiveDrawer, LabPhase};
 use gpui::{
     Bounds, Div, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point,
     StrokeOptions, Styled, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
@@ -20,16 +19,9 @@ pub const HAND_FONT: &str = "Caveat";
 
 pub const REF_WINDOW_WIDTH: f32 = 1548.0;
 pub const REF_WINDOW_HEIGHT: f32 = 976.0;
-pub const MIN_WINDOW_WIDTH: f32 = 720.0;
-pub const MIN_WINDOW_HEIGHT: f32 = 480.0;
 pub const TITLEBAR_HEIGHT: f32 = 28.0;
 
-pub const COLUMN_WIDTH: f32 = 780.0;
 pub const GUTTER_WIDTH: f32 = 44.0;
-pub const BODY_FONT_SIZE: f32 = 20.0;
-pub const BODY_LINE_HEIGHT: f32 = 36.0;
-pub const SIDEBAR_WIDTH: f32 = 280.0;
-pub const REVIEW_WIDTH: f32 = 330.0;
 
 pub const WORDCOUNT_LEFT: f32 = 16.0;
 pub const WORDCOUNT_TOP: f32 = TITLEBAR_HEIGHT + 20.0;
@@ -89,27 +81,6 @@ pub const PARAGRAPH_BAR_DARK: u32 = 0x805448;
 pub const RING_DARK: u32 = 0x6c6879;
 pub const REVIEW_DARK: u32 = 0xe8b356;
 pub const REVIEW_INS_DARK: u32 = 0x74c68a;
-
-pub const BG_LIGHT: u32 = 0xf6f1ea;
-pub const TEXT_LIGHT: u32 = 0x2a2438;
-pub const ACCENT_LIGHT: u32 = 0x5a54c4;
-pub const SENTENCE_DOT_LIGHT: u32 = 0x8f4f88;
-pub const PARAGRAPH_DOT_LIGHT: u32 = 0xb0683f;
-pub const LAB_LIGHT: u32 = 0xc81042;
-pub const PANEL_LIGHT: u32 = 0xefe9e0;
-pub const POPOVER_LIGHT: u32 = 0xfbf8f3;
-pub const POPOVER_EDGE_LIGHT: u32 = 0xddd5c9;
-pub const EDGE_LIGHT: u32 = 0xded8d5;
-pub const DIM_ICON_LIGHT: u32 = 0x989398;
-pub const DIM_TEXT_LIGHT: u32 = 0x78727c;
-pub const FAINT_LIGHT: u32 = 0xd9d4d1;
-pub const FAINT_LIT_LIGHT: u32 = 0xb1abad;
-pub const TIP_LIGHT: u32 = 0xada7aa;
-pub const LAB_LABEL_LIGHT: u32 = 0x78727c;
-pub const LAB_DASH_LIGHT: u32 = 0xa8a3a6;
-pub const HOVER_LIGHT: u32 = 0x5a54c4;
-pub const PARAGRAPH_BAR_LIGHT: u32 = 0xcc9f83;
-pub const RING_LIGHT: u32 = 0xa09b9f;
 pub const REVIEW_LIGHT: u32 = 0xb87210;
 pub const REVIEW_INS_LIGHT: u32 = 0x268048;
 
@@ -166,41 +137,6 @@ pub const WRITE_ON_DARK: ThemePalette = ThemePalette {
     review: REVIEW_DARK,
     review_ins: REVIEW_INS_DARK,
 };
-
-pub const WRITE_ON_LIGHT: ThemePalette = ThemePalette {
-    dark: false,
-    bg: BG_LIGHT,
-    text: TEXT_LIGHT,
-    accent: ACCENT_LIGHT,
-    sentence_dot: SENTENCE_DOT_LIGHT,
-    paragraph_dot: PARAGRAPH_DOT_LIGHT,
-    lab: LAB_LIGHT,
-    panel: PANEL_LIGHT,
-    popover: POPOVER_LIGHT,
-    popover_edge: POPOVER_EDGE_LIGHT,
-    edge: EDGE_LIGHT,
-    dim_icon: DIM_ICON_LIGHT,
-    dim_text: DIM_TEXT_LIGHT,
-    faint: FAINT_LIGHT,
-    faint_lit: FAINT_LIT_LIGHT,
-    tip: TIP_LIGHT,
-    lab_label: LAB_LABEL_LIGHT,
-    lab_dash: LAB_DASH_LIGHT,
-    hover: HOVER_LIGHT,
-    paragraph_bar: PARAGRAPH_BAR_LIGHT,
-    ring: RING_LIGHT,
-    review: REVIEW_LIGHT,
-    review_ins: REVIEW_INS_LIGHT,
-};
-
-/// Returns the Write On dark or light palette.
-pub const fn theme(dark: bool) -> &'static ThemePalette {
-    if dark {
-        &WRITE_ON_DARK
-    } else {
-        &WRITE_ON_LIGHT
-    }
-}
 
 /// Builds a [`ThemePalette`] from any of the 12 bundled themes in `prefs`.
 pub fn palette_from_theme(t: &crate::prefs::Theme) -> ThemePalette {
@@ -502,63 +438,32 @@ impl VimModeLabel {
 }
 
 /// Full visual state of the Thoughtbox window chrome overlay.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChromeState {
     pub dark: bool,
     pub read: bool,
     pub words: usize,
     pub chars: Option<usize>,
+    pub selection_active: bool,
     pub alternates_on: bool,
-    pub lab_open: bool,
-    pub review_open: bool,
+    pub drawer: ActiveDrawer,
+    pub lab: LabPhase,
     pub review_open_count: usize,
-    pub overflow_open: bool,
     pub vim_mode: Option<VimModeLabel>,
     pub ui_scale: f32,
 }
 
-impl ChromeState {
-    pub const fn from_toolbar(dark: bool, read: bool, words: usize) -> Self {
-        Self {
-            dark,
-            read,
-            words,
-            chars: None,
-            alternates_on: true,
-            lab_open: false,
-            review_open: false,
-            review_open_count: 0,
-            overflow_open: false,
-            vim_mode: None,
-            ui_scale: 1.0,
-        }
-    }
-}
-
 /// Formats the word/character counter text matching `web/src/features/readmode.ts`.
-pub fn format_wordcount(words: usize, chars: Option<usize>) -> String {
+pub fn format_wordcount_selection(words: usize, chars: Option<usize>, selected: bool) -> String {
     let w_unit = if words == 1 { "word" } else { "words" };
+    let suffix = if selected { " selected" } else { "" };
     match chars {
         Some(c) => {
             let c_unit = if c == 1 { "char" } else { "chars" };
-            format!("{words} {w_unit} {c} {c_unit}")
+            format!("{words} {w_unit} {c} {c_unit}{suffix}")
         }
-        None => format!("{words} {w_unit}"),
+        None => format!("{words} {w_unit}{suffix}"),
     }
-}
-
-/// Renders the native GPUI UI chrome overlay matching the original Thoughtbox app.
-///
-/// In read mode (`read == true`), only the top-left word counter is shown.
-/// In edit mode (`read == false`), all seven chrome controls appear at their
-/// exact original corner and bottom-center positions.
-pub fn toolbar(dark: bool, read: bool, words: usize) -> Div {
-    chrome(&ChromeState::from_toolbar(dark, read, words))
-}
-
-/// Renders the full Thoughtbox chrome overlay for the given [`ChromeState`].
-pub fn chrome(state: &ChromeState) -> Div {
-    chrome_with_palette(state, theme(state.dark))
 }
 
 /// Renders the full Thoughtbox chrome overlay using an explicit [`ThemePalette`].
@@ -569,11 +474,13 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
         1.0
     };
 
-    let mut root =
-        div()
-            .absolute()
-            .inset_0()
-            .child(wordcount_el(palette, state.words, state.chars, scale));
+    let mut root = div().absolute().inset_0().child(wordcount_el(
+        palette,
+        state.words,
+        state.chars,
+        state.selection_active,
+        scale,
+    ));
 
     if state.read {
         return root;
@@ -586,35 +493,35 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let dim_icon = palette.dim_icon_hsla();
     let accent = palette.accent_hsla();
 
+    let lab_active = state.lab.is_open();
+    let review_active = matches!(state.drawer, ActiveDrawer::Review);
+    let overflow_active = matches!(state.drawer, ActiveDrawer::Overflow);
+
     let alternates_color = if state.alternates_on {
         accent
     } else {
         dim_icon
     };
-    let lab_label_color = if state.lab_open {
+    let lab_label_color = if lab_active {
         accent
     } else {
         palette.lab_label_hsla()
     };
-    let lab_dash_color = if state.lab_open {
+    let lab_dash_color = if lab_active {
         accent
     } else {
         palette.lab_dash_hsla()
     };
-    let review_color = if state.review_open {
+    let review_color = if review_active {
         palette.review_hsla()
     } else if state.review_open_count > 0 {
         palette.lit_icon_hsla()
     } else {
         dim_icon
     };
-    let overflow_color = if state.overflow_open {
-        accent
-    } else {
-        dim_icon
-    };
+    let overflow_color = if overflow_active { accent } else { dim_icon };
 
-    if !state.review_open && !state.overflow_open {
+    if !review_active && !overflow_active {
         root = root.child(shortcuts_button(dim_icon));
     }
 
@@ -635,7 +542,13 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
 // Individual chrome controls
 // ---------------------------------------------------------------------------
 
-fn wordcount_el(palette: &ThemePalette, words: usize, chars: Option<usize>, scale: f32) -> Div {
+fn wordcount_el(
+    palette: &ThemePalette,
+    words: usize,
+    chars: Option<usize>,
+    selected: bool,
+    scale: f32,
+) -> Div {
     div()
         .absolute()
         .left(px(WORDCOUNT_LEFT))
@@ -649,7 +562,7 @@ fn wordcount_el(palette: &ThemePalette, words: usize, chars: Option<usize>, scal
         .line_height(px(WORDCOUNT_LINE_HEIGHT * scale))
         .text_color(palette.faint_hsla())
         .whitespace_nowrap()
-        .child(format_wordcount(words, chars))
+        .child(format_wordcount_selection(words, chars, selected))
 }
 
 fn vim_mode_el(palette: &ThemePalette, mode: VimModeLabel, scale: f32) -> Div {
@@ -1117,51 +1030,76 @@ mod tests {
 
     #[test]
     fn dark_and_light_palettes_match_original_themes() {
-        assert_eq!(theme(true).bg, 0x050a1c);
-        assert_eq!(theme(true).text, 0xf5d1c0);
-        assert_eq!(theme(true).accent, 0x817cd4);
-        assert_eq!(theme(true).faint, 0x26293c);
-        assert_eq!(theme(true).dim_icon, 0x635b62);
+        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
 
-        assert_eq!(theme(false).bg, 0xf6f1ea);
-        assert_eq!(theme(false).text, 0x2a2438);
-        assert_eq!(theme(false).accent, 0x5a54c4);
-        assert_eq!(theme(false).edge, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.12));
-        assert_eq!(theme(false).dim_icon, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.46));
-        assert_eq!(theme(false).dim_text, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.62));
-        assert_eq!(theme(false).faint, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.14));
-        assert_eq!(theme(false).faint_lit, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.34));
-        assert_eq!(theme(false).tip, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.36));
-        assert_eq!(theme(false).lab_label, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.62));
-        assert_eq!(theme(false).lab_dash, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.38));
-        assert_eq!(
-            theme(false).paragraph_bar,
-            mix_hex(BG_LIGHT, PARAGRAPH_DOT_LIGHT, 0.6)
-        );
-        assert_eq!(theme(false).ring, mix_hex(BG_LIGHT, TEXT_LIGHT, 0.42));
+        assert_eq!(dark.bg, 0x050a1c);
+        assert_eq!(dark.text, 0xf5d1c0);
+        assert_eq!(dark.accent, 0x817cd4);
+        assert_eq!(dark.faint, 0x26293c);
+        assert_eq!(dark.dim_icon, 0x635b62);
+
+        assert_eq!(light.bg, 0xf6f1ea);
+        assert_eq!(light.text, 0x2a2438);
+        assert_eq!(light.accent, 0x5a54c4);
+        assert_eq!(light.edge, mix_hex(0xf6f1ea, 0x2a2438, 0.12));
+        assert_eq!(light.dim_icon, mix_hex(0xf6f1ea, 0x2a2438, 0.46));
+        assert_eq!(light.dim_text, mix_hex(0xf6f1ea, 0x2a2438, 0.62));
+        assert_eq!(light.faint, mix_hex(0xf6f1ea, 0x2a2438, 0.14));
+        assert_eq!(light.faint_lit, mix_hex(0xf6f1ea, 0x2a2438, 0.34));
+        assert_eq!(light.tip, mix_hex(0xf6f1ea, 0x2a2438, 0.36));
+        assert_eq!(light.lab_label, mix_hex(0xf6f1ea, 0x2a2438, 0.62));
+        assert_eq!(light.lab_dash, mix_hex(0xf6f1ea, 0x2a2438, 0.38));
+        assert_eq!(light.paragraph_bar, mix_hex(0xf6f1ea, 0xb0683f, 0.6));
+        assert_eq!(light.ring, mix_hex(0xf6f1ea, 0x2a2438, 0.42));
     }
 
     #[test]
     fn wordcount_formatting_matches_readmode_ts() {
-        assert_eq!(format_wordcount(0, None), "0 words");
-        assert_eq!(format_wordcount(1, None), "1 word");
-        assert_eq!(format_wordcount(175, None), "175 words");
-        assert_eq!(format_wordcount(175, Some(901)), "175 words 901 chars");
-        assert_eq!(format_wordcount(1, Some(1)), "1 word 1 char");
+        assert_eq!(format_wordcount_selection(0, None, false), "0 words");
+        assert_eq!(format_wordcount_selection(1, None, false), "1 word");
+        assert_eq!(format_wordcount_selection(175, None, false), "175 words");
+        assert_eq!(
+            format_wordcount_selection(175, Some(901), false),
+            "175 words 901 chars"
+        );
+        assert_eq!(
+            format_wordcount_selection(31, Some(197), true),
+            "31 words 197 chars selected"
+        );
     }
 
     #[test]
     fn toolbar_constructs_div_for_all_modes() {
-        let _dark_read: Div = toolbar(true, true, 175);
-        let _dark_edit: Div = toolbar(true, false, 175);
-        let _light_read: Div = toolbar(false, true, 43);
-        let _light_edit: Div = toolbar(false, false, 43);
+        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
+        for (p, read) in [
+            (&dark, true),
+            (&dark, false),
+            (&light, true),
+            (&light, false),
+        ] {
+            let st = ChromeState {
+                dark: p.dark,
+                read,
+                words: 175,
+                chars: Some(901),
+                selection_active: false,
+                alternates_on: true,
+                drawer: ActiveDrawer::None,
+                lab: LabPhase::Closed,
+                review_open_count: 0,
+                vim_mode: None,
+                ui_scale: 1.0,
+            };
+            let _: Div = chrome_with_palette(&st, p);
+        }
     }
 
     #[test]
     fn translucent_ground_alpha_preserves_readability() {
-        let dark = theme(true);
-        let light = theme(false);
+        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
         assert_eq!(dark.translucent_ground_alpha(0.0), 1.0);
         assert_eq!(light.translucent_ground_alpha(0.0), 1.0);
         let d50 = dark.translucent_ground_alpha(50.0);

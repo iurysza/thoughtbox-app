@@ -1,0 +1,787 @@
+//! Application entrypoints: hermetic GPUI test harness (`init`, `open_window`) and
+//! the desktop CLI launcher (`run_cli`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use editor::Editor;
+use gpui::*;
+
+use crate::chrome;
+use crate::control;
+use crate::control::server::{QuitHandle, Server};
+use crate::control::workspace::{SystemEntropy, Workspace as ControlWorkspace};
+use crate::editor_view;
+use crate::menubar;
+use crate::panels::SettingsTab;
+use crate::prefs::{self, Prefs};
+use crate::storage;
+use crate::text_field;
+use crate::window_init::{self, WindowInit};
+use crate::workspace::{AppWindow, Workspace};
+
+/// Configuration for opening a hermetic in-memory Thought Box window (no disk, network, or sound).
+pub struct Launch {
+    pub markdown: String,
+    pub prefs: Prefs,
+    pub size: Size<Pixels>,
+}
+
+/// Registers bundled writing fonts and focus-scoped keymaps. Idempotent.
+/// Performs no disk, network, or audio side effects.
+pub fn init(cx: &mut App) {
+    editor_view::load_fonts(cx);
+    editor_view::keymap::bind_keys(cx);
+    text_field::bind_keys(cx);
+}
+
+/// Opens a hermetic in-memory document window for headless GPUI E2E tests.
+pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Workspace>> {
+    let mut doc = Editor::decode(&launch.markdown);
+    if launch.prefs.vim_mode {
+        doc.set_vim(true);
+    }
+    let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
+        SystemEntropy::default(),
+    ))));
+    let window_id = workspace
+        .lock()
+        .map(|mut ws| ws.open(None, doc.clone()))
+        .unwrap_or_else(|_| "test-window".to_string());
+    let shared = SharedApp {
+        prefs: Arc::new(Mutex::new(launch.prefs.clone())),
+        prefs_path: None,
+        workspace,
+        windows: Arc::new(Mutex::new(Vec::new())),
+        support_dir: std::env::temp_dir(),
+        is_smoke: false,
+        is_hermetic: true,
+        #[cfg(feature = "test-support")]
+        recorded_effects: Arc::new(Mutex::new(Vec::new())),
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), launch.size);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            show: false,
+            ..Default::default()
+        },
+        move |w, cx| {
+            let entity = window_init::build_app_window(
+                WindowInit {
+                    app: shared.clone(),
+                    doc,
+                    store: None,
+                    loaded_prefs: launch.prefs,
+                    window_id,
+                    initial_read: false,
+                    initial_panel: None,
+                    initial_settings_tab: SettingsTab::General,
+                    initial_lab: None,
+                    initial_scan: false,
+                    initial_walk: false,
+                    initial_caret: true,
+                },
+                w,
+                cx,
+            );
+            if let Ok(mut list) = shared.windows.lock() {
+                list.push(entity.downgrade());
+            }
+            entity
+        },
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    use gpui::{App, EntityInputHandler, Window};
+
+    use crate::workspace::Workspace;
+
+    /// OS-boundary side effect intercepted and recorded when running a hermetic test window.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum OutsideEffect {
+        OpenUrl(String),
+        CheckUpdates,
+        PromptSave,
+        PromptOpen,
+    }
+
+    /// Returns all outside effects recorded by a hermetic window without touching the host OS.
+    pub fn recorded_effects(ws: &Workspace, _cx: &App) -> Vec<OutsideEffect> {
+        ws.app
+            .recorded_effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Drives real IME preedit (`replace_and_mark_text_in_range`) on the focused input handler.
+    pub fn ime_mark(ws: &Workspace, preedit: &str, window: &mut Window, cx: &mut App) {
+        if ws.palette_field.read(cx).focus_handle().is_focused(window) {
+            ws.palette_field.update(cx, |f, cx| {
+                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
+            });
+        } else if ws.link_field.read(cx).focus_handle().is_focused(window) {
+            ws.link_field.update(cx, |f, cx| {
+                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
+            });
+        } else if ws.alt_field.read(cx).focus_handle().is_focused(window) {
+            ws.alt_field.update(cx, |f, cx| {
+                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
+            });
+        } else if ws.overflow_field.read(cx).focus_handle().is_focused(window) {
+            ws.overflow_field.update(cx, |f, cx| {
+                f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
+            });
+        } else {
+            ws.editor
+                .update(cx, |ed, cx| ed.simulate_ime_mark(preedit, window, cx));
+        }
+    }
+
+    /// Drives real IME commit (`replace_text_in_range`) on the focused input handler.
+    pub fn ime_commit(ws: &Workspace, text: &str, window: &mut Window, cx: &mut App) {
+        if ws.palette_field.read(cx).focus_handle().is_focused(window) {
+            ws.palette_field
+                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if ws.link_field.read(cx).focus_handle().is_focused(window) {
+            ws.link_field
+                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if ws.alt_field.read(cx).focus_handle().is_focused(window) {
+            ws.alt_field
+                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if ws.overflow_field.read(cx).focus_handle().is_focused(window) {
+            ws.overflow_field
+                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else {
+            ws.editor
+                .update(cx, |ed, cx| ed.simulate_ime_commit(text, window, cx));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct SharedApp {
+    pub(crate) prefs: Arc<Mutex<prefs::Prefs>>,
+    pub(crate) prefs_path: Option<PathBuf>,
+    pub(crate) workspace: Arc<Mutex<ControlWorkspace>>,
+    pub(crate) windows: Arc<Mutex<Vec<WeakEntity<AppWindow>>>>,
+    pub(crate) support_dir: PathBuf,
+    pub(crate) is_smoke: bool,
+    pub(crate) is_hermetic: bool,
+    #[cfg(feature = "test-support")]
+    pub(crate) recorded_effects: Arc<Mutex<Vec<test_support::OutsideEffect>>>,
+}
+
+impl SharedApp {
+    pub(crate) fn open_external_url(&self, url: &str, cx: &mut App) {
+        if self.is_hermetic {
+            #[cfg(feature = "test-support")]
+            self.recorded_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(test_support::OutsideEffect::OpenUrl(url.to_string()));
+            return;
+        }
+        if !self.is_smoke {
+            cx.open_url(url);
+        }
+    }
+
+    pub(crate) fn record_check_updates(&self) {
+        #[cfg(feature = "test-support")]
+        if self.is_hermetic {
+            self.recorded_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(test_support::OutsideEffect::CheckUpdates);
+        }
+    }
+
+    pub(crate) fn record_prompt_save(&self) {
+        #[cfg(feature = "test-support")]
+        if self.is_hermetic {
+            self.recorded_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(test_support::OutsideEffect::PromptSave);
+        }
+    }
+
+    pub(crate) fn record_prompt_open(&self) {
+        #[cfg(feature = "test-support")]
+        if self.is_hermetic {
+            self.recorded_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(test_support::OutsideEffect::PromptOpen);
+        }
+    }
+    pub(crate) fn save_prefs(&self, updated: &prefs::Prefs) {
+        if let Ok(mut guard) = self.prefs.lock() {
+            *guard = updated.clone();
+        }
+        if let Some(path) = &self.prefs_path {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(path, updated.to_json());
+        }
+    }
+
+    pub(crate) fn sync_all_windows(&self, origin: EntityId, updated: &prefs::Prefs, cx: &mut App) {
+        self.save_prefs(updated);
+        let live: Vec<Entity<AppWindow>> = self
+            .windows
+            .lock()
+            .map(|mut list| {
+                list.retain(|w| w.upgrade().is_some());
+                list.iter().filter_map(WeakEntity::upgrade).collect()
+            })
+            .unwrap_or_default();
+        for entity in live {
+            if entity.entity_id() == origin {
+                continue;
+            }
+            entity.update(cx, |win, cx| {
+                win.apply_shared_prefs(updated, cx);
+                cx.notify();
+            });
+        }
+    }
+}
+
+pub(crate) fn keystroke_to_chord(ks: &Keystroke) -> Option<String> {
+    let key = match ks.key.as_str() {
+        "enter" => "Return",
+        "escape" => "Escape",
+        "tab" => "Tab",
+        "space" => "Space",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "up" => "Up",
+        "down" => "Down",
+        "left" => "Left",
+        "right" => "Right",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        other => other,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    let m = ks.modifiers;
+    if m.control {
+        parts.push("Ctrl");
+    }
+    if m.platform {
+        parts.push("Cmd");
+    }
+    if m.alt {
+        parts.push("Alt");
+    }
+    if m.shift {
+        let heavy = m.control || m.platform || m.alt;
+        let is_named = key.chars().count() > 1;
+        if heavy || is_named {
+            parts.push("Shift");
+        }
+    }
+    if parts.is_empty() {
+        if m.shift && key.chars().count() == 1 {
+            let shifted = ks
+                .key_char
+                .as_deref()
+                .filter(|c| c.chars().count() == 1)
+                .map(str::to_string)
+                .unwrap_or_else(|| key.to_uppercase());
+            return prefs::parse_chord(&shifted).ok();
+        }
+        return prefs::parse_chord(key).ok();
+    }
+    let joined = format!("{}+{key}", parts.join("+"));
+    prefs::parse_chord(&joined).ok()
+}
+
+pub(crate) fn open_document_window(
+    app: SharedApp,
+    path: Option<PathBuf>,
+    force_welcome: bool,
+    cx: &mut App,
+) {
+    let loaded_prefs = app.prefs.lock().map(|g| g.clone()).unwrap_or_default();
+    let (store, recovered) = match storage::Storage::open(path.clone(), app.support_dir.clone()) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("storage open failed: {err}");
+            return;
+        }
+    };
+    let mut doc = if force_welcome {
+        Editor::decode(include_str!("welcome.md"))
+    } else {
+        match recovered {
+            Some(text) => Editor::decode(&text),
+            None => Editor::new(String::new()),
+        }
+    };
+    if loaded_prefs.vim_mode {
+        doc.set_vim(true);
+    }
+    let Ok(mut ws) = app.workspace.lock() else {
+        return;
+    };
+    let window_id = ws.open(path, doc.clone());
+    drop(ws);
+
+    let bounds = Bounds::centered(
+        None,
+        size(px(chrome::REF_WINDOW_WIDTH), px(chrome::REF_WINDOW_HEIGHT)),
+        cx,
+    );
+    let bg_appearance = if loaded_prefs.translucent {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+    let _ = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_background: bg_appearance,
+            show: true,
+            titlebar: Some(TitlebarOptions {
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        move |w, cx| {
+            let entity = window_init::build_app_window(
+                WindowInit {
+                    app: app.clone(),
+                    doc,
+                    store: Some(store),
+                    loaded_prefs,
+                    window_id,
+                    initial_read: false,
+                    initial_panel: None,
+                    initial_settings_tab: SettingsTab::General,
+                    initial_lab: None,
+                    initial_scan: false,
+                    initial_walk: false,
+                    initial_caret: true,
+                },
+                w,
+                cx,
+            );
+            if let Ok(mut list) = app.windows.lock() {
+                list.push(entity.downgrade());
+            }
+            entity
+        },
+    );
+}
+
+struct LaunchOptions {
+    smoke: Option<PathBuf>,
+    file: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    size: (f32, f32),
+    output_size: Option<(u32, u32)>,
+    edit: bool,
+    theme: Option<String>,
+    font: Option<String>,
+    font_size: Option<f32>,
+    width: Option<f32>,
+    ui_scale: Option<f32>,
+    sidebar_width: Option<f32>,
+    translucent: bool,
+    panel: Option<String>,
+    settings_tab: Option<SettingsTab>,
+    vim: Option<String>,
+    lab_mode: Option<String>,
+    lab_scan: bool,
+    lab_walk: bool,
+    no_caret: bool,
+    sample_reviews: bool,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            smoke: None,
+            file: None,
+            socket: None,
+            size: (chrome::REF_WINDOW_WIDTH, chrome::REF_WINDOW_HEIGHT),
+            output_size: None,
+            edit: false,
+            theme: None,
+            font: None,
+            font_size: None,
+            width: None,
+            ui_scale: None,
+            sidebar_width: None,
+            translucent: false,
+            panel: None,
+            settings_tab: None,
+            vim: None,
+            lab_mode: None,
+            lab_scan: false,
+            lab_walk: false,
+            no_caret: false,
+            sample_reviews: false,
+        }
+    }
+}
+
+fn parse_size(raw: &str) -> Option<(f32, f32)> {
+    let (w, h) = raw.split_once('x').or_else(|| raw.split_once('X'))?;
+    let w = w.parse::<f32>().ok()?;
+    let h = h.parse::<f32>().ok()?;
+    (w >= 200.0 && h >= 200.0).then_some((w, h))
+}
+
+fn next_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
+    match args.next() {
+        Some(v) => v,
+        None => {
+            eprintln!("Missing value after {flag}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn parse_f32_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> f32 {
+    let raw = next_arg(args, flag);
+    match raw.parse::<f32>() {
+        Ok(v) => v,
+        Err(err) => {
+            eprintln!("Invalid {flag} value {raw:?}: {err}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn parse_args() -> LaunchOptions {
+    let mut opts = LaunchOptions::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--smoke" => opts.smoke = Some(PathBuf::from(next_arg(&mut args, "--smoke"))),
+            "--socket" => opts.socket = Some(PathBuf::from(next_arg(&mut args, "--socket"))),
+            "--size" => {
+                let raw = next_arg(&mut args, "--size");
+                let Some(parsed) = parse_size(&raw) else {
+                    eprintln!("Invalid --size WxH: {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.size = parsed;
+            }
+            "--output-size" => {
+                let raw = next_arg(&mut args, "--output-size");
+                let Some((w, h)) = parse_size(&raw) else {
+                    eprintln!("Invalid --output-size WxH: {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.output_size = Some((w as u32, h as u32));
+            }
+            "--edit" => opts.edit = true,
+            "--theme" => opts.theme = Some(next_arg(&mut args, "--theme")),
+            "--font" => opts.font = Some(next_arg(&mut args, "--font")),
+            "--font-size" => opts.font_size = Some(parse_f32_arg(&mut args, "--font-size")),
+            "--width" => opts.width = Some(parse_f32_arg(&mut args, "--width")),
+            "--ui-scale" => opts.ui_scale = Some(parse_f32_arg(&mut args, "--ui-scale")),
+            "--sidebar-width" => {
+                opts.sidebar_width = Some(parse_f32_arg(&mut args, "--sidebar-width"));
+            }
+            "--translucent" => opts.translucent = true,
+            "--panel" => opts.panel = Some(next_arg(&mut args, "--panel")),
+            "--settings-tab" => {
+                let raw = next_arg(&mut args, "--settings-tab");
+                opts.settings_tab = Some(match raw.to_ascii_lowercase().as_str() {
+                    "appearance" => SettingsTab::Appearance,
+                    "ai" => SettingsTab::Ai,
+                    "shortcuts" => SettingsTab::Shortcuts,
+                    _ => SettingsTab::General,
+                });
+            }
+            "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
+            "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
+            "--scan" => opts.lab_scan = true,
+            "--walk" => opts.lab_walk = true,
+            "--no-caret" => opts.no_caret = true,
+            "--sample-reviews" => opts.sample_reviews = true,
+            other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
+            other => {
+                eprintln!("Unknown option: {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+    opts
+}
+
+fn app_support_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    Path::new(&home).join("Library/Application Support/Thoughtbox RS")
+}
+
+fn default_socket_path() -> PathBuf {
+    if let Ok(env) = std::env::var("WRITEON_SOCKET")
+        && !env.is_empty()
+    {
+        return PathBuf::from(env);
+    }
+    app_support_dir().join("control.sock")
+}
+
+fn load_prefs(path: &Path) -> prefs::Prefs {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| prefs::Prefs::from_json(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Runs the desktop Thought Box RS application (or headless `--smoke` PNG render).
+pub fn run_cli() {
+    let opts = parse_args();
+    let is_smoke = opts.smoke.is_some();
+    let support_dir = if is_smoke {
+        std::env::temp_dir().join(format!("thoughtbox-rs-smoke-{}", std::process::id()))
+    } else {
+        app_support_dir()
+    };
+    let prefs_path = (!is_smoke).then(|| support_dir.join("prefs.json"));
+    let mut loaded_prefs = prefs_path.as_deref().map(load_prefs).unwrap_or_default();
+
+    if let Some(theme) = &opts.theme {
+        loaded_prefs.set_theme(theme);
+    }
+    if let Some(font) = &opts.font {
+        loaded_prefs.set_font(font);
+    }
+    if let Some(fs) = opts.font_size {
+        loaded_prefs.font_size = prefs::font_size_from(fs);
+    }
+    if let Some(w) = opts.width {
+        loaded_prefs.width = w;
+        loaded_prefs.sanitize();
+    }
+    if let Some(scale) = opts.ui_scale {
+        loaded_prefs.ui_scale = scale;
+        loaded_prefs.sanitize();
+    }
+    if let Some(sw) = opts.sidebar_width {
+        loaded_prefs.sidebar_width = sw;
+        loaded_prefs.sanitize();
+    }
+    if opts.translucent {
+        loaded_prefs.translucent = true;
+    }
+    if opts.vim.is_some() {
+        loaded_prefs.vim_mode = true;
+    }
+
+    let (store, recovered) = storage::Storage::open(opts.file.clone(), support_dir.clone())
+        .unwrap_or_else(|e| {
+            eprintln!("storage open failed: {e}");
+            std::process::exit(1);
+        });
+    let mut doc = match recovered {
+        Some(text) => Editor::decode(&text),
+        None if opts.file.is_some() => Editor::new(String::new()),
+        None => Editor::decode(include_str!("welcome.md")),
+    };
+    if loaded_prefs.vim_mode {
+        doc.set_vim(true);
+        if let Some(mode) = opts.vim.as_deref() {
+            match mode {
+                "insert" => {
+                    let _ = doc.key("i");
+                }
+                "visual" => {
+                    let _ = doc.key("v");
+                    let _ = doc.key("w");
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
+        SystemEntropy::default(),
+    ))));
+    let window_id = match workspace.lock() {
+        Ok(mut ws) => {
+            let id = ws.open(opts.file.clone(), doc.clone());
+            if opts.sample_reviews {
+                let mut params = serde_json::Map::new();
+                params.insert("quote".into(), serde_json::json!("workbench"));
+                params.insert(
+                    "body".into(),
+                    serde_json::json!("Strong metaphor; keep this concrete."),
+                );
+                let _ = ws.handle("review.comment", &params);
+                let mut sug = serde_json::Map::new();
+                sug.insert("quote".into(), serde_json::json!("keeps"));
+                sug.insert("replace".into(), serde_json::json!("holds onto"));
+                sug.insert("body".into(), serde_json::json!("Tighter verb choice."));
+                let _ = ws.handle("review.suggest", &sug);
+            }
+            id
+        }
+        Err(err) => {
+            eprintln!("workspace lock failed: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let shared_app = SharedApp {
+        prefs: Arc::new(Mutex::new(loaded_prefs.clone())),
+        prefs_path,
+        workspace: Arc::clone(&workspace),
+        windows: Arc::new(Mutex::new(Vec::new())),
+        support_dir,
+        is_smoke,
+        is_hermetic: is_smoke,
+        #[cfg(feature = "test-support")]
+        recorded_effects: Arc::new(Mutex::new(Vec::new())),
+    };
+
+    let quit_handle: Option<QuitHandle> = if !is_smoke || opts.socket.is_some() {
+        let sock = opts.socket.clone().unwrap_or_else(default_socket_path);
+        match Server::start(&sock) {
+            Ok(server) => {
+                let handle = server.quit_handle();
+                let handler = control::handler(Arc::clone(&workspace));
+                thread::spawn(move || server.run(handler));
+                Some(handle)
+            }
+            Err(err) => {
+                eprintln!("[control] socket unavailable at {}: {err}", sock.display());
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let (win_w, win_h) = opts.size;
+    let output_size = opts.output_size;
+    let smoke_out = opts.smoke;
+    let initial_read =
+        !opts.edit && opts.panel.is_none() && opts.lab_mode.is_none() && !opts.lab_scan;
+    let initial_panel = opts.panel;
+    let initial_settings_tab = opts.settings_tab.unwrap_or(SettingsTab::General);
+    let initial_lab = opts.lab_mode;
+    let initial_scan = opts.lab_scan;
+    let initial_walk = opts.lab_walk;
+    let initial_caret = !opts.no_caret;
+    let bg_appearance = if loaded_prefs.translucent {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+
+    gpui_platform::application().run(move |cx| {
+        init(cx);
+        if smoke_out.is_none() {
+            menubar::install(cx);
+        }
+        let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
+        let handle = match cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_background: bg_appearance,
+                show: smoke_out.is_none(),
+                titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            move |w, cx| {
+                let entity = window_init::build_app_window(
+                    WindowInit {
+                        app: shared_app.clone(),
+                        doc,
+                        store: Some(store),
+                        loaded_prefs,
+                        window_id,
+                        initial_read,
+                        initial_panel,
+                        initial_settings_tab,
+                        initial_lab,
+                        initial_scan,
+                        initial_walk,
+                        initial_caret,
+                    },
+                    w,
+                    cx,
+                );
+                if let Ok(mut list) = shared_app.windows.lock() {
+                    list.push(entity.downgrade());
+                }
+                entity
+            },
+        ) {
+            Ok(h) => h,
+            Err(err) => {
+                eprintln!("open Thought Box failed: {err}");
+                cx.quit();
+                return;
+            }
+        };
+
+        if let Some(out) = smoke_out {
+            let any: AnyWindowHandle = handle.into();
+            if let Err(err) = any.update(cx, |_, w, cx| match w.render_offscreen(cx) {
+                Ok(img) => {
+                    let res = if let Some((ow, oh)) = output_size
+                        && (img.width() != ow || img.height() != oh)
+                    {
+                        let resized = image::imageops::resize(
+                            &img,
+                            ow,
+                            oh,
+                            image::imageops::FilterType::Lanczos3,
+                        );
+                        resized.save(&out)
+                    } else {
+                        img.save(&out)
+                    };
+                    if let Err(err) = res {
+                        eprintln!("save PNG failed: {err}");
+                        std::process::exit(1);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("offscreen render failed: {err}");
+                    std::process::exit(1);
+                }
+            }) {
+                eprintln!("capture window failed: {err}");
+                std::process::exit(1);
+            }
+            if let Some(q) = quit_handle {
+                q.quit();
+            }
+            cx.quit();
+        } else {
+            cx.on_window_closed(move |cx, _| {
+                if cx.windows().is_empty() {
+                    if let Some(q) = &quit_handle {
+                        q.quit();
+                    }
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        }
+    });
+}

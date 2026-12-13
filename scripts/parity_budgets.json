@@ -1,0 +1,23 @@
+{
+  "tolerance": 16,
+  "screens": {
+    "01-read-mode--chrome.png": { "max_unmasked_pct": 5.5 },
+    "01-read-mode--read.png": { "max_unmasked_pct": 5.0 },
+    "04-alternatives-panel.png": { "max_unmasked_pct": 7.0 },
+    "08-overflow.png": { "max_unmasked_pct": 8.0 },
+    "09-rich-formatting.png": { "max_unmasked_pct": 4.0 },
+    "10-links.png": { "max_unmasked_pct": 5.0 },
+    "11-command-palette.png": { "max_unmasked_pct": 5.0 },
+    "12-shortcuts-card.png": { "max_unmasked_pct": 7.5 },
+    "13-vim-mode.png": { "max_unmasked_pct": 6.0 },
+    "15-export.png": { "max_unmasked_pct": 5.0 },
+    "20-lab-trim.png": { "max_unmasked_pct": 8.5 },
+    "21-lab-walk-through.png": { "max_unmasked_pct": 10.5 },
+    "22-lab-typos.png": { "max_unmasked_pct": 7.5 },
+    "25a-scan-beam.png": { "max_unmasked_pct": 10.5 },
+    "26-themes--write-on-light.png": { "max_unmasked_pct": 5.0 },
+    "28-text-width.png": { "max_unmasked_pct": 6.5 },
+    "30-sidebar-width.png": { "max_unmasked_pct": 7.0 },
+    "31-font.png": { "max_unmasked_pct": 4.5 }
+  }
+}

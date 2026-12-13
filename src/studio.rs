@@ -1783,11 +1783,6 @@ pub fn content_hash(text: &str) -> String {
     format!("{h:08x}")
 }
 
-/// What a suggestion replaces, in the text it was made against.
-pub fn quote<'a>(original: &'a str, suggestion: &Suggestion) -> Option<&'a str> {
-    original.get(suggestion.range.clone())
-}
-
 fn check(current: &str, original: &str, s: &Suggestion) -> Result<(), ApplyError> {
     let r = s.range.clone();
     if r.start > r.end || r.end > original.len() || r.end > current.len() {

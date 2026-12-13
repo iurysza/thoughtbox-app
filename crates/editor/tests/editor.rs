@@ -440,3 +440,30 @@ fn paste_is_its_own_step_and_keeps_lines() {
     e.undo();
     assert_eq!(e.text(), "axb");
 }
+
+#[test]
+fn word_line_and_boundary_helpers_match_expectations() {
+    let e = ed("alpha beta\nsecond line");
+    assert_eq!(e.word_range_at(2), 0..5);
+    assert_eq!(e.word_range_at(7), 6..10);
+    assert_eq!(e.line_range_at(2), 0..10);
+    assert_eq!(e.line_range_at(14), 11..22);
+    assert_eq!(e.next_word_boundary(0), 5);
+    assert_eq!(e.next_word_boundary(5), 10);
+    assert_eq!(e.prev_word_boundary(10), 6);
+    assert_eq!(e.prev_word_boundary(6), 0);
+}
+
+#[test]
+fn edit_variant_and_release_singleton_group() {
+    let mut e = ed("A bright morning ahead.");
+    e.select(2..8);
+    let id = e.create_group_with_scope(editor::Scope::Word).unwrap();
+    assert!(e.groups().contains(&id));
+    assert!(e.edit_variant(&id, 0, "sunny"));
+    assert_eq!(e.text(), "A sunny morning ahead.");
+    // Singleton group releases cleanly on close, keeping the text.
+    assert!(e.release_singleton_group(&id));
+    assert!(!e.groups().contains(&id));
+    assert_eq!(e.text(), "A sunny morning ahead.");
+}

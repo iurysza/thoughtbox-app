@@ -1,0 +1,65 @@
+{
+  "allow_dead_code": {
+    "crates/editor/src/format.rs": 1,
+    "src/chrome.rs": 1,
+    "src/control/mod.rs": 1,
+    "src/panels.rs": 1,
+    "src/prefs.rs": 1
+  },
+  "approved_relocations": [
+    "src/app.rs",
+    "src/window_commands.rs",
+    "src/window_init.rs",
+    "src/window_render.rs",
+    "src/window_services.rs"
+  ],
+  "boundary_debt": {},
+  "dead_code_warnings": {
+    "src/ai_client.rs": 12,
+    "src/share.rs": 33,
+    "src/sound.rs": 4,
+    "src/storage.rs": 8,
+    "src/studio.rs": 7,
+    "src/updates.rs": 3
+  },
+  "expect_count": {
+    "src/ai_client.rs": 1,
+    "src/control/server.rs": 7,
+    "src/control/workspace.rs": 11,
+    "src/prefs.rs": 2,
+    "src/storage.rs": 1
+  },
+  "open_bool_fields": {
+    "src/chrome.rs": 3
+  },
+  "oversized_files": {
+    "crates/editor/src/blocks.rs": 1205,
+    "crates/editor/src/editor.rs": 2137,
+    "crates/editor/src/format.rs": 1501,
+    "src/ai_client.rs": 3059,
+    "src/panels.rs": 4448,
+    "src/prefs.rs": 1654,
+    "src/share.rs": 1293,
+    "src/storage.rs": 1203,
+    "src/studio.rs": 3222
+  },
+  "panic_count": {},
+  "silent_err_swallow": {
+    "crates/editor/src/editor.rs": 5,
+    "src/ai_client.rs": 7,
+    "src/app.rs": 15,
+    "src/chrome.rs": 1,
+    "src/control/server.rs": 11,
+    "src/panels.rs": 2,
+    "src/share.rs": 1,
+    "src/sound.rs": 4,
+    "src/storage.rs": 3,
+    "src/studio.rs": 1,
+    "src/updates.rs": 1,
+    "src/window_commands.rs": 3,
+    "src/window_services.rs": 12
+  },
+  "unwrap_count": {
+    "crates/editor/src/editor.rs": 4
+  }
+}

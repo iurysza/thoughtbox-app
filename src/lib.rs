@@ -1,0 +1,36 @@
+//! Public library seam for Thought Box RS.
+//!
+//! Only `app`, `prefs`, `state`, and `workspace::{LineBox, UiSnapshot, Workspace}` are
+//! exposed publicly; all internal shell modules remain crate-private.
+
+pub mod app;
+pub mod prefs;
+pub mod state;
+
+mod ai_client;
+mod anim;
+mod chrome;
+#[path = "control/mod.rs"]
+mod control;
+mod design;
+mod editor_view;
+mod menubar;
+mod panels;
+mod share;
+mod sound;
+mod storage;
+mod studio;
+mod text_field;
+mod updates;
+mod window_commands;
+mod window_init;
+mod window_render;
+mod window_services;
+mod workspace;
+
+#[cfg(feature = "test-support")]
+pub use workspace::FrameStats;
+pub use workspace::{BlockSelection, LineBox, UiSnapshot, Workspace};
+
+pub(crate) use app::{SharedApp, keystroke_to_chord, open_document_window};
+pub(crate) use workspace::AppWindow;

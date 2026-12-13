@@ -16,12 +16,15 @@ USAGE
 
 COMMANDS
   build [--release]        Build every binary (thoughtbox, writeon, writeon-host)
-  check [--only fmt|clippy] Static checks: rustfmt and clippy with warnings denied
+  check [--only fmt|arch|dead-code|clippy] [--strict]
+                           Static checks: rustfmt, arch boundaries, dead_code ratchet, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
   test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
+  test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
+  test ui                  Headless GPUI interactive E2E tests (tests/ui_interactions.rs)
   test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
-  verify                   Full gate: check + build + unit + cli + smoke, evidence in
-                           build/results/verify/ (--evidence <dir>, --no-smoke)
+  verify                   Full gate: check + build + unit + editor + cli + ui + smoke, evidence in
+                           build/results/verify/ (--evidence <dir>, --no-smoke, --parity, --strict)
   doctor                   Check toolchain, sources, build freshness, running hosts
 
 GLOBAL FLAGS
@@ -72,6 +75,7 @@ STEPS_JSON=()
 FAILED=0
 LOG_DIR="${PILOT_LOG_DIR:-$ROOT/build/results/pilot}"
 TESTS_PASSED=0 TESTS_IGNORED=0
+STEP_COUNTS=()
 
 # step <name> <cmd...>: runs a command, records name/ok/duration/detail, logs output.
 step() {
@@ -101,6 +105,7 @@ step() {
     ignored=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) ignored.*/\1/' | awk '{s+=$1} END {print s+0}')
     failed=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) failed.*/\1/' | awk '{s+=$1} END {print s+0}')
     TESTS_PASSED=$((TESTS_PASSED + passed)); TESTS_IGNORED=$((TESTS_IGNORED + ignored))
+    STEP_COUNTS+=("$name=$passed")
     detail="$passed passed, $failed failed, $ignored ignored"
     # No false green: a test step that ran nothing is a failure, not a pass.
     if [ "$ok" = true ] && [ "$passed" -eq 0 ]; then ok=false; detail="$detail (no tests ran)"; fi
@@ -132,9 +137,11 @@ emit() {
   if [ "$JSON" = 1 ]; then
     printf '%s\n' "$payload"
   elif [ "$QUIET" = 0 ] || [ "$ok" = false ]; then
+    local test_note=""
+    if [ "$TESTS_PASSED" -gt 0 ]; then test_note=" ($TESTS_PASSED tests passed)"; fi
     if [ "$ok" = null ]; then printf '%s %s: planned only, nothing ran\n' "$(paint 33 DRY-RUN)" "$summary"
-    elif [ "$ok" = true ]; then printf '%s %s in %s\n' "$(paint 32 PASS)" "$summary" "$(fmt_ms "$ms")"
-    else printf '%s %s in %s\n' "$(paint 31 FAIL)" "$summary" "$(fmt_ms "$ms")"; fi
+    elif [ "$ok" = true ]; then printf '%s %s%s in %s\n' "$(paint 32 PASS)" "$summary" "$test_note" "$(fmt_ms "$ms")"
+    else printf '%s %s%s in %s\n' "$(paint 31 FAIL)" "$summary" "$test_note" "$(fmt_ms "$ms")"; fi
   fi
   LAST_PAYLOAD=$payload
   [ "$ok" != false ]
@@ -143,22 +150,37 @@ emit() {
 usage_error() { fail_msg "$1"; exit 2; }
 
 run_check() {
-  local only=${1:-}
-  case "$only" in ""|fmt|clippy) ;; *) usage_error "unknown --only '$only' (fmt|clippy)" ;; esac
+  local only=${1:-} strict=${2:-0}
+  case "$only" in ""|fmt|arch|dead-code|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|clippy)" ;; esac
   if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -p thoughtbox -p editor -- --check; fi
-  if [ -z "$only" ] || [ "$only" = clippy ]; then step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings; fi
+  if [ -z "$only" ] || [ "$only" = arch ]; then
+    if [ "$strict" = 1 ]; then
+      step arch python3 "$ROOT/scripts/check_arch.py" --strict
+    else
+      step arch python3 "$ROOT/scripts/check_arch.py"
+    fi
+  fi
+  if [ -z "$only" ] || [ "$only" = dead-code ]; then
+    if [ "$strict" = 1 ]; then
+      step dead-code python3 "$ROOT/scripts/check_arch.py" --dead-code-only --strict
+    else
+      step dead-code python3 "$ROOT/scripts/check_arch.py" --dead-code-only
+    fi
+  fi
+  if [ -z "$only" ] || [ "$only" = clippy ]; then step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings -A dead_code; fi
 }
 
 cmd_check() {
-  local only=""
+  local only="" strict=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --only) [ $# -ge 2 ] || usage_error "--only requires a value"; only=$2; shift 2 ;;
       --only=*) only=${1#--only=}; shift ;;
+      --strict) strict=1; shift ;;
       *) usage_error "unexpected argument for check: $1" ;;
     esac
   done
-  run_check "$only"
+  run_check "$only" "$strict"
   emit check "check"
 }
 
@@ -178,6 +200,11 @@ cmd_test() {
   case "${1:-}" in
     cli) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test cli: $1"
       step cli "${CARGO[@]}" test --test cli; emit "test cli" "test cli"; return ;;
+    snapshots) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test snapshots: $1"
+      step snapshots "${CARGO[@]}" test --test golden_snapshots; emit "test snapshots" "test snapshots"; return ;;
+    ui) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test ui: $1"
+      [ -f "$ROOT/tests/ui_interactions.rs" ] || usage_error "tests/ui_interactions.rs not yet present"
+      step ui "${CARGO[@]}" test --features test-support --test ui_interactions; emit "test ui" "test ui"; return ;;
     smoke) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test smoke: $1"
       step smoke "${CARGO[@]}" test --test smoke; emit "test smoke" "test smoke"; return ;;
   esac
@@ -191,17 +218,19 @@ cmd_test() {
     esac
   done
   if [ "$check" = 1 ]; then run_check ""; fi
-  step unit "${CARGO[@]}" test -p thoughtbox --bins -- ${filter[@]+"${filter[@]}"}
+  step unit "${CARGO[@]}" test -p thoughtbox --lib --bins -- ${filter[@]+"${filter[@]}"}
   step editor "${CARGO[@]}" test -p editor -- ${filter[@]+"${filter[@]}"}
   emit test "test${filter[*]+ ${filter[*]}}"
 }
 
 cmd_verify() {
-  local evidence="$ROOT/build/results/verify" smoke=1
+  local evidence="$ROOT/build/results/verify" smoke=1 parity=0 strict=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --evidence) [ $# -ge 2 ] || usage_error "--evidence requires a directory"; evidence=$2; shift 2 ;;
       --no-smoke) smoke=0; shift ;;
+      --parity) parity=1; shift ;;
+      --strict) strict=1; shift ;;
       *) usage_error "unexpected argument for verify: $1" ;;
     esac
   done
@@ -209,18 +238,38 @@ cmd_verify() {
   LOG_DIR="$evidence/logs"
   [ "$DRY" = 1 ] || { mkdir -p "$LOG_DIR"; rm -f "$evidence/summary.json" "$evidence/smoke.png"; }
 
-  run_check ""
+  run_check "" "$strict"
   step build "${CARGO[@]}" build -p thoughtbox --bins
-  step unit "${CARGO[@]}" test -p thoughtbox --bins
+  step unit "${CARGO[@]}" test -p thoughtbox --lib --bins
   step editor "${CARGO[@]}" test -p editor
+  step snapshots "${CARGO[@]}" test --test golden_snapshots
   step cli "${CARGO[@]}" test --test cli
-  local untested='[]'
+  local untested_items=()
+  if [ -f "$ROOT/tests/ui_interactions.rs" ]; then
+    step ui "${CARGO[@]}" test --features test-support --test ui_interactions
+  else
+    untested_items+=('"ui"')
+  fi
   if [ "$smoke" = 1 ]; then
     step smoke env THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" "${CARGO[@]}" test --test smoke
   else
-    untested='["smoke"]'
+    untested_items+=('"smoke"')
     info "$(paint 33 'warn:') smoke render skipped (--no-smoke); verify reports it as untested"
   fi
+  if [ "$parity" = 1 ]; then
+    step parity python3 "$ROOT/scripts/check_parity.py" --capture
+  fi
+  local floor_args=(--total "$TESTS_PASSED")
+  local sc
+  for sc in "${STEP_COUNTS[@]+"${STEP_COUNTS[@]}"}"; do
+    floor_args+=(--step "$sc")
+  done
+  if [ "$smoke" = 0 ]; then
+    floor_args+=(--skip smoke)
+  fi
+  step test-floor python3 "$ROOT/scripts/check_test_floor.py" "${floor_args[@]}"
+  local untested
+  untested="[$(IFS=,; printf '%s' "${untested_items[*]+"${untested_items[*]}"}")]"
   emit verify "verify -> $evidence" ",\"evidence\":$(json_str "$evidence"),\"untested\":$untested"
   local code=$?
   [ "$DRY" = 1 ] || printf '%s\n' "$LAST_PAYLOAD" >"$evidence/summary.json"

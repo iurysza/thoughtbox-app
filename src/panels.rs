@@ -5,8 +5,6 @@
 //! constants in [`crate::chrome`]: `Caveat` (20.2px / 28px) for panel headers
 //! and `IBM Plex Mono` for controls, cards, and shortcuts.
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 use crate::chrome::{
@@ -17,7 +15,6 @@ use crate::prefs::{
     Appearance, CommandDef, DEFAULT_COMMANDS, FONTS, Prefs, SIDEBAR_WIDTHS, THEMES, Theme,
     ThemeKind, UI_SCALE_LABELS, UI_SCALES, WIDTH_LABELS, WIDTHS,
 };
-use crate::studio::Suggestion;
 use editor::{BlockKind, Editor, Scope};
 use gpui::{
     App, Bounds, BoxShadow, Div, FontWeight, Hsla, LineCap, LineJoin, MouseButton, PathBuilder,
@@ -29,31 +26,13 @@ use gpui::{
 // Public action, tab, callback & state types
 // ---------------------------------------------------------------------------
 
+pub use crate::state::{
+    AlternativesPanelState, CommandPaletteState, ContextMenuState, ExportFormat, LabState,
+    LinkPopoverState, SettingsState, SettingsTab, SourceOverlayState,
+};
+
 /// Shared callback invoked when a user interacts with any panel or overlay control.
 pub type PanelCallback = Arc<dyn Fn(PanelAction, &mut Window, &mut App)>;
-
-/// Settings modal navigation tabs matching `32-settings-general.png` through `35-settings-appearance.png`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SettingsTab {
-    #[default]
-    General,
-    Appearance,
-    Ai,
-    Shortcuts,
-}
-
-impl SettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Ai, Self::Shortcuts];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Ai => "AI",
-            Self::Shortcuts => "Shortcuts",
-        }
-    }
-}
 
 /// Every interactive action emitted by native GPUI panels, popovers, and modals.
 #[derive(Clone, Debug, PartialEq)]
@@ -104,144 +83,6 @@ pub enum PanelAction {
     SetAiModel(String),
 }
 
-/// UI state for the tabbed Settings modal.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SettingsState {
-    pub tab: SettingsTab,
-    pub sound_enabled: bool,
-    pub recording_command: Option<String>,
-    pub ai_provider: String,
-    pub ai_model: String,
-    pub ai_endpoint: String,
-    pub ai_key_configured: bool,
-    pub ai_status: Option<String>,
-    pub update_status: Option<String>,
-}
-
-impl Default for SettingsState {
-    fn default() -> Self {
-        Self {
-            tab: SettingsTab::General,
-            sound_enabled: true,
-            recording_command: None,
-            ai_provider: "offline".to_string(),
-            ai_model: "offline-studio".to_string(),
-            ai_endpoint: "https://api.openai.com/v1".to_string(),
-            ai_key_configured: false,
-            ai_status: None,
-            update_status: None,
-        }
-    }
-}
-
-/// UI state for the left-hand Alternatives sidebar.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AlternativesPanelState {
-    pub draft_input: String,
-    pub ai_loading: bool,
-    pub status_message: Option<String>,
-}
-
-/// UI state for The Lab floating bar, walk-through card, and scan beam.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LabState {
-    pub mode: String,
-    pub trim_percent: u32,
-    pub suggestions: Vec<Suggestion>,
-    pub walk_index: Option<usize>,
-    pub scanning: bool,
-    pub scan_y: f32,
-    pub scope_words: Option<usize>,
-    pub total_words: usize,
-}
-
-impl Default for LabState {
-    fn default() -> Self {
-        Self {
-            mode: "trim".to_string(),
-            trim_percent: 10,
-            suggestions: Vec::new(),
-            walk_index: None,
-            scanning: false,
-            scan_y: 260.0,
-            scope_words: None,
-            total_words: 0,
-        }
-    }
-}
-
-/// UI state for the Command Palette modal.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CommandPaletteState {
-    pub query: String,
-    pub selected_index: usize,
-}
-
-/// UI state for the inline Link popover (`10-links.png`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LinkPopoverState {
-    pub url: String,
-    pub has_existing_link: bool,
-    pub x: f32,
-    pub y: f32,
-    pub error: Option<String>,
-}
-
-impl Default for LinkPopoverState {
-    fn default() -> Self {
-        Self {
-            url: String::new(),
-            has_existing_link: false,
-            x: 320.0,
-            y: 200.0,
-            error: None,
-        }
-    }
-}
-
-/// Active export preview format tab (`15-export.png`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ExportFormat {
-    #[default]
-    Markdown,
-    PlainText,
-    RichText,
-}
-
-/// UI state for the Export / Source overlay (`15-export.png`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SourceOverlayState {
-    pub format: ExportFormat,
-    pub copied: bool,
-    pub trimmed: bool,
-}
-
-/// UI state for the right-click Context Menu.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ContextMenuState {
-    pub x: f32,
-    pub y: f32,
-    pub target_label: Option<String>,
-    pub has_target: bool,
-    pub is_ghosted: bool,
-    pub can_ghost: bool,
-    pub can_stash: bool,
-}
-
-impl Default for ContextMenuState {
-    fn default() -> Self {
-        Self {
-            x: 240.0,
-            y: 240.0,
-            target_label: None,
-            has_target: false,
-            is_ghosted: false,
-            can_ghost: false,
-            can_stash: false,
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
@@ -258,10 +99,6 @@ const COMMAND_GROUPS: &[&str] = &[
     "Window & App",
     "Other",
 ];
-
-fn noop_callback() -> PanelCallback {
-    Arc::new(|_, _, _| {})
-}
 
 fn ui_scale(prefs: &Prefs) -> f32 {
     if prefs.ui_scale.is_finite() && prefs.ui_scale > 0.0 {
@@ -301,17 +138,20 @@ fn on_click(el: Div, action: PanelAction, cb: &PanelCallback) -> Div {
 }
 
 fn stop_clicks(el: Div) -> Div {
-    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    crate::design::dialog::surface(el)
 }
 
 fn backdrop_scrim(cb: &PanelCallback) -> Div {
-    let cb = Arc::clone(cb);
-    div()
-        .absolute()
-        .inset_0()
+    let cb_left = Arc::clone(cb);
+    let cb_right = Arc::clone(cb);
+    crate::design::dialog::scrim()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
-            cb(PanelAction::CloseOverlays, window, cx);
+            cb_left(PanelAction::CloseOverlays, window, cx);
+        })
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            cx.stop_propagation();
+            cb_right(PanelAction::CloseOverlays, window, cx);
         })
 }
 
@@ -582,17 +422,6 @@ fn robot_icon_el(color: Hsla) -> Div {
 // ---------------------------------------------------------------------------
 // 1. Alternatives Panel (left drawer, 04-alternatives-panel & 05-ai-alternatives)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn alternatives_panel(palette: &ThemePalette, prefs: &Prefs, doc: &Editor) -> Div {
-    alternatives_view(
-        palette,
-        prefs,
-        doc,
-        &AlternativesPanelState::default(),
-        noop_callback(),
-    )
-}
 
 /// Full interactive Alternatives sidebar matching `04-alternatives-panel.png`,
 /// `05-ai-alternatives.png`, `30-sidebar-width.png`, and `panels.css`.
@@ -951,11 +780,6 @@ pub fn alternatives_view(
 // 2. Overflow Panel (right drawer, 08-overflow.png)
 // ---------------------------------------------------------------------------
 
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn overflow_panel(palette: &ThemePalette, prefs: &Prefs, doc: &Editor) -> Div {
-    overflow_view(palette, prefs, doc, None, noop_callback())
-}
-
 /// Full interactive Overflow sidebar matching `08-overflow.png` and `panels.css`.
 pub fn overflow_view(
     palette: &ThemePalette,
@@ -1125,16 +949,6 @@ pub fn overflow_view(
 // ---------------------------------------------------------------------------
 // 3. Review Sidebar (right drawer, 18-review-sidebar.png)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn review_panel(
-    palette: &ThemePalette,
-    prefs: &Prefs,
-    reviews: &[ReviewItem],
-    active_id: Option<&str>,
-) -> Div {
-    review_view(palette, prefs, reviews, active_id, noop_callback())
-}
 
 /// Full interactive Review sidebar matching `18-review-sidebar.png` and `review.css`.
 pub fn review_view(
@@ -1615,27 +1429,6 @@ fn review_card(
 // ---------------------------------------------------------------------------
 // 4. The Lab Floating Bar, Walk-Through Card, and Scan Beam (19/20/21/22/25a)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn lab_bar(
-    palette: &ThemePalette,
-    mode: &str,
-    trim_percent: u32,
-    suggestions: &[Suggestion],
-    walk_index: Option<usize>,
-) -> Div {
-    let state = LabState {
-        mode: mode.to_string(),
-        trim_percent,
-        suggestions: suggestions.to_vec(),
-        walk_index,
-        scanning: false,
-        scan_y: 260.0,
-        scope_words: None,
-        total_words: 0,
-    };
-    lab_bar_view(palette, &Prefs::default(), &state, noop_callback())
-}
 
 fn lab_mode_title(mode: &str, trim_percent: u32) -> &'static str {
     match mode {
@@ -2133,82 +1926,16 @@ pub fn lab_walk_card_view(
     )
 }
 
-/// Glowing horizontal crimson scan beam strip matching `19-lab-marks.png` and `25a-scan-beam.png`.
-pub fn scan_beam_view(palette: &ThemePalette, y_px: f32, active: bool) -> Div {
-    if !active {
-        return div();
-    }
-    let lab_hex = palette.lab;
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px((y_px - 28.0).max(0.0)))
-        .h(px(56.0))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let x0 = f32::from(bounds.origin.x);
-                    let w = f32::from(bounds.size.width);
-                    let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                    let inset = w * 0.14;
-                    let beam_x = x0 + inset;
-                    let beam_w = (w - inset * 2.0).max(0.0);
-
-                    // Soft vertical halo bands + crisp 2px crimson laser core
-                    for (half_h, alpha) in [
-                        (26.0_f32, 0.04_f32),
-                        (16.0, 0.09),
-                        (8.0, 0.18),
-                        (3.0, 0.42),
-                        (1.0, 0.95),
-                    ] {
-                        let segments = 12usize;
-                        let seg_w = beam_w / segments as f32;
-                        for i in 0..segments {
-                            let edge_t = if i == 0 || i == segments - 1 {
-                                0.35
-                            } else if i == 1 || i == segments - 2 {
-                                0.72
-                            } else {
-                                1.0
-                            };
-                            let rect_bounds = Bounds::new(
-                                point(px(beam_x + i as f32 * seg_w), px(cy - half_h)),
-                                gpui::size(px(seg_w + 0.5), px(half_h * 2.0)),
-                            );
-                            window.paint_quad(gpui::fill(
-                                rect_bounds,
-                                hsla_hex_alpha(lab_hex, alpha * edge_t),
-                            ));
-                        }
-                    }
-                },
-            )
-            .size_full(),
-        )
-}
-
 // ---------------------------------------------------------------------------
 // 5. Command Palette (11-command-palette.png)
 // ---------------------------------------------------------------------------
 
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn command_palette(palette: &ThemePalette, prefs: &Prefs) -> Div {
-    command_palette_view(
-        palette,
-        prefs,
-        &CommandPaletteState::default(),
-        noop_callback(),
-    )
-}
-
-/// Full interactive Command Palette matching `11-command-palette.png` and `popovers.css #palette`.
-pub fn command_palette_view(
+/// Interactive Command Palette with optional persistent [`gpui::ScrollHandle`] tracking.
+pub fn command_palette_view_scrolled(
     palette: &ThemePalette,
     prefs: &Prefs,
     state: &CommandPaletteState,
+    scroll: Option<&gpui::ScrollHandle>,
     on_action: PanelCallback,
 ) -> Div {
     let scale = ui_scale(prefs);
@@ -2274,6 +2001,7 @@ pub fn command_palette_view(
         .id("palette-list")
         .max_h(px(360.0))
         .overflow_y_scroll()
+        .when_some(scroll, |d, s| d.track_scroll(s))
         .p(px(6.0))
         .flex()
         .flex_col()
@@ -2350,6 +2078,10 @@ pub fn command_palette_view(
         }
     }
 
+    let list_wrap = div().relative().child(list).when_some(scroll, |d, s| {
+        d.child(crate::design::scroll::bar("palette-scroll", s, 4.0))
+    });
+
     backdrop_scrim(&on_action).child(stop_clicks(
         div()
             .absolute()
@@ -2366,18 +2098,13 @@ pub fn command_palette_view(
             .flex()
             .flex_col()
             .child(search_bar)
-            .child(list),
+            .child(list_wrap),
     ))
 }
 
 // ---------------------------------------------------------------------------
 // 6. Full Shortcuts Card grouped by category (12-shortcuts-card.png)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn shortcuts_card(palette: &ThemePalette, prefs: &Prefs) -> Div {
-    shortcuts_card_view(palette, prefs, noop_callback())
-}
 
 /// Full Shortcuts Card grouped by category matching `12-shortcuts-card.png` and `popovers.css #card`.
 pub fn shortcuts_card_view(palette: &ThemePalette, prefs: &Prefs, on_action: PanelCallback) -> Div {
@@ -2517,19 +2244,6 @@ pub fn shortcuts_card_view(palette: &ThemePalette, prefs: &Prefs, on_action: Pan
 // ---------------------------------------------------------------------------
 // 7. Tabbed Settings Modal (32-settings-general through 35-settings-appearance)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn settings_panel(palette: &ThemePalette, prefs: &Prefs) -> Div {
-    settings_view(
-        palette,
-        prefs,
-        &SettingsState {
-            tab: SettingsTab::Appearance,
-            ..SettingsState::default()
-        },
-        noop_callback(),
-    )
-}
 
 /// Full interactive 4-tab Settings modal matching `32-settings-general.png`,
 /// `33-settings-ai.png`, `34-settings-shortcuts.png`, and `35-settings-appearance.png`.
@@ -3776,17 +3490,6 @@ fn settings_shortcuts_tab(
 // 8. Export / Source Overlay (15-export.png)
 // ---------------------------------------------------------------------------
 
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn source_overlay(palette: &ThemePalette, doc: &Editor) -> Div {
-    source_overlay_view(
-        palette,
-        &Prefs::default(),
-        doc,
-        &SourceOverlayState::default(),
-        noop_callback(),
-    )
-}
-
 /// Full interactive Export / Source modal matching `15-export.png` and `popovers.css #source`.
 pub fn source_overlay_view(
     palette: &ThemePalette,
@@ -4070,11 +3773,6 @@ pub fn source_overlay_view(
 // ---------------------------------------------------------------------------
 // 9. Share Popover (16-share.png)
 // ---------------------------------------------------------------------------
-
-/// Legacy non-interactive wrapper kept for existing callers.
-pub fn share_popover(palette: &ThemePalette) -> Div {
-    share_popover_view(palette, &Prefs::default(), noop_callback())
-}
 
 /// Full interactive Share popover matching `16-share.png` and `popovers.css #sharemenu`.
 pub fn share_popover_view(palette: &ThemePalette, prefs: &Prefs, on_action: PanelCallback) -> Div {
@@ -4462,8 +4160,9 @@ pub fn context_menu_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::theme;
+    use crate::chrome::palette_from_theme;
     use crate::control::review::{Anchor, Scope as ReviewScope};
+    use crate::studio::Suggestion;
 
     #[test]
     fn command_filtering_matches_label_id_and_group() {
@@ -4526,18 +4225,44 @@ mod tests {
             reason: "Tighter opening".into(),
         }];
 
-        let cb = noop_callback();
-        for dark in [true, false] {
-            let p = theme(dark);
-            let _ = alternatives_panel(p, &prefs, &doc);
-            let _ = overflow_panel(p, &prefs, &doc);
-            let _ = review_panel(p, &prefs, &reviews, Some("r2"));
-            let _ = lab_bar(p, "trim", 10, &suggestions, Some(0));
-            let _ = command_palette(p, &prefs);
-            let _ = shortcuts_card(p, &prefs);
-            let _ = settings_panel(p, &prefs);
-            let _ = source_overlay(p, &doc);
-            let _ = share_popover(p);
+        let cb: PanelCallback = Arc::new(|_, _, _| {});
+        for theme_id in ["write-on", "write-on-light"] {
+            let p = &palette_from_theme(crate::prefs::theme_by_id(theme_id));
+            let _ = alternatives_view(
+                p,
+                &prefs,
+                &doc,
+                &AlternativesPanelState::default(),
+                Arc::clone(&cb),
+            );
+            let _ = overflow_view(p, &prefs, &doc, Some(0), Arc::clone(&cb));
+            let _ = review_view(p, &prefs, &reviews, Some("r2"), Arc::clone(&cb));
+            let _ = lab_bar_view(
+                p,
+                &prefs,
+                &LabState {
+                    suggestions: suggestions.clone(),
+                    walk_index: Some(0),
+                    ..LabState::default()
+                },
+                Arc::clone(&cb),
+            );
+            let _ = command_palette_view_scrolled(
+                p,
+                &prefs,
+                &CommandPaletteState::default(),
+                None,
+                Arc::clone(&cb),
+            );
+            let _ = shortcuts_card_view(p, &prefs, Arc::clone(&cb));
+            let _ = source_overlay_view(
+                p,
+                &prefs,
+                &doc,
+                &SourceOverlayState::default(),
+                Arc::clone(&cb),
+            );
+            let _ = share_popover_view(p, &prefs, Arc::clone(&cb));
 
             for tab in SettingsTab::ALL {
                 let st = SettingsState {
@@ -4557,7 +4282,6 @@ mod tests {
                 },
                 Arc::clone(&cb),
             );
-            let _ = scan_beam_view(p, 240.0, true);
             let _ = link_popover_view(
                 p,
                 &prefs,

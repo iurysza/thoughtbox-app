@@ -9,15 +9,39 @@ version = "0.1.0"
 edition = "2024"
 default-run = "thoughtbox"
 
+[features]
+test-support = []
+
 [dependencies]
 editor = { path = "crates/editor" }
 gpui_apple = { path = "refs/quiet-md/vendor/zed/crates/gpui_apple", features = ["runtime_shaders"] }
 gpui = { path = "refs/quiet-md/vendor/zed/crates/gpui" }
 gpui_platform = { path = "refs/quiet-md/vendor/zed/crates/gpui_platform", features = ["font-kit"] }
-unicode-segmentation = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.dev]
 debug = 0
+
+[dev-dependencies]
+gpui = { path = "refs/quiet-md/vendor/zed/crates/gpui", features = ["test-support"] }
+
+[workspace.lints.rust]
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+fallible_impl_from = "deny"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "ui_interactions"
+required-features = ["test-support"]

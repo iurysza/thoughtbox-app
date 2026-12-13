@@ -1,0 +1,1099 @@
+//! Rich text GPUI element ported from `refs/quiet-md/src/editor/text.rs` (MIT),
+//! adapted for Thought Box's typography and inline overlays.
+//!
+//! Key guarantees inherited from `quiet-md`:
+//! - Text runs are NEVER split for selection, hover, review, or Lab washes, so selecting
+//!   text never shifts glyph kerning or subpixel positions.
+//! - Each wrapped visual row tracks its exact `(range, hard, y, h, x0, x1)` for subpixel
+//!   hit-testing, wrap-boundary caret placement (`at_row_end`), and BiDi/RTL geometry.
+//! - `LayoutCache` stores each rendered block's `TextLayout` for O(visible) hit-testing.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use editor::Scope;
+use gpui::*;
+
+use super::bidi;
+use crate::chrome::{ThemePalette, hsla_hex_alpha};
+use crate::prefs;
+
+const KAPPA: f32 = 0.552_284_8;
+
+/// Laid-out bounding box of one visible visual line in window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineBox {
+    pub origin: Point<Pixels>,
+    pub size: Size<Pixels>,
+}
+
+/// One visual (wrapped) row of a laid-out block.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub range: Range<usize>,
+    pub hard: usize,
+    pub y: Pixels,
+    pub h: Pixels,
+    pub x0: Pixels,
+    pub x1: Pixels,
+}
+
+/// Cached geometry for one rendered block or text field.
+pub struct TextLayout {
+    pub bounds: Bounds<Pixels>,
+    pub lines: Vec<(usize, WrappedLine)>,
+    pub rows: Vec<Row>,
+    pub line_height: Pixels,
+}
+
+impl TextLayout {
+    pub fn row_for(&self, index: usize) -> usize {
+        for (i, r) in self.rows.iter().enumerate() {
+            let last_of_hard = self.rows.get(i + 1).is_none_or(|n| n.hard != r.hard);
+            if index >= r.range.start
+                && (index < r.range.end || (last_of_hard && index == r.range.end))
+            {
+                return i;
+            }
+        }
+        self.rows.len().saturating_sub(1)
+    }
+
+    pub fn row_wraps(&self, ri: usize) -> bool {
+        matches!(
+            (self.rows.get(ri), self.rows.get(ri + 1)),
+            (Some(r), Some(n)) if r.hard == n.hard
+        )
+    }
+
+    fn row_ending_at(&self, index: usize) -> Option<usize> {
+        (0..self.rows.len()).find(|&ri| self.row_wraps(ri) && self.rows[ri].range.end == index)
+    }
+
+    pub fn row_index_for_caret(&self, index: usize, at_row_end: bool) -> usize {
+        match at_row_end.then(|| self.row_ending_at(index)).flatten() {
+            Some(ri) => ri,
+            None => self.row_for(index),
+        }
+    }
+
+    pub fn position_for(&self, index: usize) -> Point<Pixels> {
+        self.position_in_row(self.row_for(index), index)
+    }
+
+    pub fn position_at_row_end(&self, index: usize) -> Point<Pixels> {
+        self.position_in_row(
+            self.row_ending_at(index)
+                .unwrap_or_else(|| self.row_for(index)),
+            index,
+        )
+    }
+
+    fn position_in_row(&self, ri: usize, index: usize) -> Point<Pixels> {
+        let Some(r) = self.rows.get(ri) else {
+            return self.bounds.origin;
+        };
+        let x = self.x_in_row(r, index) - r.x0;
+        point(self.bounds.left() + x, self.bounds.top() + r.y)
+    }
+
+    fn x_in_row(&self, r: &Row, index: usize) -> Pixels {
+        let (start, line) = &self.lines[r.hard];
+        let i = index.saturating_sub(*start).min(line.len());
+        let l = &line.unwrapped_layout;
+        if bidi::has_rtl(&line.text)
+            && let Some(x) = bidi::x_for_index(l, &line.text, r.x0..r.x1, i)
+        {
+            return x;
+        }
+        l.x_for_index(i)
+    }
+
+    pub fn caret_for(&self, p: Point<Pixels>) -> (usize, bool) {
+        if self.rows.is_empty() {
+            return (0, false);
+        }
+        let local_y = p.y - self.bounds.top();
+        let ri = if local_y < px(0.0) {
+            0
+        } else {
+            self.rows
+                .iter()
+                .position(|r| local_y < r.y + r.h)
+                .unwrap_or(self.rows.len() - 1)
+        };
+        self.caret_in_row(ri, p.x)
+    }
+
+    pub fn caret_in_row(&self, ri: usize, window_x: Pixels) -> (usize, bool) {
+        let r = &self.rows[ri];
+        let (start, line) = &self.lines[r.hard];
+        let x = window_x - self.bounds.left() + r.x0;
+        let l = &line.unwrapped_layout;
+        let rtl = if bidi::has_rtl(&line.text) {
+            bidi::index_for_x(l, &line.text, r.x0..r.x1, x)
+        } else {
+            None
+        };
+        let ix = (start + rtl.unwrap_or_else(|| l.closest_index_for_x(x.max(px(0.0)))))
+            .clamp(r.range.start, r.range.end);
+        (ix, self.row_wraps(ri) && ix == r.range.end)
+    }
+
+    /// Exact window-space rectangles covering `range`, one per visual row, without splitting text runs.
+    pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut out = Vec::new();
+        for (ri, r) in self.rows.iter().enumerate() {
+            let a = range.start.max(r.range.start);
+            let b = range.end.min(r.range.end);
+            let last_of_hard = self.rows.get(ri + 1).is_none_or(|n| n.hard != r.hard);
+            if a > b || (a == b && !(range.start <= r.range.start && range.end > r.range.end)) {
+                continue;
+            }
+            let (start, line) = &self.lines[r.hard];
+            let top = self.bounds.top() + r.y;
+            let rect = |xa: Pixels, xb: Pixels| {
+                let (xa, xb) = (xa - r.x0, xb - r.x0);
+                Bounds::from_corners(
+                    point(self.bounds.left() + xa, top),
+                    point(self.bounds.left() + xb, top + self.line_height),
+                )
+            };
+            if bidi::has_rtl(&line.text) {
+                let l = &line.unwrapped_layout;
+                let mut parts = bidi::ranges_for(l, &line.text, r.x0..r.x1, a - start..b - start);
+                if parts.is_empty() {
+                    let x = self.x_in_row(r, a);
+                    parts.push((x, x));
+                }
+                if range.end > r.range.end && last_of_hard {
+                    if bidi::rtl_line(&line.text) {
+                        if let Some(first) = parts
+                            .iter_mut()
+                            .min_by(|p, q| f32::from(p.0).total_cmp(&f32::from(q.0)))
+                        {
+                            first.0 -= px(5.0);
+                        }
+                    } else if let Some(last) = parts
+                        .iter_mut()
+                        .max_by(|p, q| f32::from(p.1).total_cmp(&f32::from(q.1)))
+                    {
+                        last.1 += px(5.0);
+                    }
+                }
+                out.extend(parts.into_iter().map(|(xa, xb)| rect(xa, xb)));
+                continue;
+            }
+            let xa = line
+                .unwrapped_layout
+                .x_for_index((a - start).min(line.len()));
+            let mut xb = line
+                .unwrapped_layout
+                .x_for_index((b - start).min(line.len()));
+            if range.end > r.range.end && last_of_hard {
+                xb += px(5.0);
+            }
+            out.push(rect(xa, xb));
+        }
+        out
+    }
+
+    pub fn text_width(&self) -> Pixels {
+        self.lines
+            .iter()
+            .map(|(_, l)| l.unwrapped_layout.width)
+            .fold(px(0.0), Pixels::max)
+    }
+}
+
+fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
+    let layout = &line.unwrapped_layout;
+    let mut out = vec![(0, px(0.0))];
+    for b in line.wrap_boundaries() {
+        if let Some(run) = layout.runs.get(b.run_ix)
+            && let Some(g) = run.glyphs.get(b.glyph_ix)
+        {
+            out.push((g.index, g.position.x));
+        }
+    }
+    if out.len() > 1 && bidi::has_rtl(&line.text) {
+        let mut wraps = line.wrap_boundaries().iter().peekable();
+        let mut row = 0;
+        for (run_ix, run) in layout.runs.iter().enumerate() {
+            for (glyph_ix, g) in run.glyphs.iter().enumerate() {
+                if wraps
+                    .peek()
+                    .is_some_and(|b| b.run_ix == run_ix && b.glyph_ix == glyph_ix)
+                {
+                    wraps.next();
+                    row += 1;
+                }
+                if row > 0 && row < out.len() {
+                    out[row].0 = out[row].0.min(g.index);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Single-line horizontal scroll keeping the caret 8pt inside the visible box (`quiet-md`).
+pub fn hscroll(text_w: Pixels, caret_x: Pixels, view_w: Pixels, prev: Pixels) -> Pixels {
+    let pad = px(8.0);
+    let max = (text_w + pad - view_w).max(px(0.0));
+    let mut s = prev.min(max);
+    if caret_x - s > view_w - pad {
+        s = caret_x - (view_w - pad);
+    } else if caret_x - s < pad {
+        s = caret_x - pad;
+    }
+    s.max(px(0.0)).min(max)
+}
+
+pub type LayoutCache = Rc<RefCell<HashMap<usize, TextLayout>>>;
+
+/// Maps a window-space point to `(block_id, local_byte_offset, at_row_end)` across visible blocks.
+pub fn hit_test(cache: &LayoutCache, p: Point<Pixels>) -> Option<(usize, usize, bool)> {
+    let map = cache.borrow();
+    if map.is_empty() {
+        return None;
+    }
+    // Prefer a block whose vertical span contains `p.y`.
+    if let Some((&id, layout)) = map
+        .iter()
+        .find(|(_, l)| p.y >= l.bounds.top() && p.y <= l.bounds.bottom())
+    {
+        let (ix, end) = layout.caret_for(p);
+        return Some((id, ix, end));
+    }
+    // Otherwise snap to the closest block vertically.
+    let (&id, layout) = map.iter().min_by(|(_, a), (_, b)| {
+        let dy = |l: &TextLayout| {
+            if p.y < l.bounds.top() {
+                f32::from(l.bounds.top() - p.y)
+            } else {
+                f32::from(p.y - l.bounds.bottom())
+            }
+        };
+        dy(a).total_cmp(&dy(b))
+    })?;
+    let (ix, end) = layout.caret_for(p);
+    Some((id, ix, end))
+}
+
+#[derive(Clone)]
+pub struct TextSpec {
+    pub font_family: SharedString,
+    pub size: f32,
+    pub line_height: f32,
+    pub weight: FontWeight,
+    pub italic: bool,
+    pub color: Hsla,
+    pub wrap: bool,
+    pub caret_color: Hsla,
+    pub selection_pill: Hsla,
+    pub selection_edge: Hsla,
+    pub selection_wash: Hsla,
+    pub selection_rail: Hsla,
+    pub block_caret_color: Hsla,
+}
+
+impl TextSpec {
+    pub fn from_palette(
+        palette: &ThemePalette,
+        font_family: impl Into<SharedString>,
+        size: f32,
+        line_height: f32,
+    ) -> Self {
+        Self {
+            font_family: font_family.into(),
+            size,
+            line_height,
+            weight: FontWeight::NORMAL,
+            italic: false,
+            color: palette.text_hsla(),
+            wrap: true,
+            caret_color: palette.text_hsla(),
+            selection_pill: hsla_hex_alpha(palette.accent, 0.22),
+            selection_edge: hsla_hex_alpha(palette.accent, 0.28),
+            selection_wash: hsla_hex_alpha(palette.accent, 0.13),
+            selection_rail: hsla_hex_alpha(palette.accent, 0.84),
+            block_caret_color: hsla_hex_alpha(palette.accent, prefs::strength::BLOCK_CARET),
+        }
+    }
+}
+
+/// Inline alternative underline + dot indicator painted over intact text.
+#[derive(Clone, Debug)]
+pub struct AltMark {
+    pub range: Range<usize>,
+    pub scope: Scope,
+    pub variants: usize,
+    pub active: usize,
+    pub line_color: Hsla,
+    pub dot_color: Hsla,
+    pub ring_color: Hsla,
+}
+
+/// Inline review wash + underline painted behind intact text.
+#[derive(Clone, Debug)]
+pub struct ReviewMark {
+    pub range: Range<usize>,
+    pub wash: Hsla,
+    pub line: Hsla,
+}
+
+/// Inline Lab cut/suggestion mark painted behind/over intact text.
+#[derive(Clone, Debug)]
+pub struct LabMark {
+    pub range: Range<usize>,
+    pub wash: Hsla,
+    pub stroke: Hsla,
+    pub strikethrough: bool,
+}
+
+/// Styled run input for `RichTextElement` (block-local byte range).
+#[derive(Clone)]
+pub struct StyledRun {
+    pub len: usize,
+    pub font: Font,
+    pub color: Hsla,
+    pub underline: Option<UnderlineStyle>,
+}
+
+fn add_circle_px(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
+    let k = r * KAPPA;
+    pb.move_to(point(px(cx + r), px(cy)));
+    pb.cubic_bezier_to(
+        point(px(cx), px(cy + r)),
+        point(px(cx + r), px(cy + k)),
+        point(px(cx + k), px(cy + r)),
+    );
+    pb.cubic_bezier_to(
+        point(px(cx - r), px(cy)),
+        point(px(cx - k), px(cy + r)),
+        point(px(cx - r), px(cy + k)),
+    );
+    pb.cubic_bezier_to(
+        point(px(cx), px(cy - r)),
+        point(px(cx - r), px(cy - k)),
+        point(px(cx - k), px(cy - r)),
+    );
+    pb.cubic_bezier_to(
+        point(px(cx + r), px(cy)),
+        point(px(cx + k), px(cy - r)),
+        point(px(cx + r), px(cy - k)),
+    );
+    pb.close();
+}
+
+fn paint_alt_dots(
+    w: &mut Window,
+    center_x: f32,
+    y: f32,
+    variants: usize,
+    active: usize,
+    active_color: Hsla,
+    ring_color: Hsla,
+) {
+    let count = variants.min(8);
+    if count <= 1 {
+        return;
+    }
+    let radius = 1.65_f32;
+    let spacing = 5.2_f32;
+    let total_w = (count.saturating_sub(1) as f32) * spacing;
+    let start_x = center_x - total_w * 0.5;
+    for idx in 0..count {
+        let cx = start_x + (idx as f32) * spacing;
+        if idx == active {
+            let mut pb = PathBuilder::fill();
+            add_circle_px(&mut pb, cx, y, radius);
+            match pb.build() {
+                Ok(path) => w.paint_path(path, active_color),
+                Err(err) => eprintln!("thoughtbox: failed to build active alt dot path: {err}"),
+            }
+        } else {
+            let mut pb = PathBuilder::stroke(px(0.65));
+            add_circle_px(&mut pb, cx, y, radius);
+            match pb.build() {
+                Ok(path) => w.paint_path(path, ring_color),
+                Err(err) => eprintln!("thoughtbox: failed to build alt ring path: {err}"),
+            }
+        }
+    }
+}
+
+pub struct RichTextElement {
+    pub id: usize,
+    pub text: SharedString,
+    pub runs: Vec<StyledRun>,
+    pub placeholder: Option<(SharedString, Hsla)>,
+    pub spec: TextSpec,
+    pub selection: Option<Range<usize>>,
+    pub selection_multiline_context: bool,
+    pub line_select: bool,
+    pub line_select_t: f32,
+    pub caret: Option<usize>,
+    pub caret_row_end: bool,
+    pub caret_alpha: f32,
+    pub block_caret: bool,
+    pub marked: Option<Range<usize>>,
+    pub hover_tint: Option<(Range<usize>, Hsla)>,
+    pub alts: Vec<AltMark>,
+    pub reviews: Vec<ReviewMark>,
+    pub lab_marks: Vec<LabMark>,
+    pub heading_level: u8,
+    pub hscroll_state: Option<Rc<Cell<Pixels>>>,
+    pub block_selection_out: Option<Rc<Cell<Option<super::view::BlockSelection>>>>,
+    #[cfg(feature = "test-support")]
+    pub shaped_counter: Option<Rc<Cell<usize>>>,
+    pub cache: LayoutCache,
+}
+
+impl RichTextElement {
+    pub fn plain(
+        id: usize,
+        text: impl Into<SharedString>,
+        spec: TextSpec,
+        cache: LayoutCache,
+    ) -> Self {
+        let text: SharedString = text.into();
+        let font = Font {
+            family: spec.font_family.clone(),
+            weight: spec.weight,
+            style: if spec.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            ..Default::default()
+        };
+        let runs = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![StyledRun {
+                len: text.len(),
+                font,
+                color: spec.color,
+                underline: None,
+            }]
+        };
+        Self {
+            id,
+            text,
+            runs,
+            placeholder: None,
+            spec,
+            selection: None,
+            selection_multiline_context: false,
+            line_select: false,
+            line_select_t: 1.0,
+            caret: None,
+            caret_row_end: false,
+            caret_alpha: 1.0,
+            block_caret: false,
+            marked: None,
+            hover_tint: None,
+            alts: Vec::new(),
+            reviews: Vec::new(),
+            lab_marks: Vec::new(),
+            heading_level: 0,
+            hscroll_state: None,
+            block_selection_out: None,
+            #[cfg(feature = "test-support")]
+            shaped_counter: None,
+            cache,
+        }
+    }
+
+    fn build_hard_line_runs(&self, hard_start: usize, hard_end: usize) -> Vec<TextRun> {
+        let mut out = Vec::new();
+        let mut pos = 0usize;
+        for sr in &self.runs {
+            let run_start = pos;
+            let run_end = pos + sr.len;
+            pos = run_end;
+            if run_end <= hard_start || run_start >= hard_end {
+                continue;
+            }
+            let lo = run_start.max(hard_start);
+            let hi = run_end.min(hard_end);
+            if lo < hi {
+                out.push(TextRun {
+                    len: hi - lo,
+                    font: sr.font.clone(),
+                    color: sr.color,
+                    background_color: None,
+                    underline: sr.underline,
+                    strikethrough: None,
+                });
+            }
+        }
+        if out.is_empty() {
+            out.push(TextRun {
+                len: (hard_end - hard_start).max(1),
+                font: Font {
+                    family: self.spec.font_family.clone(),
+                    weight: self.spec.weight,
+                    style: if self.spec.italic {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    },
+                    ..Default::default()
+                },
+                color: self.spec.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            });
+        }
+        out
+    }
+
+    fn shape_all(
+        &self,
+        wrap_w: Option<Pixels>,
+        window: &mut Window,
+    ) -> (Vec<(usize, WrappedLine)>, Vec<Row>, Pixels) {
+        #[cfg(feature = "test-support")]
+        if let Some(counter) = &self.shaped_counter {
+            counter.set(counter.get() + 1);
+        }
+        let lh = px(self.spec.line_height);
+        let fs = px(self.spec.size);
+
+        if self.text.is_empty() {
+            let (content, color) = match &self.placeholder {
+                Some((ph, col)) if !ph.is_empty() => (ph.clone(), *col),
+                _ => (SharedString::from(" "), self.spec.color),
+            };
+            let run = TextRun {
+                len: content.len(),
+                font: Font {
+                    family: self.spec.font_family.clone(),
+                    weight: self.spec.weight,
+                    style: if self.spec.italic {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    },
+                    ..Default::default()
+                },
+                color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let mut lines = Vec::new();
+            let mut rows = Vec::new();
+            match window
+                .text_system()
+                .shape_text(content, fs, &[run], wrap_w, None)
+            {
+                Ok(shaped) => {
+                    if let Some(line) = shaped.into_iter().next() {
+                        rows.push(Row {
+                            range: 0..0,
+                            hard: 0,
+                            y: px(0.0),
+                            h: lh,
+                            x0: px(0.0),
+                            x1: px(0.0),
+                        });
+                        lines.push((0, line));
+                    }
+                }
+                Err(err) => eprintln!("thoughtbox: failed to shape placeholder text: {err}"),
+            }
+            return (lines, rows, lh);
+        }
+
+        let mut lines = Vec::new();
+        let mut rows = Vec::new();
+        let mut y = px(0.0);
+        let mut offset = 0usize;
+        let full = self.text.as_ref();
+
+        for (hard_idx, raw) in full.split('\n').enumerate() {
+            let start = offset;
+            let end = start + raw.len();
+            offset = end + 1;
+
+            let (content, runs) = if raw.is_empty() {
+                (
+                    SharedString::from(" "),
+                    vec![TextRun {
+                        len: 1,
+                        font: Font {
+                            family: self.spec.font_family.clone(),
+                            weight: self.spec.weight,
+                            style: if self.spec.italic {
+                                FontStyle::Italic
+                            } else {
+                                FontStyle::Normal
+                            },
+                            ..Default::default()
+                        },
+                        color: self.spec.color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                )
+            } else {
+                (
+                    SharedString::from(raw.to_owned()),
+                    self.build_hard_line_runs(start, end),
+                )
+            };
+
+            match window
+                .text_system()
+                .shape_text(content, fs, &runs, wrap_w, None)
+            {
+                Ok(shaped) => {
+                    if let Some(line) = shaped.into_iter().next() {
+                        let starts = row_starts(&line);
+                        let total_w = line.unwrapped_layout.width;
+                        for (ri, &(r_start, x0)) in starts.iter().enumerate() {
+                            let r_end = starts.get(ri + 1).map_or(raw.len(), |s| s.0);
+                            let x1 = starts.get(ri + 1).map_or(total_w, |s| s.1);
+                            rows.push(Row {
+                                range: (start + r_start)..(start + r_end.max(r_start)),
+                                hard: hard_idx,
+                                y,
+                                h: lh,
+                                x0,
+                                x1,
+                            });
+                            y += lh;
+                        }
+                        lines.push((start, line));
+                    } else {
+                        rows.push(Row {
+                            range: start..end,
+                            hard: hard_idx,
+                            y,
+                            h: lh,
+                            x0: px(0.0),
+                            x1: px(0.0),
+                        });
+                        y += lh;
+                    }
+                }
+                Err(err) => {
+                    eprintln!("thoughtbox: failed to shape line {hard_idx}: {err}");
+                    rows.push(Row {
+                        range: start..end,
+                        hard: hard_idx,
+                        y,
+                        h: lh,
+                        x0: px(0.0),
+                        x1: px(0.0),
+                    });
+                    y += lh;
+                }
+            }
+        }
+        (lines, rows, y.max(lh))
+    }
+}
+
+pub struct RichTextPrepaint {
+    sx: Pixels,
+}
+
+impl Element for RichTextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = RichTextPrepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        let wrap = self.spec.wrap;
+        let line_height = self.spec.line_height;
+        let spec = self.spec.clone();
+        let text = self.text.clone();
+        let runs = self.runs.clone();
+        let placeholder = self.placeholder.clone();
+        let id = self.id;
+        let cache = self.cache.clone();
+
+        let layout_id =
+            window.request_measured_layout(style, move |known, available, window, _| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
+                let wrap_w = if wrap {
+                    width.map(|w| w.max(px(24.0)))
+                } else {
+                    None
+                };
+                let temp = RichTextElement {
+                    id,
+                    text: text.clone(),
+                    runs: runs.clone(),
+                    placeholder: placeholder.clone(),
+                    spec: spec.clone(),
+                    selection: None,
+                    selection_multiline_context: false,
+                    line_select: false,
+                    line_select_t: 1.0,
+                    caret: None,
+                    caret_row_end: false,
+                    caret_alpha: 0.0,
+                    block_caret: false,
+                    marked: None,
+                    hover_tint: None,
+                    alts: Vec::new(),
+                    reviews: Vec::new(),
+                    lab_marks: Vec::new(),
+                    heading_level: 0,
+                    hscroll_state: None,
+                    block_selection_out: None,
+                    #[cfg(feature = "test-support")]
+                    shaped_counter: None,
+                    cache: cache.clone(),
+                };
+                let (_, _, total_h) = temp.shape_all(wrap_w, window);
+                size(width.unwrap_or(px(0.0)), total_h.max(px(line_height)))
+            });
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+        let wrap_w = if self.spec.wrap {
+            Some(bounds.size.width.max(px(24.0)))
+        } else {
+            None
+        };
+        let (lines, rows, _) = self.shape_all(wrap_w, window);
+        let lh = px(self.spec.line_height);
+
+        let mut layout = TextLayout {
+            bounds,
+            lines,
+            rows,
+            line_height: lh,
+        };
+
+        let sx = if !self.spec.wrap
+            && let Some(hs) = &self.hscroll_state
+        {
+            let caret_x = self
+                .caret
+                .map_or(px(0.0), |c| layout.position_for(c).x - bounds.left());
+            let next = hscroll(layout.text_width(), caret_x, bounds.size.width, hs.get());
+            hs.set(next);
+            layout.bounds.origin.x -= next;
+            next
+        } else {
+            px(0.0)
+        };
+
+        self.cache.borrow_mut().insert(self.id, layout);
+        RichTextPrepaint { sx }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _state: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let cache = self.cache.borrow();
+        let Some(layout) = cache.get(&self.id) else {
+            return;
+        };
+        let lh = layout.line_height;
+        let sx = prepaint.sx;
+        let text_origin = point(bounds.left() - sx, bounds.top());
+
+        let paint_inner = |window: &mut Window, cx: &mut App| {
+            // 1. UNDERLAY: Hover tint behind hovered alternative span.
+            if let Some((range, color)) = &self.hover_tint {
+                for r in layout.rects_for(range.clone()) {
+                    let padded = Bounds::new(
+                        point(r.origin.x - px(3.0), r.origin.y + px(2.0)),
+                        size(
+                            r.size.width + px(6.0),
+                            (r.size.height - px(4.0)).max(px(12.0)),
+                        ),
+                    );
+                    window.paint_quad(fill(padded, *color).corner_radii(px(4.0)));
+                }
+            }
+
+            // 2. UNDERLAY: Review highlight wash + amber underline.
+            for rev in &self.reviews {
+                for r in layout.rects_for(rev.range.clone()) {
+                    let pill = Bounds::new(
+                        point(r.origin.x - px(1.5), r.origin.y + px(2.0)),
+                        size(
+                            r.size.width + px(3.0),
+                            (r.size.height - px(4.0)).max(px(12.0)),
+                        ),
+                    );
+                    window.paint_quad(fill(pill, rev.wash).corner_radii(px(3.0)));
+                    let ul_y = r.origin.y + lh * 0.84;
+                    window.paint_quad(fill(
+                        Bounds::new(point(r.origin.x, ul_y), size(r.size.width, px(1.5))),
+                        rev.line,
+                    ));
+                }
+            }
+
+            // 3. UNDERLAY: Lab suggestion wash.
+            for lm in &self.lab_marks {
+                for r in layout.rects_for(lm.range.clone()) {
+                    let pill = Bounds::new(
+                        point(r.origin.x - px(1.0), r.origin.y + px(2.0)),
+                        size(
+                            r.size.width + px(2.0),
+                            (r.size.height - px(4.0)).max(px(12.0)),
+                        ),
+                    );
+                    window.paint_quad(fill(pill, lm.wash).corner_radii(px(3.0)));
+                }
+            }
+
+            // 4. UNDERLAY: Selection pills or blockwise frame+rail (NEVER splits text runs!).
+            if let Some(sel) = &self.selection {
+                if self.line_select {
+                    let t = self.line_select_t.clamp(0.0, 1.0);
+                    let target_h = (bounds.size.height - px(2.0)).max(px(12.0));
+                    let start_h = lh.min(target_h);
+                    let cur_h = start_h + (target_h - start_h) * t;
+                    let cur_top = bounds.top() + px(1.0) + (target_h - cur_h) * 0.5;
+                    let frame = Bounds::new(
+                        point(bounds.left() - px(8.0), cur_top),
+                        size(bounds.size.width + px(16.0), cur_h),
+                    );
+                    let rail = Bounds::new(
+                        point(bounds.left() - px(8.0), cur_top + px(2.0)),
+                        size(px(2.5), (cur_h - px(4.0)).max(px(8.0))),
+                    );
+                    window.paint_quad(
+                        fill(frame, self.spec.selection_wash)
+                            .corner_radii(px(10.0))
+                            .border_widths(px(1.0))
+                            .border_color(self.spec.selection_edge),
+                    );
+                    window.paint_quad(fill(rail, self.spec.selection_rail).corner_radii(px(2.0)));
+                    if let Some(out) = &self.block_selection_out {
+                        let next = match out.get() {
+                            None => super::view::BlockSelection { frame, rail },
+                            Some(prev) => super::view::BlockSelection {
+                                frame: prev.frame.union(&frame),
+                                rail: prev.rail.union(&rail),
+                            },
+                        };
+                        out.set(Some(next));
+                    }
+                } else if self.text.is_empty() {
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(bounds.left(), bounds.top() + px(3.0)),
+                                size(px(8.0), (lh - px(6.0)).max(px(10.0))),
+                            ),
+                            self.spec.selection_pill,
+                        )
+                        .corner_radii(px(3.0)),
+                    );
+                } else {
+                    let rects = layout.rects_for(sel.clone());
+                    let multiline = rects.len() > 1 || self.selection_multiline_context;
+                    let radius = if multiline { px(4.0) } else { px(5.0) };
+                    for r in rects {
+                        let pill = Bounds::new(
+                            point(r.origin.x - px(2.5), r.origin.y + px(2.0)),
+                            size(
+                                (r.size.width + px(5.0)).max(px(6.0)),
+                                (r.size.height - px(4.0)).max(px(12.0)),
+                            ),
+                        );
+                        let mut q = fill(pill, self.spec.selection_pill).corner_radii(radius);
+                        if !multiline {
+                            q = q
+                                .border_widths(px(1.0))
+                                .border_color(self.spec.selection_edge);
+                        }
+                        window.paint_quad(q);
+                    }
+                }
+            }
+
+            // 5. UNDERLAY: Vim block caret behind glyph.
+            if self.block_caret
+                && self.caret_alpha > 0.01
+                && let Some(c) = self.caret
+            {
+                let p = if self.text.is_empty() {
+                    text_origin
+                } else if self.caret_row_end {
+                    layout.position_at_row_end(c)
+                } else {
+                    layout.position_for(c)
+                };
+                let caret_h = px((self.spec.size * 1.22).min(self.spec.line_height));
+                let top = p.y + (lh - caret_h) * 0.5;
+                let w = px(self.spec.size * 0.6);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(point(p.x, top), size(w, caret_h)),
+                        self.spec.block_caret_color.opacity(self.caret_alpha),
+                    )
+                    .corner_radii(px(1.5)),
+                );
+            }
+
+            // 6. TEXT: Paint intact shaped lines!
+            for (hi, (_, line)) in layout.lines.iter().enumerate() {
+                let tops: Vec<Pixels> = layout
+                    .rows
+                    .iter()
+                    .filter(|r| r.hard == hi)
+                    .map(|r| r.y)
+                    .collect();
+                let align = if bidi::rtl_line(&line.text) {
+                    TextAlign::Right
+                } else {
+                    TextAlign::Left
+                };
+                if let Err(err) =
+                    line.paint_rows(text_origin, lh, &tops, align, Some(bounds), window, cx)
+                {
+                    eprintln!("thoughtbox: failed to paint line rows: {err}");
+                }
+            }
+
+            // 7. OVERLAY: Lab strikethrough/underline marks.
+            for lm in &self.lab_marks {
+                for r in layout.rects_for(lm.range.clone()) {
+                    if lm.strikethrough {
+                        let mid_y = r.origin.y + r.size.height * 0.52;
+                        window.paint_quad(fill(
+                            Bounds::new(point(r.origin.x, mid_y), size(r.size.width, px(1.25))),
+                            lm.stroke,
+                        ));
+                    } else {
+                        let ul_y = r.origin.y + r.size.height * 0.84;
+                        window.paint_quad(fill(
+                            Bounds::new(point(r.origin.x, ul_y), size(r.size.width, px(1.5))),
+                            lm.stroke,
+                        ));
+                    }
+                }
+            }
+
+            // 8. OVERLAY: Thought Box alternative underlines + variant dots.
+            let y_factor = if self.heading_level > 0 { 0.90 } else { 0.80 };
+            for alt in &self.alts {
+                let rects = layout.rects_for(alt.range.clone());
+                if rects.is_empty() {
+                    continue;
+                }
+                let stroke_w = match alt.scope {
+                    Scope::Word => 1.3_f32,
+                    Scope::Sentence => 1.2_f32,
+                    Scope::Paragraph => continue,
+                };
+                for r in &rects {
+                    let by = f32::from(r.origin.y) + f32::from(lh) * y_factor;
+                    window.paint_quad(fill(
+                        Bounds::new(point(r.origin.x, px(by)), size(r.size.width, px(stroke_w))),
+                        alt.line_color,
+                    ));
+                }
+                if let Some(last_r) = rects.last() {
+                    let by = f32::from(last_r.origin.y) + f32::from(lh) * y_factor;
+                    let cx_dots = f32::from(last_r.origin.x) + f32::from(last_r.size.width) * 0.5;
+                    paint_alt_dots(
+                        window,
+                        cx_dots,
+                        by + 4.8,
+                        alt.variants,
+                        alt.active,
+                        alt.dot_color,
+                        alt.ring_color,
+                    );
+                }
+            }
+
+            // 9. OVERLAY: IME marked range underline.
+            if let Some(mark) = &self.marked {
+                for r in layout.rects_for(mark.clone()) {
+                    let ul = Bounds::new(
+                        point(r.origin.x, r.origin.y + r.size.height - px(2.0)),
+                        size(r.size.width, px(1.5)),
+                    );
+                    window.paint_quad(fill(ul, self.spec.caret_color));
+                }
+            }
+
+            // 10. OVERLAY: Line caret (non-Vim / Insert mode).
+            if !self.block_caret
+                && self.caret_alpha > 0.01
+                && let Some(c) = self.caret
+            {
+                let p = if self.text.is_empty() {
+                    text_origin
+                } else if self.caret_row_end {
+                    layout.position_at_row_end(c)
+                } else {
+                    layout.position_for(c)
+                };
+                let caret_h = px((self.spec.size * 1.22).min(self.spec.line_height));
+                let top = p.y + (lh - caret_h) * 0.5;
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            point(p.x, top),
+                            size(px(crate::design::motion::CARET_WIDTH_PT), caret_h),
+                        ),
+                        self.spec.caret_color.opacity(self.caret_alpha),
+                    )
+                    .corner_radii(px(1.0)),
+                );
+            }
+        };
+
+        if !self.spec.wrap {
+            window.with_content_mask(Some(ContentMask { bounds }), |w| paint_inner(w, cx));
+        } else {
+            paint_inner(window, cx);
+        }
+    }
+}
