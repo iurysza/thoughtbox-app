@@ -41,6 +41,12 @@ pub enum AlternativesEvent {
         vid: String,
         text: String,
     },
+    /// First real character typed into the draft row: the draft becomes a live variant in
+    /// place (shown in the page immediately, no Enter needed) and keeps keyboard focus.
+    PromoteDraft {
+        vid: String,
+        text: String,
+    },
     ActivateRow {
         vid: String,
         row: usize,
@@ -208,15 +214,14 @@ impl AlternativesPanel {
                 },
             })
             .collect();
-        let draft_text = if self.props.focused_row >= self.props.variants.len() {
-            self.field.read(cx).text().to_string()
-        } else {
-            self.draft_buffer.clone()
-        };
-        rows.push(SidebarRow {
-            text: draft_text,
-            kind: RowKind::Draft,
-        });
+        // The draft bullet exists only while it is being typed into (after Return / opening a
+        // fresh group): 3 alternatives = 3 bullets, no dangling trailing dot.
+        if self.props.focused_row >= self.props.variants.len() || self.props.asking {
+            rows.push(SidebarRow {
+                text: self.field.read(cx).text().to_string(),
+                kind: RowKind::Draft,
+            });
+        }
         rows
     }
 
@@ -366,12 +371,23 @@ impl AlternativesPanel {
         match ev {
             TextFieldEvent::Changed(text) => {
                 if row >= variant_count {
-                    if text.trim() == "??" {
+                    let trimmed = text.trim();
+                    if trimmed == "??" {
                         self.draft_buffer.clear();
                         self.field.update(cx, |f, cx| f.set_text_to_end("", cx));
                         cx.emit(AlternativesEvent::AskAi);
-                    } else {
+                    } else if trimmed.is_empty()
+                        || trimmed == "?"
+                        || self.props.variants.iter().any(|v| v == trimmed)
+                    {
+                        // `?` may still become the `??` AI trigger; duplicates stay drafts.
                         self.draft_buffer = text.clone();
+                    } else {
+                        self.draft_buffer.clear();
+                        cx.emit(AlternativesEvent::PromoteDraft {
+                            vid,
+                            text: trimmed.to_string(),
+                        });
                     }
                 } else if !text.trim().is_empty() {
                     cx.emit(AlternativesEvent::EditVariant {
@@ -422,7 +438,16 @@ impl AlternativesPanel {
             }
             TextFieldEvent::Submit => {
                 if row < variant_count {
-                    if self.field.read(cx).text().trim().is_empty() {
+                    let txt = self.field.read(cx).text().trim().to_string();
+                    let duplicate = self
+                        .props
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .any(|(i, v)| i != row && v == &txt);
+                    if duplicate {
+                        self.trigger_shake(cx);
+                    } else if txt.is_empty() {
                         cx.emit(AlternativesEvent::RemoveVariant {
                             vid,
                             row,
@@ -620,7 +645,6 @@ impl Render for AlternativesPanel {
             .flex_col();
 
         let vid_for_rows = self.props.vid.clone();
-        let row_hover = palette.row_lit_hsla();
         let variant_count = self.props.variants.len();
 
         for (idx, variant) in self.props.variants.iter().enumerate() {
@@ -659,7 +683,11 @@ impl Render for AlternativesPanel {
             };
 
             let row_content: AnyElement = if is_focused_row {
-                div().w_full().child(self.field.clone()).into_any_element()
+                div()
+                    .w_full()
+                    .ml(px(shake_x))
+                    .child(self.field.clone())
+                    .into_any_element()
             } else {
                 div()
                     .w_full()
@@ -684,7 +712,6 @@ impl Render for AlternativesPanel {
                 .pl(px(40.4))
                 .pr(px(20.0))
                 .py(px(4.9))
-                .when(!is_focused_row, |d| d.hover(move |s| s.bg(row_hover)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_, _, _, cx| {
@@ -759,22 +786,31 @@ impl Render for AlternativesPanel {
                 .into_any_element()
         };
 
-        rows = rows.child(
-            div()
-                .relative()
-                .w_full()
-                .pl(px(40.4))
-                .pr(px(20.0))
-                .py(px(4.9))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(AlternativesEvent::FocusDraftRow);
-                    }),
-                )
-                .child(draft_marker)
-                .child(draft_content),
+        if is_draft_focused || self.props.asking {
+            rows = rows.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .pl(px(40.4))
+                    .pr(px(20.0))
+                    .py(px(4.9))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(draft_marker)
+                    .child(draft_content),
+            );
+        }
+        // Clicking the empty space below the bullets starts a new one.
+        rows = rows.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(AlternativesEvent::FocusDraftRow);
+            }),
         );
 
         let rows_wrap = div()
@@ -787,9 +823,10 @@ impl Render for AlternativesPanel {
             .child(self.scrollbar.render(&self.scroll));
 
         // Footer hint (`panels.css #panel .hint`, bottom 70.5px, left 20px)
+        // Edits are live, so there is no "return adds" instruction; only failure reasons show.
         let (hint_text, is_reason) = match &self.props.status_message {
             Some(reason) if !reason.is_empty() => (reason.clone(), true),
-            _ => ("return adds · esc closes".to_string(), false),
+            _ => (String::new(), false),
         };
         let hint = div().h(px(92.0)).flex_shrink_0().relative().child(
             div()
@@ -808,9 +845,8 @@ impl Render for AlternativesPanel {
                 .child(hint_text),
         );
 
-        // `web/styles/base.css:47-48` — fixed overlay drawer uses translucent `--panel-glass`
-        // (0.84 alpha) so the centered page edge softens subtly beneath the panel.
-        let panel_bg = palette.panel_glass_hsla();
+        // Opaque drawer surface: no backdrop blur in GPUI, so glass let page text bleed through.
+        let panel_bg = palette.panel_drawer_hsla();
 
         let drawer = dialog::surface(
             div()

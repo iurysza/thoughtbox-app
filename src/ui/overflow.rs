@@ -4,7 +4,9 @@
 //! the multiline `TextField`, `Escape` NEVER closes it, `Ctrl+Return` moves selection/paragraph
 //! into the page, and there are ZERO invented buttons.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{prelude::*, *};
@@ -58,6 +60,11 @@ pub struct OverflowPanel {
     width_anim: Tween,
     prev_visibility: DrawerVisibility,
     cmd_dragging: bool,
+    /// Scroll container for the scratchpad: long Overflow text scrolls inside the drawer.
+    pub(crate) scroll: ScrollHandle,
+    /// `(caret byte, text len)` last followed; a change (typing, arrows) re-reveals the caret,
+    /// wheel scrolling alone never fights the user.
+    followed: Rc<Cell<Option<(usize, usize)>>>,
 }
 
 impl EventEmitter<OverflowEvent> for OverflowPanel {}
@@ -109,6 +116,8 @@ impl OverflowPanel {
             width_anim: Tween::settled_at(prefs.sidebar_width, now),
             prev_visibility: DrawerVisibility::Closed,
             cmd_dragging: false,
+            scroll: ScrollHandle::new(),
+            followed: Rc::new(Cell::new(None)),
         }
     }
 
@@ -261,8 +270,8 @@ impl Render for OverflowPanel {
         let vh = f32::from(w.viewport_size().height);
         let top_offset = (vh * 0.18 + 0.4).max(72.0);
 
-        // `web/styles/base.css:47-48` — fixed overlay drawer uses `--panel-glass` (0.84 alpha).
-        let panel_bg = palette.panel_glass_hsla();
+        // Opaque drawer surface: no backdrop blur in GPUI, so glass let page text bleed through.
+        let panel_bg = palette.panel_drawer_hsla();
 
         let title = div()
             .pt(px(top_offset))
@@ -276,14 +285,45 @@ impl Render for OverflowPanel {
 
         // `panels.css:299`: textarea top is `18vh + 23.3px` + `16px` padding while title ends at
         // `18vh + 28.4px`, leaving `11px` gap between title and first scratchpad line.
+        // Scrollable scratchpad (`panels.css:319` `overflow-y: auto; scroll-padding-block`):
+        // wheel scrolls the text, typing past the bottom follows the caret, and the drawer
+        // surface swallows wheel events so the page never scrolls underneath.
+        let field_for_follow = self.field.clone();
+        let scroll_for_follow = self.scroll.clone();
+        let followed = self.followed.clone();
         let body = div()
             .flex_1()
             .min_h_0()
-            .px(px(22.0))
-            .pt(px(11.0))
-            .pb(px(24.0))
-            .overflow_hidden()
-            .child(self.field.clone());
+            .relative()
+            .child(
+                div()
+                    .id("overflow-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .px(px(22.0))
+                            .pt(px(11.0))
+                            .pb(px(24.0))
+                            .child(self.field.clone()),
+                    ),
+            )
+            .child(crate::design::scroll::bar(
+                "overflow-scroll",
+                &self.scroll,
+                4.0,
+            ))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, cx| {
+                        follow_caret(&field_for_follow, &scroll_for_follow, &followed, w, cx);
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
 
         let hint = div().h(px(92.0)).flex_shrink_0().relative().child(
             div()
@@ -356,5 +396,47 @@ impl Render for OverflowPanel {
                 }
             }))
             .into_any_element()
+    }
+}
+
+/// Keeps the scratchpad caret inside the scroll viewport (with `scroll-padding-block`
+/// 22px / 28px) whenever the caret or text changed since the last follow.
+fn follow_caret(
+    field: &Entity<TextField>,
+    scroll: &ScrollHandle,
+    followed: &Rc<Cell<Option<(usize, usize)>>>,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    let f = field.read(cx);
+    let len = f.text().len();
+    let Some((caret, caret_y, lh)) = f.caret_paint_y() else {
+        return;
+    };
+    let key = Some((caret, len));
+    if followed.get() == key {
+        return;
+    }
+    let vb = scroll.bounds();
+    if f32::from(vb.size.height) <= 1.0 {
+        return;
+    }
+    followed.set(key);
+    let (pad_top, pad_bottom) = (22.0, 28.0);
+    let top = f32::from(vb.top()) + pad_top;
+    let bottom = f32::from(vb.bottom()) - pad_bottom;
+    let delta = if caret_y + lh > bottom {
+        caret_y + lh - bottom
+    } else if caret_y < top {
+        caret_y - top
+    } else {
+        return;
+    };
+    let off = scroll.offset();
+    let max = f32::from(scroll.max_offset().y);
+    let next_y = (f32::from(off.y) - delta).clamp(-max.max(0.0), 0.0);
+    if (next_y - f32::from(off.y)).abs() > 0.5 {
+        scroll.set_offset(point(off.x, px(next_y)));
+        w.refresh();
     }
 }

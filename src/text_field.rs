@@ -355,6 +355,19 @@ impl TextField {
         cx.notify();
     }
 
+    /// Caret byte offset plus its painted window-space `(top, line_height)` from the last frame.
+    pub fn caret_paint_y(&self) -> Option<(usize, f32, f32)> {
+        let cache = self.cache.borrow();
+        let layout = cache.get(&0)?;
+        let c = self.caret();
+        let p = if self.at_row_end {
+            layout.position_at_row_end(c)
+        } else {
+            layout.position_for(c)
+        };
+        Some((c, f32::from(p.y), f32::from(layout.line_height)))
+    }
+
     pub fn set_placeholder(&mut self, ph: impl Into<SharedString>) {
         self.placeholder = ph.into();
     }

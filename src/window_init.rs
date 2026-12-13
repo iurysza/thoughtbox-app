@@ -356,6 +356,28 @@ pub(crate) fn build_app_window(
                         });
                         win.sync_sidebar_props(cx);
                     }
+                    AlternativesEvent::PromoteDraft { vid, text } => {
+                        let before = win
+                            .editor
+                            .read(cx)
+                            .doc()
+                            .groups()
+                            .get(vid)
+                            .map_or(0, |g| g.variants.len());
+                        let added = win.editor.update(cx, |ed, cx| {
+                            let idx = ed.doc_mut().add_variant(vid, text)?;
+                            ed.sync_list_len();
+                            cx.notify();
+                            Some(idx)
+                        });
+                        if let Some(idx) = added {
+                            if let Some(alt) = win.ui.active_alternatives_mut() {
+                                alt.focused_row = idx.min(before);
+                            }
+                            win.sync_sidebar_props(cx);
+                            win.after_edit(cx);
+                        }
+                    }
                     AlternativesEvent::ActivateRow { vid, row } => {
                         win.editor.update(cx, |ed, cx| {
                             ed.doc_mut().activate(vid, *row);
