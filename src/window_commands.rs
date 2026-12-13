@@ -226,6 +226,7 @@ impl AppWindow {
                             .doc()
                             .group_place(&id)
                             .map(|p| editor::Pos::new(p.block, p.start));
+                        ed.doc_mut().exit_vim_visual();
                         Some((id, single, active, spot))
                     });
                     if let Some((vid, single, active, spot)) = created {

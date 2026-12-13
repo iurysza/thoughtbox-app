@@ -113,6 +113,21 @@ pub(crate) fn build_app_window(
                     };
                     this.handle_overlay_key(&key, w, cx);
                     false
+                } else if !this.ui.overlay.is_open()
+                    && this.ui.lab_menu.is_none()
+                    && !this.ui.lab.is_open()
+                    && this.ui.left_drawer.is_some()
+                    && this.current_focus_target(w, cx) == crate::state::FocusTarget::Editor
+                    && ev.keystroke.key == "escape"
+                    && !ev.keystroke.modifiers.control
+                    && !ev.keystroke.modifiers.platform
+                    && !ev.keystroke.modifiers.alt
+                    && !ev.keystroke.modifiers.shift
+                {
+                    let fx = this.ui.close_alternatives();
+                    this.apply_effects(fx, w, cx);
+                    cx.notify();
+                    true
                 } else {
                     this.handle_lab_keystroke(&ev.keystroke, w, cx)
                 }
@@ -797,6 +812,13 @@ pub(crate) fn build_app_window(
         if initial_scan_progress.is_some() {
             win.editor.update(cx, |ed, _| {
                 ed.set_smoke_scan_progress(initial_scan_progress)
+            });
+        }
+        if app.is_smoke {
+            win.editor.update(cx, |ed, _| {
+                if let Some(yank) = ed.doc_mut().take_last_yank() {
+                    ed.set_smoke_yank_flash(yank.range, yank.linewise, 0.30, init_now);
+                }
             });
         }
         if let Some(kind) = initial_lab_kind

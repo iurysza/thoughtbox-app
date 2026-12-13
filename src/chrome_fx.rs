@@ -742,6 +742,15 @@ pub fn link_tooltip_view(
     Some(pill.into_any_element())
 }
 
+/// Formats the Vim mode badge label with optional pending count/operator (`"NORMAL · d"`).
+pub fn format_vim_badge(mode: crate::chrome::VimModeLabel, pending: &str) -> String {
+    if pending.is_empty() {
+        mode.text().to_string()
+    } else {
+        format!("{} \u{00b7} {pending}", mode.text())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

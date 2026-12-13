@@ -81,6 +81,14 @@ pub fn bind_keys(cx: &mut App) {
         ]);
     }
 
+    // Vim Normal/Visual/VisualLine keep standard Cmd+C copy and Cmd+A select-all without
+    // swallowing other macOS Cmd+* chords (e.g., Cmd+H).
+    let vim = Some("EditorVim");
+    cx.bind_keys([
+        KeyBinding::new("cmd-a", SelectAll, vim),
+        KeyBinding::new("cmd-c", Copy, vim),
+    ]);
+
     // Editing actions bind ONLY to `"Editor"` (never `"EditorRO"`, `"EditorVim"`, `"TextField"`, or `"Dialog"`).
     let ed = Some("Editor");
     cx.bind_keys([

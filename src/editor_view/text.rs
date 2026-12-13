@@ -945,7 +945,7 @@ impl Element for RichTextElement {
                 }
             }
 
-            // 5. UNDERLAY: Vim block caret behind glyph.
+            // 5. UNDERLAY: Vim block caret behind glyph (measured glyph advance width).
             if self.block_caret
                 && self.caret_alpha > 0.01
                 && let Some(c) = self.caret
@@ -960,7 +960,24 @@ impl Element for RichTextElement {
                 let caret_h =
                     px((self.spec.size * metrics::CARET_HEIGHT_RATIO).min(self.spec.line_height));
                 let top = p.y + (lh - caret_h) * 0.5;
-                let w = px(self.spec.size * 0.6);
+                let w = if !self.text.is_empty() && c < self.text.len() {
+                    let next_c = editor::vim::next_grapheme_offset(&self.text, c, 1);
+                    let ri = layout.row_for(c);
+                    if let Some(row) = layout.rows.get(ri) {
+                        let x0 = layout.x_in_row(row, c);
+                        let x1 = layout.x_in_row(row, next_c.min(row.range.end));
+                        let adv = f32::from(x1 - x0).abs();
+                        if adv >= 2.0 {
+                            px(adv.max(4.0))
+                        } else {
+                            px(self.spec.size * 0.6)
+                        }
+                    } else {
+                        px(self.spec.size * 0.6)
+                    }
+                } else {
+                    px(self.spec.size * 0.6)
+                };
                 window.paint_quad(
                     fill(
                         Bounds::new(point(p.x, top), size(w, caret_h)),

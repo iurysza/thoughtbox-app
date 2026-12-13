@@ -79,7 +79,9 @@ impl Render for AppWindow {
                 || self.tooltip.is_animating(now)
                 || self.linkedin.is_animating(now)
                 || self.explosions.is_active(now)
-                || self.editor.read(cx).is_lab_scan_animating())
+                || self.editor.read(cx).is_lab_scan_animating()
+                || self.editor.read(cx).is_yank_flash_animating(now)
+                || self.editor.read(cx).is_smooth_scroll_animating(now))
         {
             w.request_animation_frame();
         }
@@ -126,7 +128,11 @@ impl Render for AppWindow {
             if suppress_link_hover {
                 ed.clear_hovered_link_silent();
             }
-            if !is_smoke && ed.is_lab_scan_animating() {
+            if !is_smoke
+                && (ed.is_lab_scan_animating()
+                    || ed.is_yank_flash_animating(now)
+                    || ed.is_smooth_scroll_animating(now))
+            {
                 cx.notify();
             }
         });
@@ -146,6 +152,7 @@ impl Render for AppWindow {
             VimMode::Visual => Some(VimModeLabel::Visual),
             VimMode::VisualLine => Some(VimModeLabel::VisualLine),
         };
+        let vim_pending = doc_snapshot.vim_pending();
         let share_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let chrome_state = ChromeState {
             dark: palette.dark,
@@ -159,6 +166,7 @@ impl Render for AppWindow {
             lab: self.ui.lab.clone(),
             review_open_count,
             vim_mode,
+            vim_pending: vim_pending.clone(),
             hovered: self.tooltip.hovered(),
             ui_scale: self.prefs.ui_scale,
         };
@@ -539,8 +547,9 @@ impl Render for AppWindow {
 
         if !self.ui.read {
             if let Some(mode) = vim_mode {
+                let badge_text = chrome::format_vim_badge(mode, &vim_pending);
                 let badge_w =
-                    (mode.text().len() as f32 * chrome::WORDCOUNT_FONT_SIZE * 0.72 * ui_scale
+                    (badge_text.len() as f32 * chrome::WORDCOUNT_FONT_SIZE * 0.72 * ui_scale
                         + 16.0)
                         .max(64.0);
                 let badge_h = chrome::WORDCOUNT_LINE_HEIGHT * ui_scale + 4.0;

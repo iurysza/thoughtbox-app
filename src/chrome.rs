@@ -6,7 +6,7 @@
 
 pub use crate::chrome_fx::{
     ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, count_document_and_selection,
-    link_tooltip_view, tooltip_view,
+    format_vim_badge, link_tooltip_view, tooltip_view,
 };
 use crate::state::{LabPhase, RightDrawer};
 use gpui::{
@@ -435,7 +435,7 @@ impl VimModeLabel {
             Self::Insert => "INSERT",
             Self::Normal => "NORMAL",
             Self::Visual => "VISUAL",
-            Self::VisualLine => "V-LINE",
+            Self::VisualLine => "VISUAL LINE",
         }
     }
 
@@ -458,6 +458,7 @@ pub struct ChromeState {
     pub lab: LabPhase,
     pub review_open_count: usize,
     pub vim_mode: Option<VimModeLabel>,
+    pub vim_pending: String,
     pub hovered: Option<ChromeControl>,
     pub ui_scale: f32,
 }
@@ -498,7 +499,7 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     }
 
     if let Some(mode) = state.vim_mode {
-        root = root.child(vim_mode_el(palette, mode, scale));
+        root = root.child(vim_mode_el(palette, mode, &state.vim_pending, scale));
     }
 
     let dim_icon = palette.dim_icon_hsla();
@@ -614,7 +615,7 @@ fn wordcount_el(
         .child(format_wordcount_selection(words, chars, selected))
 }
 
-fn vim_mode_el(palette: &ThemePalette, mode: VimModeLabel, scale: f32) -> Div {
+fn vim_mode_el(palette: &ThemePalette, mode: VimModeLabel, pending: &str, scale: f32) -> Div {
     let color = if mode.is_accent() {
         palette.accent_hsla()
     } else {
@@ -631,7 +632,7 @@ fn vim_mode_el(palette: &ThemePalette, mode: VimModeLabel, scale: f32) -> Div {
         .line_height(px(WORDCOUNT_LINE_HEIGHT * scale))
         .text_color(color)
         .whitespace_nowrap()
-        .child(mode.text())
+        .child(format_vim_badge(mode, pending))
 }
 
 fn shortcuts_button(color: Hsla) -> Div {
@@ -1170,6 +1171,7 @@ mod tests {
                 lab: LabPhase::Closed,
                 review_open_count: 0,
                 vim_mode: None,
+                vim_pending: String::new(),
                 hovered: None,
                 ui_scale: 1.0,
             };

@@ -606,6 +606,14 @@ impl AppWindow {
     }
 
     pub(crate) fn add_ai_alternatives(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Refuse `Ctrl+Shift+G` on multi-block Vim Visual selections (`alternatives.ts`).
+        let multi_block_visual = self.editor.read_with(cx, |ed, _| {
+            matches!(ed.doc().vim_mode(), VimMode::Visual | VimMode::VisualLine)
+                && ed.doc().selection_spans_multiple_blocks()
+        });
+        if multi_block_visual {
+            return;
+        }
         // Immediately open (or retarget) the Alternatives sidebar BEFORE spawning the LLM call
         // so the user sees the drawer slide in and the animated `??` indicator right away.
         let panel_focused = self.alternatives_panel.read(cx).is_focused(w, cx);
@@ -628,6 +636,9 @@ impl AppWindow {
         };
 
         let target_vid = if reuse_existing {
+            self.editor.update(cx, |ed, _| {
+                ed.doc_mut().exit_vim_visual();
+            });
             current_vid
         } else {
             let created = self.editor.update(cx, |ed, cx| {
@@ -641,6 +652,7 @@ impl AppWindow {
                     .doc()
                     .group_place(&id)
                     .map(|p| editor::Pos::new(p.block, p.start));
+                ed.doc_mut().exit_vim_visual();
                 ed.sync_list_len();
                 cx.notify();
                 Some((id, single, active, spot))

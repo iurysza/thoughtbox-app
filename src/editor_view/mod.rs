@@ -12,6 +12,7 @@ mod scan;
 mod selection;
 pub mod text;
 pub mod view;
+mod vim_fx;
 mod wrap;
 
 pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};

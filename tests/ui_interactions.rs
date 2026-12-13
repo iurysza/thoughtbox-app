@@ -3675,3 +3675,461 @@ fn cmd_click_on_link_opens_url_in_edit_and_read_mode_plain_click_does_not(cx: &m
     );
     assert_eq!(snap(&mut vcx, handle).markdown, md);
 }
+
+#[gpui::test]
+fn vim_ctrl_u_and_ctrl_d_smooth_scroll_and_export_routing(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), vim_prefs);
+    vcx.simulate_keystrokes("escape g g");
+    vcx.run_until_parked();
+    assert!(snap(&mut vcx, handle).editor_scroll_y.abs() < 1.0);
+
+    // Ctrl+D in Vim Normal starts smooth half-page scroll and settles without opening any overlay.
+    vcx.simulate_keystrokes("ctrl-d");
+    vcx.run_until_parked();
+    let mid_down = snap(&mut vcx, handle);
+    assert_eq!(mid_down.overlay, ActiveOverlay::None);
+    assert!(
+        mid_down.smooth_scroll_active,
+        "Ctrl+D must start smooth half-page scroll animation"
+    );
+    // Mid-tween frame (~48 ms) should be smoothly part-way down.
+    for _ in 0..3 {
+        advance_ms(&mut vcx, 16);
+        handle
+            .update(&mut vcx, |_, w, _| w.refresh())
+            .expect("refresh");
+        vcx.run_until_parked();
+    }
+    let partway_down = snap(&mut vcx, handle).editor_scroll_y;
+    for _ in 0..12 {
+        advance_ms(&mut vcx, 16);
+        handle
+            .update(&mut vcx, |_, w, _| w.refresh())
+            .expect("refresh");
+        vcx.run_until_parked();
+    }
+    let settled_down = snap(&mut vcx, handle);
+    assert!(
+        !settled_down.smooth_scroll_active,
+        "Ctrl+D smooth scroll must settle cleanly"
+    );
+    assert!(
+        partway_down > 10.0 && partway_down < settled_down.editor_scroll_y,
+        "Ctrl+D must animate smoothly across frames (mid={partway_down}, final={})",
+        settled_down.editor_scroll_y
+    );
+    assert!(
+        settled_down.editor_scroll_y > 100.0,
+        "Ctrl+D must scroll down roughly half a viewport, got {}",
+        settled_down.editor_scroll_y
+    );
+
+    // Ctrl+U in Vim Normal scrolls half-page UP (does NOT open Export!) and settles cleanly.
+    vcx.simulate_keystrokes("ctrl-u");
+    vcx.run_until_parked();
+    let mid_up = snap(&mut vcx, handle);
+    assert_eq!(
+        mid_up.overlay,
+        ActiveOverlay::None,
+        "Ctrl+U in Vim Normal must NOT open Export overlay"
+    );
+    assert!(
+        mid_up.smooth_scroll_active,
+        "Ctrl+U must start smooth half-page scroll animation"
+    );
+    for _ in 0..16 {
+        advance_ms(&mut vcx, 16);
+        handle
+            .update(&mut vcx, |_, w, _| w.refresh())
+            .expect("refresh");
+        vcx.run_until_parked();
+    }
+    let settled_up = snap(&mut vcx, handle);
+    assert!(
+        !settled_up.smooth_scroll_active,
+        "Ctrl+U smooth scroll must settle cleanly"
+    );
+    assert!(
+        settled_up.editor_scroll_y < settled_down.editor_scroll_y - 80.0,
+        "Ctrl+U must scroll back up (was {}, now {})",
+        settled_down.editor_scroll_y,
+        settled_up.editor_scroll_y
+    );
+
+    // Ctrl+U in Vim Insert STILL opens Export.
+    vcx.simulate_keystrokes("i");
+    vcx.run_until_parked();
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("INSERT")
+    );
+    vcx.simulate_keystrokes("ctrl-u");
+    vcx.run_until_parked();
+    assert!(
+        matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Source(_)),
+        "Ctrl+U in Vim Insert must still open Export"
+    );
+
+    // Ctrl+U with Vim OFF STILL opens Export.
+    let (mut vcx_off, handle_off) = open_test_workspace(cx, "Plain draft");
+    vcx_off.simulate_keystrokes("ctrl-u");
+    vcx_off.run_until_parked();
+    assert!(
+        matches!(
+            snap(&mut vcx_off, handle_off).overlay,
+            ActiveOverlay::Source(_)
+        ),
+        "Ctrl+U with Vim OFF must still open Export"
+    );
+}
+
+#[gpui::test]
+fn vim_motions_never_emit_edited_or_cancel_active_lab_scan(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(
+        cx,
+        "First line of prose.\n\nSecond line of prose.",
+        vim_prefs,
+    );
+    vcx.simulate_keystrokes("g g");
+    vcx.run_until_parked();
+
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, thoughtbox::lab::LabKind::Filler, w, cx);
+        })
+        .expect("window open");
+    draw_frames(&mut vcx, 2);
+    assert!(
+        matches!(snap(&mut vcx, handle).lab, LabPhase::Reading { .. }),
+        "precondition: Lab scan must be Reading"
+    );
+
+    // Motions h/j/k/l and visual toggle must NOT emit Edited or cancel the active Lab scan.
+    vcx.simulate_keystrokes("l l j k h v l escape");
+    draw_frames(&mut vcx, 2);
+    assert!(
+        matches!(snap(&mut vcx, handle).lab, LabPhase::Reading { .. }),
+        "Vim motions must never abort an active Lab scan"
+    );
+
+    // An actual edit (`x`) DOES cancel the active Lab scan.
+    vcx.simulate_keystrokes("x");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab,
+        LabPhase::Closed,
+        "actual edit must cancel the active Lab scan"
+    );
+}
+
+#[gpui::test]
+fn vim_yank_and_cmd_c_write_clipboard_and_trigger_visual_yank_flash(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) =
+        open_test_workspace_with_prefs(cx, "alpha beta\ngamma delta", vim_prefs);
+    vcx.simulate_keystrokes("g g");
+    draw_frames(&mut vcx, 2);
+
+    // 1. `yy` writes line to clipboard and triggers yank flash that settles cleanly.
+    vcx.simulate_keystrokes("y y");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some("alpha beta".to_string())
+    );
+    assert!(
+        snap(&mut vcx, handle).yank_flash_active,
+        "yy must activate visual yank flash"
+    );
+    for _ in 0..18 {
+        advance_ms(&mut vcx, 16);
+    }
+    assert!(
+        !snap(&mut vcx, handle).yank_flash_active,
+        "yy visual yank flash must settle cleanly"
+    );
+
+    // 2. `yw` writes word to clipboard and triggers yank flash.
+    vcx.simulate_keystrokes("y w");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some("alpha ".to_string())
+    );
+    assert!(
+        snap(&mut vcx, handle).yank_flash_active,
+        "yw must activate visual yank flash"
+    );
+    for _ in 0..18 {
+        advance_ms(&mut vcx, 16);
+    }
+    assert!(!snap(&mut vcx, handle).yank_flash_active);
+
+    // 3. Visual `y` writes selection to clipboard and triggers yank flash.
+    vcx.simulate_keystrokes("v e y");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some("alpha".to_string())
+    );
+    assert!(
+        snap(&mut vcx, handle).yank_flash_active,
+        "Visual y must activate visual yank flash"
+    );
+    for _ in 0..18 {
+        advance_ms(&mut vcx, 16);
+    }
+    assert!(!snap(&mut vcx, handle).yank_flash_active);
+
+    // 4. `Cmd+C` in Visual mode copies selection to clipboard and triggers yank flash.
+    vcx.simulate_keystrokes("w v e cmd-c");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_from_clipboard().and_then(|c| c.text()),
+        Some("beta".to_string())
+    );
+    assert!(
+        snap(&mut vcx, handle).yank_flash_active,
+        "Cmd+C in Vim Visual must activate visual yank flash"
+    );
+    for _ in 0..18 {
+        advance_ms(&mut vcx, 16);
+    }
+    assert!(!snap(&mut vcx, handle).yank_flash_active);
+}
+
+#[gpui::test]
+fn vim_escape_and_insert_np_priority_with_lab_alternatives_and_gd(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(
+        cx,
+        "This draft is really basically just a test.\n\n",
+        vim_prefs,
+    );
+    vcx.simulate_keystrokes("g g");
+    draw_frames(&mut vcx, 2);
+
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, thoughtbox::lab::LabKind::Filler, w, cx);
+            test_support::deliver_offline_lab(ws, cx);
+        })
+        .expect("window open");
+    draw_frames(&mut vcx, 3);
+    assert!(matches!(snap(&mut vcx, handle).lab, LabPhase::Proposal(_)));
+
+    // 1. Esc in Vim Insert exits Insert to Normal WITHOUT closing Lab Proposal.
+    vcx.simulate_keystrokes("i");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("INSERT")
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    let after_insert_esc = snap(&mut vcx, handle);
+    assert_eq!(after_insert_esc.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert!(
+        matches!(after_insert_esc.lab, LabPhase::Proposal(_)),
+        "Esc from Vim Insert must NOT dismiss Lab"
+    );
+
+    // 2. Esc in Vim Visual exits Visual to Normal WITHOUT closing Lab Proposal.
+    vcx.simulate_keystrokes("v l escape");
+    draw_frames(&mut vcx, 2);
+    let after_visual_esc = snap(&mut vcx, handle);
+    assert_eq!(after_visual_esc.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert!(
+        matches!(after_visual_esc.lab, LabPhase::Proposal(_)),
+        "Esc from Vim Visual must NOT dismiss Lab"
+    );
+
+    // 3. Esc with pending operator (`d`) clears pending WITHOUT closing Lab Proposal.
+    vcx.simulate_keystrokes("d");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL · d")
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    let after_pending_esc = snap(&mut vcx, handle);
+    assert_eq!(
+        after_pending_esc.chrome.vim_badge.as_deref(),
+        Some("NORMAL")
+    );
+    assert!(
+        matches!(after_pending_esc.lab, LabPhase::Proposal(_)),
+        "Esc with pending op must NOT dismiss Lab"
+    );
+
+    // 4. Plain `n`/`p` in Vim Insert types 'n'/'p' while Lab Proposal is open (never enters Walking).
+    vcx.simulate_keystrokes("0 i");
+    draw_frames(&mut vcx, 1);
+    vcx.simulate_keystrokes("n");
+    vcx.simulate_keystrokes("p");
+    draw_frames(&mut vcx, 2);
+    let after_np = snap(&mut vcx, handle);
+    assert!(
+        after_np.markdown.starts_with("npThis draft"),
+        "n/p in Vim Insert must type into the editor instead of starting Lab walk, got {:?}",
+        after_np.markdown
+    );
+    assert!(
+        !matches!(after_np.lab, LabPhase::Walking { .. }),
+        "n/p in Vim Insert must never enter Lab Walking"
+    );
+
+    // 5. Alternatives open + focus in editor + Insert mode: 1st Esc closes Alternatives before Insert->Normal.
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    draw_frames(&mut vcx, 3);
+    assert!(snap(&mut vcx, handle).left_drawer.is_some());
+    // Click blank line so editor holds focus while Alternatives stays open, then enter Insert.
+    let blank_line = *snap(&mut vcx, handle)
+        .visible_lines
+        .last()
+        .expect("blank trailing line visible");
+    click_at(
+        &mut vcx,
+        point(
+            blank_line.origin.x + px(4.0),
+            blank_line.origin.y + blank_line.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    draw_frames(&mut vcx, 2);
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
+    assert!(snap(&mut vcx, handle).left_drawer.is_some());
+    vcx.simulate_keystrokes("i");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("INSERT")
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    let after_alt_esc = snap(&mut vcx, handle);
+    assert!(
+        after_alt_esc.left_drawer.is_none(),
+        "1st Esc with Alternatives open and editor focused must close Alternatives"
+    );
+    assert_eq!(
+        after_alt_esc.chrome.vim_badge.as_deref(),
+        Some("INSERT"),
+        "1st Esc must close Alternatives BEFORE exiting Vim Insert mode"
+    );
+
+    // 6. `gd` on an inline link opens the URL via effects port.
+    let (mut vcx_link, handle_link) = open_test_workspace_with_prefs(
+        cx,
+        "Read the [guide](https://thoughtbox.app/guide) now.",
+        Prefs {
+            vim_mode: true,
+            ..Prefs::default()
+        },
+    );
+    vcx_link.simulate_keystrokes("g g w w g d");
+    draw_frames(&mut vcx_link, 2);
+    let opens: Vec<_> = recorded_effects(&mut vcx_link, handle_link)
+        .into_iter()
+        .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+        .collect();
+    assert_eq!(
+        opens,
+        vec![OutsideEffect::OpenUrl(
+            "https://thoughtbox.app/guide".to_string()
+        )],
+        "gd on an inline link must open its href via effects port"
+    );
+}
+
+#[gpui::test]
+fn vim_pending_badge_visual_line_caret_and_replace_char(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) =
+        open_test_workspace_with_prefs(cx, "hello world\nsecond line", vim_prefs);
+    vcx.simulate_keystrokes("g g");
+    draw_frames(&mut vcx, 2);
+
+    vcx.simulate_keystrokes("d");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL · d")
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL")
+    );
+
+    vcx.simulate_keystrokes("3");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL · 3")
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 1);
+
+    // `r<c>` shows `NORMAL · r` while pending and replaces the char under cursor.
+    vcx.simulate_keystrokes("r");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL · r")
+    );
+    vcx.simulate_keystrokes("shift-h");
+    draw_frames(&mut vcx, 2);
+    let after_r = snap(&mut vcx, handle);
+    assert_eq!(after_r.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert!(
+        after_r.markdown.starts_with("Hello world"),
+        "rH must replace 'h' with 'H', got {:?}",
+        after_r.markdown
+    );
+
+    // `V` enters VISUAL LINE with unified block selection and visible block caret.
+    vcx.simulate_keystrokes("shift-v");
+    draw_frames(&mut vcx, 2);
+    let vl = snap(&mut vcx, handle);
+    assert_eq!(vl.chrome.vim_badge.as_deref(), Some("VISUAL LINE"));
+    assert!(
+        vl.block_selection.is_some(),
+        "VISUAL LINE must paint a unified block selection frame"
+    );
+    assert!(
+        vl.caret_alpha > 0.5,
+        "block caret must stay visible in VISUAL LINE, got alpha {}",
+        vl.caret_alpha
+    );
+
+    // Visual mode with count shows `VISUAL · 2`.
+    vcx.simulate_keystrokes("v 2");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("VISUAL · 2")
+    );
+}

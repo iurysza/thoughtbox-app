@@ -539,7 +539,39 @@ impl AppWindow {
             }
         }
 
+        let (vim_mode, vim_has_pending) = self.editor.read_with(cx, |ed, _| {
+            (ed.doc().vim_mode(), !ed.doc().vim_pending().is_empty())
+        });
         let m = ks.modifiers;
+        let is_esc_key = ks.key == "escape" && !m.platform && !m.control && !m.alt && !m.shift;
+        let is_ctrl_bracket = ks.key == "[" && m.control && !m.platform && !m.alt && !m.shift;
+
+        // When Vim is in Insert, Visual/VisualLine, or has a pending operator/count,
+        // Esc and Ctrl+[ belong to Vim first before dismissing Lab (outside active Walking).
+        if (is_esc_key || is_ctrl_bracket)
+            && !matches!(self.ui.lab, LabPhase::Walking { .. })
+            && (matches!(
+                vim_mode,
+                editor::VimMode::Insert | editor::VimMode::Visual | editor::VimMode::VisualLine
+            ) || vim_has_pending)
+        {
+            return false;
+        }
+
+        // Focused Lab item Enter / Shift+Enter in Vim Normal / Visual / VisualLine.
+        if matches!(
+            vim_mode,
+            editor::VimMode::Normal | editor::VimMode::Visual | editor::VimMode::VisualLine
+        ) && ks.key == "enter"
+            && !m.platform
+            && !m.control
+            && !m.alt
+            && let Some(idx) = self.lab_caret_item(cx)
+            && self.handle_focused_lab_item_enter(idx, m.shift, w, cx)
+        {
+            return true;
+        }
+
         let plain = !m.platform && !m.control && !m.alt && !m.shift;
         if !plain {
             return false;
@@ -548,6 +580,11 @@ impl AppWindow {
         if ks.key == "escape" {
             self.lab_escape(w, cx);
             return true;
+        }
+
+        // NEVER steal plain `n` / `p` during Vim Insert mode.
+        if vim_mode == editor::VimMode::Insert && !matches!(self.ui.lab, LabPhase::Walking { .. }) {
+            return false;
         }
 
         match &self.ui.lab {
@@ -572,6 +609,60 @@ impl AppWindow {
             }
             _ => false,
         }
+    }
+
+    /// `Enter` (dismiss mark / fix typo / toggle trim) and `Shift+Enter` (keep typo) on a
+    /// focused Lab proposal item in Vim Normal / Visual / VisualLine mode.
+    fn handle_focused_lab_item_enter(
+        &mut self,
+        idx: usize,
+        shift: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let LabPhase::Proposal(proposal) = &self.ui.lab else {
+            return false;
+        };
+        let family = proposal.kind.family();
+        let Some(item) = proposal.items.get(idx).cloned() else {
+            return false;
+        };
+        match (family, shift) {
+            (LabFamily::Marks, false) => {
+                self.ui.lab.drop_item(idx, None);
+            }
+            (LabFamily::Trim, false) => {
+                if let LabPhase::Proposal(p) = &mut self.ui.lab
+                    && let Some(entry) = p.items.get_mut(idx)
+                {
+                    entry.decision = match entry.decision {
+                        CutDecision::Revived => CutDecision::Proposed,
+                        _ => CutDecision::Revived,
+                    };
+                }
+            }
+            (LabFamily::Typos, false) => {
+                let sug = item.suggestion;
+                let new_text = self.replace_text(std::slice::from_ref(&sug), cx);
+                self.ui.lab.drop_item(idx, Some((&sug, new_text)));
+                self.after_edit(cx);
+            }
+            (LabFamily::Typos, true) => {
+                self.ui.lab.drop_item(idx, None);
+            }
+            _ => return false,
+        }
+        self.lab_hovered_mark = None;
+        if !self.ui.lab.is_open() {
+            self.editor.update(cx, |ed, cx| {
+                ed.stop_lab_scan();
+                ed.focus(w, cx);
+            });
+        }
+        self.sync_lab_views(cx);
+        self.sync_workspace(cx);
+        cx.notify();
+        true
     }
 
     /// Click directly on a Trim/Typo/Mark passage in the editor:
@@ -659,7 +750,8 @@ impl AppWindow {
         {
             return Some(found);
         }
-        if let Some(idx) = self.lab_caret_item(cx)
+        if self.editor.read(cx).doc().vim_mode() != editor::VimMode::Insert
+            && let Some(idx) = self.lab_caret_item(cx)
             && let Some(found) = candidate(idx)
         {
             return Some(found);

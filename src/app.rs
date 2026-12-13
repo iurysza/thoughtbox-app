@@ -705,6 +705,19 @@ pub fn run_cli() {
                     let _ = doc.key("v");
                     let _ = doc.key("w");
                 }
+                "visual-line" => {
+                    if let Some(pos) = doc.text().find("Most") {
+                        doc.select((pos + 5)..(pos + 5));
+                    }
+                    doc.key("V");
+                }
+                "yank-flash" => {
+                    if let Some(pos) = doc.text().find("Most") {
+                        doc.select((pos + 5)..(pos + 5));
+                    }
+                    doc.key("y");
+                    doc.key("y");
+                }
                 "normal" if is_smoke => {
                     // `scripts/orig_baselines.js:140`: click midpoint of `"Most"` in Vim Normal.
                     if let Some(pos) = doc.text().find("Most") {

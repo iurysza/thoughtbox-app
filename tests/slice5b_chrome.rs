@@ -149,9 +149,10 @@ fn slice5_read_mode_toggle_hides_chrome_and_vim_badge_keeps_wordcount_clickable(
     assert!(s3.chrome.read_mode);
     assert_eq!(s3.overlay, ActiveOverlay::None);
 
-    // Exit Read Mode, open Source overlay (Ctrl+U), then Ctrl+Shift+R closes Source too.
+    // Exit Read Mode, enter Insert (so Ctrl+U opens Source instead of Vim half-page up),
+    // open Source overlay (Ctrl+U), then Ctrl+Shift+R closes Source too.
     click_at(&mut vcx, wordcount_center(), 1);
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("i ctrl-u");
     vcx.run_until_parked();
     assert!(matches!(
         snap(&mut vcx, handle).overlay,

@@ -381,6 +381,15 @@ fn compute_blockwise_frame(
     Some(BlockSelection { frame, rail })
 }
 
+/// Inputs for painting an active Vim visual yank highlight in the underlay canvas.
+#[derive(Clone, Debug)]
+pub(super) struct YankFlashPaint {
+    pub range: Range<usize>,
+    pub linewise: bool,
+    pub alpha: f32,
+    pub flash_hex: u32,
+}
+
 /// Inputs for painting the document-wide selection underlay in `EditorView`.
 pub(super) struct EditorSelectionPaint {
     pub selection: Range<usize>,
@@ -392,132 +401,189 @@ pub(super) struct EditorSelectionPaint {
     pub lines: Rc<Vec<Line>>,
     pub cache: LayoutCache,
     pub block_selection_out: Rc<Cell<Option<BlockSelection>>>,
+    pub yank_flash: Option<YankFlashPaint>,
     #[cfg(feature = "test-support")]
     pub selection_rects_out: Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
-/// Paints the active document selection once across all visible blocks (underneath text).
+/// Paints the active document selection once across all visible blocks (underneath text),
+/// plus any active Vim visual yank flash highlight.
 pub(super) fn paint_editor_selection(
     params: &EditorSelectionPaint,
     viewport: Bounds<Pixels>,
     window: &mut Window,
 ) {
-    if params.selection.is_empty() && !params.linewise {
+    let has_sel = !params.selection.is_empty() || params.linewise;
+    let has_flash = params.yank_flash.as_ref().is_some_and(|f| f.alpha > 0.002);
+    if !has_sel && !has_flash {
         return;
     }
 
     window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-        if let Some((first_block, last_block)) =
-            blockwise_selection_span(&params.selection, &params.lines, params.linewise)
+        if has_sel {
+            paint_selection_inner(params, viewport, window);
+        }
+        if let Some(flash) = &params.yank_flash
+            && flash.alpha > 0.002
         {
-            if let Some(bs) = compute_blockwise_frame(
-                first_block,
-                last_block,
-                &params.lines,
-                &params.cache,
-                viewport,
-                viewport.origin.x + px(params.col_left),
-                px(params.col_w),
-                params.block_sel_t,
-            ) {
-                window.paint_quad(
-                    fill(bs.frame, params.colors.wash)
-                        .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
-                        .border_widths(px(1.0))
-                        .border_color(params.colors.edge),
-                );
-                window.paint_quad(fill(bs.rail, params.colors.rail).corner_radii(px(2.0)));
-                params.block_selection_out.set(Some(bs));
-            }
-            return;
-        }
-
-        if params.selection.is_empty() {
-            return;
-        }
-
-        let map = params.cache.borrow();
-        let mut visible_ids: Vec<usize> = map.keys().copied().collect();
-        visible_ids.sort_unstable();
-        let min_vis = visible_ids.first().copied();
-        let max_vis = visible_ids.last().copied();
-
-        // Detect if non-empty selected text exists outside the currently visible blocks so a
-        // scrolled partial tail keeps borderless multiline styling instead of flashing a border.
-        let mut has_offscreen_selected_text = false;
-        if let (Some(lo_vis), Some(hi_vis)) = (min_vis, max_vis) {
-            for (bi, line) in params.lines.iter().enumerate() {
-                if bi >= lo_vis && bi <= hi_vis {
-                    continue;
-                }
-                if line.range.is_empty() {
-                    continue;
-                }
-                if params.selection.start < line.range.end
-                    && params.selection.end > line.range.start
-                {
-                    has_offscreen_selected_text = true;
-                    break;
-                }
-            }
-        }
-
-        let mut raw_rects: Vec<RawLineRect> = Vec::new();
-        for bi in visible_ids {
-            let Some(line) = params.lines.get(bi) else {
-                continue;
-            };
-            let block_len = line.range.end.saturating_sub(line.range.start);
-            if block_len == 0
-                || params.selection.end <= line.range.start
-                || params.selection.start >= line.range.end
-            {
-                continue;
-            }
-            let lo = params
-                .selection
-                .start
-                .saturating_sub(line.range.start)
-                .min(block_len);
-            let hi = params
-                .selection
-                .end
-                .saturating_sub(line.range.start)
-                .min(block_len);
-            if lo >= hi {
-                continue;
-            }
-            let Some(layout) = map.get(&bi) else {
-                continue;
-            };
-            let lh = f32::from(layout.line_height);
-            let glyph_h = (layout.font_size * metrics::CARET_HEIGHT_RATIO).min(lh);
-            for r in layout.rects_for(lo..hi) {
-                let raw_top = f32::from(r.origin.y) + (lh - glyph_h) * 0.5;
-                raw_rects.push(RawLineRect {
-                    left: f32::from(r.origin.x),
-                    right: f32::from(r.origin.x + r.size.width),
-                    top: raw_top,
-                    bottom: raw_top + glyph_h,
-                });
-            }
-        }
-        drop(map);
-
-        let merged = merge_line_rects(&raw_rects);
-        if merged.is_empty() {
-            return;
-        }
-        let pill_layout = layout_inline_pills(&merged, has_offscreen_selected_text);
-        paint_inline_pill_layout(&pill_layout, params.colors.pill, params.colors.edge, window);
-        #[cfg(feature = "test-support")]
-        {
-            let mut out = params.selection_rects_out.borrow_mut();
-            for b in &pill_layout.boxes {
-                out.push(b.bounds);
-            }
+            paint_yank_flash_inner(params, flash, viewport, window);
         }
     });
+}
+
+fn paint_selection_inner(
+    params: &EditorSelectionPaint,
+    viewport: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    if let Some((first_block, last_block)) =
+        blockwise_selection_span(&params.selection, &params.lines, params.linewise)
+    {
+        if let Some(bs) = compute_blockwise_frame(
+            first_block,
+            last_block,
+            &params.lines,
+            &params.cache,
+            viewport,
+            viewport.origin.x + px(params.col_left),
+            px(params.col_w),
+            params.block_sel_t,
+        ) {
+            window.paint_quad(
+                fill(bs.frame, params.colors.wash)
+                    .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
+                    .border_widths(px(1.0))
+                    .border_color(params.colors.edge),
+            );
+            window.paint_quad(fill(bs.rail, params.colors.rail).corner_radii(px(2.0)));
+            params.block_selection_out.set(Some(bs));
+        }
+        return;
+    }
+
+    if params.selection.is_empty() {
+        return;
+    }
+
+    let (merged, has_offscreen) =
+        collect_inline_rects(&params.selection, &params.lines, &params.cache);
+    if merged.is_empty() {
+        return;
+    }
+    let pill_layout = layout_inline_pills(&merged, has_offscreen);
+    paint_inline_pill_layout(&pill_layout, params.colors.pill, params.colors.edge, window);
+    #[cfg(feature = "test-support")]
+    {
+        let mut out = params.selection_rects_out.borrow_mut();
+        for b in &pill_layout.boxes {
+            out.push(b.bounds);
+        }
+    }
+}
+
+fn paint_yank_flash_inner(
+    params: &EditorSelectionPaint,
+    flash: &YankFlashPaint,
+    viewport: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let wash = hsla_hex_alpha(flash.flash_hex, flash.alpha);
+    let edge = hsla_hex_alpha(flash.flash_hex, (flash.alpha * 1.45).min(0.85));
+    let rail = hsla_hex_alpha(flash.flash_hex, (flash.alpha * 2.4).min(0.95));
+
+    if flash.linewise
+        && let Some((first_block, last_block)) =
+            blockwise_selection_span(&flash.range, &params.lines, true)
+    {
+        if let Some(bs) = compute_blockwise_frame(
+            first_block,
+            last_block,
+            &params.lines,
+            &params.cache,
+            viewport,
+            viewport.origin.x + px(params.col_left),
+            px(params.col_w),
+            1.0,
+        ) {
+            window.paint_quad(
+                fill(bs.frame, wash)
+                    .corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX))
+                    .border_widths(px(1.0))
+                    .border_color(edge),
+            );
+            window.paint_quad(fill(bs.rail, rail).corner_radii(px(2.0)));
+        }
+        return;
+    }
+
+    if flash.range.is_empty() {
+        return;
+    }
+    let (merged, has_offscreen) = collect_inline_rects(&flash.range, &params.lines, &params.cache);
+    if merged.is_empty() {
+        return;
+    }
+    let pill_layout = layout_inline_pills(&merged, has_offscreen);
+    paint_inline_pill_layout(&pill_layout, wash, edge, window);
+}
+
+fn collect_inline_rects(
+    range: &Range<usize>,
+    lines: &[Line],
+    cache: &LayoutCache,
+) -> (Vec<RawLineRect>, bool) {
+    let map = cache.borrow();
+    let mut visible_ids: Vec<usize> = map.keys().copied().collect();
+    visible_ids.sort_unstable();
+    let min_vis = visible_ids.first().copied();
+    let max_vis = visible_ids.last().copied();
+
+    let mut has_offscreen = false;
+    if let (Some(lo_vis), Some(hi_vis)) = (min_vis, max_vis) {
+        for (bi, line) in lines.iter().enumerate() {
+            if bi >= lo_vis && bi <= hi_vis {
+                continue;
+            }
+            if line.range.is_empty() {
+                continue;
+            }
+            if range.start < line.range.end && range.end > line.range.start {
+                has_offscreen = true;
+                break;
+            }
+        }
+    }
+
+    let mut raw_rects: Vec<RawLineRect> = Vec::new();
+    for bi in visible_ids {
+        let Some(line) = lines.get(bi) else {
+            continue;
+        };
+        let block_len = line.range.end.saturating_sub(line.range.start);
+        if block_len == 0 || range.end <= line.range.start || range.start >= line.range.end {
+            continue;
+        }
+        let lo = range.start.saturating_sub(line.range.start).min(block_len);
+        let hi = range.end.saturating_sub(line.range.start).min(block_len);
+        if lo >= hi {
+            continue;
+        }
+        let Some(layout) = map.get(&bi) else {
+            continue;
+        };
+        let lh = f32::from(layout.line_height);
+        let glyph_h = (layout.font_size * metrics::CARET_HEIGHT_RATIO).min(lh);
+        for r in layout.rects_for(lo..hi) {
+            let raw_top = f32::from(r.origin.y) + (lh - glyph_h) * 0.5;
+            raw_rects.push(RawLineRect {
+                left: f32::from(r.origin.x),
+                right: f32::from(r.origin.x + r.size.width),
+                top: raw_top,
+                bottom: raw_top + glyph_h,
+            });
+        }
+    }
+    (merge_line_rects(&raw_rects), has_offscreen)
 }
 
 #[cfg(test)]

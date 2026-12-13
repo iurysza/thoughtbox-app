@@ -94,6 +94,8 @@ pub struct UiSnapshot {
     #[cfg(feature = "test-support")]
     pub selection_rects: Vec<Bounds<Pixels>>,
     pub selection_animating: bool,
+    pub yank_flash_active: bool,
+    pub smooth_scroll_active: bool,
     pub caret_alpha: f32,
     pub sidebar_input_text: Option<String>,
     #[cfg(feature = "test-support")]
@@ -228,6 +230,8 @@ impl Workspace {
             row_shaking: alt_panel.row_shaking(now),
             review_card_arriving: rev_panel.card_arriving(now),
         };
+        let yank_flash_active = ed.is_yank_flash_animating(now);
+        let smooth_scroll_active = ed.is_smooth_scroll_animating(now);
         let animating = alt_panel.is_animating(now)
             || ovf_panel.is_animating(now)
             || rev_panel.is_animating(now)
@@ -237,7 +241,9 @@ impl Workspace {
             || self.tooltip.is_animating(now)
             || self.linkedin.is_animating(now)
             || self.explosions.is_active(now)
-            || ed.is_lab_scan_animating();
+            || ed.is_lab_scan_animating()
+            || yank_flash_active
+            || smooth_scroll_active;
         let (words, chars, selection_active) =
             crate::chrome::count_document_and_selection(ed.doc());
         let wordcount_text =
@@ -245,13 +251,14 @@ impl Workspace {
         let vim_badge = if self.ui.read {
             None
         } else {
-            match ed.doc().vim_mode() {
+            let label = match ed.doc().vim_mode() {
                 editor::VimMode::Off => None,
-                editor::VimMode::Insert => Some("INSERT".to_string()),
-                editor::VimMode::Normal => Some("NORMAL".to_string()),
-                editor::VimMode::Visual => Some("VISUAL".to_string()),
-                editor::VimMode::VisualLine => Some("V-LINE".to_string()),
-            }
+                editor::VimMode::Insert => Some(crate::chrome::VimModeLabel::Insert),
+                editor::VimMode::Normal => Some(crate::chrome::VimModeLabel::Normal),
+                editor::VimMode::Visual => Some(crate::chrome::VimModeLabel::Visual),
+                editor::VimMode::VisualLine => Some(crate::chrome::VimModeLabel::VisualLine),
+            };
+            label.map(|m| crate::chrome::format_vim_badge(m, &ed.doc().vim_pending()))
         };
         let share_button_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let visible_tip = self.tooltip.visible_tooltip(
@@ -360,6 +367,8 @@ impl Workspace {
             #[cfg(feature = "test-support")]
             selection_rects: ed.selection_rects(),
             selection_animating: ed.is_selection_animating(cx),
+            yank_flash_active,
+            smooth_scroll_active,
             caret_alpha: ed.caret_alpha(),
             sidebar_input_text,
             #[cfg(feature = "test-support")]

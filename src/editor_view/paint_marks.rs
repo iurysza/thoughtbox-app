@@ -900,12 +900,14 @@ pub(super) fn resolve_active_panel_range(
         })
 }
 
-/// Resolves the hovered or Vim-careted alternative group, preferring narrowest scope first
+/// Resolves the hovered or Vim-careted/Visual alternative group, preferring narrowest scope first
 /// (Word -> Sentence -> Paragraph) matching `web/src/features/alternatives.ts:440-447`.
+/// In Visual / VisualLine mode, tints the single intersecting alternative group (if any).
 pub(super) fn resolve_hover_target(
     groups: &[GroupSpan],
     hover_byte: Option<usize>,
     vim_caret: Option<usize>,
+    vim_visual: Option<&Range<usize>>,
 ) -> Option<(Range<usize>, Scope)> {
     let find_at = |pos: usize| -> Option<(Range<usize>, Scope)> {
         groups
@@ -923,9 +925,39 @@ pub(super) fn resolve_hover_target(
             })
             .map(|g| (g.range.clone(), g.scope))
     };
+    let find_visual = |sel: &Range<usize>| -> Option<(Range<usize>, Scope)> {
+        if sel.is_empty() {
+            return find_at(sel.start);
+        }
+        if let Some(exact) = groups
+            .iter()
+            .find(|g| matches!(g.scope, Scope::Word) && g.range == *sel)
+            .or_else(|| {
+                groups
+                    .iter()
+                    .find(|g| matches!(g.scope, Scope::Sentence) && g.range == *sel)
+            })
+            .or_else(|| {
+                groups
+                    .iter()
+                    .find(|g| matches!(g.scope, Scope::Paragraph) && g.range == *sel)
+            })
+        {
+            return Some((exact.range.clone(), exact.scope));
+        }
+        let mut intersecting = groups
+            .iter()
+            .filter(|g| g.range.start < sel.end && sel.start < g.range.end);
+        let first = intersecting.next()?;
+        if intersecting.next().is_some() {
+            return None;
+        }
+        Some((first.range.clone(), first.scope))
+    };
     hover_byte
         .and_then(find_at)
         .or_else(|| vim_caret.and_then(find_at))
+        .or_else(|| vim_visual.and_then(find_visual))
 }
 
 #[cfg(test)]
@@ -1003,18 +1035,53 @@ mod tests {
         ];
         // Hovering inside the word picks Word over the enclosing Paragraph.
         assert_eq!(
-            resolve_hover_target(&groups, Some(12), None),
+            resolve_hover_target(&groups, Some(12), None, None),
             Some((10..15, Scope::Word))
         );
         // Hovering elsewhere in the paragraph picks Paragraph (renders ONE single block rect).
         assert_eq!(
-            resolve_hover_target(&groups, Some(30), None),
+            resolve_hover_target(&groups, Some(30), None, None),
             Some((0..60, Scope::Paragraph))
         );
         // Vim normal mode caret falls back when pointer is not hovering a group.
         assert_eq!(
-            resolve_hover_target(&groups, None, Some(30)),
+            resolve_hover_target(&groups, None, Some(30), None),
             Some((0..60, Scope::Paragraph))
+        );
+        // Vim Visual selection tints a single intersecting group and refuses ambiguous multi-group spans.
+        let single_groups = vec![GroupSpan {
+            id: "word1".into(),
+            range: 10..15,
+            scope: Scope::Word,
+            variants: 3,
+            active: 0,
+            ai: false,
+        }];
+        assert_eq!(
+            resolve_hover_target(&single_groups, None, None, Some(&(8..13))),
+            Some((10..15, Scope::Word))
+        );
+        let two_words = vec![
+            GroupSpan {
+                id: "w1".into(),
+                range: 0..4,
+                scope: Scope::Word,
+                variants: 2,
+                active: 0,
+                ai: false,
+            },
+            GroupSpan {
+                id: "w2".into(),
+                range: 8..12,
+                scope: Scope::Word,
+                variants: 2,
+                active: 0,
+                ai: false,
+            },
+        ];
+        assert_eq!(
+            resolve_hover_target(&two_words, None, None, Some(&(2..10))),
+            None
         );
     }
 

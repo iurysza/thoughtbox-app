@@ -17,6 +17,11 @@ pub enum Motion {
     WordForward,
     WordBackward,
     WordEnd,
+    BigWordForward,
+    BigWordBackward,
+    BigWordEnd,
+    ParagraphForward,
+    ParagraphBackward,
     Top,
     Bottom,
 }
@@ -365,6 +370,35 @@ pub fn apply_motion(
             }
             (at, col_at(at))
         }
+        Motion::BigWordForward => {
+            let mut at = from;
+            for _ in 0..n {
+                at = crate::vim_ops::step_big_word_forward(blocks, at).pos;
+            }
+            (at, col_at(at))
+        }
+        Motion::BigWordBackward => {
+            let mut at = from;
+            for _ in 0..n {
+                at = crate::vim_ops::step_big_word_backward(blocks, at);
+            }
+            (at, col_at(at))
+        }
+        Motion::BigWordEnd => {
+            let mut at = from;
+            for _ in 0..n {
+                at = crate::vim_ops::step_big_word_end(blocks, at);
+            }
+            (at, col_at(at))
+        }
+        Motion::ParagraphForward => {
+            let at = crate::vim_ops::step_paragraph_forward(blocks, from, n);
+            (at, col_at(at))
+        }
+        Motion::ParagraphBackward => {
+            let at = crate::vim_ops::step_paragraph_backward(blocks, from, n);
+            (at, col_at(at))
+        }
         Motion::Top | Motion::Bottom => {
             let block = match (motion, count) {
                 (Motion::Top, c) => c.unwrap_or(1).saturating_sub(1).min(last),
@@ -458,6 +492,29 @@ pub fn operator_range(
                 next_grapheme_offset(&blocks[target.block].text(), target.offset, 1),
             );
             (end > from).then_some(VimRange::Char { start: from, end })
+        }
+        Motion::BigWordBackward => {
+            let (target, _) = apply_motion(blocks, from, Motion::BigWordBackward, Some(n), None);
+            (target != from).then_some(VimRange::Char {
+                start: target,
+                end: from,
+            })
+        }
+        Motion::BigWordEnd => {
+            if text.is_empty() && from.block == last {
+                return None;
+            }
+            let (target, _) = apply_motion(blocks, from, Motion::BigWordEnd, Some(n), None);
+            let end = Pos::new(
+                target.block,
+                next_grapheme_offset(&blocks[target.block].text(), target.offset, 1),
+            );
+            (end > from).then_some(VimRange::Char { start: from, end })
+        }
+        Motion::BigWordForward => crate::vim_ops::big_word_forward_range(blocks, from, n, op),
+        Motion::ParagraphForward => crate::vim_ops::paragraph_operator_range(blocks, from, true, n),
+        Motion::ParagraphBackward => {
+            crate::vim_ops::paragraph_operator_range(blocks, from, false, n)
         }
         Motion::WordForward => {
             let segs = graphemes(&text);

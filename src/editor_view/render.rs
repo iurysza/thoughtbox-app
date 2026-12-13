@@ -121,7 +121,10 @@ impl EditorView {
         let selection = self.doc.selection();
         let show_alts = !self.opts.mode.is_read_only() && self.opts.marks.is_shown();
         let vim_mode = self.doc.vim_mode();
-        let block_caret = matches!(vim_mode, VimMode::Normal);
+        let block_caret = matches!(
+            vim_mode,
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        );
 
         let level = match block.kind {
             LineKind::Heading(n) => n,
@@ -232,14 +235,19 @@ impl EditorView {
         }
 
         // Caret (hidden whenever the Alternatives panel is open, `panel.ts:352`).
+        let caret_byte = if block_caret {
+            self.doc.vim_cursor()
+        } else {
+            selection.start
+        };
         if self.opts.caret.is_shown()
             && self.opts.active_panel_vid.is_none()
             && editor_focused
-            && selection.is_empty()
-            && (start..=block_end).contains(&selection.start)
+            && (block_caret || selection.is_empty())
+            && (start..=block_end).contains(&caret_byte)
         {
-            el.caret = Some(selection.start - start);
-            el.caret_row_end = self.at_row_end;
+            el.caret = Some(caret_byte - start);
+            el.caret_row_end = !block_caret && self.at_row_end;
             el.caret_alpha = caret_alpha;
             el.block_caret = block_caret;
         }
@@ -475,15 +483,17 @@ impl Render for EditorView {
         self.block_selection_geom.set(None);
 
         let now = cx.background_executor().now();
+        self.step_smooth_scroll(now, w);
         let palette = chrome::palette_from_theme(self.opts.prefs.current_theme());
         let is_smoke = self.opts.render_mode.is_smoke_snapshot();
         let editor_focused =
             (self.focus.is_focused(w) || is_smoke) && self.opts.active_panel_vid.is_none();
-        if !is_smoke
-            && editor_focused
-            && self.opts.caret.is_shown()
-            && self.doc.selection().is_empty()
-        {
+        let show_caret_now = self.doc.selection().is_empty()
+            || matches!(
+                self.doc.vim_mode(),
+                VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+            );
+        if !is_smoke && editor_focused && self.opts.caret.is_shown() && show_caret_now {
             let wait = self.blink.next_wake(now);
             if self.blink_task.is_none() {
                 self.blink_task = Some(cx.spawn(async move |this, cx| {
@@ -579,15 +589,21 @@ impl Render for EditorView {
                 && editor_focused
                 && selection.is_empty())
             .then_some(selection.start);
-            resolve_hover_target(&groups, self.hover, vim_caret)
+            let vim_visual = (matches!(self.doc.vim_mode(), VimMode::Visual | VimMode::VisualLine)
+                && editor_focused)
+                .then_some(&selection);
+            resolve_hover_target(&groups, self.hover, vim_caret, vim_visual)
         } else {
             None
         };
 
         let key_ctx = match self.doc.vim_mode() {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => "EditorVim",
+            _ if self.opts.mode.is_read_only() => "EditorRO",
             _ => "Editor",
         };
+
+        let yank_flash = self.sample_yank_flash(&palette, is_smoke, now, w);
 
         let entity = cx.entity();
         let entity_for_list = entity.clone();
@@ -608,6 +624,7 @@ impl Render for EditorView {
             lines: doc_lines.clone(),
             cache: self.cache.clone(),
             block_selection_out: self.block_selection_geom.clone(),
+            yank_flash,
             #[cfg(feature = "test-support")]
             selection_rects_out: self.selection_rects_geom.clone(),
         };
@@ -656,6 +673,7 @@ impl Render for EditorView {
                 }
             }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                this.cancel_smooth_scroll();
                 this.clear_hovered_link(cx);
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
@@ -773,12 +791,14 @@ impl Render for EditorView {
                 this.go(end, true, false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::PageUp, w, cx| {
+                this.cancel_smooth_scroll();
                 let h = w.viewport_size().height * 0.75;
                 this.list.scroll_by(h);
                 this.clear_hovered_link(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &k::PageDown, w, cx| {
+                this.cancel_smooth_scroll();
                 let h = w.viewport_size().height * 0.75;
                 this.list.scroll_by(-h);
                 this.clear_hovered_link(cx);
@@ -867,10 +887,17 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Copy, _, cx| {
                 let r = this.doc.selection();
-                if !r.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        this.doc.text()[r].to_string(),
-                    ));
+                let linewise = matches!(this.doc.vim_mode(), VimMode::VisualLine);
+                if !r.is_empty() || linewise {
+                    let text = if r.is_empty() {
+                        String::new()
+                    } else {
+                        this.doc.text()[r.clone()].to_string()
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    if this.doc.vim_mode() != VimMode::Off {
+                        this.trigger_yank_flash(r, linewise, cx);
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &k::Cut, _, cx| {
@@ -920,7 +947,8 @@ impl Render for EditorView {
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     // macOS Control+Click is a secondary click: open the context menu.
                     if e.modifiers.control && !e.modifiers.platform {
-                        this.clear_hovered_link(cx);
+                        this.cancel_smooth_scroll();
+                    this.clear_hovered_link(cx);
                         if this.prepare_context_menu_at(e.position, w, cx) {
                             cx.emit(EditorViewEvent::ContextMenu {
                                 position: e.position,
@@ -940,6 +968,7 @@ impl Render for EditorView {
                         cx.emit(EditorViewEvent::OpenLink(link.href));
                         return;
                     }
+                    this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
                     this.focus.focus(w, cx);
                     this.drag_moved = false;
@@ -1003,6 +1032,7 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
                     if this.prepare_context_menu_at(e.position, w, cx) {
                         cx.emit(EditorViewEvent::ContextMenu {
@@ -1015,6 +1045,7 @@ impl Render for EditorView {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 if e.dragging() {
                     this.drag_moved = true;
+                    this.cancel_smooth_scroll();
                     this.clear_hovered_link(cx);
                     this.block_sel_anim
                         .set_settled_at(1.0, cx.background_executor().now());

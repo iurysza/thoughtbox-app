@@ -7,11 +7,12 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
-use editor::{Editor, GroupSpan, Line, Span, VimLayout, VimMode, VisualItem, VisualLine};
+use editor::{Editor, GroupSpan, Line, Span, VimMode};
 use gpui::{prelude::*, *};
 
 use super::links::HoveredLink;
 use super::text::{LayoutCache, LineBox, hit_test};
+use super::vim_fx::{SmoothScroll, YankFlash};
 use crate::anim::{CaretBlink, Easing, Tween};
 use crate::control::review::ReviewItem;
 use crate::design::motion;
@@ -181,64 +182,6 @@ pub(super) struct CachedBlockSpan {
     pub(super) end: usize,
 }
 
-struct CacheVimLayout<'a> {
-    cache: &'a LayoutCache,
-    blocks: &'a [CachedBlockSpan],
-    doc_text: &'a str,
-    half_page: usize,
-    wrapped_jk: bool,
-    char_width: f32,
-}
-
-impl VimLayout for CacheVimLayout<'_> {
-    fn block_lines(&mut self, block: usize) -> Vec<VisualLine> {
-        let Some(span) = self.blocks.get(block) else {
-            return Vec::new();
-        };
-        let map = self.cache.borrow();
-        let Some(layout) = map.get(&block) else {
-            return Vec::new();
-        };
-        let text = &self.doc_text[span.start..span.end];
-        let mut out = Vec::new();
-        for r in &layout.rows {
-            let mut items = Vec::new();
-            let slice_start = r.range.start.min(text.len());
-            let slice_end = r.range.end.min(text.len());
-            if slice_start <= slice_end {
-                for (rel, ch) in text[slice_start..slice_end].char_indices() {
-                    let byte_offset = slice_start + rel;
-                    let p0 = layout.position_for(byte_offset);
-                    let next_b = (byte_offset + ch.len_utf8()).min(slice_end);
-                    let p1 = layout.position_for(next_b);
-                    let left = f32::from(p0.x - layout.bounds.left());
-                    let width = if (f32::from(p1.y) - f32::from(p0.y)).abs() < 2.0 {
-                        f32::from(p1.x - p0.x).max(1.0)
-                    } else {
-                        self.char_width
-                    };
-                    items.push(VisualItem {
-                        offset: byte_offset,
-                        left,
-                        width,
-                    });
-                }
-            }
-            let left = items.first().map_or(0.0, |it| it.left);
-            out.push(VisualLine { left, items });
-        }
-        out
-    }
-
-    fn half_page_lines(&self) -> usize {
-        self.half_page.max(1)
-    }
-
-    fn wrapped_jk(&self) -> bool {
-        self.wrapped_jk
-    }
-}
-
 pub struct EditorView {
     pub(super) focus: FocusHandle,
     pub(super) doc: Editor,
@@ -268,6 +211,8 @@ pub struct EditorView {
     pub(super) last_caret_alpha: f32,
     pub(super) block_sel_anim: Tween,
     pub(super) last_block_sel: Option<(usize, usize)>,
+    pub(super) yank_flash: Option<YankFlash>,
+    pub(super) smooth_scroll: Option<SmoothScroll>,
     pub(super) scan: Rc<RefCell<crate::lab_scan::ScanChoreography>>,
     pub(super) last_text_bounds: Rc<Cell<Option<crate::lab_scan::ScanTextBounds>>>,
     pub(super) last_viewport: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -286,52 +231,6 @@ pub struct EditorView {
 }
 
 impl EventEmitter<EditorViewEvent> for EditorView {}
-
-fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
-    let m = ks.modifiers;
-    let key = match ks.key.as_str() {
-        "enter" => "Enter",
-        "escape" => "Escape",
-        "tab" => "Tab",
-        "space" => "Space",
-        "backspace" => "Backspace",
-        "delete" => "Delete",
-        "up" => "Up",
-        "down" => "Down",
-        "left" => "Left",
-        "right" => "Right",
-        "home" => "Home",
-        "end" => "End",
-        other => other,
-    };
-    if !m.control && !m.platform && !m.alt {
-        if let Some(ch) = ks.key_char.as_deref().filter(|s| s.chars().count() == 1) {
-            return ch.to_string();
-        }
-        if m.shift && key.chars().count() == 1 {
-            return key.to_uppercase();
-        }
-        if m.shift {
-            return format!("Shift+{key}");
-        }
-        return key.to_string();
-    }
-    let mut parts: Vec<&str> = Vec::new();
-    if m.control {
-        parts.push("Ctrl");
-    }
-    if m.platform {
-        parts.push("Cmd");
-    }
-    if m.alt {
-        parts.push("Alt");
-    }
-    if m.shift {
-        parts.push("Shift");
-    }
-    parts.push(key);
-    parts.join("+")
-}
 
 impl EditorView {
     /// Window-space `(top, height)` of the scrolling document viewport (test probes).
@@ -370,6 +269,8 @@ impl EditorView {
             last_caret_alpha: 1.0,
             block_sel_anim: Tween::settled_at(1.0, cx.background_executor().now()),
             last_block_sel: None,
+            yank_flash: None,
+            smooth_scroll: None,
             scan: Rc::new(RefCell::new(crate::lab_scan::ScanChoreography::new())),
             last_text_bounds: Rc::new(Cell::new(None)),
             last_viewport: Rc::new(Cell::new(None)),
@@ -471,7 +372,11 @@ impl EditorView {
         if self.opts.render_mode.is_smoke_snapshot() {
             return 1.0;
         }
-        if editor_focused && self.doc.selection().is_empty() {
+        let vim_block_caret = matches!(
+            self.doc.vim_mode(),
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        );
+        if editor_focused && (self.doc.selection().is_empty() || vim_block_caret) {
             self.blink.alpha(now)
         } else {
             0.0
@@ -959,74 +864,6 @@ impl EditorView {
 
         if let Some((ix, end)) = target {
             self.go(ix, extend, end, cx);
-        }
-    }
-
-    pub(super) fn handle_key_down(
-        &mut self,
-        e: &KeyDownEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.marked.is_some() {
-            return;
-        }
-        // Configurable Thought Box keybindings (Cmd+B, Ctrl+Shift+A, Cmd+K, etc.).
-        if let Some(chord) = crate::keystroke_to_chord(&e.keystroke)
-            && let Some(command) = self
-                .opts
-                .prefs
-                .keybindings
-                .command_for(&chord)
-                .map(str::to_string)
-            && !(command == "text.tab"
-                && matches!(
-                    self.doc.vim_mode(),
-                    VimMode::Normal | VimMode::Visual | VimMode::VisualLine
-                ))
-        {
-            self.hover = None;
-            self.hovered_link = None;
-            cx.emit(EditorViewEvent::InvokeCommand(command));
-            w.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
-        // Vim Normal / Visual / VisualLine (and Escape from Insert).
-        if self.doc.vim_mode() != VimMode::Off {
-            let vim_chord = keystroke_to_vim_chord(&e.keystroke);
-            let is_escape_from_insert =
-                self.doc.vim_mode() == VimMode::Insert && vim_chord == "Escape";
-            if self.doc.vim_mode() != VimMode::Insert || is_escape_from_insert {
-                let half_page = (f32::from(w.viewport_size().height) * 0.5
-                    / self.opts.prefs.line_height().max(12.0))
-                .round()
-                .max(1.0) as usize;
-                let doc_text = self.doc.text().to_string();
-                let spans = self.block_spans.clone();
-                let mut layout = CacheVimLayout {
-                    cache: &self.cache,
-                    blocks: &spans,
-                    doc_text: &doc_text,
-                    half_page,
-                    wrapped_jk: self.opts.prefs.vim_wrapped_lines,
-                    char_width: self.opts.prefs.font_size * 0.6,
-                };
-                if self.doc.key_with_layout(&vim_chord, &mut layout) {
-                    self.sync_list_len();
-                    cx.emit(EditorViewEvent::Edited);
-                } else {
-                    cx.emit(EditorViewEvent::SelectionChanged);
-                }
-                self.blink.reset_at(cx.background_executor().now());
-                self.reveal_caret();
-                self.hover = None;
-                self.hovered_link = None;
-                w.prevent_default();
-                cx.stop_propagation();
-                cx.notify();
-            }
         }
     }
 }
