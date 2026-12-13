@@ -143,6 +143,7 @@ pub struct AppWindow {
     pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
+    pub(crate) explosions: crate::fx_explosion::ExplosionFx,
     pub(crate) sound: sound::Sound,
     pub(crate) tone: sound::ToneSession<String>,
     pub(crate) caret_enabled: bool,
@@ -226,7 +227,8 @@ impl Workspace {
             || self.lab_menu_view.read(cx).is_animating(now)
             || self.lab_card_view.read(cx).is_animating(now)
             || self.tooltip.is_animating(now)
-            || self.linkedin.is_animating(now);
+            || self.linkedin.is_animating(now)
+            || self.explosions.is_active(now);
         let (words, chars, selection_active) =
             crate::chrome::count_document_and_selection(ed.doc());
         let wordcount_text =

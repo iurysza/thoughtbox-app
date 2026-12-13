@@ -54,6 +54,7 @@ impl Render for AppWindow {
             });
         }
         let now = cx.background_executor().now();
+        self.explosions.prune(now);
         let (reviews, active_review_id) = self.pull_workspace_reviews(cx);
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
         design::set_palette(palette);
@@ -75,7 +76,8 @@ impl Render for AppWindow {
                 || self.lab_menu_view.read(cx).is_animating(now)
                 || self.lab_card_view.read(cx).is_animating(now)
                 || self.tooltip.is_animating(now)
-                || self.linkedin.is_animating(now))
+                || self.linkedin.is_animating(now)
+                || self.explosions.is_active(now))
         {
             w.request_animation_frame();
         }
@@ -159,16 +161,35 @@ impl Render for AppWindow {
         let mut root = design::focus::root(div().relative().size_full().overflow_hidden().bg(bg))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 let now = cx.background_executor().now();
+                let viewport = w.viewport_size();
+                let reduced_motion =
+                    this.app.is_smoke || this.prefs.motion == crate::prefs::Motion::Reduced;
+                let pre_pos = this.linkedin.position(viewport, now);
                 match this.linkedin.on_mouse_move(
                     e.position,
-                    w.viewport_size(),
+                    viewport,
                     this.ui.read,
-                    this.app.is_smoke,
+                    reduced_motion,
                     now,
                 ) {
                     LinkedInEvent::None => {}
                     LinkedInEvent::Fled => cx.notify(),
                     LinkedInEvent::BlownUp => {
+                        if let Some((left, bottom)) = pre_pos {
+                            let vh = f32::from(viewport.height).max(64.0);
+                            let rect_bottom = vh - bottom;
+                            let rect_top = rect_bottom - chrome::ICON_SQUARE_SIZE;
+                            this.explosions.burst(
+                                &[crate::fx_explosion::BurstLine {
+                                    left,
+                                    top: rect_top,
+                                    right: left + chrome::ICON_SQUARE_SIZE,
+                                    bottom: rect_bottom,
+                                }],
+                                reduced_motion,
+                                now,
+                            );
+                        }
                         this.app.effects.play_thump(this.prefs.sound, &this.sound);
                         cx.notify();
                     }
@@ -616,6 +637,12 @@ impl Render for AppWindow {
                             .child(self.message.clone()),
                     ),
             );
+        }
+
+        // LAYER 4 (topmost): Non-interactive particle FX overlay (`web/src/fx/explosion.ts`).
+        if self.explosions.is_active(now) {
+            let frame = self.explosions.sample_frame(now);
+            root = root.child(crate::fx_explosion::overlay_view(frame));
         }
 
         root
