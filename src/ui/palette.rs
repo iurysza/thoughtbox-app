@@ -106,8 +106,10 @@ impl Render for Palette {
         let top = (vh * 0.18).min(140.0);
         let width = 560.0_f32.min(vw - 32.0).max(0.0);
         let list_max = 360.0_f32.min(vh - top - 88.0).max(0.0);
-        // Entrance: `translateY(-6px)` -> 0 alongside the frame's opacity.
-        let rise = 6.0 * (1.0 - self.frame.alpha.clamp(0.0, 1.0));
+        // Entrance: `translateY(-6px) scale(0.97)` -> none, skipped under reduced motion.
+        let grow = self.frame.scale(0.97, cx);
+        let width = width * grow;
+        let rise = self.frame.offset(6.0, cx);
 
         let search = div()
             .flex()
@@ -617,7 +619,7 @@ fn fuzzy(raw: &[char], lower: &[char], compact: &[char]) -> Option<Hit> {
 }
 
 /// `formatKeyBadge` from `keys/lab.ts`: `Cmd+Shift+P` -> `⇧⌘P`.
-fn format_key_badge(keys: &str) -> String {
+pub(crate) fn format_key_badge(keys: &str) -> String {
     keys.split_whitespace()
         .map(|chord| {
             let plus = chord == "+" || chord.ends_with("++");

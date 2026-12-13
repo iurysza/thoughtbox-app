@@ -430,8 +430,9 @@ impl Render for Share {
             menu = menu.child(row_el(i, row));
         }
 
-        // Entrance: `translateY(6px)` -> none, driven by the frame's alpha.
-        let lift = 6.0 * (1.0 - self.frame.alpha.clamp(0.0, 1.0));
+        // Entrance/exit: `translateY(6px)` -> none (`popovers.css #sharemenu`),
+        // zeroed when reduced motion is enabled.
+        let lift = self.frame.offset(6.0, cx);
         let pop = div()
             .absolute()
             .left(px(16.0))

@@ -478,8 +478,13 @@ pub(super) fn popup(
         .justify_between()
         .rounded(px(6.0))
         .border_1()
-        .border_color(look.edge)
-        .bg(look.card)
+        .border_color(look.pill_edge)
+        .bg(if look.dark {
+            look.selected
+        } else {
+            look.pill_bg
+        })
+        .hover(move |d| d.border_color(look.accent))
         .cursor_pointer()
         .text_size(px(13.0))
         .text_color(look.text)
@@ -604,6 +609,7 @@ pub(super) fn render(
                 // No updater runs in a source build, so the switch is off and inert.
                 toggle(look, "general-updates", false, |_, _, _| {})
                     .bg(look.note.opacity(0.09))
+                    .opacity(0.55)
                     .cursor_default(),
             )],
         ))

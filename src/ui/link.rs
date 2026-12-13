@@ -84,7 +84,8 @@ impl Render for Link {
         let x = (anchor.left() + (anchor.size.width - width) / 2.0)
             .clamp(gutter, (viewport.width - width - gutter).max(gutter));
         let below = anchor.bottom() + gap;
-        let y = if below + height <= viewport.height - gutter {
+        let placed_above = below + height > viewport.height - gutter;
+        let y = if !placed_above {
             below
         } else {
             (anchor.top() - gap - height).max(gutter)
@@ -178,10 +179,13 @@ impl Render for Link {
             let remove = remove.child(measure_control(self.controls.clone(), "link.remove"));
             row = row.child(remove);
         }
+        // Entrance/exit: `translateY(-4px)` when below anchor, `+4px` when above
+        // (`popovers.css #linkpop` / `[data-side="top"]`), zeroed under reduced motion.
+        let slide = self.frame.offset(if placed_above { 4.0 } else { -4.0 }, cx);
         let mut pop = div()
             .absolute()
             .left(x)
-            .top(y - px(4.0 * (1.0 - self.frame.alpha)))
+            .top(y + px(slide))
             .w(width)
             .p(px(6.0))
             .rounded(px(11.0))

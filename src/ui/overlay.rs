@@ -54,6 +54,7 @@ pub(crate) fn backdrop_scrim(cb: &PanelCallback) -> Div {
 use std::time::{Duration, Instant};
 
 use crate::anim::{Easing, Tween};
+use crate::design::motion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -79,13 +80,13 @@ impl Kind {
         })
     }
 
-    fn timing(self) -> (u64, u64) {
+    fn timing(self) -> (Duration, Duration) {
         match self {
-            Self::Palette => (150, 0),
-            Self::Shortcuts | Self::Source => (180, 0),
-            Self::Share => (160, 140),
-            Self::Link => (150, 130),
-            Self::Context => (140, 0),
+            Self::Palette => (motion::OVERLAY_PALETTE_IN, Duration::ZERO),
+            Self::Shortcuts | Self::Source => (motion::OVERLAY_CARD_IN, Duration::ZERO),
+            Self::Share => (motion::OVERLAY_SHARE_IN, motion::OVERLAY_SHARE_OUT),
+            Self::Link => (motion::OVERLAY_LINK_IN, motion::OVERLAY_LINK_OUT),
+            Self::Context => (motion::OVERLAY_MENU_IN, Duration::ZERO),
         }
     }
 }
@@ -112,23 +113,13 @@ impl Motion {
         }
         if let Some(kind) = next {
             let mut tween = Tween::settled_at(0.0, now);
-            tween.animate_to_at(
-                1.0,
-                Duration::from_millis(kind.timing().0),
-                Easing::EaseOut,
-                now,
-            );
+            tween.animate_to_at(1.0, kind.timing().0, Easing::EaseOut, now);
             *self = Self::Entering(kind, tween);
         } else if let Some(kind) = previous
-            && kind.timing().1 > 0
+            && !kind.timing().1.is_zero()
         {
             let mut tween = Tween::settled_at(1.0, now);
-            tween.animate_to_at(
-                0.0,
-                Duration::from_millis(kind.timing().1),
-                Easing::EaseOut,
-                now,
-            );
+            tween.animate_to_at(0.0, kind.timing().1, Easing::EaseOut, now);
             *self = Self::Exiting(kind, tween);
         }
     }
@@ -173,27 +164,60 @@ pub(crate) struct Frame {
     pub(crate) keys: Option<KeyHandler>,
     pub(crate) alpha: f32,
     pub(crate) exiting: bool,
+    opacity_ratio: f32,
 }
 
 impl Frame {
     pub(crate) fn new(context: &'static str, cx: &mut App) -> Self {
+        let opacity_ratio = match context {
+            "ContextMenu" => 120.0 / 140.0,
+            "Palette" => 130.0 / 150.0,
+            "Shortcuts" | "Export" => 150.0 / 180.0,
+            "Share" => 130.0 / 160.0,
+            "Link" => 120.0 / 150.0,
+            _ => 0.85,
+        };
         Self {
             focus: cx.focus_handle(),
             context,
             keys: None,
             alpha: 1.0,
             exiting: false,
+            opacity_ratio,
         }
     }
 
-    pub(crate) fn wrap(&self, el: Div, _: &mut Window, _: &mut App) -> Div {
+    pub(crate) fn progress(&self) -> f32 {
+        self.alpha.clamp(0.0, 1.0)
+    }
+
+    /// Subtle scale-in factor (`from..=1.0`), disabled when reduced motion is active.
+    pub(crate) fn scale(&self, from: f32, cx: &App) -> f32 {
+        motion::pop_scale(self.progress(), from, cx.reduce_motion())
+    }
+
+    /// Subtle rise/drop pixel offset (`distance..=0.0`), disabled when reduced motion is active.
+    pub(crate) fn offset(&self, distance: f32, cx: &App) -> f32 {
+        motion::pop_offset(self.progress(), distance, cx.reduce_motion())
+    }
+
+    fn effective_opacity(&self, cx: &App) -> f32 {
+        if cx.reduce_motion() {
+            self.progress()
+        } else {
+            motion::fade_alpha(self.progress(), self.opacity_ratio, self.exiting)
+        }
+    }
+
+    pub(crate) fn wrap(&self, el: Div, _: &mut Window, cx: &mut App) -> Div {
+        let opacity = self.effective_opacity(cx);
         if self.exiting {
-            return el.opacity(self.alpha);
+            return el.opacity(opacity);
         }
         let keys = self.keys.clone();
         crate::design::focus::trap(
             el.key_context(self.context)
-                .opacity(self.alpha)
+                .opacity(opacity)
                 .capture_key_down(move |event, w, cx| {
                     if let Some(keys) = &keys {
                         keys(event, w, cx);
