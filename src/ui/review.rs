@@ -290,9 +290,9 @@ impl ReviewPanel {
             hsla_hex_alpha(palette.text, 0.06)
         };
         let card_border = if is_active {
-            hsla_hex_alpha(palette.review, 0.48)
+            hsla_hex_alpha(palette.review, 0.42)
         } else {
-            hsla_hex_alpha(palette.text, 0.10)
+            hsla_hex_alpha(palette.text, 0.09)
         };
 
         let loc_el = match &item.anchor {
@@ -405,8 +405,8 @@ impl ReviewPanel {
         let id_select = item.id.clone();
         let mut card = div()
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
+            .px(px(11.0))
+            .py(px(9.0))
             .rounded(px(7.0))
             .bg(card_bg)
             .border_1()
@@ -447,9 +447,9 @@ impl ReviewPanel {
                 .unwrap_or_default();
             card = card.child(
                 div()
-                    .mt(px(8.0))
-                    .px(px(9.0))
-                    .py(px(7.0))
+                    .mt(px(7.0))
+                    .px(px(8.0))
+                    .py(px(6.0))
                     .rounded(px(5.0))
                     .bg(palette.bg_hsla())
                     .border_1()
@@ -458,14 +458,14 @@ impl ReviewPanel {
                     .flex_row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(3.0))
                     .font_family(self.props.prefs.font.clone())
                     .text_size(px(12.0 * scale))
                     .line_height(px(18.0 * scale))
                     .when(!quote.is_empty(), |d| {
                         d.child(
                             div()
-                                .px(px(3.0))
+                                .px(px(2.0))
                                 .rounded(px(2.0))
                                 .bg(hsla_hex_alpha(palette.lab, 0.16))
                                 .text_color(hsla_hex_alpha(palette.text, 0.56))
@@ -475,7 +475,7 @@ impl ReviewPanel {
                     })
                     .child(
                         div()
-                            .px(px(3.0))
+                            .px(px(2.0))
                             .rounded(px(2.0))
                             .bg(hsla_hex_alpha(REVIEW_INS_HEX, 0.16))
                             .text_color(hsla_hex(REVIEW_INS_HEX))
@@ -484,7 +484,7 @@ impl ReviewPanel {
             );
         }
 
-        let mut actions = div().mt(px(9.0)).flex().items_center().gap(px(6.0));
+        let mut actions = div().mt(px(8.0)).flex().items_center().gap(px(6.0));
         let text_col = palette.text_hsla();
         if !is_resolved {
             if is_suggestion {
@@ -554,7 +554,7 @@ impl ReviewPanel {
                         .px(px(10.0))
                         .py(px(4.0))
                         .rounded(px(5.0))
-                        .bg(hsla_hex_alpha(palette.text, 0.07))
+                        .bg(hsla_hex_alpha(palette.text, 0.06))
                         .font_family(MONO_FONT)
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(11.0 * scale))
@@ -864,7 +864,7 @@ impl Render for ReviewPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .pt(px(20.0))
+            .pt(px(19.0))
             .pl(px(18.0))
             .pr(px(16.0))
             .pb(px(28.0))
@@ -891,36 +891,50 @@ impl Render for ReviewPanel {
             );
         } else {
             if !general_owned.is_empty() {
-                let mut sec = div().flex().flex_col().gap(px(10.0)).child(
-                    div()
-                        .pl(px(4.0))
-                        .font_family(MONO_FONT)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(10.0 * scale))
-                        .line_height(px(14.0 * scale))
-                        .text_color(palette.dim_text_hsla())
-                        .child("GENERAL"),
-                );
+                let mut list = div().flex().flex_col().gap(px(10.0));
                 for item in &general_owned {
-                    sec = sec.child(self.render_card(item, &palette, scale, arrive_t, cx));
+                    list = list.child(self.render_card(item, &palette, scale, arrive_t, cx));
                 }
-                body = body.child(sec);
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .pl(px(4.0))
+                                .mb(px(8.0))
+                                .font_family(MONO_FONT)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(10.0 * scale))
+                                .line_height(px(14.0 * scale))
+                                .text_color(palette.dim_text_hsla())
+                                .child("GENERAL"),
+                        )
+                        .child(list),
+                );
             }
             if !note_owned.is_empty() {
-                let mut sec = div().flex().flex_col().gap(px(10.0)).child(
-                    div()
-                        .pl(px(4.0))
-                        .font_family(MONO_FONT)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(10.0 * scale))
-                        .line_height(px(14.0 * scale))
-                        .text_color(palette.dim_text_hsla())
-                        .child("NOTES"),
-                );
+                let mut list = div().flex().flex_col().gap(px(10.0));
                 for item in &note_owned {
-                    sec = sec.child(self.render_card(item, &palette, scale, arrive_t, cx));
+                    list = list.child(self.render_card(item, &palette, scale, arrive_t, cx));
                 }
-                body = body.child(sec);
+                body = body.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .pl(px(4.0))
+                                .mb(px(8.0))
+                                .font_family(MONO_FONT)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(10.0 * scale))
+                                .line_height(px(14.0 * scale))
+                                .text_color(palette.dim_text_hsla())
+                                .child("NOTES"),
+                        )
+                        .child(list),
+                );
             }
         }
 

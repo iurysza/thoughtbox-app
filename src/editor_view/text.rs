@@ -817,13 +817,16 @@ impl Element for RichTextElement {
                 for r in layout.rects_for(rev.range.clone()) {
                     let g_top = f32::from(r.origin.y) + (f32::from(lh) - rev_glyph_h) * 0.5;
                     let pill = Bounds::new(
-                        point(r.origin.x - px(1.5), px(g_top - 1.0)),
-                        size(r.size.width + px(3.0), px(rev_glyph_h + 2.0)),
+                        point(r.origin.x - px(1.5), px(g_top - 2.0)),
+                        size(r.size.width + px(3.0), px(rev_glyph_h + 4.0)),
                     );
                     window.paint_quad(fill(pill, rev.wash).corner_radii(px(3.0)));
-                    let ul_y = px(g_top + rev_glyph_h + 0.5);
+                    let ul_y = px(g_top + rev_glyph_h + 1.5);
                     window.paint_quad(fill(
-                        Bounds::new(point(r.origin.x, ul_y), size(r.size.width, px(1.5))),
+                        Bounds::new(
+                            point(r.origin.x - px(1.5), ul_y),
+                            size(r.size.width + px(3.0), px(1.5)),
+                        ),
                         rev.line,
                     ));
                 }

@@ -359,6 +359,34 @@ def read_main_window_bounds(pid: int) -> dict | None:
     }
 
 
+def read_aux_window_bounds(pid: int, main_box: dict) -> dict | None:
+    """Return the auxiliary renderable window (>=300x300) for PID, e.g. Settings."""
+    ctl = ensure_win_ctl()
+    proc = subprocess.run([str(ctl), "list", str(pid)], capture_output=True, text=True, timeout=5)
+    if proc.returncode != 0:
+        return None
+    try:
+        windows = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    main_area = main_box["width"] * main_box["height"]
+    candidates = [
+        w for w in windows
+        if w.get("width", 0) >= 300
+        and w.get("height", 0) >= 300
+        and abs(w["width"] * w["height"] - main_area) > 5000
+    ]
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda w: w["width"] * w["height"])
+    return {
+        "x": int(round(best["x"])),
+        "y": int(round(best["y"])),
+        "width": int(round(best["width"])),
+        "height": int(round(best["height"])),
+    }
+
+
 def wait_for_window(pid: int, timeout: float = 12.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -500,32 +528,46 @@ validate_no_ai_triggers(workflows)
 assert_screen_unlocked()
 
 
-def map_coords(rx: int, ry: int, win_box: dict) -> tuple[int, int]:
-    """Map reference 720x820 prose-column coords into any real observed window bounds."""
+def map_coords(rx: int, ry: int, win_box: dict, coord_space: str = "prose", aux_box: dict | None = None) -> tuple[int, int]:
+    """Map coordinates into real observed window bounds.
+    - 'prose' (default): reference 720x820 prose-column coords centered in win_box.
+    - 'window': offset from win_box edges (negative rx/ry measure from right/bottom edge).
+    - 'aux_window': offset inside auxiliary window (e.g., standalone Settings window).
+    """
+    if coord_space == "window":
+        gx = win_box["x"] + (win_box["width"] + rx if rx < 0 else rx)
+        gy = win_box["y"] + (win_box["height"] + ry if ry < 0 else ry)
+        return int(gx), int(gy)
+    if coord_space == "aux_window":
+        target = aux_box or win_box
+        gx = target["x"] + (target["width"] + rx if rx < 0 else rx)
+        gy = target["y"] + (target["height"] + ry if ry < 0 else ry)
+        return int(gx), int(gy)
     col_left = max(40, (win_box["width"] - 640) // 2)
     gx = win_box["x"] + col_left + (rx - 40)
     gy = win_box["y"] + round(0.18 * win_box["height"]) + (ry - round(0.18 * 820))
     return int(gx), int(gy)
 
 
-def step_to_winctl(ctl: pathlib.Path, step: dict, win_box: dict) -> list[list[str]]:
+def step_to_winctl(ctl: pathlib.Path, step: dict, win_box: dict, aux_box: dict | None = None) -> list[list[str]]:
     act = step["action"]
+    space = step.get("coord_space", "prose")
     if act == "move":
-        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        gx, gy = map_coords(step["rx"], step["ry"], win_box, space, aux_box)
         return [[str(ctl), "move", str(gx), str(gy)]]
     if act == "right_click":
-        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        gx, gy = map_coords(step["rx"], step["ry"], win_box, space, aux_box)
         return [[str(ctl), "click", str(gx), str(gy), "1", "right"]]
     if act == "click":
-        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        gx, gy = map_coords(step["rx"], step["ry"], win_box, space, aux_box)
         count = int(step.get("count", 1))
         cmd = [str(ctl), "click", str(gx), str(gy), str(count), "left"]
         if step.get("modifiers") == "shift":
             cmd.append("shift")
         return [cmd]
     if act == "drag":
-        fx, fy = map_coords(step["from_rx"], step["from_ry"], win_box)
-        tx, ty = map_coords(step["to_rx"], step["to_ry"], win_box)
+        fx, fy = map_coords(step["from_rx"], step["from_ry"], win_box, space, aux_box)
+        tx, ty = map_coords(step["to_rx"], step["to_ry"], win_box, space, aux_box)
         return [[
             str(ctl), "drag",
             str(fx), str(fy), str(tx), str(ty),
@@ -533,7 +575,7 @@ def step_to_winctl(ctl: pathlib.Path, step: dict, win_box: dict) -> list[list[st
             str(step.get("steps", 16)),
         ]]
     if act == "scroll":
-        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        gx, gy = map_coords(step["rx"], step["ry"], win_box, space, aux_box)
         return [[
             str(ctl), "scroll",
             str(gx), str(gy),
@@ -711,7 +753,13 @@ for wf in workflows:
                 focus_pid(orig_proc.pid)
                 time.sleep(0.08)
                 assert_target_frontmost_and_bounds(orig_proc.pid, orig_box)
-                for c in step_to_winctl(ctl_bin, step, orig_box):
+                aux_box = None
+                if step.get("coord_space") == "aux_window":
+                    aux_box = read_aux_window_bounds(orig_proc.pid, orig_box)
+                    if aux_box is None:
+                        print("  [orig] warning: aux_window not found for step, skipping click")
+                        continue
+                for c in step_to_winctl(ctl_bin, step, orig_box, aux_box):
                     run_cmd(c)
 
         # Let screencapture -V finish naturally so the .mov header flushes cleanly.
@@ -772,7 +820,13 @@ for wf in workflows:
                     focus_pid(rs_proc.pid)
                     time.sleep(0.08)
                     assert_target_frontmost_and_bounds(rs_proc.pid, rs_box)
-                    for c in step_to_winctl(ctl_bin, step, rs_box):
+                    aux_box = None
+                    if step.get("coord_space") == "aux_window":
+                        aux_box = read_aux_window_bounds(rs_proc.pid, rs_box)
+                        if aux_box is None:
+                            print("  [rs]   warning: aux_window not found for step, skipping click")
+                            continue
+                    for c in step_to_winctl(ctl_bin, step, rs_box, aux_box):
                         run_cmd(c)
 
             if rec_proc is not None and rec_proc.poll() is None:

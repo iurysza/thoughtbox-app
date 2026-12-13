@@ -13,7 +13,7 @@ use crate::panels::{PanelAction, PanelCallback, command_group};
 use crate::prefs::{DEFAULT_COMMANDS, Prefs};
 
 /// The system sans the original uses for `--ui` (`-apple-system`).
-const UI_FONT: &str = ".SystemUIFont";
+const UI_FONT: &str = ".AppleSystemUIFont";
 
 /// Commands marked `card: false` in `keys/defaults.ts`; `vim.toggle` is not in `DEFAULTS` at all.
 const CARD_EXCLUDED: &[&str] = &[
@@ -98,7 +98,7 @@ impl Render for Shortcuts {
             .flex_col()
             .gap(px(12.0))
             .px(px(18.0))
-            .pt(px(14.0))
+            .pt(px(13.0))
             .pb(px(16.0));
         let all = rows(&p.prefs);
         for group in GROUP_ORDER {
@@ -121,14 +121,14 @@ impl Render for Shortcuts {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(5.5))
                     .child(
                         div()
                             .pl(px(4.0))
                             .font_family(UI_FONT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(10.5 * scale))
-                            .line_height(px(10.5 * scale * 1.3))
+                            .line_height(px(13.0 * scale))
                             .text_color(pal.dim_text_hsla())
                             .child(group.to_uppercase()),
                     )
@@ -151,8 +151,8 @@ impl Render for Shortcuts {
             .justify_between()
             .gap(px(12.0))
             .px(px(18.0))
-            .pt(px(14.0))
-            .pb(px(12.0))
+            .pt(px(13.0))
+            .pb(px(11.0))
             .border_b_1()
             .border_color(pal.card_divider_hsla())
             .child(
