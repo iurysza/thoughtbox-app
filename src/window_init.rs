@@ -4,7 +4,8 @@ use editor::Editor;
 use gpui::*;
 
 use crate::editor_view::{
-    CaretVisibility, EditorMode, EditorView, EditorViewEvent, EditorViewOptions, RenderMode,
+    CaretVisibility, ClipboardMode, EditorMode, EditorView, EditorViewEvent, EditorViewOptions,
+    RenderMode,
 };
 use crate::panels::PanelAction;
 use crate::state::{
@@ -88,6 +89,11 @@ pub(crate) fn build_app_window(
                         RenderMode::SmokeSnapshot
                     } else {
                         RenderMode::Interactive
+                    },
+                    clipboard: if app.is_live() {
+                        ClipboardMode::Live
+                    } else {
+                        ClipboardMode::Hermetic
                     },
                     ..EditorViewOptions::default()
                 },

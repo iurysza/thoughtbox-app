@@ -792,6 +792,11 @@ impl AppWindow {
                     self.after_edit(cx);
                 }
             }
+            "paste.plain" => {
+                self.editor.update(cx, |ed, cx| {
+                    ed.perform_paste(true, cx);
+                });
+            }
             "vim.toggle" => {
                 self.prefs.vim_mode = !self.prefs.vim_mode;
                 self.editor

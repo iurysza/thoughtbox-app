@@ -2,6 +2,7 @@
 //! driving the pure [`editor::Editor`] document model.
 
 pub mod bidi;
+mod clipboard_ops;
 mod current_line;
 mod inline_pill;
 pub mod keymap;
@@ -22,8 +23,8 @@ mod wrap;
 
 pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};
 pub use view::{
-    AlternateMarks, BlockSelection, CaretVisibility, EditorLabView, EditorMode, EditorView,
-    EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode,
+    AlternateMarks, BlockSelection, CaretVisibility, ClipboardMode, EditorLabView, EditorMode,
+    EditorView, EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode,
 };
 #[cfg(feature = "test-support")]
 pub use view::{FrameStats, PaintedInlineAlt};

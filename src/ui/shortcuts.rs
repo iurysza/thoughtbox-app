@@ -31,6 +31,7 @@ const CARD_EXCLUDED: &[&str] = &[
     "save-as",
     "undo",
     "redo",
+    "paste.plain",
     "new",
     "close",
     "settings",

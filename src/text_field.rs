@@ -828,7 +828,21 @@ impl Render for TextField {
                 this.reversed = false;
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::menubar::SelectAllAction, _, cx| {
+                    this.sel = 0..this.text.len();
+                    this.reversed = false;
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                if !this.sel.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        this.text[this.sel.clone()].to_string(),
+                    ));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::menubar::CopyAction, _, cx| {
                 if !this.sel.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         this.text[this.sel.clone()].to_string(),
@@ -844,12 +858,35 @@ impl Render for TextField {
                     this.edit_range(r, "", cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::menubar::CutAction, _, cx| {
+                if !this.sel.is_empty() {
+                    let r = this.sel.clone();
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        this.text[r.clone()].to_string(),
+                    ));
+                    this.edit_range(r, "", cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Paste, _, cx| {
                 if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     let r = this.sel.clone();
                     this.edit_range(r, &clip, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::menubar::PasteAction, _, cx| {
+                if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    let r = this.sel.clone();
+                    this.edit_range(r, &clip, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::menubar::PastePlainAction, _, cx| {
+                    if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                        let r = this.sel.clone();
+                        this.edit_range(r, &clip, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
                 if this.undo_policy == UndoPolicy::DelegateToOwner {
                     cx.emit(TextFieldEvent::Undo);

@@ -883,40 +883,29 @@ impl Render for EditorView {
                 cx.emit(EditorViewEvent::SelectionChanged);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &k::Copy, _, cx| {
-                let r = this.doc.selection();
-                let linewise = matches!(this.doc.vim_mode(), VimMode::VisualLine);
-                if !r.is_empty() || linewise {
-                    let text = if r.is_empty() {
-                        String::new()
-                    } else {
-                        this.doc.text()[r.clone()].to_string()
-                    };
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    if this.doc.vim_mode() != VimMode::Off {
-                        this.trigger_yank_flash(r, linewise, cx);
-                    }
-                }
+            .on_action(cx.listener(|this, _: &crate::menubar::SelectAllAction, _, cx| {
+                this.doc.select_all();
+                this.caret_lead = CaretLead::KeyboardNav;
+                this.anchor = Some(0);
+                cx.emit(EditorViewEvent::SelectionChanged);
+                cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &k::Cut, _, cx| {
-                let r = this.doc.selection();
-                if !r.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        this.doc.text()[r].to_string(),
-                    ));
-                    this.replace_selection(None, "", cx);
-                }
+            .on_action(cx.listener(|this, _: &k::Copy, _, cx| this.perform_copy(cx)))
+            .on_action(cx.listener(|this, _: &crate::menubar::CopyAction, _, cx| {
+                this.perform_copy(cx);
+            }))
+            .on_action(cx.listener(|this, _: &k::Cut, _, cx| this.perform_cut(cx)))
+            .on_action(cx.listener(|this, _: &crate::menubar::CutAction, _, cx| {
+                this.perform_cut(cx);
             }))
             .on_action(cx.listener(|this, _: &k::Paste, _, cx| {
-                if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    this.doc.paste(&clip);
-                    this.caret_lead = CaretLead::PointerOrTyping;
-                    this.blink.reset_at(cx.background_executor().now());
-                    this.sync_list_len();
-                    this.reveal_caret();
-                    cx.emit(EditorViewEvent::Edited);
-                    cx.notify();
-                }
+                this.perform_paste(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::menubar::PasteAction, _, cx| {
+                this.perform_paste(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::menubar::PastePlainAction, _, cx| {
+                this.perform_paste(true, cx);
             }))
             .on_action(cx.listener(|this, _: &k::Undo, _, cx| {
                 if this.doc.undo() {

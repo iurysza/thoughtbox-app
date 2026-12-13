@@ -4702,3 +4702,152 @@ fn selection_mode_morphs_smoothly_between_inline_pills_and_block_frame(cx: &mut 
         "Motion::Reduced must settle V -> v immediately without animating"
     );
 }
+
+#[gpui::test]
+fn cmd_v_pastes_markdown_as_formatted_blocks_with_single_step_undo(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    let md = "# Welcome\n\nWrite with **bold**, *italic*, and [Thought Box](https://example.com).";
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string(md.to_string()));
+    vcx.simulate_keystrokes("cmd-v");
+    draw_frames(&mut vcx, 1);
+
+    let after_paste = snap(&mut vcx, handle);
+    assert_eq!(
+        after_paste.markdown, md,
+        "Cmd+V must parse Markdown into real heading, emphasis, and link runs (not escaped raw tags)"
+    );
+    assert!(
+        after_paste.visible_lines.len() >= 3,
+        "expected heading, blank, and body lines rendered, got {}",
+        after_paste.visible_lines.len()
+    );
+    assert!(
+        after_paste.visible_lines[0].size.height > after_paste.visible_lines[2].size.height,
+        "H1 heading must render taller than body paragraph (h1={:?}, body={:?})",
+        after_paste.visible_lines[0].size.height,
+        after_paste.visible_lines[2].size.height
+    );
+
+    // Single Cmd+Z undoes the entire rich Markdown paste atomically.
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).markdown,
+        "",
+        "one Cmd+Z must undo the entire pasted Markdown block atomically"
+    );
+}
+
+#[gpui::test]
+fn cmd_v_pastes_rich_html_and_falls_through_vscode_monospace_html(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    let html = r#"<html><head><style>body{color:red}</style></head><body><h2>From Browser</h2><p>Read <strong>clearly</strong> with <em>style</em> and <a href="https://example.com">links</a>.</p></body></html>"#;
+    let entry = gpui::ClipboardEntry::String(
+        gpui::ClipboardString::new("From Browser\nRead clearly with style and links.".into())
+            .with_html(html.into()),
+    );
+    vcx.write_to_clipboard(gpui::ClipboardItem::from(entry));
+    vcx.simulate_keystrokes("cmd-v");
+    draw_frames(&mut vcx, 1);
+
+    let pasted = snap(&mut vcx, handle);
+    assert_eq!(
+        pasted.markdown,
+        "## From Browser\n\nRead **clearly** with *style* and [links](https://example.com)."
+    );
+
+    // Single Cmd+Z undoes rich HTML paste cleanly.
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, "");
+
+    // VS Code syntax-highlighted monospace HTML carrying Markdown falls through to Markdown.
+    let vscode_html = r#"<div style="font-family: Menlo, Monaco, monospace; white-space: pre;"><div><span style="color:#569cd6;font-weight:bold;"># Editor Heading</span></div><div><span>Use **bold** text</span></div></div>"#;
+    let vscode_plain = "# Editor Heading\n\nUse **bold** text";
+    let entry = gpui::ClipboardEntry::String(
+        gpui::ClipboardString::new(vscode_plain.into()).with_html(vscode_html.into()),
+    );
+    vcx.write_to_clipboard(gpui::ClipboardItem::from(entry));
+    vcx.simulate_keystrokes("cmd-v");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, vscode_plain);
+}
+
+#[gpui::test]
+fn cmd_shift_v_pastes_literal_raw_text_without_markdown_conversion(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    let raw = "# Literal Heading\n\n**not bold** and [raw](https://example.com)";
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string(raw.to_string()));
+    vcx.simulate_keystrokes("cmd-shift-v");
+    draw_frames(&mut vcx, 1);
+
+    let after = snap(&mut vcx, handle);
+    assert!(
+        after.markdown.starts_with("\\# Literal Heading"),
+        "Cmd+Shift+V must paste literal `#` text instead of converting to a heading, got: {:?}",
+        after.markdown
+    );
+    assert!(
+        after.markdown.contains("\\*\\*not bold\\*\\*"),
+        "Cmd+Shift+V must paste literal `**` markers without bolding, got: {:?}",
+        after.markdown
+    );
+    assert!(
+        after.visible_lines.len() >= 3
+            && (after.visible_lines[0].size.height - after.visible_lines[2].size.height).abs()
+                < px(1.0),
+        "plain-pasted `#` line must render at normal body height, not heading height"
+    );
+
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, "");
+
+    // Command Palette exposes "Paste as Plain Text" when searched.
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("paste");
+    draw_frames(&mut vcx, 1);
+    let pal = snap(&mut vcx, handle);
+    assert_eq!(
+        pal.palette_rows.first().map(|r| r.label.as_str()),
+        Some("Paste as Plain Text"),
+        "Command Palette must surface Paste as Plain Text when searching 'paste'"
+    );
+}
+
+#[gpui::test]
+fn cmd_c_and_cmd_v_round_trip_formatted_document_with_html_flavor(cx: &mut TestAppContext) {
+    let initial = "# Draft Title\n\nKeep **bold**, *italic*, and [docs](https://example.com).";
+    let (mut vcx, handle) = open_test_workspace(cx, initial);
+    vcx.simulate_keystrokes("cmd-a cmd-c");
+    draw_frames(&mut vcx, 1);
+
+    let item = vcx
+        .read_from_clipboard()
+        .expect("Cmd+C must populate clipboard");
+    assert_eq!(item.text().as_deref(), Some(initial));
+    let html = item
+        .entries()
+        .iter()
+        .find_map(|e| match e {
+            gpui::ClipboardEntry::String(s) => s.html.as_deref(),
+            _ => None,
+        })
+        .expect("Cmd+C must include semantic HTML flavor");
+    assert!(html.contains("<h1>Draft Title</h1>"), "got html: {html}");
+    assert!(html.contains("<strong>bold</strong>"), "got html: {html}");
+    assert!(html.contains("<em>italic</em>"), "got html: {html}");
+    assert!(
+        html.contains("<a href=\"https://example.com\">docs</a>"),
+        "got html: {html}"
+    );
+
+    // Delete all, paste back via Cmd+V, verify lossless formatting round-trip.
+    vcx.simulate_keystrokes("backspace");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, "");
+
+    vcx.simulate_keystrokes("cmd-v");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).markdown, initial);
+}

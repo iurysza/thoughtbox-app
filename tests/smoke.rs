@@ -399,3 +399,69 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
         "expected bright translucent light iris near origin vs dark far corner: near={g_near:?} far={g_far:?}"
     );
 }
+
+#[test]
+fn smoke_rich_markdown_and_html_paste_renders_formatted_prose() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("smoke-rich-paste-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc_path = dir.join("pasted-markdown-and-html.md");
+    let png = match std::env::var_os("THOUGHTBOX_RICH_PASTE_PNG") {
+        Some(path) => PathBuf::from(path),
+        None => dir.join("pasted-markdown-and-html.png"),
+    };
+    if let Some(parent) = png.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    let _ = std::fs::remove_file(&png);
+
+    // Run real Markdown paste + real rich HTML paste through Editor::paste_rich.
+    let mut ed = editor::Editor::new(String::new());
+    let pasted_md = concat!(
+        "# Seamless Rich & Markdown Paste\n\n",
+        "Pasted Markdown renders with **bold emphasis**, *italic voice*, `inline code`, ",
+        "and a clean [Thought Box link](https://example.com/thoughtbox) — zero raw syntax tags.\n\n",
+        "- First bulleted idea with **key point**\n",
+        "- Second bulleted idea with *gentle cadence*"
+    );
+    assert!(ed.paste_rich(&editor::ClipboardPayload::plain(pasted_md)));
+    ed.enter();
+    ed.enter();
+    ed.enter();
+
+    let pasted_html = concat!(
+        "<html><head><style>body{color:red} span.u{text-decoration:underline}</style></head>",
+        "<body><h2>Pasted Rich HTML</h2>",
+        "<p>Copied from a browser with <strong>strong</strong>, ",
+        "<span style=\"font-style:italic\">italic</span>, ",
+        "<span class=\"u\">underlined</span>, and ",
+        "<a href=\"https://example.com/rich\">rich HTML links</a>.</p>",
+        "<blockquote><p>Blockquotes &amp; entities stay clean and readable.</p></blockquote>",
+        "</body></html>"
+    );
+    assert!(ed.paste_rich(&editor::ClipboardPayload::html_only(pasted_html)));
+
+    // Verify no raw Markdown or HTML tags leaked into the rendered document text.
+    let visible = ed.text().to_string();
+    assert!(!visible.contains('#'), "raw `#` leaked: {visible}");
+    assert!(!visible.contains("**"), "raw `**` leaked: {visible}");
+    assert!(!visible.contains("<strong>"), "raw HTML leaked: {visible}");
+    assert!(!visible.contains("]("), "raw link syntax leaked: {visible}");
+
+    std::fs::write(&doc_path, ed.encode()).unwrap();
+
+    let status = Command::new(APP)
+        .arg(&doc_path)
+        .args(["--edit", "--no-caret", "--size", "960x760", "--smoke"])
+        .arg(&png)
+        .status()
+        .expect("spawn thoughtbox rich paste smoke");
+    assert!(status.success(), "rich paste smoke exited with {status}");
+    assert!(png.exists(), "rich paste PNG missing at {}", png.display());
+
+    let image = image::open(&png)
+        .expect("rich paste PNG decodes")
+        .to_rgba8();
+    let (w, h) = image.dimensions();
+    assert!(w >= 900 && h >= 700, "unexpected PNG size {w}x{h}");
+}

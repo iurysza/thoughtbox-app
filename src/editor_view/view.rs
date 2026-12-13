@@ -113,6 +113,20 @@ impl CaretVisibility {
     }
 }
 
+/// Clipboard read backend: hermetic GPUI test clipboard vs live macOS `NSPasteboard`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardMode {
+    #[default]
+    Hermetic,
+    Live,
+}
+
+impl ClipboardMode {
+    pub const fn is_live(self) -> bool {
+        matches!(self, Self::Live)
+    }
+}
+
 /// Interactive rendering vs frozen single-frame `--smoke` PNG capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderMode {
@@ -183,6 +197,7 @@ pub struct EditorViewOptions {
     pub lab: EditorLabView,
     pub caret: CaretVisibility,
     pub render_mode: RenderMode,
+    pub clipboard: ClipboardMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

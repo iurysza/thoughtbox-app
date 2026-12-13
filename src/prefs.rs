@@ -900,6 +900,11 @@ pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     cmd("save-as", &["Cmd+Shift+S"], "Save As"),
     cmd("undo", &["Cmd+Z", "Ctrl+Z"], "Undo"),
     cmd("redo", &["Cmd+Shift+Z", "Ctrl+Shift+Z"], "Redo"),
+    cmd(
+        "paste.plain",
+        &["Cmd+Shift+V", "Cmd+Alt+Shift+V"],
+        "Paste as Plain Text",
+    ),
     cmd("new", &["Cmd+N"], "New Window"),
     cmd("close", &["Cmd+W"], "Close Window"),
     cmd("settings", &["Cmd+,"], "Settings"),

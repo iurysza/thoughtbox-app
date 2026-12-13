@@ -903,17 +903,85 @@ impl Editor {
         self.step(None, edit)
     }
 
-    /// Pastes `text` over the selection: its own undo step.
+    /// Pastes plain `text` literally over the selection without Markdown/HTML parsing:
+    /// one atomic undo step. Supports normal mode, Vim Insert, and Vim Visual replace.
     pub fn paste(&mut self, text: &str) -> bool {
-        if text.is_empty()
-            || matches!(
-                self.mode,
-                VimMode::Normal | VimMode::Visual | VimMode::VisualLine
-            )
-        {
+        self.paste_plain(text)
+    }
+
+    /// Pastes plain `text` literally without Markdown/HTML conversion: one atomic undo step.
+    pub fn paste_plain(&mut self, text: &str) -> bool {
+        if text.is_empty() || self.mode == VimMode::Normal {
             return false;
         }
-        self.replace(text, None)
+        let was_visual = matches!(self.mode, VimMode::Visual | VimMode::VisualLine);
+        let (start, end) = if was_visual {
+            self.visual_span()
+        } else {
+            self.ordered()
+        };
+        if !was_visual {
+            return self.replace(text, None);
+        }
+        let text = text.to_string();
+        let changed = self.change(None, true, |d| {
+            let cut = blocks::delete_range(&d.blocks, start, end);
+            let typed = blocks::insert_text(&cut.blocks, cut.caret, &text);
+            d.blocks = typed.blocks;
+            let caret = vim::clamp_normal(&d.blocks, typed.caret);
+            d.selection = Some((caret, caret));
+        });
+        if changed {
+            self.mode = VimMode::Normal;
+            self.vim.cursor = self.head;
+        }
+        changed
+    }
+
+    /// Pastes a clipboard payload (HTML or Markdown / plain text) seamlessly as formatted
+    /// Thought Box blocks/runs in one atomic undo step.
+    pub fn paste_rich(&mut self, payload: &crate::paste::ClipboardPayload) -> bool {
+        if payload.is_empty() || self.mode == VimMode::Normal {
+            return false;
+        }
+        let Some(parsed) = crate::paste::parse_clipboard_payload(payload) else {
+            return false;
+        };
+        self.paste_parsed(&parsed)
+    }
+
+    /// Inserts pre-parsed blocks/runs over the active selection in one atomic undo step.
+    pub fn paste_parsed(&mut self, parsed: &crate::paste::ParsedPaste) -> bool {
+        if parsed.blocks.is_empty() || self.mode == VimMode::Normal {
+            return false;
+        }
+        let was_visual = matches!(self.mode, VimMode::Visual | VimMode::VisualLine);
+        let (start, end) = if was_visual {
+            self.visual_span()
+        } else {
+            self.ordered()
+        };
+        let changed = self.change(None, true, |d| {
+            let mut at = start;
+            if start != end {
+                let cut = blocks::delete_range(&d.blocks, start, end);
+                d.blocks = cut.blocks;
+                at = cut.caret;
+            }
+            let inserted = crate::paste::insert_blocks(&d.blocks, at, parsed);
+            d.blocks = inserted.blocks;
+            let caret = if was_visual {
+                vim::clamp_normal(&d.blocks, inserted.caret)
+            } else {
+                inserted.caret
+            };
+            d.selection = Some((caret, caret));
+        });
+        if changed && was_visual {
+            self.mode = VimMode::Normal;
+            self.vim.cursor = self.head;
+        }
+        changed
     }
 
     pub(crate) fn replace(&mut self, text: &str, key: Option<&str>) -> bool {
@@ -1050,14 +1118,58 @@ impl Editor {
 
     /// The selected text, or None for a caret.
     pub fn copy(&self) -> Option<String> {
-        let (start, end) = self.ordered();
+        let (start, end) = match self.mode {
+            VimMode::Visual | VimMode::VisualLine => self.visual_span(),
+            _ => self.ordered(),
+        };
         (start != end).then(|| blocks::extract_text(&self.blocks, start, end))
+    }
+
+    /// The selected range serialized as both Markdown/plain text and semantic HTML.
+    pub fn copy_rich(&self) -> Option<crate::paste::CopiedSelection> {
+        let (start, end) = match self.mode {
+            VimMode::Visual | VimMode::VisualLine => self.visual_span(),
+            _ => self.ordered(),
+        };
+        crate::paste::extract_copied_selection(&self.blocks, start, end)
     }
 
     pub fn cut(&mut self) -> Option<String> {
         let copied = self.copy()?;
-        let (start, end) = self.ordered();
+        let was_visual = matches!(self.mode, VimMode::Visual | VimMode::VisualLine);
+        let (start, end) = if was_visual {
+            self.visual_span()
+        } else {
+            self.ordered()
+        };
         self.step(None, Some(blocks::delete_range(&self.blocks, start, end)));
+        if was_visual {
+            self.mode = VimMode::Normal;
+            let clamped = vim::clamp_normal(&self.blocks, self.head);
+            self.anchor = clamped;
+            self.head = clamped;
+            self.vim.cursor = clamped;
+        }
+        Some(copied)
+    }
+
+    /// Cuts the selection and returns both Markdown/plain text and semantic HTML.
+    pub fn cut_rich(&mut self) -> Option<crate::paste::CopiedSelection> {
+        let copied = self.copy_rich()?;
+        let was_visual = matches!(self.mode, VimMode::Visual | VimMode::VisualLine);
+        let (start, end) = if was_visual {
+            self.visual_span()
+        } else {
+            self.ordered()
+        };
+        self.step(None, Some(blocks::delete_range(&self.blocks, start, end)));
+        if was_visual {
+            self.mode = VimMode::Normal;
+            let clamped = vim::clamp_normal(&self.blocks, self.head);
+            self.anchor = clamped;
+            self.head = clamped;
+            self.vim.cursor = clamped;
+        }
         Some(copied)
     }
 

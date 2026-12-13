@@ -57,7 +57,7 @@ impl Default for DocState {
 
 // --- html <-> blocks -------------------------------------------------------------------------
 
-fn decode_entities(text: &str) -> String {
+pub(crate) fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(amp) = rest.find('&') {
@@ -114,7 +114,7 @@ fn decode_entities(text: &str) -> String {
     out
 }
 
-fn escape_attribute(value: &str) -> String {
+pub(crate) fn escape_attribute(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -122,7 +122,7 @@ fn escape_attribute(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn escape_text(text: &str) -> String {
+pub(crate) fn escape_text(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

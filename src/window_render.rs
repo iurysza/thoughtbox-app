@@ -8,7 +8,7 @@ use gpui::{prelude::*, *};
 use crate::chrome::{ChromeControl, ChromeState, LinkedInEvent, VimModeLabel};
 use crate::control::review::Status as ReviewStatus;
 use crate::editor_view::{
-    AlternateMarks, CaretVisibility, EditorMode, EditorViewOptions, RenderMode,
+    AlternateMarks, CaretVisibility, ClipboardMode, EditorMode, EditorViewOptions, RenderMode,
 };
 use crate::panels::{PanelAction, PanelCallback};
 use crate::state::ActiveOverlay;
@@ -163,6 +163,11 @@ impl Render for AppWindow {
                 RenderMode::SmokeSnapshot
             } else {
                 RenderMode::Interactive
+            },
+            clipboard: if self.app.is_live() {
+                ClipboardMode::Live
+            } else {
+                ClipboardMode::Hermetic
             },
         };
         let is_smoke = self.app.is_smoke;
@@ -354,6 +359,10 @@ impl Render for AppWindow {
             }))
             .on_action(cx.listener(|this, _: &menubar::RedoAction, w, cx| {
                 this.run_command("redo", w, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &menubar::PastePlainAction, w, cx| {
+                this.run_command("paste.plain", w, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::ToggleBold, w, cx| {

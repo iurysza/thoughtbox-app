@@ -332,6 +332,7 @@ pub(crate) fn command_enabled(
         "bold" | "italic" | "underline" | "code" | "link" | "heading.1" | "heading.2"
         | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number" | "stash" => has_sel,
         "ghost" => doc.ghost_will_revive().is_some(),
+        "paste.plain" => doc.vim_mode() != editor::VimMode::Normal,
         "alternatives.next" | "alternatives.previous" => !doc.alternatives().is_empty() && has_sel,
         "review.next" | "review.previous" | "review.apply" | "review.resolve" => review_count > 0,
         "use" => overflow_focused,
