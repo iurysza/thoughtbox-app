@@ -497,19 +497,27 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
         Some(thoughtbox::prefs::ResolvedScanSound::AirySilk)
     );
 
-    // Pick Comet as the 4th Scan style (index 3).
+    // Pick Comet as the 4th Scan style (index 3); Auto resolves Comet to Prism Crystal.
     click_control(&mut ui, "appearance-scan-style-3");
+    let after_comet = editor
+        .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(after_comet.scan_style, thoughtbox::prefs::ScanStyle::Comet);
+    assert_eq!(
+        after_comet.scan_sound.resolve(after_comet.scan_style),
+        Some(thoughtbox::prefs::ResolvedScanSound::PrismCrystal)
+    );
 
-    // Pick Scan beam sound -> Tactile Scanner (index 4) directly from Appearance -> The Lab.
+    // Pick Scan beam sound -> Warm Filament (index 3) directly from Appearance -> The Lab.
     click_control(&mut ui, "appearance-scan-sound");
-    click_control(&mut ui, "appearance-scan-sound-item-4");
+    click_control(&mut ui, "appearance-scan-sound-item-3");
 
     for win in [editor, sibling] {
         let p = win
             .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
             .unwrap();
         assert_eq!(p.scan_style, thoughtbox::prefs::ScanStyle::Comet);
-        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::TactileScanner);
+        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::WarmFilament);
     }
 
     // Esc dismisses the open Appearance scan-sound menu without closing Settings.
@@ -522,7 +530,7 @@ fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppC
         .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
         .unwrap();
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
-        "scan-preview-tactile-scanner".to_string()
+        "scan-preview-warm-filament".to_string()
     )));
 }
 

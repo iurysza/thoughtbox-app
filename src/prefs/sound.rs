@@ -43,7 +43,6 @@ pub enum ScanSound {
     AirySilk,
     PrismCrystal,
     WarmFilament,
-    TactileScanner,
     Off,
 }
 
@@ -54,10 +53,10 @@ impl<'de> Deserialize<'de> for ScanSound {
             "airy-silk" => Self::AirySilk,
             "prism-crystal" => Self::PrismCrystal,
             "warm-filament" => Self::WarmFilament,
-            "tactile-scanner" => Self::TactileScanner,
             "off" => Self::Off,
-            // Legacy names ("optical-glass", "analog-tape", "liquid-prism", "deep-focus")
-            // and any unknown string cleanly fall back to Auto so saved prefs never break.
+            // Legacy names ("optical-glass", "analog-tape", "liquid-prism", "deep-focus",
+            // "tactile-scanner") and any unknown string cleanly fall back to Auto so saved
+            // prefs never break.
             _ => Self::Auto,
         })
     }
@@ -69,7 +68,6 @@ pub enum ResolvedScanSound {
     AirySilk,
     PrismCrystal,
     WarmFilament,
-    TactileScanner,
 }
 
 impl ResolvedScanSound {
@@ -78,18 +76,16 @@ impl ResolvedScanSound {
             Self::AirySilk => "Airy Silk",
             Self::PrismCrystal => "Prism Crystal",
             Self::WarmFilament => "Warm Filament",
-            Self::TactileScanner => "Tactile Scanner",
         }
     }
 }
 
 impl ScanSound {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Auto,
         Self::AirySilk,
         Self::PrismCrystal,
         Self::WarmFilament,
-        Self::TactileScanner,
         Self::Off,
     ];
 
@@ -99,7 +95,6 @@ impl ScanSound {
             Self::AirySilk => "Airy Silk",
             Self::PrismCrystal => "Prism Crystal",
             Self::WarmFilament => "Warm Filament",
-            Self::TactileScanner => "Tactile Scanner",
             Self::Off => "Off",
         }
     }
@@ -110,13 +105,12 @@ impl ScanSound {
             Self::Auto => Some(match style {
                 ScanStyle::Liquid => ResolvedScanSound::AirySilk,
                 ScanStyle::Prism => ResolvedScanSound::PrismCrystal,
-                ScanStyle::Comet => ResolvedScanSound::TactileScanner,
+                ScanStyle::Comet => ResolvedScanSound::PrismCrystal,
                 ScanStyle::Beam => ResolvedScanSound::WarmFilament,
             }),
             Self::AirySilk => Some(ResolvedScanSound::AirySilk),
             Self::PrismCrystal => Some(ResolvedScanSound::PrismCrystal),
             Self::WarmFilament => Some(ResolvedScanSound::WarmFilament),
-            Self::TactileScanner => Some(ResolvedScanSound::TactileScanner),
             Self::Off => None,
         }
     }
@@ -152,21 +146,20 @@ mod tests {
                 ScanSound::AirySilk,
                 ScanSound::PrismCrystal,
                 ScanSound::WarmFilament,
-                ScanSound::TactileScanner,
                 ScanSound::Off,
             ]
         );
 
         p.sound_pack = SoundPack::Mechanical;
-        p.scan_sound = ScanSound::TactileScanner;
+        p.scan_sound = ScanSound::WarmFilament;
         let json = p.to_json();
         assert!(json.contains("\"sound_pack\": \"mechanical\""));
-        assert!(json.contains("\"scan_sound\": \"tactile-scanner\""));
+        assert!(json.contains("\"scan_sound\": \"warm-filament\""));
         assert!(!json.contains("typing_sound"));
 
         let back = Prefs::from_json(&json).unwrap();
         assert_eq!(back.sound_pack, SoundPack::Mechanical);
-        assert_eq!(back.scan_sound, ScanSound::TactileScanner);
+        assert_eq!(back.scan_sound, ScanSound::WarmFilament);
 
         for scan in ScanSound::ALL {
             p.scan_sound = scan;
@@ -207,6 +200,7 @@ mod tests {
             "analog-tape",
             "liquid-prism",
             "deep-focus",
+            "tactile-scanner",
             "unknown-scan",
         ] {
             let json = format!(r#"{{"scan_sound": "{legacy_value}"}}"#);
@@ -265,7 +259,7 @@ mod tests {
         );
         assert_eq!(
             ScanSound::Auto.resolve(ScanStyle::Comet),
-            Some(ResolvedScanSound::TactileScanner)
+            Some(ResolvedScanSound::PrismCrystal)
         );
         assert_eq!(
             ScanSound::Auto.resolve(ScanStyle::Beam),

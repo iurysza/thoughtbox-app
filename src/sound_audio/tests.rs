@@ -155,10 +155,6 @@ mod suite {
             StudioAsset::BeamWarmFilament
         );
         assert_eq!(
-            StudioAsset::for_scan_bed(ResolvedScanSound::TactileScanner),
-            StudioAsset::BeamTactileScanner
-        );
-        assert_eq!(
             StudioAsset::for_scan_reveal(ResolvedScanSound::AirySilk),
             StudioAsset::RevealAirySilk
         );
@@ -169,10 +165,6 @@ mod suite {
         assert_eq!(
             StudioAsset::for_scan_reveal(ResolvedScanSound::WarmFilament),
             StudioAsset::RevealWarmFilament
-        );
-        assert_eq!(
-            StudioAsset::for_scan_reveal(ResolvedScanSound::TactileScanner),
-            StudioAsset::RevealTactileScanner
         );
     }
 
@@ -195,11 +187,9 @@ mod suite {
             StudioAsset::BeamAirySilk,
             StudioAsset::BeamPrismCrystal,
             StudioAsset::BeamWarmFilament,
-            StudioAsset::BeamTactileScanner,
             StudioAsset::RevealAirySilk,
             StudioAsset::RevealPrismCrystal,
             StudioAsset::RevealWarmFilament,
-            StudioAsset::RevealTactileScanner,
             StudioAsset::GhostPaperBrush,
             StudioAsset::RevivePaperBrush,
         ];
@@ -305,11 +295,6 @@ mod suite {
                 "beam_warm_filament",
                 StudioAsset::BeamWarmFilament,
                 StudioAsset::RevealWarmFilament,
-            ),
-            (
-                "beam_tactile_scanner",
-                StudioAsset::BeamTactileScanner,
-                StudioAsset::RevealTactileScanner,
             ),
         ];
 
@@ -603,8 +588,6 @@ mod suite {
                 "beam_airy_silk_reveal.m4a",
                 "beam_prism_crystal_loop.m4a",
                 "beam_prism_crystal_reveal.m4a",
-                "beam_tactile_scanner_loop.m4a",
-                "beam_tactile_scanner_reveal.m4a",
                 "beam_warm_filament_loop.m4a",
                 "beam_warm_filament_reveal.m4a",
                 "cycle_mech_tick.wav",
