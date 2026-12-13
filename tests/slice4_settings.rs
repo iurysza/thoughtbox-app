@@ -245,20 +245,21 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
     let settings = open_settings(editor, cx);
     let mut ui = VisualTestContext::from_window(settings, cx);
 
+    // Scan beam sound lives exclusively in Appearance -> The Lab, not General -> Sound.
+    assert!(
+        ui.debug_bounds("general-scan-sound").is_none(),
+        "General -> Sound must not show duplicate Scan beam sound row"
+    );
+
     // Pick Sound pack -> Mechanical (index 1).
     click_control(&mut ui, "general-sound-pack");
     click_control(&mut ui, "general-sound-pack-item-1");
-
-    // Pick Scan beam sound -> Airy Silk (index 1).
-    click_control(&mut ui, "general-scan-sound");
-    click_control(&mut ui, "general-scan-sound-item-1");
 
     for win in [editor, sibling] {
         let p = win
             .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
             .unwrap();
         assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Mechanical);
-        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::AirySilk);
     }
 
     // Switch Sound pack back -> Classic (index 0).
@@ -285,9 +286,6 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
     )));
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
         "tick-high".to_string()
-    )));
-    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
-        "scan-preview-airy-silk".to_string()
     )));
 }
 

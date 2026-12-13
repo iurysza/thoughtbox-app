@@ -21,8 +21,8 @@ use super::widgets::{
 use crate::chrome::hsla_hex;
 use crate::prefs::{
     Appearance, DEFAULT_FONT, DEFAULT_FONT_SIZE, FONTS, LARGEST_FONT_SIZE, Prefs, SIDEBAR_WIDTHS,
-    SMALLEST_FONT_SIZE, ScanGlow, ScanSpeed, ScanStyle, THEMES, Theme, ThemeKind, UI_SCALE_LABELS,
-    UI_SCALES, WIDTH_LABELS, WIDTHS, theme_by_id,
+    SMALLEST_FONT_SIZE, ScanGlow, ScanSound, ScanSpeed, ScanStyle, THEMES, Theme, ThemeKind,
+    UI_SCALE_LABELS, UI_SCALES, WIDTH_LABELS, WIDTHS, theme_by_id,
 };
 
 const GRID_COLUMNS: usize = 2;
@@ -320,17 +320,63 @@ fn lab_card(
                     cx,
                 ),
             ),
-            super::general::scan_sound_row(
-                look,
-                prefs,
-                "appearance-scan-sound",
-                page.menu == Menu::ScanSound,
-                |this, open, _| {
-                    this.appearance.menu = if open { Menu::ScanSound } else { Menu::Closed };
-                },
-                cx,
-            ),
+            scan_sound_row(page, prefs, look, cx),
         ],
+    )
+}
+
+fn scan_sound_row(
+    page: &AppearancePage,
+    prefs: &Prefs,
+    look: Look,
+    cx: &mut Context<SettingsWindow>,
+) -> Div {
+    let mut scan_items = Vec::new();
+    for scan in ScanSound::ALL {
+        if scan == ScanSound::Off {
+            scan_items.push(SelectItem::Separator);
+        }
+        scan_items.push(SelectItem::choice(
+            scan.label(),
+            prefs.scan_sound == scan,
+            move |this: &mut SettingsWindow, _, cx| {
+                this.change(cx, |p| p.scan_sound = scan);
+                let next = this.prefs_snapshot();
+                this.preview_scan_bed(&next);
+            },
+        ));
+    }
+    let scan_note: SharedString = match prefs.scan_sound {
+        ScanSound::Auto => {
+            let resolved = prefs
+                .scan_sound
+                .resolve(prefs.scan_style)
+                .map_or("Off", |r| r.label());
+            if prefs.sound {
+                format!("Follows scan style ({resolved}).").into()
+            } else {
+                format!("Follows scan style ({resolved}). Sounds are off in General.").into()
+            }
+        }
+        ScanSound::Off => "No audio while The Lab scans.".into(),
+        _ if prefs.sound => "Ambient loop and reveal chime while The Lab scans.".into(),
+        _ => "Sounds are turned off in General.".into(),
+    };
+    setting_row(
+        look,
+        "Scan beam sound",
+        scan_note,
+        select(
+            look,
+            "appearance-scan-sound",
+            prefs.scan_sound.label().into(),
+            page.menu == Menu::ScanSound,
+            scan_items,
+            |this, open, _| {
+                this.appearance.menu = if open { Menu::ScanSound } else { Menu::Closed };
+            },
+            cx,
+        ),
     )
 }
 

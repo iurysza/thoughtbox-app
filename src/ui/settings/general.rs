@@ -19,9 +19,8 @@ use super::widgets::{
 };
 use crate::app::SharedApp;
 use crate::chrome::palette_from_theme;
-use crate::prefs::{Prefs, ScanSound, SoundPack};
+use crate::prefs::{Prefs, SoundPack};
 use crate::share::{self, ObsidianVault};
-use crate::sound::{Sound, Tone};
 use crate::text_field::{TextField, TextFieldEvent};
 
 /// `AppSettings.defaultObsidianSubfolder`.
@@ -228,7 +227,6 @@ enum GeneralMenu {
     Closed,
     Vault,
     SoundPack,
-    ScanSound,
 }
 
 /// State of the General page that outlives one render.
@@ -237,7 +235,6 @@ pub(super) struct GeneralPage {
     /// Only the latest lookup's answer is shown (`obsidianLookups`).
     lookups: u64,
     menu: GeneralMenu,
-    sound: Sound,
     subfolder: Entity<TextField>,
     theme_id: &'static str,
     _events: [Subscription; 2],
@@ -275,7 +272,6 @@ impl GeneralPage {
             discovery: Discovery::Looking,
             lookups: 0,
             menu: GeneralMenu::Closed,
-            sound: shared.effects.sound_backend(prefs.sound),
             subfolder,
             theme_id: "",
             _events: [changed, left],
@@ -307,7 +303,6 @@ impl GeneralPage {
         self.menu = match name {
             "vault" => GeneralMenu::Vault,
             "sound-pack" => GeneralMenu::SoundPack,
-            "scan-sound" => GeneralMenu::ScanSound,
             _ => GeneralMenu::Closed,
         };
     }
@@ -317,11 +312,6 @@ impl GeneralPage {
         let was_open = self.menu != GeneralMenu::Closed;
         self.menu = GeneralMenu::Closed;
         was_open
-    }
-
-    /// Stops any scan bed audition preview when leaving General or closing Settings.
-    pub(super) fn stop_preview(&self, shared: &SharedApp) {
-        shared.effects.stop_scan_bed(&self.sound);
     }
 }
 
@@ -356,18 +346,10 @@ fn apply_discovery(view: &mut SettingsWindow, found: Discovery, cx: &mut Context
     cx.notify();
 }
 
-fn snapshot(view: &SettingsWindow) -> Prefs {
-    view.shared
-        .prefs
-        .lock()
-        .map(|p| p.clone())
-        .unwrap_or_default()
-}
-
 /// `ensureVaultExportFolder`: with Obsidian on and no folder yet, export to the preferred
 /// vault's subfolder.
 fn ensure_export_folder(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let prefs = snapshot(view);
+    let prefs = view.prefs_snapshot();
     if !prefs.share_obsidian || prefs.obsidian_folder.is_some() {
         return;
     }
@@ -393,7 +375,7 @@ fn active_subfolder(prefs: &Prefs, discovery: &Discovery) -> String {
 }
 
 fn show_subfolder(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let shown = active_subfolder(&snapshot(view), &view.general.discovery);
+    let shown = active_subfolder(&view.prefs_snapshot(), &view.general.discovery);
     view.general.subfolder.update(cx, |f, cx| {
         if f.text() != shown {
             f.set_text_to_end(shown, cx);
@@ -404,7 +386,7 @@ fn show_subfolder(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// `saveObsidianSubfolder` / `controlTextDidChange`: saved as typed, the folder follows.
 fn save_subfolder(view: &mut SettingsWindow, typed: &str, cx: &mut Context<SettingsWindow>) {
     let clean = share::sanitize_subfolder(typed);
-    let prefs = snapshot(view);
+    let prefs = view.prefs_snapshot();
     let vault = prefs
         .obsidian_folder
         .as_deref()
@@ -529,9 +511,7 @@ fn sound_card(
                     p.sound = !p.sound;
                     enabled = p.sound;
                 });
-                this.shared
-                    .effects
-                    .sync_sound_enabled(&mut this.general.sound, enabled);
+                this.sync_sound_enabled(enabled);
                 if !enabled {
                     this.general.menu = GeneralMenu::Closed;
                 }
@@ -548,13 +528,8 @@ fn sound_card(
                     prefs.sound_pack == pack,
                     move |this: &mut SettingsWindow, _, cx| {
                         this.change(cx, |p| p.sound_pack = pack);
-                        let next = snapshot(this);
-                        this.shared
-                            .effects
-                            .sync_sound_enabled(&mut this.general.sound, next.sound);
-                        this.shared
-                            .effects
-                            .play_cycle(&next, &this.general.sound, Tone::High);
+                        let next = this.prefs_snapshot();
+                        this.play_sound_pack_preview(&next);
                     },
                 )
             })
@@ -579,85 +554,9 @@ fn sound_card(
                 cx,
             ),
         ));
-
-        rows.push(scan_sound_row(
-            look,
-            prefs,
-            "general-scan-sound",
-            page.menu == GeneralMenu::ScanSound,
-            |this, open, _| {
-                this.general.menu = if open {
-                    GeneralMenu::ScanSound
-                } else {
-                    GeneralMenu::Closed
-                };
-            },
-            cx,
-        ));
     }
 
     card(look, "Sound", rows)
-}
-
-/// Shared `Scan beam sound` dropdown used in both General > Sound and Appearance > The Lab.
-pub(super) fn scan_sound_row(
-    look: Look,
-    prefs: &Prefs,
-    id: &'static str,
-    open: bool,
-    set_open: impl Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>) + Clone + 'static,
-    cx: &mut Context<SettingsWindow>,
-) -> Div {
-    let mut scan_items = Vec::new();
-    for scan in ScanSound::ALL {
-        if scan == ScanSound::Off {
-            scan_items.push(SelectItem::Separator);
-        }
-        scan_items.push(SelectItem::choice(
-            scan.label(),
-            prefs.scan_sound == scan,
-            move |this: &mut SettingsWindow, _, cx| {
-                this.change(cx, |p| p.scan_sound = scan);
-                let next = snapshot(this);
-                this.shared
-                    .effects
-                    .sync_sound_enabled(&mut this.general.sound, next.sound);
-                this.shared
-                    .effects
-                    .preview_scan_bed(&next, &this.general.sound);
-            },
-        ));
-    }
-    let scan_note: SharedString = match prefs.scan_sound {
-        ScanSound::Auto => {
-            let resolved = prefs
-                .scan_sound
-                .resolve(prefs.scan_style)
-                .map_or("Off", |r| r.label());
-            if prefs.sound {
-                format!("Follows scan style ({resolved}).").into()
-            } else {
-                format!("Follows scan style ({resolved}). Sounds are off in General.").into()
-            }
-        }
-        ScanSound::Off => "No audio while The Lab scans.".into(),
-        _ if prefs.sound => "Ambient loop and reveal chime while The Lab scans.".into(),
-        _ => "Sounds are turned off in General.".into(),
-    };
-    setting_row(
-        look,
-        "Scan beam sound",
-        scan_note,
-        select(
-            look,
-            id,
-            prefs.scan_sound.label().into(),
-            open,
-            scan_items,
-            set_open,
-            cx,
-        ),
-    )
 }
 
 fn sharing_card(

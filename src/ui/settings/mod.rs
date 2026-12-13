@@ -244,6 +244,7 @@ pub(crate) struct SettingsWindow {
     appearance: appearance::AppearancePage,
     general: general::GeneralPage,
     ai: ai::AiPage,
+    sound: crate::sound::Sound,
     section: Section,
     scroll: ScrollHandle,
     fade: Tween,
@@ -316,6 +317,7 @@ impl SettingsWindow {
             .unwrap_or_default();
         let general = general::GeneralPage::new(&shared, &prefs, w, cx);
         let ai = ai::AiPage::new(&prefs, w, cx);
+        let sound = shared.effects.sound_backend(prefs.sound);
         if shared.is_live() {
             cx.defer_in(w, |view, _, cx| ai::refresh(view, cx));
         }
@@ -327,6 +329,7 @@ impl SettingsWindow {
             appearance: appearance::AppearancePage::new(cx),
             general,
             ai,
+            sound,
             section,
             scroll: ScrollHandle::new(),
             fade: Tween::settled_at(1., cx.background_executor().now()),
@@ -344,11 +347,10 @@ impl SettingsWindow {
         }
         if self.section == Section::Appearance {
             self.appearance.dismiss_transient();
-            self.general.stop_preview(&self.shared);
+            self.stop_scan_preview();
         }
         if self.section == Section::General {
             self.general.dismiss_transient();
-            self.general.stop_preview(&self.shared);
         }
         if self.section == Section::Ai {
             self.ai.dismiss_transient();
@@ -384,7 +386,7 @@ impl SettingsWindow {
     }
 
     fn remember_close(&self, w: &Window, cx: &mut App) {
-        self.general.stop_preview(&self.shared);
+        self.stop_scan_preview();
         *cx.default_global::<OpenSettings>() = OpenSettings::Closed {
             section: self.section,
             bounds: w.window_bounds(),
@@ -413,6 +415,43 @@ impl SettingsWindow {
 
     pub(super) fn set_theme_transition_origin(&mut self, origin_uv: [f32; 2]) {
         self.theme_transition.set_next_origin(origin_uv);
+    }
+
+    pub(super) fn prefs_snapshot(&self) -> Prefs {
+        self.shared
+            .prefs
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn sync_sound_enabled(&mut self, enabled: bool) {
+        if !enabled {
+            self.stop_scan_preview();
+        }
+        self.shared
+            .effects
+            .sync_sound_enabled(&mut self.sound, enabled);
+    }
+
+    pub(super) fn play_sound_pack_preview(&mut self, prefs: &Prefs) {
+        self.shared
+            .effects
+            .sync_sound_enabled(&mut self.sound, prefs.sound);
+        self.shared
+            .effects
+            .play_cycle(prefs, &self.sound, crate::sound::Tone::High);
+    }
+
+    pub(super) fn preview_scan_bed(&mut self, prefs: &Prefs) {
+        self.shared
+            .effects
+            .sync_sound_enabled(&mut self.sound, prefs.sound);
+        self.shared.effects.preview_scan_bed(prefs, &self.sound);
+    }
+
+    fn stop_scan_preview(&self) {
+        self.shared.effects.stop_scan_bed(&self.sound);
     }
 }
 
