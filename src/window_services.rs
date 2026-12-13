@@ -21,7 +21,9 @@ impl AppWindow {
 
     pub(crate) fn play_cycle_tick(&mut self, from: String, to: &str) {
         let tone = self.tone.change(from, &to.to_string(), Self::now_ms());
-        self.sound.tick(tone);
+        self.app
+            .effects
+            .play_tick(self.prefs.sound, &self.sound, tone);
     }
 
     pub(crate) fn ai_client(&self) -> ai_client::AiClient {
@@ -34,11 +36,7 @@ impl AppWindow {
         if !self.prefs.ai_endpoint.trim().is_empty() {
             cfg.endpoint = Some(self.prefs.ai_endpoint.clone());
         }
-        if self.app.is_hermetic {
-            ai_client::AiClient::offline()
-        } else {
-            ai_client::AiClient::from_environment(&cfg)
-        }
+        self.app.effects.ai_client(&cfg)
     }
 
     pub(crate) fn current_focus_target(&self, w: &Window, cx: &App) -> FocusTarget {
@@ -209,7 +207,9 @@ impl AppWindow {
     pub(crate) fn apply_shared_prefs(&mut self, next: &prefs::Prefs, cx: &mut Context<Self>) {
         let vim_changed = self.prefs.vim_mode != next.vim_mode;
         self.prefs = next.clone();
-        self.sound.set_enabled(next.sound && !self.app.is_hermetic);
+        self.app
+            .effects
+            .sync_sound_enabled(&mut self.sound, next.sound);
         let ai_live = self.ai_client().is_live();
         if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
             st.sound_enabled = next.sound;
@@ -511,8 +511,7 @@ impl AppWindow {
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Untitled.md".to_string());
-        if self.app.is_hermetic {
-            self.app.record_prompt_save();
+        if !self.app.effects.allow_prompt_save() {
             return;
         }
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
@@ -520,7 +519,7 @@ impl AppWindow {
             let Some(dest) = rx.await.ok().and_then(Result::ok).flatten() else {
                 return;
             };
-            let _ = this.update(cx, |win, cx| {
+            if let Err(err) = this.update(cx, |win, cx| {
                 let _ = win.pull_workspace_reviews(cx);
                 let encoded = win.editor.read(cx).doc().encode();
                 if let Some(storage) = &mut win.storage {
@@ -537,14 +536,15 @@ impl AppWindow {
                     };
                 }
                 cx.notify();
-            });
+            }) {
+                eprintln!("thoughtbox: save_as window closed: {err}");
+            }
         })
         .detach();
     }
 
     pub(crate) fn open_file_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.app.is_hermetic {
-            self.app.record_prompt_open();
+        if !self.app.effects.allow_prompt_open() {
             return;
         }
         let rx = cx.prompt_for_paths(PathPromptOptions {
@@ -562,9 +562,11 @@ impl AppWindow {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = cx.update(|_w, cx| {
+            if let Err(err) = cx.update(|_w, cx| {
                 open_document_window(app, Some(path), false, cx);
-            });
+            }) {
+                eprintln!("thoughtbox: open_file_dialog window closed: {err}");
+            }
         })
         .detach();
     }
@@ -596,7 +598,9 @@ impl AppWindow {
             let fx = self.ui.open_alternatives(vid, false);
             self.apply_effects(fx, w, cx);
             self.alts_state.status_message = None;
-            self.sound.tick(sound::Tone::High);
+            self.app
+                .effects
+                .play_tick(self.prefs.sound, &self.sound, sound::Tone::High);
             self.after_edit(cx);
         }
     }

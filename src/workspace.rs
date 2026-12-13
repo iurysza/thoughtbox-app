@@ -124,7 +124,7 @@ impl Workspace {
             visible_lines: ed.visible_lines(),
             block_selection: ed.block_selection(),
             selection_animating: ed.is_selection_animating(cx),
-            caret_alpha: ed.caret_alpha(window, cx),
+            caret_alpha: ed.caret_alpha(),
             sidebar_input_text,
             #[cfg(feature = "test-support")]
             frame_stats: ed.frame_stats(),

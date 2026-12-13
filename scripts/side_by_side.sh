@@ -336,6 +336,56 @@ def get_frontmost_pid() -> int:
     return int(m.group(1))
 
 
+def wait_for_window(pid: int, timeout: float = 12.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        proc = subprocess.run(
+            ["peekaboo", "window", "list", "--no-remote", "--pid", str(pid), "--json"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            try:
+                data = json.loads(proc.stdout)
+                for w in data.get("data", {}).get("windows", []):
+                    b = w.get("bounds")
+                    if isinstance(b, dict):
+                        ww, wh = b.get("width", 0), b.get("height", 0)
+                    elif isinstance(b, list) and len(b) == 2:
+                        ww, wh = b[1][0], b[1][1]
+                    else:
+                        ww, wh = 0, 0
+                    if ww >= 300 and wh >= 300:
+                        return
+            except (json.JSONDecodeError, TypeError, IndexError):
+                pass
+        time.sleep(0.25)
+    raise RuntimeError(f"timed out waiting {timeout}s for renderable window (>=300x300) on PID {pid}")
+
+
+def set_window_bounds_retry(pid: int, box: dict) -> None:
+    cmd = [
+        "peekaboo", "window", "set-bounds", "--pid", str(pid),
+        "--x", str(box["x"]), "--y", str(box["y"]),
+        "--width", str(box["width"]), "--height", str(box["height"]),
+        "--no-remote",
+    ]
+    last_err = None
+    for _ in range(5):
+        subprocess.run(
+            ["peekaboo", "window", "focus", "--pid", str(pid), "--no-remote"],
+            capture_output=True,
+            text=True,
+        )
+        time.sleep(0.15)
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode == 0:
+            return
+        last_err = proc.stderr.strip() or proc.stdout.strip()
+        time.sleep(0.4)
+    raise RuntimeError(f"set-bounds failed for PID {pid} ({box}): {last_err}")
+
+
 def assert_target_frontmost_and_bounds(target_pid: int, expected_box: dict, tol: int = 12) -> None:
     front_pid = get_frontmost_pid()
     if front_pid != target_pid:
@@ -617,6 +667,7 @@ for wf in workflows:
     rs_sock = rs_home / "control.sock"
     orig_env = build_isolated_env(orig_home, orig_sock, is_rs=False)
     rs_env = build_isolated_env(rs_home, rs_sock, is_rs=True)
+    rs_exec = tmp_dir / "thoughtbox-isolated"
 
     orig_cmd = [
         str(orig_exec),
@@ -625,8 +676,8 @@ for wf in workflows:
         str(orig_doc),
     ]
     rs_cmd = [
-        str(rs_bin),
-        "--edit",
+        str(rs_exec),
+        "--size", f"{geom['rs']['width']}x{geom['rs']['height']}",
         "--socket", str(rs_sock),
         str(rs_doc),
     ]
@@ -651,6 +702,7 @@ for wf in workflows:
         print(f"[dry-run] mkdir -p {wf_out}/frames")
         run_cmd(orig_cmd, env=orig_env)
         if not orig_only:
+            print(f"[dry-run] cp {rs_bin} {rs_exec}")
             run_cmd(rs_cmd, env=rs_env)
         run_cmd([
             "peekaboo", "window", "set-bounds", "--pid", "<ORIG_PID>",
@@ -707,6 +759,8 @@ for wf in workflows:
     if not orig_only:
         rs_home.mkdir(parents=True, exist_ok=True)
         rs_doc.write_text(fixture_text)
+        shutil.copy2(rs_bin, rs_exec)
+        rs_exec.chmod(0o755)
 
     orig_proc = None
     rs_proc = None
@@ -723,20 +777,14 @@ for wf in workflows:
         orig_proc = subprocess.Popen(orig_cmd, env=orig_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not orig_only:
             rs_proc = subprocess.Popen(rs_cmd, env=rs_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(2.0)
-
-        run_cmd([
-            "peekaboo", "window", "set-bounds", "--pid", str(orig_proc.pid),
-            "--x", str(geom["orig"]["x"]), "--y", str(geom["orig"]["y"]),
-            "--width", str(geom["orig"]["width"]), "--height", str(geom["orig"]["height"]),
-        ])
-        run_cmd(["peekaboo", "window", "focus", "--pid", str(orig_proc.pid)])
+        wait_for_window(orig_proc.pid)
         if rs_proc is not None:
-            run_cmd([
-                "peekaboo", "window", "set-bounds", "--pid", str(rs_proc.pid),
-                "--x", str(geom["rs"]["x"]), "--y", str(geom["rs"]["y"]),
-                "--width", str(geom["rs"]["width"]), "--height", str(geom["rs"]["height"]),
-            ])
+            wait_for_window(rs_proc.pid)
+        time.sleep(1.0)
+
+        set_window_bounds_retry(orig_proc.pid, geom["orig"])
+        if rs_proc is not None:
+            set_window_bounds_retry(rs_proc.pid, geom["rs"])
         time.sleep(0.4)
 
         rec_proc = subprocess.Popen(rec_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -749,8 +797,12 @@ for wf in workflows:
         for step in wf["steps"]:
             if step["action"] == "screenshot":
                 lbl = step["label"]
+                run_cmd(["peekaboo", "window", "focus", "--pid", str(orig_proc.pid)])
+                time.sleep(0.08)
                 run_cmd(["screencapture", "-x", "-R", orig_rect, str(wf_out / f"{lbl}-orig.png")])
                 if rs_proc is not None:
+                    run_cmd(["peekaboo", "window", "focus", "--pid", str(rs_proc.pid)])
+                    time.sleep(0.08)
                     run_cmd(["screencapture", "-x", "-R", rs_rect, str(wf_out / f"{lbl}-rs.png")])
                     run_cmd(["screencapture", "-x", "-R", capture_region, str(wf_out / f"{lbl}-both.png")])
             elif step["action"] == "burst":

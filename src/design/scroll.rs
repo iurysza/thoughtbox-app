@@ -69,7 +69,7 @@ impl Tone {
         };
         self.at.set(Some((v, now)));
         if (v - target).abs() > 1e-4 {
-            wake(window, cx, Duration::from_millis(16));
+            wake(window, cx, super::motion::DRAG_AUTOSCROLL_TICK);
         }
         v
     }
@@ -117,7 +117,7 @@ impl Fade {
         };
         self.at.set(Some((a, now)));
         let wait = if (a - target).abs() > 1e-4 {
-            Some(Duration::from_millis(16))
+            Some(super::motion::DRAG_AUTOSCROLL_TICK)
         } else if lingering && !active {
             self.seen
                 .get()

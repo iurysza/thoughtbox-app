@@ -430,6 +430,7 @@ pub fn alternatives_view(
     prefs: &Prefs,
     doc: &Editor,
     state: &AlternativesPanelState,
+    draft_text: &str,
     on_action: PanelCallback,
 ) -> Div {
     let scale = ui_scale(prefs);
@@ -594,8 +595,8 @@ pub fn alternatives_view(
             rows = rows.child(row);
         }
 
-        // Inline new-variant / `??` AI input row
-        let is_ask_ai = state.draft_input.trim() == "??";
+        // Inline new-variant / `??` AI input row (reads directly from live TextField buffer).
+        let is_ask_ai = draft_text.trim() == "??";
         let draft_el = if state.ai_loading {
             div()
                 .flex_1()
@@ -605,7 +606,7 @@ pub fn alternatives_view(
                 .line_height(px(22.0 * scale))
                 .text_color(palette.accent_hsla())
                 .child("?? thinking…")
-        } else if state.draft_input.is_empty() {
+        } else if draft_text.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -643,7 +644,7 @@ pub fn alternatives_view(
                 } else {
                     palette.text_hsla()
                 })
-                .child(state.draft_input.clone())
+                .child(draft_text.to_string())
                 .child(
                     div()
                         .w(px(1.5))
@@ -680,7 +681,7 @@ pub fn alternatives_view(
             .pt(px(6.0))
             .flex()
             .gap(px(6.0));
-        if !state.draft_input.trim().is_empty() && !is_ask_ai {
+        if !draft_text.trim().is_empty() && !is_ask_ai {
             let add_hover = hsla_hex_alpha(palette.accent, 0.30);
             quick = quick.child(on_click(
                 div()
@@ -693,7 +694,7 @@ pub fn alternatives_view(
                     .text_color(palette.text_hsla())
                     .hover(move |s| s.bg(add_hover))
                     .child("+ Add"),
-                PanelAction::AddVariantText(state.draft_input.trim().to_string()),
+                PanelAction::AddVariantText(draft_text.trim().to_string()),
                 &on_action,
             ));
         }
@@ -4233,6 +4234,7 @@ mod tests {
                 &prefs,
                 &doc,
                 &AlternativesPanelState::default(),
+                "",
                 Arc::clone(&cb),
             );
             let _ = overflow_view(p, &prefs, &doc, Some(0), Arc::clone(&cb));

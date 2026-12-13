@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use editor::{Editor, GroupSpan, Line, Span, VimLayout, VimMode, VisualItem, VisualLine};
 use gpui::{prelude::*, *};
@@ -228,9 +228,9 @@ pub struct EditorView {
     pub(super) drag_scroll_task: Option<Task<()>>,
     pub(super) hover: Option<usize>,
     pub(super) marked: Option<Range<usize>>,
-    pub(super) ime_preedit_active: bool,
     pub(super) blink: CaretBlink,
     pub(super) blink_task: Option<Task<()>>,
+    pub(super) last_caret_alpha: f32,
     pub(super) block_sel_anim: Tween,
     pub(super) last_block_sel: Option<Range<usize>>,
     pub(super) doc_rev: u64,
@@ -313,9 +313,9 @@ impl EditorView {
             drag_scroll_task: None,
             hover: None,
             marked: None,
-            ime_preedit_active: false,
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
+            last_caret_alpha: 1.0,
             block_sel_anim: Tween::settled_at(1.0, cx.background_executor().now()),
             last_block_sel: None,
             doc_rev: 1,
@@ -407,9 +407,9 @@ impl EditorView {
         }
     }
 
-    pub fn caret_alpha(&self, w: &Window, cx: &App) -> f32 {
-        let editor_focused = self.focus.is_focused(w) || self.opts.render_mode.is_smoke_snapshot();
-        self.compute_caret_alpha(editor_focused, cx.background_executor().now())
+    /// Returns the caret alpha painted by the most recent [`EditorView::render`] frame.
+    pub fn caret_alpha(&self) -> f32 {
+        self.last_caret_alpha
     }
 
     #[cfg(feature = "test-support")]
@@ -559,7 +559,7 @@ impl EditorView {
             self.drag_scroll_task = Some(cx.spawn_in(w, async move |this, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(Duration::from_millis(16))
+                        .timer(motion::DRAG_AUTOSCROLL_TICK)
                         .await;
                     let keep_going = this
                         .update_in(cx, |ed, w, cx| {
@@ -905,9 +905,12 @@ impl EntityInputHandler for EditorView {
         self.marked.clone().map(|r| to16(self.doc.text(), r))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
-        self.ime_preedit_active = false;
+        if self.doc.composition_cancel() {
+            self.sync_list_len();
+            cx.notify();
+        }
     }
 
     fn replace_text_in_range(
@@ -923,29 +926,23 @@ impl EntityInputHandler for EditorView {
         ) {
             return;
         }
-        // If committing over an active IME preedit, roll back ONLY the isolated transient
-        // preedit undo group so prior typing stays intact and the commit is its own undo step.
-        let was_ime_preedit = self.ime_preedit_active && r.is_none();
-        if was_ime_preedit {
-            self.doc.undo();
-            self.ime_preedit_active = false;
+        if self.doc.composition_range().is_some() {
+            let br = r.map(|r| from16(self.doc.text(), r));
+            let changed = self.doc.composition_commit(br, s);
             self.marked = None;
-            if s.is_empty() {
-                self.anchor = None;
-                self.at_row_end = false;
-                self.hover = None;
-                self.blink.reset_at(cx.background_executor().now());
-                self.sync_list_len();
-                self.reveal_caret();
-                cx.notify();
-                return;
+            self.anchor = None;
+            self.at_row_end = false;
+            self.hover = None;
+            self.blink.reset_at(cx.background_executor().now());
+            self.sync_list_len();
+            self.reveal_caret();
+            if changed {
+                cx.emit(EditorViewEvent::Edited);
             }
-            self.doc.break_undo_group();
+            cx.notify();
+            return;
         }
         self.replace_selection(r, s, cx);
-        if was_ime_preedit {
-            self.doc.break_undo_group();
-        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -962,38 +959,18 @@ impl EntityInputHandler for EditorView {
         ) {
             return;
         }
-        // Roll back any previous isolated transient preedit step without touching earlier
-        // typing; separate the new preedit with `break_undo_group()`, disable autoformat,
-        // and never emit Edited/sound while composing.
-        if self.ime_preedit_active && r.is_none() {
-            self.doc.undo();
-            self.marked = None;
-            self.ime_preedit_active = false;
-        }
-        if let Some(range) = r.map(|r| from16(self.doc.text(), r)) {
-            self.doc.select(range);
-        }
-        let start = self.doc.selection().start;
-        if !s.is_empty() {
-            self.doc.break_undo_group();
-            let prev_autoformat = self.doc.autoformat_enabled();
-            self.doc.set_autoformat(false);
-            self.doc.insert(s);
-            self.doc.set_autoformat(prev_autoformat);
-            self.doc.break_undo_group();
-        }
-        let end = start + s.len();
+        let br = r.map(|r| from16(self.doc.text(), r));
+        let marked = self.doc.composition_update(br, s);
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
         self.reveal_caret();
-        self.marked = (!s.is_empty()).then_some(start..end);
-        self.ime_preedit_active = !s.is_empty();
-        if let Some(sel16) = sel {
-            let br = from16(s, sel16);
-            self.doc.select(start + br.start..start + br.end);
+        self.marked = marked.clone();
+        if let (Some(m), Some(sel16)) = (marked, sel) {
+            let sr = from16(s, sel16);
+            self.doc.select(m.start + sr.start..m.start + sr.end);
         }
         cx.notify();
     }

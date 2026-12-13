@@ -20,6 +20,7 @@
 pub mod autoformat;
 pub mod blocks;
 pub mod chars;
+mod composition;
 pub mod editor;
 pub mod emphasis;
 pub mod format;

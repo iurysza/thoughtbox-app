@@ -33,6 +33,8 @@ pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
 pub const TOOLTIP_FADE: Duration = Duration::from_millis(140);
 /// Whole-paragraph block selection frame & rail top/height animation (`95 ms`, `--ease-out`, per §3/§5).
 pub const SELECTION_FRAME: Duration = Duration::from_millis(95);
+/// Edge auto-scroll and scrollbar fade tick interval (`16 ms`, ~60 Hz).
+pub const DRAG_AUTOSCROLL_TICK: Duration = Duration::from_millis(16);
 
 /// Caret bar width in logical points (`2.0 pt`, measured 4 px at 2x Retina).
 pub const CARET_WIDTH_PT: f32 = 2.0;
@@ -197,9 +199,10 @@ impl CaretBlink {
         }
     }
 
-    /// Returns `None` while inside a fade edge (caller animates per frame), or
-    /// `Some(delay)` until the next fade edge begins (avoids idle 60fps spin).
-    pub fn next_wake(&self, now: Instant) -> Option<Duration> {
+    /// Returns the delay until the next caret opacity change: sleeps across the flat ON/OFF
+    /// plateaus (avoiding idle 60fps spin) and steps at `DRAG_AUTOSCROLL_TICK` (16 ms) across
+    /// the 100 ms fade edges so both live frames and executor-clock tests paint every phase.
+    pub fn next_wake(&self, now: Instant) -> Duration {
         let period = CARET_BLINK_PERIOD.as_secs_f32();
         let on = CARET_BLINK_ON.as_secs_f32();
         let fade = CARET_BLINK_FADE.as_secs_f32();
@@ -210,13 +213,13 @@ impl CaretBlink {
         let fade_out_start = (on - fade).max(0.0);
         let fade_in_start = (period - fade).max(on);
         if phase < fade_out_start {
-            Some(Duration::from_secs_f32((fade_out_start - phase).max(0.008)))
+            Duration::from_secs_f32((fade_out_start - phase).max(0.008))
         } else if phase < on {
-            None
+            DRAG_AUTOSCROLL_TICK.min(Duration::from_secs_f32((on - phase).max(0.004)))
         } else if phase < fade_in_start {
-            Some(Duration::from_secs_f32((fade_in_start - phase).max(0.008)))
+            Duration::from_secs_f32((fade_in_start - phase).max(0.008))
         } else {
-            None
+            DRAG_AUTOSCROLL_TICK.min(Duration::from_secs_f32((period - phase).max(0.004)))
         }
     }
 }
@@ -264,15 +267,15 @@ mod tests {
         let t0 = Instant::now();
         let blink = CaretBlink::new_at(t0);
         assert_eq!(blink.alpha(t0), 1.0);
-        assert!(blink.next_wake(t0).is_some());
+        assert!(blink.next_wake(t0) >= Duration::from_millis(400));
         // Mid fade-out (550 ms)
         let fade_out = t0 + Duration::from_millis(550);
         assert!(blink.alpha(fade_out) > 0.1 && blink.alpha(fade_out) < 0.9);
-        assert!(blink.next_wake(fade_out).is_none());
+        assert!(blink.next_wake(fade_out) <= DRAG_AUTOSCROLL_TICK);
         // Solid OFF (700 ms)
         let off = t0 + Duration::from_millis(700);
         assert_eq!(blink.alpha(off), 0.0);
-        assert!(blink.next_wake(off).is_some());
+        assert!(blink.next_wake(off) >= Duration::from_millis(150));
         // Back ON after 1000 ms period
         assert_eq!(blink.alpha(t0 + Duration::from_millis(1050)), 1.0);
     }

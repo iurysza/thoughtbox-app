@@ -469,29 +469,23 @@ impl Render for EditorView {
             && self.opts.caret.is_shown()
             && self.doc.selection().is_empty()
         {
-            match self.blink.next_wake(now) {
-                None => {
-                    self.blink_task = None;
-                    w.request_animation_frame();
-                }
-                Some(wait) => {
-                    if self.blink_task.is_none() {
-                        self.blink_task = Some(cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(wait).await;
-                            if let Some(entity) = this.upgrade() {
-                                entity.update(cx, |ed, cx| {
-                                    ed.blink_task = None;
-                                    cx.notify();
-                                });
-                            }
-                        }));
+            let wait = self.blink.next_wake(now);
+            if self.blink_task.is_none() {
+                self.blink_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    if let Some(entity) = this.upgrade() {
+                        entity.update(cx, |ed, cx| {
+                            ed.blink_task = None;
+                            cx.notify();
+                        });
                     }
-                }
+                }));
             }
         } else {
             self.blink_task = None;
         }
         let caret_alpha = self.compute_caret_alpha(editor_focused, now);
+        self.last_caret_alpha = caret_alpha;
         let block_sel_t = self.sync_block_selection_anim(&doc_lines, now, w);
         let lab_scan_started = match self.opts.lab {
             EditorLabView::Scanning { started } => Some(started),

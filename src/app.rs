@@ -52,14 +52,11 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
         .unwrap_or_else(|_| "test-window".to_string());
     let shared = SharedApp {
         prefs: Arc::new(Mutex::new(launch.prefs.clone())),
-        prefs_path: None,
         workspace,
         windows: Arc::new(Mutex::new(Vec::new())),
         support_dir: std::env::temp_dir(),
         is_smoke: false,
-        is_hermetic: true,
-        #[cfg(feature = "test-support")]
-        recorded_effects: Arc::new(Mutex::new(Vec::new())),
+        effects: EffectsPort::hermetic(),
     };
     let bounds = Bounds::new(point(px(0.0), px(0.0)), launch.size);
     cx.open_window(
@@ -105,6 +102,8 @@ pub mod test_support {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum OutsideEffect {
         OpenUrl(String),
+        PlaySound(String),
+        WritePrefs,
         CheckUpdates,
         PromptSave,
         PromptOpen,
@@ -112,11 +111,7 @@ pub mod test_support {
 
     /// Returns all outside effects recorded by a hermetic window without touching the host OS.
     pub fn recorded_effects(ws: &Workspace, _cx: &App) -> Vec<OutsideEffect> {
-        ws.app
-            .recorded_effects
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        ws.app.effects.recorded_effects()
     }
 
     /// Drives real IME preedit (`replace_and_mark_text_in_range`) on the focused input handler.
@@ -164,73 +159,197 @@ pub mod test_support {
     }
 }
 
+/// Outside-world effects port injected into [`SharedApp`].
+///
+/// In live desktop sessions this performs real OS side effects (opening URLs, writing prefs,
+/// playing audio, opening native file panels, querying network APIs). In hermetic test/smoke
+/// windows it never reaches the host OS and records every attempted effect for assertions.
+#[derive(Clone)]
+pub(crate) enum EffectsPort {
+    Live {
+        prefs_path: Option<PathBuf>,
+    },
+    Hermetic {
+        #[cfg(feature = "test-support")]
+        log: Arc<Mutex<Vec<test_support::OutsideEffect>>>,
+    },
+}
+
+impl EffectsPort {
+    pub(crate) fn live(prefs_path: Option<PathBuf>) -> Self {
+        Self::Live { prefs_path }
+    }
+
+    pub(crate) fn hermetic() -> Self {
+        Self::Hermetic {
+            #[cfg(feature = "test-support")]
+            log: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn recorded_effects(&self) -> Vec<test_support::OutsideEffect> {
+        match self {
+            Self::Live { .. } => Vec::new(),
+            Self::Hermetic { log } => log
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn record(&self, effect: test_support::OutsideEffect) {
+        if let Self::Hermetic { log } = self {
+            log.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(effect);
+        }
+    }
+
+    pub(crate) fn open_url(&self, url: &str, cx: &mut App) {
+        match self {
+            Self::Live { .. } => cx.open_url(url),
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::OpenUrl(url.to_string()));
+            }
+        }
+    }
+
+    pub(crate) fn write_prefs(&self, json: &str) {
+        match self {
+            Self::Live { prefs_path } => {
+                if let Some(path) = prefs_path {
+                    if let Some(parent) = path.parent()
+                        && let Err(err) = fs::create_dir_all(parent)
+                    {
+                        eprintln!("thoughtbox: failed to create prefs dir: {err}");
+                    }
+                    if let Err(err) = fs::write(path, json) {
+                        eprintln!("thoughtbox: failed to write prefs: {err}");
+                    }
+                }
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::WritePrefs);
+            }
+        }
+    }
+
+    pub(crate) fn sound_backend(&self, enabled: bool) -> crate::sound::Sound {
+        match self {
+            Self::Live { .. } => crate::sound::Sound::new(enabled),
+            Self::Hermetic { .. } => crate::sound::Sound::silent(),
+        }
+    }
+
+    pub(crate) fn sync_sound_enabled(&self, sound: &mut crate::sound::Sound, enabled: bool) {
+        match self {
+            Self::Live { .. } => sound.set_enabled(enabled),
+            Self::Hermetic { .. } => sound.set_enabled(false),
+        }
+    }
+
+    pub(crate) fn play_tick(
+        &self,
+        enabled: bool,
+        sound: &crate::sound::Sound,
+        tone: crate::sound::Tone,
+    ) {
+        if !enabled {
+            return;
+        }
+        match self {
+            Self::Live { .. } => {
+                sound.tick(tone);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                {
+                    let name = match tone {
+                        crate::sound::Tone::High => "tick-high",
+                        crate::sound::Tone::Low => "tick-low",
+                    };
+                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn play_thump(&self, enabled: bool, sound: &crate::sound::Sound) {
+        if !enabled {
+            return;
+        }
+        match self {
+            Self::Live { .. } => {
+                sound.thump();
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PlaySound("thump".to_string()));
+            }
+        }
+    }
+
+    pub(crate) fn ai_client(&self, cfg: &crate::ai_client::AiConfig) -> crate::ai_client::AiClient {
+        match self {
+            Self::Live { .. } => crate::ai_client::AiClient::from_environment(cfg),
+            Self::Hermetic { .. } => crate::ai_client::AiClient::offline(),
+        }
+    }
+
+    pub(crate) fn allow_update_check(&self) -> bool {
+        match self {
+            Self::Live { .. } => true,
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::CheckUpdates);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn allow_prompt_save(&self) -> bool {
+        match self {
+            Self::Live { .. } => true,
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PromptSave);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn allow_prompt_open(&self) -> bool {
+        match self {
+            Self::Live { .. } => true,
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PromptOpen);
+                false
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SharedApp {
     pub(crate) prefs: Arc<Mutex<prefs::Prefs>>,
-    pub(crate) prefs_path: Option<PathBuf>,
     pub(crate) workspace: Arc<Mutex<ControlWorkspace>>,
     pub(crate) windows: Arc<Mutex<Vec<WeakEntity<AppWindow>>>>,
     pub(crate) support_dir: PathBuf,
     pub(crate) is_smoke: bool,
-    pub(crate) is_hermetic: bool,
-    #[cfg(feature = "test-support")]
-    pub(crate) recorded_effects: Arc<Mutex<Vec<test_support::OutsideEffect>>>,
+    pub(crate) effects: EffectsPort,
 }
 
 impl SharedApp {
-    pub(crate) fn open_external_url(&self, url: &str, cx: &mut App) {
-        if self.is_hermetic {
-            #[cfg(feature = "test-support")]
-            self.recorded_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(test_support::OutsideEffect::OpenUrl(url.to_string()));
-            return;
-        }
-        if !self.is_smoke {
-            cx.open_url(url);
-        }
-    }
-
-    pub(crate) fn record_check_updates(&self) {
-        #[cfg(feature = "test-support")]
-        if self.is_hermetic {
-            self.recorded_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(test_support::OutsideEffect::CheckUpdates);
-        }
-    }
-
-    pub(crate) fn record_prompt_save(&self) {
-        #[cfg(feature = "test-support")]
-        if self.is_hermetic {
-            self.recorded_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(test_support::OutsideEffect::PromptSave);
-        }
-    }
-
-    pub(crate) fn record_prompt_open(&self) {
-        #[cfg(feature = "test-support")]
-        if self.is_hermetic {
-            self.recorded_effects
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(test_support::OutsideEffect::PromptOpen);
-        }
-    }
     pub(crate) fn save_prefs(&self, updated: &prefs::Prefs) {
         if let Ok(mut guard) = self.prefs.lock() {
             *guard = updated.clone();
         }
-        if let Some(path) = &self.prefs_path {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(path, updated.to_json());
-        }
+        self.effects.write_prefs(&updated.to_json());
     }
 
     pub(crate) fn sync_all_windows(&self, origin: EntityId, updated: &prefs::Prefs, cx: &mut App) {
@@ -642,14 +761,15 @@ pub fn run_cli() {
 
     let shared_app = SharedApp {
         prefs: Arc::new(Mutex::new(loaded_prefs.clone())),
-        prefs_path,
         workspace: Arc::clone(&workspace),
         windows: Arc::new(Mutex::new(Vec::new())),
         support_dir,
         is_smoke,
-        is_hermetic: is_smoke,
-        #[cfg(feature = "test-support")]
-        recorded_effects: Arc::new(Mutex::new(Vec::new())),
+        effects: if is_smoke {
+            EffectsPort::hermetic()
+        } else {
+            EffectsPort::live(prefs_path)
+        },
     };
 
     let quit_handle: Option<QuitHandle> = if !is_smoke || opts.socket.is_some() {

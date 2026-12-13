@@ -568,24 +568,17 @@ impl Render for TextField {
         self.was_focused = focused;
 
         let caret_alpha = if focused && self.sel.is_empty() {
-            match self.blink.next_wake(now) {
-                None => {
-                    self.blink_task = None;
-                    w.request_animation_frame();
-                }
-                Some(wait) => {
-                    if self.blink_task.is_none() {
-                        self.blink_task = Some(cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(wait).await;
-                            if let Some(entity) = this.upgrade() {
-                                entity.update(cx, |f, cx| {
-                                    f.blink_task = None;
-                                    cx.notify();
-                                });
-                            }
-                        }));
+            let wait = self.blink.next_wake(now);
+            if self.blink_task.is_none() {
+                self.blink_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    if let Some(entity) = this.upgrade() {
+                        entity.update(cx, |f, cx| {
+                            f.blink_task = None;
+                            cx.notify();
+                        });
                     }
-                }
+                }));
             }
             self.blink.alpha(now)
         } else {

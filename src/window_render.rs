@@ -370,14 +370,24 @@ impl Render for AppWindow {
         // so clicks anywhere inside the drawer (not a 0x0 wrapper) focus the sidebar without leaking to EditorView.
         let drawer_el: Option<Div> = match &self.ui.drawer {
             ActiveDrawer::None => None,
-            ActiveDrawer::Alternatives(_) => {
+            ActiveDrawer::Alternatives(alt) => {
                 let slide_x = -self.prefs.sidebar_width * (1.0 - panel_t);
+                let variant_count = doc_snapshot
+                    .groups()
+                    .get(&alt.vid)
+                    .map_or(0, |g| g.variants.len());
+                let draft_text = if alt.focused_row >= variant_count {
+                    self.alt_field.read(cx).text().to_string()
+                } else {
+                    String::new()
+                };
                 Some(
                     panels::alternatives_view(
                         &palette,
                         &self.prefs,
                         &doc_snapshot,
                         &self.alts_state,
+                        &draft_text,
                         on_action.clone(),
                     )
                     .left(px(slide_x))

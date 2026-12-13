@@ -63,7 +63,6 @@ impl Default for SettingsState {
 /// UI state for the left-hand Alternatives sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AlternativesPanelState {
-    pub draft_input: String,
     pub ai_loading: bool,
     pub status_message: Option<String>,
 }

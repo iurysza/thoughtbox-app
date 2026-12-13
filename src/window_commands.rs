@@ -88,8 +88,9 @@ impl AppWindow {
             }
             PanelAction::ToggleSound => {
                 self.prefs.sound = !self.prefs.sound;
-                self.sound
-                    .set_enabled(self.prefs.sound && !self.app.is_smoke);
+                self.app
+                    .effects
+                    .sync_sound_enabled(&mut self.sound, self.prefs.sound);
                 self.commit_prefs(w, cx);
             }
             PanelAction::ToggleCheckUpdates => {
@@ -101,19 +102,18 @@ impl AppWindow {
                     st.update_status = Some("Checking GitHub releases…".into());
                 }
                 let current = env!("CARGO_PKG_VERSION").to_string();
-                let offline = self.app.is_smoke || self.app.is_hermetic;
-                if self.app.is_hermetic {
-                    self.app.record_check_updates();
-                }
+                let allow_live = self.app.effects.allow_update_check();
                 cx.spawn_in(w, async move |this, cx| {
-                    let msg = if offline {
+                    let msg = if !allow_live {
                         format!("Thought Box RS {current} (offline)")
                     } else {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let cur_copy = current.clone();
                         thread::spawn(move || {
                             let state = updates::check_updates(updates::DEFAULT_FEED, &cur_copy);
-                            let _ = tx.send(state);
+                            if let Err(err) = tx.send(state) {
+                                eprintln!("thoughtbox: update check channel closed: {err}");
+                            }
                         });
                         match rx.recv() {
                             Ok(updates::UpdateState::UpToDate) => {
@@ -126,12 +126,14 @@ impl AppWindow {
                             _ => "Update check complete.".into(),
                         }
                     };
-                    let _ = this.update(cx, |win, cx| {
+                    if let Err(err) = this.update(cx, |win, cx| {
                         if let ActiveOverlay::SettingsModal(st) = &mut win.ui.overlay {
                             st.update_status = Some(msg);
                         }
                         cx.notify();
-                    });
+                    }) {
+                        eprintln!("thoughtbox: update check window closed: {err}");
+                    }
                 })
                 .detach();
             }
@@ -172,7 +174,6 @@ impl AppWindow {
             PanelAction::AddVariantText(text) => {
                 let trimmed = text.trim();
                 if trimmed == "??" {
-                    self.alts_state.draft_input.clear();
                     self.add_ai_alternatives(w, cx);
                 } else if !trimmed.is_empty() {
                     let added = self.editor.update(cx, |ed, cx| {
@@ -183,7 +184,6 @@ impl AppWindow {
                         Some(())
                     });
                     if added.is_some() {
-                        self.alts_state.draft_input.clear();
                         self.after_edit(cx);
                     }
                 }
@@ -262,12 +262,12 @@ impl AppWindow {
                     let text = doc.encode_readable();
                     match share::post_action(platform, &text) {
                         share::ShareAction::Open { url } => {
-                            self.app.open_external_url(&url, cx);
+                            self.app.effects.open_url(&url, cx);
                             self.message = format!("Opened {} composer", platform.label());
                         }
                         share::ShareAction::CopyThenOpen { text, url, notice } => {
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            self.app.open_external_url(&url, cx);
+                            self.app.effects.open_url(&url, cx);
                             self.message = notice.to_string();
                         }
                     }
@@ -420,7 +420,9 @@ impl AppWindow {
                     ok
                 });
                 if cycled {
-                    self.sound.tick(sound::Tone::High);
+                    self.app
+                        .effects
+                        .play_tick(self.prefs.sound, &self.sound, sound::Tone::High);
                     self.after_edit(cx);
                 }
             }
@@ -434,7 +436,9 @@ impl AppWindow {
                     ok
                 });
                 if cycled {
-                    self.sound.tick(sound::Tone::Low);
+                    self.app
+                        .effects
+                        .play_tick(self.prefs.sound, &self.sound, sound::Tone::Low);
                     self.after_edit(cx);
                 }
             }
@@ -448,7 +452,7 @@ impl AppWindow {
                     r
                 });
                 if ok {
-                    self.sound.thump();
+                    self.app.effects.play_thump(self.prefs.sound, &self.sound);
                     self.after_edit(cx);
                 }
             }

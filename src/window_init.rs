@@ -258,15 +258,9 @@ pub(crate) fn build_app_window(
                                 cx.notify();
                             }
                         });
-                    } else {
-                        win.alts_state.draft_input = text.clone();
                     }
                 }
                 TextFieldEvent::Up => {
-                    let prev_row = win.ui.active_alternatives().map_or(0, |a| a.focused_row);
-                    if prev_row >= variant_count {
-                        win.alts_state.draft_input.clear();
-                    }
                     if let Some(alt) = win.ui.active_alternatives_mut() {
                         let next = alt.step_row(-1, row_count);
                         if next < variant_count {
@@ -294,13 +288,13 @@ pub(crate) fn build_app_window(
                     let row = win.ui.active_alternatives().map_or(0, |a| a.focused_row);
                     if row < variant_count {
                         // Return on an existing variant row moves to the empty draft row
-                        // without adding stale draft text (web/src/features/panel.ts:456-466).
+                        // without adding stale text (web/src/features/panel.ts:456-466).
                         if let Some(alt) = win.ui.active_alternatives_mut() {
                             alt.focused_row = variant_count;
                         }
-                        win.alts_state.draft_input.clear();
                         win.alt_field.update(cx, |f, cx| f.set_text_to_end("", cx));
                     } else {
+                        // Single source of truth: read directly from the TextField buffer.
                         let txt = win.alt_field.read(cx).text().trim().to_string();
                         if txt == "??" {
                             win.add_ai_alternatives(w, cx);
@@ -316,13 +310,11 @@ pub(crate) fn build_app_window(
                             if let Some(alt) = win.ui.active_alternatives_mut() {
                                 alt.focused_row = next_draft_row;
                             }
-                            win.alts_state.draft_input.clear();
                             win.alt_field.update(cx, |f, cx| f.set_text_to_end("", cx));
                         }
                     }
                 }
                 TextFieldEvent::Cancel => {
-                    win.alts_state.draft_input.clear();
                     let fx = win.ui.close_drawer();
                     win.apply_effects(fx, w, cx);
                 }
@@ -481,11 +473,7 @@ pub(crate) fn build_app_window(
             review_anim: Tween::settled_at(review_init, init_now),
             overlay_anim: Tween::settled_at(overlay_init, init_now),
             last_overlay_kind: initial_overlay_kind,
-            sound: if app.is_hermetic {
-                sound::Sound::silent()
-            } else {
-                sound::Sound::new(loaded_prefs.sound)
-            },
+            sound: app.effects.sound_backend(loaded_prefs.sound),
             tone: sound::ToneSession::new(),
             caret_enabled: initial_caret,
             message: String::new(),

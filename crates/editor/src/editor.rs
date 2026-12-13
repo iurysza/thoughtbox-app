@@ -72,12 +72,12 @@ pub enum VimMode {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Snapshot {
-    blocks: Vec<Block>,
-    groups: Groups,
-    overflow: String,
-    anchor: Pos,
-    head: Pos,
+pub(crate) struct Snapshot {
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) groups: Groups,
+    pub(crate) overflow: String,
+    pub(crate) anchor: Pos,
+    pub(crate) head: Pos,
 }
 
 #[derive(Clone, Debug)]
@@ -115,14 +115,14 @@ struct Keys {
 /// The Thought Box editor.
 #[derive(Clone, Debug)]
 pub struct Editor {
-    blocks: Vec<Block>,
-    groups: Groups,
-    overflow: String,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) groups: Groups,
+    pub(crate) overflow: String,
     reviews: Vec<ReviewItem>,
     text: String,
     starts: Vec<usize>,
-    anchor: Pos,
-    head: Pos,
+    pub(crate) anchor: Pos,
+    pub(crate) head: Pos,
     history: History<Snapshot>,
     clock: Clock,
     rng: Rng,
@@ -135,6 +135,7 @@ pub struct Editor {
     half_page: usize,
     autoformat: bool,
     note: Option<String>,
+    pub(crate) composition: Option<crate::composition::Composition>,
 }
 
 impl Default for Editor {
@@ -213,6 +214,7 @@ impl Editor {
             half_page: DEFAULT_HALF_PAGE,
             autoformat: true,
             note,
+            composition: None,
         };
         editor.refresh();
         editor
@@ -234,7 +236,7 @@ impl Editor {
         self.head = end;
     }
 
-    fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         self.text.clear();
         self.starts.clear();
         for (i, block) in self.blocks.iter().enumerate() {
@@ -278,7 +280,7 @@ impl Editor {
         self.starts[pos.block] + pos.offset
     }
 
-    fn ordered(&self) -> (Pos, Pos) {
+    pub(crate) fn ordered(&self) -> (Pos, Pos) {
         if self.head < self.anchor {
             (self.head, self.anchor)
         } else {
@@ -482,7 +484,7 @@ impl Editor {
 
     // --- changing --------------------------------------------------------------------------
 
-    fn snapshot(&self) -> Snapshot {
+    pub(crate) fn snapshot(&self) -> Snapshot {
         Snapshot {
             blocks: self.blocks.clone(),
             groups: self.groups.clone(),
@@ -768,7 +770,7 @@ impl Editor {
         self.replace(text, None)
     }
 
-    fn replace(&mut self, text: &str, key: Option<&str>) -> bool {
+    pub(crate) fn replace(&mut self, text: &str, key: Option<&str>) -> bool {
         let (start, end) = self.ordered();
         let text = text.to_string();
         self.change(key, true, |d| {

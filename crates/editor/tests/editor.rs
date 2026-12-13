@@ -467,3 +467,54 @@ fn edit_variant_and_release_singleton_group() {
     assert!(!e.groups().contains(&id));
     assert_eq!(e.text(), "A sunny morning ahead.");
 }
+
+#[test]
+fn ime_composition_cancel_preserves_immediate_prior_typing() {
+    let mut e = ed("Hello world");
+    e.select(0..0);
+    // Type "ab" immediately (within the 700ms undo coalesce window).
+    assert!(e.insert("a"));
+    assert!(e.insert("b"));
+    assert_eq!(e.text(), "abHello world");
+
+    e.composition_begin();
+    let r1 = e.composition_update(None, "n");
+    assert_eq!(r1, Some(2..3));
+    assert_eq!(e.text(), "abnHello world");
+    let r2 = e.composition_update(None, "nihon");
+    assert_eq!(r2, Some(2..7));
+    assert_eq!(e.text(), "abnihonHello world");
+
+    // Cancelling via composition_cancel or empty commit restores "ab" intact.
+    assert!(e.composition_cancel());
+    assert_eq!(e.text(), "abHello world");
+    assert_eq!(e.composition_range(), None);
+
+    // Repeating with empty commit also preserves "ab".
+    assert_eq!(e.composition_update(None, "nihon"), Some(2..7));
+    assert!(!e.composition_commit(None, ""));
+    assert_eq!(e.text(), "abHello world");
+}
+
+#[test]
+fn ime_composition_commit_is_single_isolated_undo_step() {
+    let mut e = ed("Hello world");
+    e.select(0..0);
+    assert!(e.insert("a"));
+    assert!(e.insert("b"));
+    assert_eq!(e.text(), "abHello world");
+
+    assert_eq!(e.composition_update(None, "ni"), Some(2..4));
+    assert_eq!(e.composition_update(None, "nihon"), Some(2..7));
+    assert!(e.composition_commit(None, "日本"));
+    assert_eq!(e.text(), "ab日本Hello world");
+    assert_eq!(e.composition_range(), None);
+
+    // One undo removes ONLY the committed composition, leaving "ab" intact.
+    assert!(e.undo());
+    assert_eq!(e.text(), "abHello world");
+
+    // Next undo removes "ab".
+    assert!(e.undo());
+    assert_eq!(e.text(), "Hello world");
+}
