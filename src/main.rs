@@ -69,7 +69,7 @@ impl SharedApp {
         }
     }
 
-    fn sync_all_windows(&self, updated: &prefs::Prefs, cx: &mut App) {
+    fn sync_all_windows(&self, origin: EntityId, updated: &prefs::Prefs, cx: &mut App) {
         self.save_prefs(updated);
         let entities: Vec<Entity<Page>> = self
             .windows
@@ -80,6 +80,9 @@ impl SharedApp {
             })
             .unwrap_or_default();
         for entity in entities {
+            if entity.entity_id() == origin {
+                continue;
+            }
             entity.update(cx, |page, cx| {
                 page.apply_shared_prefs(updated);
                 cx.notify();
@@ -532,7 +535,8 @@ impl Page {
             WindowBackgroundAppearance::Opaque
         });
         let updated = self.prefs.clone();
-        self.app.sync_all_windows(&updated, cx);
+        self.apply_shared_prefs(&updated);
+        self.app.sync_all_windows(cx.entity_id(), &updated, cx);
     }
 
     fn sync_workspace(&self) {
