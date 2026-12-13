@@ -12,6 +12,7 @@ mod ai_client;
 mod anim;
 mod chrome;
 mod chrome_fx;
+mod chrome_icons;
 mod clipboard;
 #[path = "control/mod.rs"]
 mod control;

@@ -194,7 +194,7 @@ impl Render for AppWindow {
             .iter()
             .filter(|r| r.status == ReviewStatus::Open)
             .count();
-        let (words, chars, selection_active, vim_mode, vim_pending) = {
+        let (words, chars, selection_active, vim_mode, vim_pending, overflow_has_content) = {
             let ed = self.editor.read(cx);
             let doc = ed.doc();
             let (words, chars, selection_active) = self.word_count_cache.count(doc);
@@ -205,11 +205,19 @@ impl Render for AppWindow {
                 VimMode::Visual => Some(VimModeLabel::Visual),
                 VimMode::VisualLine => Some(VimModeLabel::VisualLine),
             };
-            (words, chars, selection_active, vim_mode, doc.vim_pending())
+            (
+                words,
+                chars,
+                selection_active,
+                vim_mode,
+                doc.vim_pending(),
+                !doc.overflow().trim().is_empty(),
+            )
         };
         let share_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let chrome_state = ChromeState {
             dark: palette.dark,
+            translucent: self.prefs.translucent,
             read: self.ui.read,
             words,
             chars: Some(chars),
@@ -217,7 +225,9 @@ impl Render for AppWindow {
             alternates_on: self.ui.alternates_on,
             share_active,
             right_drawer: self.ui.right_drawer,
+            overflow_has_content,
             lab: self.ui.lab.clone(),
+            lab_menu_active: self.ui.lab_menu.is_some(),
             review_open_count,
             vim_mode,
             vim_pending: vim_pending.clone(),

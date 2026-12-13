@@ -8,11 +8,12 @@ pub use crate::chrome_fx::{
     ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, WordCountCache,
     count_document_and_selection, format_vim_badge, link_tooltip_view, tooltip_view,
 };
-use crate::state::{LabPhase, RightDrawer};
-use gpui::{
-    Bounds, Div, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point,
-    StrokeOptions, Styled, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
+use crate::chrome_icons::{
+    paint_alternates_icon, paint_linkedin_icon, paint_overflow_icon, paint_review_icon,
+    paint_share_icon, paint_shortcuts_icon,
 };
+use crate::state::{LabPhase, RightDrawer};
+use gpui::{Div, FontWeight, Hsla, Styled, canvas, div, prelude::*, px, relative, rgb, rgba};
 
 // ---------------------------------------------------------------------------
 // Typography & layout geometry constants (logical pixels)
@@ -40,10 +41,10 @@ pub const LINKEDIN_DEFAULT_CENTER_X: f32 = 66.0;
 pub const LINKEDIN_DEFAULT_UP: f32 = 32.0;
 pub const BOTTOM_LEFT_OFFSET: f32 = 22.0;
 
-pub const LAB_CENTER_OFFSET_X: f32 = -23.0;
-pub const LAB_BOTTOM: f32 = 13.0;
-pub const LAB_WIDTH: f32 = 46.0;
-pub const LAB_HEIGHT: f32 = 26.0;
+pub const LAB_CENTER_OFFSET_X: f32 = -27.0;
+pub const LAB_BOTTOM: f32 = 14.0;
+pub const LAB_WIDTH: f32 = 54.0;
+pub const LAB_HEIGHT: f32 = 24.0;
 
 pub const ALTERNATES_CENTER_OFFSET_X: f32 = 37.0;
 pub const ALTERNATES_BOTTOM: f32 = 17.0;
@@ -55,9 +56,6 @@ pub const BOTTOM_RIGHT_OFFSET: f32 = 23.0;
 pub const ICON_SQUARE_SIZE: f32 = 20.0;
 pub const ICON_WIDE_WIDTH: f32 = 26.0;
 pub const ICON_WIDE_HEIGHT: f32 = 18.0;
-
-const ICON_STROKE_WIDTH: f32 = 1.72;
-const KAPPA: f32 = 0.552_284_8;
 
 // ---------------------------------------------------------------------------
 // Theme color constants (24-bit sRGB hex)
@@ -314,10 +312,6 @@ impl ThemePalette {
         hsla_hex(self.lab_label)
     }
 
-    pub fn lab_dash_hsla(&self) -> Hsla {
-        hsla_hex(self.lab_dash)
-    }
-
     pub fn review_hsla(&self) -> Hsla {
         hsla_hex(self.review)
     }
@@ -446,6 +440,7 @@ impl VimModeLabel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChromeState {
     pub dark: bool,
+    pub translucent: bool,
     pub read: bool,
     pub words: usize,
     pub chars: Option<usize>,
@@ -453,7 +448,9 @@ pub struct ChromeState {
     pub alternates_on: bool,
     pub share_active: bool,
     pub right_drawer: RightDrawer,
+    pub overflow_has_content: bool,
     pub lab: LabPhase,
+    pub lab_menu_active: bool,
     pub review_open_count: usize,
     pub vim_mode: Option<VimModeLabel>,
     pub vim_pending: String,
@@ -504,7 +501,6 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let lit_icon = palette.lit_icon_hsla();
     let accent = palette.accent_hsla();
 
-    let lab_active = state.lab.is_open();
     let review_active = state.right_drawer == RightDrawer::Review;
     let overflow_active = state.right_drawer == RightDrawer::Overflow;
 
@@ -520,18 +516,25 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
 
     let shortcuts_color = icon_color(ChromeControl::Shortcuts, false);
     let share_color = icon_color(ChromeControl::Share, state.share_active);
-    let alternates_color = icon_color(ChromeControl::Alternates, state.alternates_on);
-    let lab_lit = lab_active || state.hovered == Some(ChromeControl::Lab);
-    let lab_label_color = if lab_lit {
-        accent
+    let alternates_hovered = state.hovered == Some(ChromeControl::Alternates);
+    let alternates_stroke = if alternates_hovered {
+        if state.alternates_on {
+            accent
+        } else {
+            lit_icon
+        }
+    } else if state.alternates_on {
+        hsla_hex(mix_hex(palette.dim_icon, palette.accent, 0.35))
     } else {
-        palette.lab_label_hsla()
+        dim_icon
     };
-    let lab_dash_color = if lab_lit {
-        accent
-    } else {
-        palette.lab_dash_hsla()
-    };
+    let lab_pill_style = resolve_lab_pill_style(
+        palette,
+        &state.lab,
+        state.lab_menu_active,
+        state.hovered == Some(ChromeControl::Lab),
+        state.translucent,
+    );
     let review_color = if review_active {
         palette.review_hsla()
     } else if state.review_open_count > 0 || state.hovered == Some(ChromeControl::Review) {
@@ -540,17 +543,28 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
         dim_icon
     };
     let overflow_color = icon_color(ChromeControl::Overflow, overflow_active);
+    let overflow_pane_fill = overflow_active.then(|| hsla_hex_alpha(palette.accent, 0.26));
+    let overflow_dot_visible = !overflow_active && state.overflow_has_content;
 
     root.child(shortcuts_button(shortcuts_color))
         .child(share_button(share_color))
-        .child(lab_button(lab_label_color, lab_dash_color))
-        .child(alternates_button(alternates_color))
+        .child(lab_button(lab_pill_style))
+        .child(alternates_button(
+            alternates_stroke,
+            accent,
+            state.alternates_on,
+        ))
         .child(review_button(
             review_color,
             palette,
             state.review_open_count,
         ))
-        .child(overflow_button(overflow_color))
+        .child(overflow_button(
+            overflow_color,
+            overflow_pane_fill,
+            overflow_dot_visible,
+            palette,
+        ))
 }
 
 /// Renders the Runaway LinkedIn gag toolbar icon (`web/index.html:130-136`, `chrome.css:140-146`).
@@ -658,7 +672,88 @@ fn share_button(color: Hsla) -> Div {
         )
 }
 
-fn lab_button(label_color: Hsla, dash_color: Hsla) -> Div {
+#[derive(Clone, Copy)]
+struct LabPillStyle {
+    bg: Hsla,
+    border: Hsla,
+    dot: Hsla,
+    dot_halo: Option<Hsla>,
+    label: Hsla,
+}
+
+fn resolve_lab_pill_style(
+    palette: &ThemePalette,
+    phase: &LabPhase,
+    menu_active: bool,
+    hovered: bool,
+    translucent: bool,
+) -> LabPillStyle {
+    let base_alpha = if translucent { 0.76 } else { 0.88 };
+    let active_alpha = if translucent { 0.86 } else { 0.94 };
+    let lab_dot = palette.lab_hsla();
+    let accent = palette.accent_hsla();
+
+    match phase {
+        LabPhase::Reading { .. } => LabPillStyle {
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.lab, 0.16), active_alpha),
+            border: hsla_hex_alpha(palette.lab, 0.72),
+            dot: lab_dot,
+            dot_halo: Some(hsla_hex_alpha(palette.lab, 0.28)),
+            label: hsla_hex(mix_hex(palette.text, palette.lab, 0.22)),
+        },
+        LabPhase::Proposal(_) | LabPhase::Walking { .. } => LabPillStyle {
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.16), active_alpha),
+            border: hsla_hex_alpha(palette.accent, 0.82),
+            dot: lab_dot,
+            dot_halo: None,
+            label: accent,
+        },
+        LabPhase::Failed { .. } => LabPillStyle {
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.lab, 0.14), active_alpha),
+            border: hsla_hex_alpha(palette.lab, 0.78),
+            dot: lab_dot,
+            dot_halo: None,
+            label: lab_dot,
+        },
+        LabPhase::Closed if menu_active => LabPillStyle {
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.14), active_alpha),
+            border: hsla_hex_alpha(palette.accent, 0.76),
+            dot: lab_dot,
+            dot_halo: None,
+            label: accent,
+        },
+        LabPhase::Closed if hovered => LabPillStyle {
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.08), active_alpha),
+            border: hsla_hex_alpha(palette.accent, 0.52),
+            dot: lab_dot,
+            dot_halo: None,
+            label: accent,
+        },
+        LabPhase::Closed => LabPillStyle {
+            bg: hsla_hex_alpha(palette.panel, base_alpha),
+            border: hsla_hex_alpha(palette.edge, 0.92),
+            dot: lab_dot,
+            dot_halo: None,
+            label: palette.lab_label_hsla(),
+        },
+    }
+}
+
+fn lab_button(style: LabPillStyle) -> Div {
+    let dot_el = if let Some(halo) = style.dot_halo {
+        div()
+            .w(px(9.0))
+            .h(px(9.0))
+            .rounded_full()
+            .bg(halo)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(px(5.2)).h(px(5.2)).rounded_full().bg(style.dot))
+    } else {
+        div().w(px(5.6)).h(px(5.6)).rounded_full().bg(style.dot)
+    };
+
     div()
         .absolute()
         .left(relative(0.5))
@@ -666,35 +761,28 @@ fn lab_button(label_color: Hsla, dash_color: Hsla) -> Div {
         .bottom(px(LAB_BOTTOM))
         .w(px(LAB_WIDTH))
         .h(px(LAB_HEIGHT))
+        .rounded(px(12.0))
+        .bg(style.bg)
+        .border_1()
+        .border_color(style.border)
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint_lab_border(bounds, dash_color, window),
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .gap(px(5.5))
+        .child(dot_el)
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(1.74))
-                .pt(px(0.5))
                 .font_family(MONO_FONT)
-                .text_size(px(10.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(11.0))
                 .line_height(px(12.0))
-                .text_color(label_color)
-                .child("L")
-                .child("A")
-                .child("B"),
+                .text_color(style.label)
+                .whitespace_nowrap()
+                .child("Lab"),
         )
 }
 
-fn alternates_button(color: Hsla) -> Div {
+fn alternates_button(stroke_color: Hsla, dot_color: Hsla, active: bool) -> Div {
     div()
         .absolute()
         .left(relative(0.5))
@@ -705,7 +793,9 @@ fn alternates_button(color: Hsla) -> Div {
         .child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, _| paint_alternates_icon(bounds, color, window),
+                move |bounds, _, window, _| {
+                    paint_alternates_icon(bounds, stroke_color, dot_color, active, window)
+                },
             )
             .size_full(),
         )
@@ -730,8 +820,8 @@ fn review_button(color: Hsla, palette: &ThemePalette, open_count: usize) -> Div 
         btn = btn.child(
             div()
                 .absolute()
-                .right(px(-6.0))
-                .top(px(-6.0))
+                .right(px(-2.5))
+                .top(px(-5.5))
                 .min_w(px(14.0))
                 .h(px(14.0))
                 .px(px(3.5))
@@ -752,276 +842,42 @@ fn review_button(color: Hsla, palette: &ThemePalette, open_count: usize) -> Div 
     btn
 }
 
-fn overflow_button(color: Hsla) -> Div {
-    div()
+fn overflow_button(
+    color: Hsla,
+    active_pane_fill: Option<Hsla>,
+    show_content_dot: bool,
+    palette: &ThemePalette,
+) -> Div {
+    let mut btn = div()
         .absolute()
         .right(px(OVERFLOW_RIGHT))
         .bottom(px(BOTTOM_RIGHT_OFFSET))
         .w(px(ICON_WIDE_WIDTH))
         .h(px(ICON_WIDE_HEIGHT))
-        .flex()
-        .items_center()
-        .justify_center()
         .child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, _| paint_wide_frame(bounds, color, window),
+                move |bounds, _, window, _| {
+                    paint_overflow_icon(bounds, color, active_pane_fill, window)
+                },
             )
-            .absolute()
-            .inset_0(),
-        )
-        .child(
+            .size_full(),
+        );
+
+    if show_content_dot {
+        btn = btn.child(
             div()
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(10.0))
-                .line_height(px(10.0))
-                .text_color(color)
-                .whitespace_nowrap()
-                .child("XYZ"),
-        )
-}
-
-// ---------------------------------------------------------------------------
-// Native GPUI vector icon painters (exact SVG geometry from web/index.html)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct ViewBox {
-    origin: Point<Pixels>,
-    min_x: f32,
-    min_y: f32,
-    scale_x: f32,
-    scale_y: f32,
-}
-
-impl ViewBox {
-    fn new(bounds: Bounds<Pixels>, min_x: f32, min_y: f32, w: f32, h: f32) -> Self {
-        Self {
-            origin: bounds.origin,
-            min_x,
-            min_y,
-            scale_x: f32::from(bounds.size.width) / w,
-            scale_y: f32::from(bounds.size.height) / h,
-        }
+                .absolute()
+                .right(px(2.5))
+                .top(px(-1.0))
+                .w(px(4.5))
+                .h(px(4.5))
+                .rounded_full()
+                .bg(palette.accent_hsla()),
+        );
     }
 
-    fn pt(self, x: f32, y: f32) -> Point<Pixels> {
-        point(
-            self.origin.x + px((x - self.min_x) * self.scale_x),
-            self.origin.y + px((y - self.min_y) * self.scale_y),
-        )
-    }
-
-    fn stroke_width(self, width: f32) -> f32 {
-        width * 0.5 * (self.scale_x + self.scale_y)
-    }
-}
-
-fn round_stroke(width: f32) -> PathBuilder {
-    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: width,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Default::default()
-    }))
-}
-
-fn paint_builder(pb: PathBuilder, color: Hsla, window: &mut Window) {
-    if let Ok(path) = pb.build() {
-        window.paint_path(path, color);
-    }
-}
-
-fn add_rounded_rect(pb: &mut PathBuilder, vb: ViewBox, x: f32, y: f32, w: f32, h: f32, r: f32) {
-    let r = r.min(w * 0.5).min(h * 0.5);
-    let k = r * KAPPA;
-
-    pb.move_to(vb.pt(x + r, y));
-    pb.line_to(vb.pt(x + w - r, y));
-    pb.cubic_bezier_to(
-        vb.pt(x + w, y + r),
-        vb.pt(x + w - r + k, y),
-        vb.pt(x + w, y + r - k),
-    );
-    pb.line_to(vb.pt(x + w, y + h - r));
-    pb.cubic_bezier_to(
-        vb.pt(x + w - r, y + h),
-        vb.pt(x + w, y + h - r + k),
-        vb.pt(x + w - r + k, y + h),
-    );
-    pb.line_to(vb.pt(x + r, y + h));
-    pb.cubic_bezier_to(
-        vb.pt(x, y + h - r),
-        vb.pt(x + r - k, y + h),
-        vb.pt(x, y + h - r + k),
-    );
-    pb.line_to(vb.pt(x, y + r));
-    pb.cubic_bezier_to(vb.pt(x + r, y), vb.pt(x, y + r - k), vb.pt(x + r - k, y));
-    pb.close();
-}
-
-fn add_circle(pb: &mut PathBuilder, vb: ViewBox, cx: f32, cy: f32, r: f32) {
-    let k = r * KAPPA;
-    pb.move_to(vb.pt(cx + r, cy));
-    pb.cubic_bezier_to(
-        vb.pt(cx, cy + r),
-        vb.pt(cx + r, cy + k),
-        vb.pt(cx + k, cy + r),
-    );
-    pb.cubic_bezier_to(
-        vb.pt(cx - r, cy),
-        vb.pt(cx - k, cy + r),
-        vb.pt(cx - r, cy + k),
-    );
-    pb.cubic_bezier_to(
-        vb.pt(cx, cy - r),
-        vb.pt(cx - r, cy - k),
-        vb.pt(cx - k, cy - r),
-    );
-    pb.cubic_bezier_to(
-        vb.pt(cx + r, cy),
-        vb.pt(cx + k, cy - r),
-        vb.pt(cx + r, cy - k),
-    );
-    pb.close();
-}
-
-fn add_rect(pb: &mut PathBuilder, vb: ViewBox, x: f32, y: f32, w: f32, h: f32) {
-    pb.move_to(vb.pt(x, y));
-    pb.line_to(vb.pt(x + w, y));
-    pb.line_to(vb.pt(x + w, y + h));
-    pb.line_to(vb.pt(x, y + h));
-    pb.close();
-}
-
-fn paint_wide_frame(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -13.0, -9.0, 26.0, 18.0);
-    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-    add_rounded_rect(&mut pb, vb, -11.37, -7.59, 22.74, 15.18, 2.65);
-    paint_builder(pb, color, window);
-}
-
-fn paint_shortcuts_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -13.0, -9.0, 26.0, 18.0);
-    paint_wide_frame(bounds, color, window);
-
-    let mut solid = PathBuilder::fill();
-    for (cx, cy) in [
-        (-6.47, -3.0),
-        (-2.8, -3.0),
-        (0.87, -3.0),
-        (4.53, -3.0),
-        (-6.49, 0.49),
-        (-2.79, 0.49),
-        (0.86, 0.49),
-        (3.73, 0.49),
-        (6.52, 0.49),
-    ] {
-        add_circle(&mut solid, vb, cx, cy, 0.79);
-    }
-    add_rect(&mut solid, vb, -4.98, 3.25, 10.05, 1.73);
-    paint_builder(solid, color, window);
-}
-
-fn paint_share_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -10.0, -10.0, 20.0, 20.0);
-    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-
-    pb.move_to(vb.pt(0.0, 1.8));
-    pb.line_to(vb.pt(0.0, -7.2));
-    pb.move_to(vb.pt(-3.5, -3.7));
-    pb.line_to(vb.pt(0.0, -7.2));
-    pb.line_to(vb.pt(3.5, -3.7));
-
-    let k = 1.6 * KAPPA;
-    pb.move_to(vb.pt(-3.4, -1.6));
-    pb.line_to(vb.pt(-5.6, -1.6));
-    pb.cubic_bezier_to(vb.pt(-7.2, 0.0), vb.pt(-5.6 - k, -1.6), vb.pt(-7.2, -k));
-    pb.line_to(vb.pt(-7.2, 5.6));
-    pb.cubic_bezier_to(vb.pt(-5.6, 7.2), vb.pt(-7.2, 5.6 + k), vb.pt(-5.6 - k, 7.2));
-    pb.line_to(vb.pt(5.6, 7.2));
-    pb.cubic_bezier_to(vb.pt(7.2, 5.6), vb.pt(5.6 + k, 7.2), vb.pt(7.2, 5.6 + k));
-    pb.line_to(vb.pt(7.2, 0.0));
-    pb.cubic_bezier_to(vb.pt(5.6, -1.6), vb.pt(7.2, -k), vb.pt(5.6 + k, -1.6));
-    pb.line_to(vb.pt(3.4, -1.6));
-
-    paint_builder(pb, color, window);
-}
-
-fn paint_lab_border(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, 0.0, 0.0, 46.0, 26.0);
-    // Softened stroke weight matching WebKit's 1px SVG dash rendering (`02-edit-chrome.png`).
-    let stroke_w = vb.stroke_width(0.9);
-    let mut pb = PathBuilder::stroke(px(stroke_w))
-        .with_style(PathStyle::Stroke(StrokeOptions {
-            line_width: stroke_w,
-            line_cap: LineCap::Butt,
-            line_join: LineJoin::Round,
-            ..Default::default()
-        }))
-        .dash_array(&[px(vb.stroke_width(3.0)), px(vb.stroke_width(2.035))]);
-    add_rounded_rect(&mut pb, vb, 0.9, 0.5, 44.4, 25.0, 4.6);
-    paint_builder(pb, color, window);
-}
-
-fn paint_alternates_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -13.0, -9.0, 26.0, 18.0);
-
-    let mut rings = round_stroke(vb.stroke_width(1.75));
-    add_circle(&mut rings, vb, -8.15, -4.15, 2.58);
-    add_circle(&mut rings, vb, 8.15, -4.15, 2.58);
-    paint_builder(rings, color, window);
-
-    let mut center_dot = PathBuilder::fill();
-    add_circle(&mut center_dot, vb, 0.0, -4.15, 3.43);
-    paint_builder(center_dot, color, window);
-
-    let mut baseline = round_stroke(vb.stroke_width(1.66));
-    baseline.move_to(vb.pt(-11.37, 7.58));
-    baseline.line_to(vb.pt(11.37, 7.58));
-    paint_builder(baseline, color, window);
-}
-
-fn paint_linkedin_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -10.0, -10.0, 20.0, 20.0);
-    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-    add_rounded_rect(&mut pb, vb, -7.59, -7.59, 15.18, 15.18, 2.65);
-    pb.move_to(vb.pt(-3.58, -1.07));
-    pb.line_to(vb.pt(-3.58, 3.65));
-    pb.move_to(vb.pt(-0.24, -1.07));
-    pb.line_to(vb.pt(-0.24, 3.65));
-    let r = 2.13;
-    let k = r * KAPPA;
-    pb.move_to(vb.pt(-0.24, 1.06));
-    pb.cubic_bezier_to(
-        vb.pt(1.89, 1.06 - r),
-        vb.pt(-0.24, 1.06 - k),
-        vb.pt(1.89 - k, 1.06 - r),
-    );
-    pb.cubic_bezier_to(
-        vb.pt(4.02, 1.06),
-        vb.pt(1.89 + k, 1.06 - r),
-        vb.pt(4.02, 1.06 - k),
-    );
-    pb.line_to(vb.pt(4.02, 3.65));
-    paint_builder(pb, color, window);
-
-    let mut dot = PathBuilder::fill();
-    add_circle(&mut dot, vb, -3.57, -3.72, 0.8);
-    paint_builder(dot, color, window);
-}
-
-fn paint_review_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = ViewBox::new(bounds, -13.0, -9.0, 26.0, 18.0);
-    paint_wide_frame(bounds, color, window);
-
-    let mut lines = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
-    lines.move_to(vb.pt(-6.4, -2.1));
-    lines.line_to(vb.pt(6.4, -2.1));
-    lines.move_to(vb.pt(-6.4, 2.4));
-    lines.line_to(vb.pt(2.4, 2.4));
-    paint_builder(lines, color, window);
+    btn
 }
 
 #[cfg(test)]
@@ -1081,6 +937,7 @@ mod tests {
         ] {
             let st = ChromeState {
                 dark: p.dark,
+                translucent: false,
                 read,
                 words: 175,
                 chars: Some(901),
@@ -1088,7 +945,9 @@ mod tests {
                 alternates_on: true,
                 share_active: false,
                 right_drawer: RightDrawer::None,
+                overflow_has_content: false,
                 lab: LabPhase::Closed,
+                lab_menu_active: false,
                 review_open_count: 0,
                 vim_mode: None,
                 vim_pending: String::new(),
@@ -1111,5 +970,43 @@ mod tests {
         assert_eq!(dark.bg_hsla_translucent(false, 50.0).a, 1.0);
         assert!(dark.bg_hsla_translucent(true, 50.0).a < 1.0);
         assert_eq!(dark.translucent_ground_alpha(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn lab_pill_style_distinguishes_idle_menu_scanning_and_results() {
+        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
+        let idle = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, false, false);
+        let hovered = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, true, false);
+        let menu = resolve_lab_pill_style(&dark, &LabPhase::Closed, true, false, false);
+        let reading = resolve_lab_pill_style(
+            &dark,
+            &LabPhase::Reading {
+                kind: crate::lab::LabKind::Typos,
+                scope: None,
+            },
+            false,
+            false,
+            false,
+        );
+        let failed = resolve_lab_pill_style(
+            &dark,
+            &LabPhase::Failed {
+                kind: crate::lab::LabKind::Typos,
+                reason: "offline".into(),
+            },
+            false,
+            false,
+            false,
+        );
+        let translucent_idle = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, false, true);
+
+        assert_eq!(idle.dot, dark.lab_hsla());
+        assert_eq!(idle.label, dark.lab_label_hsla());
+        assert!(idle.dot_halo.is_none());
+        assert_eq!(hovered.label, dark.accent_hsla());
+        assert_eq!(menu.label, dark.accent_hsla());
+        assert!(reading.dot_halo.is_some());
+        assert_eq!(failed.label, dark.lab_hsla());
+        assert!(translucent_idle.bg.a < idle.bg.a);
     }
 }
