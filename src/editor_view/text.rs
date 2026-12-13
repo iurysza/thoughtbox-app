@@ -254,6 +254,39 @@ impl TextLayout {
         let last = self.row_metrics(self.rows.last()?)?.2;
         Some((first, last))
     }
+
+    /// Vertical glyph bounds `(top, bottom)` for all visual rows intersecting `local_range`.
+    pub fn glyph_bounds_for_range(&self, local_range: Range<usize>) -> Option<(f32, f32)> {
+        if local_range.is_empty() {
+            return None;
+        }
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        let mut found = false;
+        for row in &self.rows {
+            let intersects = if row.range.is_empty() {
+                local_range.start <= row.range.start && row.range.start < local_range.end
+            } else {
+                row.range.start < local_range.end && local_range.start < row.range.end
+            };
+            if !intersects {
+                continue;
+            }
+            let (r_top, r_bottom) = self.row_metrics(row).map_or_else(
+                || {
+                    (
+                        f32::from(self.bounds.top() + row.y),
+                        f32::from(self.bounds.top() + row.y + row.h),
+                    )
+                },
+                |(t, _, b)| (t, b),
+            );
+            top = top.min(r_top);
+            bottom = bottom.max(r_bottom);
+            found = true;
+        }
+        found.then_some((top, bottom))
+    }
 }
 
 /// Single-line horizontal scroll keeping the caret 8pt inside the visible box (`quiet-md`).

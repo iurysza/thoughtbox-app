@@ -521,6 +521,7 @@ impl Render for EditorView {
         let scan_handle = self.scan.clone();
         let cache_for_scan = self.cache.clone();
         let last_bounds_out = self.last_text_bounds.clone();
+        let last_viewport_out = self.last_viewport.clone();
         let block_spans_for_scan = self.block_spans.clone();
         let smoke_scan_progress = self.smoke_scan_progress;
 
@@ -1057,6 +1058,7 @@ impl Render for EditorView {
                             ElementInputHandler::new(b, entity.clone()),
                             cx,
                         );
+                        last_viewport_out.set(Some(b));
                         let text_bounds = measure_text_bounds(
                             &cache_for_scan,
                             &block_spans_for_scan,
@@ -1064,6 +1066,10 @@ impl Render for EditorView {
                             lab_scope.as_ref(),
                         );
                         last_bounds_out.set(text_bounds);
+                        let scoped_band_height = lab_scope
+                            .as_ref()
+                            .and(text_bounds)
+                            .map(|tb| (tb.text_bottom - tb.text_top).max(12.0));
                         if is_smoke {
                             let smoke_frame = if smoke_waiting_scan {
                                 text_bounds.map(|tb| {
@@ -1073,8 +1079,10 @@ impl Render for EditorView {
                                         smoke_scan_progress.unwrap_or(0.52),
                                     )
                                 })
-                            } else {
+                            } else if text_bounds.is_some() || lab_scope.is_none() {
                                 scan_handle.borrow().beam_frame()
+                            } else {
+                                None
                             };
                             if let Some(frame) = smoke_frame {
                                 paint_scan_shader(
@@ -1082,6 +1090,7 @@ impl Render for EditorView {
                                     col_w,
                                     vw_total,
                                     &frame,
+                                    scoped_band_height,
                                     &palette,
                                     translucent,
                                     w,
@@ -1093,7 +1102,12 @@ impl Render for EditorView {
                             }
                             let (frame, animating) = {
                                 let s = scan_handle.borrow();
-                                (s.beam_frame(), s.is_animating())
+                                let frame = if text_bounds.is_some() || lab_scope.is_none() {
+                                    s.beam_frame()
+                                } else {
+                                    None
+                                };
+                                (frame, s.is_animating())
                             };
                             if let Some(frame) = frame {
                                 paint_scan_shader(
@@ -1101,6 +1115,7 @@ impl Render for EditorView {
                                     col_w,
                                     vw_total,
                                     &frame,
+                                    scoped_band_height,
                                     &palette,
                                     translucent,
                                     w,

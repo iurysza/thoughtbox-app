@@ -143,6 +143,15 @@ pub enum EditorLabView {
     },
 }
 
+impl EditorLabView {
+    pub fn scope(&self) -> Option<&Range<usize>> {
+        match self {
+            Self::Scanning { scope } | Self::Marks { scope, .. } => scope.as_ref(),
+            Self::Closed => None,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct EditorViewOptions {
     pub prefs: Prefs,
@@ -261,6 +270,7 @@ pub struct EditorView {
     pub(super) last_block_sel: Option<(usize, usize)>,
     pub(super) scan: Rc<RefCell<crate::lab_scan::ScanChoreography>>,
     pub(super) last_text_bounds: Rc<Cell<Option<crate::lab_scan::ScanTextBounds>>>,
+    pub(super) last_viewport: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) smoke_scan_progress: Option<f32>,
     pub(super) doc_rev: u64,
     pub(super) cached_doc: Option<CachedDoc>,
@@ -362,6 +372,7 @@ impl EditorView {
             last_block_sel: None,
             scan: Rc::new(RefCell::new(crate::lab_scan::ScanChoreography::new())),
             last_text_bounds: Rc::new(Cell::new(None)),
+            last_viewport: Rc::new(Cell::new(None)),
             smoke_scan_progress: None,
             doc_rev: 1,
             cached_doc: None,
@@ -432,7 +443,17 @@ impl EditorView {
     }
 
     pub fn set_options_silent(&mut self, opts: EditorViewOptions) {
+        if opts.lab.scope() != self.opts.lab.scope() {
+            self.last_text_bounds.set(None);
+        }
         self.opts = opts;
+    }
+
+    pub fn set_lab_view_silent(&mut self, lab: EditorLabView) {
+        if lab.scope() != self.opts.lab.scope() {
+            self.last_text_bounds.set(None);
+        }
+        self.opts.lab = lab;
     }
 
     pub fn scroll_y(&self) -> f32 {

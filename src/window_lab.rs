@@ -162,11 +162,12 @@ impl AppWindow {
         let now = cx.background_executor().now();
         let look = self.scan_look_config();
         let motion = self.prefs.motion;
+        self.sync_lab_views(cx);
         self.editor.update(cx, |ed, cx| {
             ed.start_lab_scan(look, motion, now);
             cx.notify();
         });
-        self.sync_lab_views(cx);
+        cx.notify();
         let read_text = scope
             .as_ref()
             .and_then(|r| text.get(r.clone()))
@@ -187,7 +188,7 @@ impl AppWindow {
             let sweep_h = self
                 .editor
                 .read(cx)
-                .last_text_bounds()
+                .measure_text_bounds_for_scope(scope.as_ref())
                 .map(|tb| tb.waiting_band(self.prefs.scan_speed).height())
                 .unwrap_or_else(|| f32::from(w.viewport_size().height));
             std::time::Duration::from_secs_f32(crate::lab::sweep_secs(
@@ -271,11 +272,11 @@ impl AppWindow {
             self.prefs.motion
         };
         let now = cx.background_executor().now();
+        self.sync_lab_views(cx);
         self.editor.update(cx, |ed, cx| {
             ed.on_lab_results_arrived(has_items, motion, now);
             cx.notify();
         });
-        self.sync_lab_views(cx);
         self.sync_workspace(cx);
         cx.notify();
     }
@@ -704,6 +705,9 @@ impl AppWindow {
         });
         self.lab_card_view
             .update(cx, |v, cx| v.sync(model, &prefs, &palette, instant, cx));
+        let lab_view = self.editor_lab_view();
+        self.editor
+            .update(cx, |ed, _| ed.set_lab_view_silent(lab_view));
     }
 
     pub(crate) fn scan_look_config(&self) -> ScanLookConfig {

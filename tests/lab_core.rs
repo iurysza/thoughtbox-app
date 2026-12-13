@@ -342,3 +342,91 @@ fn trim_and_typos_support_prev_and_walk_last() {
     assert_eq!(typos.decide(WalkCommand::Next), LabEffect::Reveal(4..7));
     assert_eq!(typos.step(), Some((2, 2)));
 }
+
+#[test]
+fn scoped_middle_band_stays_strictly_bounded_through_waiting_and_reveal() {
+    use std::time::{Duration, Instant};
+
+    use thoughtbox::prefs::{Motion, ScanSpeed, ScanStrength, ScanStyle};
+
+    let look = ScanLookConfig {
+        style: ScanStyle::Beam,
+        strength: ScanStrength::Default,
+        speed: ScanSpeed::Default,
+    };
+    let scoped = ScanTextBounds {
+        text_top: 320.0,
+        text_bottom: 420.0,
+        viewport_top: 0.0,
+        viewport_bottom: 807.0,
+        has_blocks_above: false,
+        has_blocks_below: false,
+    };
+    let t0 = Instant::now();
+    let mut scan = ScanChoreography::new();
+    scan.start_waiting(look, Motion::Full, t0);
+    // Frame 1 before paint has no bounds yet -> stays PendingStart (never jumps to viewport top).
+    scan.tick(t0, None);
+    assert!(matches!(
+        scan.state(),
+        ScanState::Waiting {
+            position: WaitingPosition::PendingStart,
+            ..
+        }
+    ));
+
+    // Paint measures scoped band -> starts cleanly at scoped.text_top (320.0).
+    scan.sync_bounds(scoped);
+    let mut now = t0;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for _ in 0..220 {
+        now += Duration::from_millis(16);
+        scan.tick(now, Some(scoped));
+        let frame = scan.beam_frame().expect("scoped waiting beam active");
+        assert!(
+            frame.y >= scoped.text_top - 0.5 && frame.y <= scoped.text_bottom + 0.5,
+            "scoped waiting beam escaped [{}, {}]: y={}",
+            scoped.text_top,
+            scoped.text_bottom,
+            frame.y
+        );
+        min_y = min_y.min(frame.y);
+        max_y = max_y.max(frame.y);
+    }
+    assert!(
+        min_y < scoped.text_top + 10.0 && max_y > scoped.text_bottom - 10.0,
+        "scoped waiting beam must traverse full scoped band: min={min_y}, max={max_y}"
+    );
+
+    // Results arrive -> FadingBeforeReveal -> Revealing -> FadingOut -> Idle, all inside [320, 420].
+    scan.on_results_arrived(true, Motion::Full, now);
+    let mut saw_reveal = false;
+    for _ in 0..160 {
+        now += Duration::from_millis(16);
+        scan.tick(now, Some(scoped));
+        if let ScanState::Revealing {
+            band: RevealBand::Locked(band),
+            ..
+        } = scan.state()
+        {
+            saw_reveal = true;
+            assert!(
+                (band.top - scoped.text_top).abs() < 0.5
+                    && (band.bottom - scoped.text_bottom).abs() < 0.5,
+                "scoped reveal band must match scoped text: {band:?}"
+            );
+        }
+        if let Some(frame) = scan.beam_frame() {
+            assert!(
+                frame.y >= scoped.text_top - 0.5 && frame.y <= scoped.text_bottom + 0.5,
+                "scoped reveal/fade beam escaped [{}, {}]: y={}",
+                scoped.text_top,
+                scoped.text_bottom,
+                frame.y
+            );
+        }
+    }
+    assert!(saw_reveal, "must pass through Revealing");
+    assert_eq!(*scan.state(), ScanState::Idle);
+}

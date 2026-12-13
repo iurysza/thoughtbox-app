@@ -681,9 +681,20 @@ pub(crate) fn build_app_window(
                 (initial_scan || matches!(initial_panel.as_deref(), Some("lab")))
                     .then_some(crate::lab::LabKind::Trim(crate::lab::TrimLevel::Slight))
             });
+        let initial_scope = if initial_lab_kind.is_some() {
+            let (text, sel) = editor.read_with(cx, |ed, _| {
+                (ed.doc().text().to_string(), ed.doc().selection())
+            });
+            crate::lab::MenuScope::from_selection(&text, sel).chosen_range()
+        } else {
+            None
+        };
         if let Some(kind) = initial_lab_kind {
             if initial_scan {
-                ui.lab = LabPhase::Reading { kind, scope: None };
+                ui.lab = LabPhase::Reading {
+                    kind,
+                    scope: initial_scope.clone(),
+                };
             } else if initial_lab.is_none() && matches!(initial_panel.as_deref(), Some("lab")) {
                 let (text, sel) = editor.read_with(cx, |ed, _| {
                     (ed.doc().text().to_string(), ed.doc().selection())
@@ -691,7 +702,10 @@ pub(crate) fn build_app_window(
                 let scope = crate::lab::MenuScope::from_selection(&text, sel.clone());
                 ui.lab_menu = Some(crate::lab::LabMenu::open(0, scope, sel));
             } else {
-                ui.lab = LabPhase::Reading { kind, scope: None };
+                ui.lab = LabPhase::Reading {
+                    kind,
+                    scope: initial_scope.clone(),
+                };
             }
         }
 
@@ -790,7 +804,7 @@ pub(crate) fn build_app_window(
             && initial_lab.is_some()
         {
             let text = win.editor.read(cx).doc().text().to_string();
-            let found = crate::lab::offline_suggestions(&text, kind, None);
+            let found = crate::lab::offline_suggestions(&text, kind, initial_scope);
             win.deliver_lab(found, cx);
             if initial_walk {
                 let fx = win.ui.lab.walk();

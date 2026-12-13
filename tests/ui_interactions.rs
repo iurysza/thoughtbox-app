@@ -2712,6 +2712,261 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
     );
 }
 
+/// Scoped Lab scan E2E: selecting ONLY paragraph 3 of a 5-paragraph document keeps both Waiting
+/// ping-pong and Revealing strictly inside paragraph 3's vertical bounds (including frame 1!),
+/// while switching the menu scope to Whole piece sweeps all 5 paragraphs instead.
+#[gpui::test]
+fn scoped_lab_scan_stays_strictly_inside_middle_paragraph_and_switches_to_whole_piece(
+    cx: &mut TestAppContext,
+) {
+    use thoughtbox::lab::{
+        LabKind, LabScopeChoice, MenuScope, RevealBand, ScanState, TrimLevel, WaitingPosition,
+    };
+
+    let p1 =
+        "First paragraph opens the essay with actually quite a few extra filler words here today.";
+    let p2 = "Second paragraph builds the scene while really basically adding several unnecessary words to read.";
+    let p3 = "Actually this third middle paragraph really has basically extra filler words to read. Perhaps this second sentence also adds quite a few unnecessary words to cut cleanly.";
+    let p4 = "Fourth paragraph continues the argument with perhaps quite a lot of padding below the selection.";
+    let p5 = "Fifth paragraph closes the document with truly extra unnecessary words far below the middle block.";
+    let body = format!("{p1}\n\n{p2}\n\n{p3}\n\n{p4}\n\n{p5}");
+
+    let p1_start = body.find(p1).unwrap();
+    let p1_range = p1_start..p1_start + p1.len();
+    let p3_start = body.find(p3).unwrap();
+    let p3_range = p3_start..p3_start + p3.len();
+    let p5_start = body.find(p5).unwrap();
+    let p5_range = p5_start..p5_start + p5.len();
+
+    let (mut vcx, handle) = open_test_workspace(cx, &body);
+    let tick_frames = |vcx: &mut VisualTestContext, n: usize| {
+        for _ in 0..n {
+            advance_ms(vcx, 16);
+            handle.update(vcx, |_, w, _| w.refresh()).unwrap();
+            vcx.run_until_parked();
+        }
+    };
+    tick_frames(&mut vcx, 3);
+
+    let (p1_bounds, p3_bounds, p5_bounds) = handle
+        .read_with(&vcx, |ws, app_cx| {
+            let b1 = test_support::editor_text_bounds(ws, p1_range.clone(), app_cx)
+                .expect("paragraph 1 must be laid out");
+            let b3 = test_support::editor_text_bounds(ws, p3_range.clone(), app_cx)
+                .expect("paragraph 3 must be laid out");
+            let b5 = test_support::editor_text_bounds(ws, p5_range.clone(), app_cx)
+                .expect("paragraph 5 must be laid out");
+            (b1, b3, b5)
+        })
+        .unwrap();
+    assert!(
+        f32::from(p3_bounds.top()) > f32::from(p1_bounds.bottom()) + 40.0
+            && f32::from(p5_bounds.top()) > f32::from(p3_bounds.bottom()) + 40.0,
+        "paragraphs must be well separated vertically: p1={p1_bounds:?}, p3={p3_bounds:?}, p5={p5_bounds:?}"
+    );
+
+    // Triple-click paragraph 3 to select ONLY the middle paragraph (>= SCOPED_LAB_MIN_WORDS words).
+    click_at(&mut vcx, p3_bounds.center(), 3, Modifiers::none());
+    tick_frames(&mut vcx, 2);
+    let selected = snap(&mut vcx, handle).selection;
+    assert_eq!(
+        selected, p3_range,
+        "triple-click must select paragraph 3 exactly"
+    );
+
+    // Open Lab menu via Cmd+K and verify default Selection scope on paragraph 3.
+    vcx.simulate_keystrokes("cmd-k");
+    tick_frames(&mut vcx, 2);
+    let menu = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("Cmd+K must open Lab menu");
+    assert!(
+        matches!(
+            &menu.scope,
+            MenuScope::Eligible {
+                range,
+                choice: LabScopeChoice::Selection,
+                ..
+            } if *range == p3_range
+        ),
+        "Lab menu must default to Selection scope on paragraph 3, got {:?}",
+        menu.scope
+    );
+
+    // Trigger Cut in half (`Shift+Tab` selects last trim level, `Return` starts the pass).
+    vcx.simulate_keystrokes("shift-tab enter");
+
+    let phase = handle
+        .read_with(&vcx, |ws, _| test_support::lab_phase(ws))
+        .unwrap();
+    assert_eq!(
+        phase,
+        LabPhase::Reading {
+            kind: LabKind::Trim(TrimLevel::Half),
+            scope: Some(p3_range.clone()),
+        },
+        "LabPhase::Reading must carry paragraph 3 scope"
+    );
+
+    // Check EVERY frame from frame 1 onward (catches stale whole-doc last_text_bounds on frame 1!).
+    let p1_bot = f32::from(p1_bounds.bottom());
+    let p3_top = f32::from(p3_bounds.top());
+    let p3_bot = f32::from(p3_bounds.bottom());
+    let p5_top = f32::from(p5_bounds.top());
+    let mut saw_waiting_active = false;
+    let mut min_waiting_y = f32::INFINITY;
+    let mut max_waiting_y = f32::NEG_INFINITY;
+    for frame_idx in 0..90 {
+        tick_frames(&mut vcx, 1);
+        let tb = handle
+            .read_with(&vcx, test_support::lab_text_bounds)
+            .unwrap()
+            .expect("scoped text bounds must be measured");
+        assert!(
+            !tb.has_blocks_above && !tb.has_blocks_below,
+            "frame {frame_idx}: scoped middle paragraph must not report off-screen blocks: {tb:?}"
+        );
+        assert!(
+            tb.text_top > p1_bot + 20.0 && tb.text_bottom < p5_top - 20.0,
+            "frame {frame_idx}: scoped bounds {tb:?} escaped toward p1 ({p1_bot}) or p5 ({p5_top})"
+        );
+        assert!(
+            tb.text_top >= p3_top - 4.0 && tb.text_bottom <= p3_bot + 4.0,
+            "frame {frame_idx}: scoped bounds {tb:?} must match paragraph 3 [{p3_top}, {p3_bot}]"
+        );
+        let st = handle
+            .read_with(&vcx, test_support::lab_scan_state)
+            .unwrap();
+        if let ScanState::Waiting {
+            position: WaitingPosition::Active { beam_y, band, .. },
+            ..
+        } = st
+        {
+            saw_waiting_active = true;
+            min_waiting_y = min_waiting_y.min(beam_y);
+            max_waiting_y = max_waiting_y.max(beam_y);
+            assert!(
+                band.top >= p3_top - 4.0 && band.bottom <= p3_bot + 4.0,
+                "frame {frame_idx}: waiting band {band:?} escaped paragraph 3 [{p3_top}, {p3_bot}]"
+            );
+            assert!(
+                beam_y >= p3_top - 4.0 && beam_y <= p3_bot + 4.0,
+                "frame {frame_idx}: waiting beam_y={beam_y} escaped paragraph 3 [{p3_top}, {p3_bot}]"
+            );
+        }
+    }
+    assert!(saw_waiting_active, "must observe active Waiting beam");
+    assert!(
+        max_waiting_y - min_waiting_y > 30.0,
+        "scoped waiting beam must actively sweep across paragraph 3: min={min_waiting_y}, max={max_waiting_y}"
+    );
+
+    // Deliver offline suggestions -> Revealing must stay strictly inside paragraph 3 too.
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::deliver_offline_lab(ws, app_cx);
+        })
+        .unwrap();
+    let delivered_phase = handle
+        .read_with(&vcx, |ws, _| test_support::lab_phase(ws))
+        .unwrap();
+    assert!(
+        matches!(delivered_phase, LabPhase::Proposal(_)),
+        "expected Proposal after offline delivery, got {delivered_phase:?}"
+    );
+    let after_deliver_scan = handle
+        .read_with(&vcx, test_support::lab_scan_state)
+        .unwrap();
+    assert!(
+        matches!(after_deliver_scan, ScanState::FadingBeforeReveal { .. }),
+        "expected FadingBeforeReveal after delivery, got {after_deliver_scan:?}"
+    );
+    let mut saw_reveal_locked = false;
+    for frame_idx in 0..110 {
+        tick_frames(&mut vcx, 1);
+        let tb = handle
+            .read_with(&vcx, test_support::lab_text_bounds)
+            .unwrap()
+            .expect("scoped reveal bounds must remain measured");
+        assert!(
+            tb.text_top >= p3_top - 4.0 && tb.text_bottom <= p3_bot + 4.0,
+            "reveal frame {frame_idx}: bounds {tb:?} escaped paragraph 3 [{p3_top}, {p3_bot}]"
+        );
+        let st = handle
+            .read_with(&vcx, test_support::lab_scan_state)
+            .unwrap();
+        if let ScanState::Revealing {
+            band: RevealBand::Locked(band),
+            ..
+        } = st
+        {
+            saw_reveal_locked = true;
+            assert!(
+                band.top >= p3_top - 4.0 && band.bottom <= p3_bot + 4.0,
+                "reveal band {band:?} escaped paragraph 3 [{p3_top}, {p3_bot}]"
+            );
+        }
+        if st == ScanState::Idle {
+            break;
+        }
+    }
+    assert!(saw_reveal_locked, "must lock RevealBand inside paragraph 3");
+
+    // Dismiss Lab, re-open menu with paragraph 3 still selected, switch to Whole piece -> full doc!
+    vcx.simulate_keystrokes("escape");
+    tick_frames(&mut vcx, 2);
+    vcx.simulate_keystrokes("cmd-k");
+    tick_frames(&mut vcx, 2);
+    vcx.simulate_keystrokes("right");
+    tick_frames(&mut vcx, 1);
+    let switched_menu = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("Lab menu must remain open after switching scope");
+    assert_eq!(
+        switched_menu.scope.choice(),
+        Some(LabScopeChoice::WholePiece),
+        "Right arrow must switch scope to Whole piece"
+    );
+    assert_eq!(switched_menu.scope.chosen_range(), None);
+
+    vcx.simulate_keystrokes("shift-tab enter");
+    let whole_phase = handle
+        .read_with(&vcx, |ws, _| test_support::lab_phase(ws))
+        .unwrap();
+    assert_eq!(
+        whole_phase,
+        LabPhase::Reading {
+            kind: LabKind::Trim(TrimLevel::Half),
+            scope: None,
+        },
+        "Whole piece pass must run with scope = None"
+    );
+    tick_frames(&mut vcx, 6);
+    let whole_tb = handle
+        .read_with(&vcx, test_support::lab_text_bounds)
+        .unwrap()
+        .expect("whole-doc bounds must be measured");
+    assert!(
+        whole_tb.text_top <= p1_bot && whole_tb.text_bottom >= p5_top,
+        "Whole piece scan must sweep from paragraph 1 ({p1_bot}) through paragraph 5 ({p5_top}), got {whole_tb:?}"
+    );
+    let whole_state = handle
+        .read_with(&vcx, test_support::lab_scan_state)
+        .unwrap();
+    match whole_state {
+        ScanState::Waiting {
+            position: WaitingPosition::Active { band, .. },
+            ..
+        } => {
+            assert!(
+                band.top <= p1_bot && band.bottom >= p5_top,
+                "Whole piece waiting band {band:?} must cover paragraphs 1..5"
+            );
+        }
+        other => panic!("expected Waiting Active for Whole piece pass, got {other:?}"),
+    }
+}
+
 // ============================================================================
 // Mouse cursor styles: chrome / status bar / margins vs editor prose vs links
 // ============================================================================

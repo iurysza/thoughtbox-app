@@ -689,6 +689,14 @@ impl LabPhase {
         }
     }
 
+    pub fn scope(&self) -> Option<&Range<usize>> {
+        match self {
+            Self::Reading { scope, .. } => scope.as_ref(),
+            Self::Proposal(p) | Self::Walking { proposal: p, .. } => p.scope.as_ref(),
+            Self::Closed | Self::Failed { .. } => None,
+        }
+    }
+
     /// Menu level index reflecting the active trim (`pendingIndex`).
     pub fn pending_level(&self) -> usize {
         match self {

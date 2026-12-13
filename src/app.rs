@@ -333,9 +333,15 @@ pub mod test_support {
         let Some(kind) = ws.ui.lab.kind() else {
             return;
         };
+        let scope = ws.ui.lab.scope().cloned();
         let text = ws.editor.read(cx).doc().text().to_string();
-        let found = crate::lab::offline_suggestions(&text, kind, None);
+        let found = crate::lab::offline_suggestions(&text, kind, scope);
         ws.deliver_lab(found, cx);
+    }
+
+    /// Current Lab phase (for scoped pass assertions).
+    pub fn lab_phase(ws: &Workspace) -> crate::lab::LabPhase {
+        ws.ui.lab.clone()
     }
 
     /// Runs a Lab card button (Walk, Ghost all, Done…) as a click would.
