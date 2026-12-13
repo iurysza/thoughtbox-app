@@ -71,6 +71,10 @@ pub struct UiSnapshot {
     pub status_message: Option<String>,
     /// Window top edge of the Lab card as painted (`None` while closed).
     pub lab_card_top: Option<f32>,
+    /// Hint / reason line currently displayed on the Lab card (`None` while closed).
+    pub lab_card_hint: Option<String>,
+    /// Floating Lab reason tooltip text currently shown (`None` when hidden).
+    pub lab_tooltip: Option<String>,
     pub markdown: String,
     pub selection: Range<usize>,
     pub caret: usize,
@@ -151,6 +155,8 @@ pub struct AppWindow {
     pub(crate) message_stamp: Option<(String, Instant)>,
     /// Lab walkthrough mark to settle into the viewport's central band, with tries left.
     pub(crate) lab_reveal: Option<(std::ops::Range<usize>, u8)>,
+    /// Index of the Lab mark currently under the mouse pointer (`None` when not hovering a mark).
+    pub(crate) lab_hovered_mark: Option<usize>,
 }
 
 /// Public name for a Thought Box document window entity.
@@ -327,6 +333,8 @@ impl Workspace {
             lab_menu: self.ui.lab_menu.clone(),
             status_message: (!self.message.is_empty()).then(|| self.message.clone()),
             lab_card_top: self.lab_card_view.read(cx).painted_top().map(f32::from),
+            lab_card_hint: self.lab_card_view.read(cx).hint_text(),
+            lab_tooltip: self.active_lab_tip(cx).map(|(text, _)| text),
             markdown: editor::format::blocks_to_markdown(ed.doc().blocks(), true),
             selection: ed.doc().selection(),
             caret: ed.caret_offset(),

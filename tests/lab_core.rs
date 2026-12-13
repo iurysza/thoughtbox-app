@@ -230,3 +230,115 @@ fn scan_reveal_duration_and_speed_scaling() {
     assert!(waiting_overshoot_px(ScanSpeed::Slow) < waiting_overshoot_px(ScanSpeed::Default));
     assert!(waiting_overshoot_px(ScanSpeed::Default) < waiting_overshoot_px(ScanSpeed::Fast));
 }
+
+fn mark_sug(range: Range<usize>, reason: &str) -> Suggestion {
+    Suggestion {
+        range,
+        replacement: String::new(),
+        reason: reason.into(),
+    }
+}
+
+#[test]
+fn marks_walk_next_prev_dismiss_and_reason() {
+    let text = "This is really basically just filler.".to_string();
+    let mut phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Filler,
+        None,
+        vec![
+            mark_sug(8..14, "Filler / hedge: \"really\""),
+            mark_sug(15..24, "Filler / hedge: \"basically\""),
+            mark_sug(25..29, "Filler / hedge: \"just\""),
+        ],
+        text,
+    ));
+
+    let prop_card = LabCardModel::from_phase(&phase).unwrap();
+    assert_eq!(prop_card.state_text, "3 marked");
+    assert_eq!(
+        prop_card
+            .actions
+            .iter()
+            .map(|a| a.label)
+            .collect::<Vec<_>>(),
+        vec!["Walk through", "Next", "Done"]
+    );
+
+    assert_eq!(phase.walk(), LabEffect::Reveal(8..14));
+    assert_eq!(phase.step(), Some((1, 3)));
+    let walk_card = LabCardModel::from_phase(&phase).unwrap();
+    assert_eq!(walk_card.hint_text, "Filler / hedge: \"really\"");
+    assert!(walk_card.highlight_hint);
+    assert_eq!(
+        walk_card
+            .actions
+            .iter()
+            .map(|a| a.label)
+            .collect::<Vec<_>>(),
+        vec!["Dismiss", "Next", "Prev", "Done"]
+    );
+
+    assert_eq!(
+        phase.walk_mark(WalkCommand::Next),
+        LabEffect::Reveal(15..24)
+    );
+    assert_eq!(phase.step(), Some((2, 3)));
+    assert_eq!(
+        phase.walk_mark(WalkCommand::Next),
+        LabEffect::Reveal(25..29)
+    );
+    assert_eq!(phase.step(), Some((3, 3)));
+    // Wraps forward cleanly.
+    assert_eq!(phase.walk_mark(WalkCommand::Next), LabEffect::Reveal(8..14));
+    assert_eq!(phase.step(), Some((1, 3)));
+    // Wraps backward cleanly.
+    assert_eq!(
+        phase.walk_mark(WalkCommand::Prev),
+        LabEffect::Reveal(25..29)
+    );
+    assert_eq!(phase.step(), Some((3, 3)));
+
+    // Dismissing the last mark advances cleanly to the next remaining mark.
+    assert_eq!(
+        phase.walk_mark(WalkCommand::Dismiss),
+        LabEffect::Reveal(8..14)
+    );
+    assert_eq!(phase.step(), Some((1, 2)));
+    assert_eq!(
+        phase.walk_mark(WalkCommand::Dismiss),
+        LabEffect::Reveal(15..24)
+    );
+    assert_eq!(phase.step(), Some((1, 1)));
+    assert_eq!(phase.walk_mark(WalkCommand::Dismiss), LabEffect::None);
+    assert_eq!(phase, LabPhase::Closed);
+}
+
+#[test]
+fn trim_and_typos_support_prev_and_walk_last() {
+    let mut trim = LabPhase::Proposal(LabProposal::new(
+        LabKind::Trim(TrimLevel::Slight),
+        None,
+        vec![sug(0..2, ""), sug(3..5, ""), sug(6..8, "")],
+        "aa bb cc".into(),
+    ));
+    assert_eq!(trim.walk_last(), LabEffect::Reveal(6..8));
+    assert_eq!(trim.step(), Some((3, 3)));
+    assert_eq!(trim.choose(WalkCommand::Prev), LabEffect::Reveal(3..5));
+    assert_eq!(trim.step(), Some((2, 3)));
+    assert_eq!(trim.choose(WalkCommand::Next), LabEffect::Reveal(6..8));
+    assert_eq!(trim.choose(WalkCommand::Next), LabEffect::Reveal(0..2));
+    assert_eq!(trim.step(), Some((1, 3)));
+
+    let mut typos = LabPhase::Proposal(LabProposal::new(
+        LabKind::Typos,
+        None,
+        vec![sug(0..3, "the"), sug(4..7, "cat")],
+        "teh cta".into(),
+    ));
+    assert_eq!(typos.walk_last(), LabEffect::Reveal(4..7));
+    assert_eq!(typos.step(), Some((2, 2)));
+    assert_eq!(typos.decide(WalkCommand::Prev), LabEffect::Reveal(0..3));
+    assert_eq!(typos.step(), Some((1, 2)));
+    assert_eq!(typos.decide(WalkCommand::Next), LabEffect::Reveal(4..7));
+    assert_eq!(typos.step(), Some((2, 2)));
+}

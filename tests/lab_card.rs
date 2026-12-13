@@ -1,0 +1,422 @@
+//! Headless GPUI E2E tests for the bottom Lab card:
+//! - Vim Normal mode key routing priority (Cmd+Return, Shift+Cmd+Return, n, p, g, r, f, k, d, Esc)
+//! - Unified n/p navigation across Trim, Typos, and Marks (including directly from Proposal)
+//! - Cursor/selection following on stepped items
+//! - Mark reason display on hover, caret/Vim cursor, and stepping
+//! - Individual mark dismissal (`d`) and click-to-toggle / click-to-dismiss in the editor
+
+use std::time::Duration;
+
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px, size,
+};
+use thoughtbox::app::test_support;
+use thoughtbox::app::{self, Launch};
+use thoughtbox::lab::{CutDecision, LabKind, LabPhase, TrimLevel};
+use thoughtbox::prefs::Prefs;
+use thoughtbox::{UiSnapshot, Workspace};
+
+fn open_workspace(
+    cx: &mut TestAppContext,
+    markdown: &str,
+    vim_mode: bool,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    cx.update(app::init);
+    let mut prefs = Prefs::default();
+    prefs.vim_mode = vim_mode;
+    let handle = cx
+        .update(|app_cx| {
+            app::open_window(
+                app_cx,
+                Launch {
+                    markdown: markdown.to_string(),
+                    prefs,
+                    size: size(px(1280.0), px(807.0)),
+                },
+            )
+        })
+        .expect("hermetic test workspace window should open");
+    let vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+fn snap(vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>) -> UiSnapshot {
+    handle
+        .update(vcx, |view, window, app_cx| view.snapshot(window, app_cx))
+        .expect("workspace window should remain open")
+}
+
+fn draw_frames(vcx: &mut VisualTestContext, n: usize) {
+    for _ in 0..n {
+        vcx.cx
+            .background_executor
+            .advance_clock(Duration::from_millis(16));
+        vcx.run_until_parked();
+    }
+}
+
+fn move_mouse(vcx: &mut VisualTestContext, pos: Point<Pixels>) {
+    vcx.simulate_event(MouseMoveEvent {
+        position: pos,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    vcx.run_until_parked();
+}
+
+fn click_at(vcx: &mut VisualTestContext, pos: Point<Pixels>) {
+    vcx.simulate_event(MouseDownEvent {
+        position: pos,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position: pos,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    vcx.run_until_parked();
+}
+
+fn start_offline(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+    kind: LabKind,
+) {
+    handle
+        .update(vcx, |ws, w, cx| {
+            test_support::start_lab(ws, kind, w, cx);
+            test_support::deliver_offline_lab(ws, cx);
+        })
+        .unwrap();
+    draw_frames(vcx, 4);
+}
+
+#[gpui::test]
+fn vim_normal_mode_lab_proposal_and_walking_keybindings(cx: &mut TestAppContext) {
+    let text = "This is really basically just a draft. In order to test carefully, I kind of wrote teh sentence with a wierd typo and extra filler words.";
+    let (mut vcx, handle) = open_workspace(cx, text, true);
+
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("NORMAL"),
+        "precondition: workspace must start in Vim Normal mode"
+    );
+
+    // 1. Trim Proposal + Walking under Vim Normal mode: Shift+Cmd+Return, n, p, r, Esc, Cmd+Return.
+    start_offline(&mut vcx, handle, LabKind::Trim(TrimLevel::Half));
+    assert!(matches!(snap(&mut vcx, handle).lab, LabPhase::Proposal(_)));
+
+    // Shift+Cmd+Return starts walking instead of being swallowed by Vim.
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 4);
+    let (first_range, total_trim) = match &snap(&mut vcx, handle).lab {
+        LabPhase::Walking { proposal, step } => {
+            assert_eq!(*step, 0);
+            (
+                proposal.items[0].suggestion.range.clone(),
+                proposal.items.len(),
+            )
+        }
+        other => panic!("Shift+Cmd+Return in Vim Normal must enter Walking, got {other:?}"),
+    };
+    assert!(total_trim >= 2, "expected >= 2 trim cuts, got {total_trim}");
+    assert_eq!(
+        snap(&mut vcx, handle).selection,
+        first_range,
+        "starting walk must select the first cut"
+    );
+
+    // `n` advances to item 1, `p` returns to item 0 (Vim does not paste or search).
+    vcx.simulate_keystrokes("n");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(snap(&mut vcx, handle).lab.step(), Some((2, total_trim)));
+    vcx.simulate_keystrokes("p");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(snap(&mut vcx, handle).lab.step(), Some((1, total_trim)));
+
+    // `r` revives item 0 and advances, `Esc` summarizes back to Proposal.
+    vcx.simulate_keystrokes("r");
+    draw_frames(&mut vcx, 2);
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => {
+            assert_eq!(p.items[0].decision, CutDecision::Revived);
+        }
+        other => panic!("Esc from Walking must return to Proposal, got {other:?}"),
+    }
+
+    // `Cmd+Return` applies Ghost all even in Vim Normal mode.
+    vcx.simulate_keystrokes("cmd-enter");
+    draw_frames(&mut vcx, 2);
+    let after_apply = snap(&mut vcx, handle);
+    assert!(
+        !after_apply.lab.is_open(),
+        "Cmd+Return in Vim Normal must apply Ghost all and close Lab"
+    );
+    assert!(
+        after_apply.markdown.contains("~~")
+            || after_apply
+                .status_message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("Ghosted")),
+        "Ghost all must ghost proposed cuts"
+    );
+
+    // 2. Marks pass (Filler) under Vim Normal mode: `n` directly from Proposal, `p`, `d`, `Esc`.
+    let (mut vcx, handle) = open_workspace(
+        cx,
+        "This draft is really basically just full of kind of soft hedges.",
+        true,
+    );
+    start_offline(&mut vcx, handle, LabKind::Filler);
+    let initial_marks = match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => p.items.len(),
+        other => panic!("expected Filler Proposal, got {other:?}"),
+    };
+    assert!(
+        initial_marks >= 3,
+        "expected >= 3 filler marks, got {initial_marks}"
+    );
+
+    // `p` right from Proposal jumps straight into Walking on the LAST mark.
+    vcx.simulate_keystrokes("p");
+    draw_frames(&mut vcx, 3);
+    assert_eq!(
+        snap(&mut vcx, handle).lab.step(),
+        Some((initial_marks, initial_marks)),
+        "`p` from Proposal must start walking on the last mark"
+    );
+
+    // `n` wraps back to 1 of N.
+    vcx.simulate_keystrokes("n");
+    draw_frames(&mut vcx, 3);
+    assert_eq!(snap(&mut vcx, handle).lab.step(), Some((1, initial_marks)));
+
+    // `d` dismisses the current mark (NOT Vim delete!) without altering document text.
+    let doc_before_d = snap(&mut vcx, handle).markdown;
+    vcx.simulate_keystrokes("d");
+    draw_frames(&mut vcx, 3);
+    let after_d = snap(&mut vcx, handle);
+    assert_eq!(
+        after_d.markdown, doc_before_d,
+        "`d` in Marks walking must dismiss the mark, never mutate text via Vim"
+    );
+    assert_eq!(
+        after_d.lab.step(),
+        Some((1, initial_marks - 1)),
+        "`d` must remove one mark and stay on the next remaining mark"
+    );
+
+    // Double `Esc` closes the card cleanly and restores Vim Normal mode.
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    assert!(matches!(snap(&mut vcx, handle).lab, LabPhase::Proposal(_)));
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    let closed = snap(&mut vcx, handle);
+    assert!(
+        !closed.lab.is_open(),
+        "second Esc in Vim Normal must close Lab"
+    );
+    assert_eq!(
+        closed.chrome.vim_badge.as_deref(),
+        Some("NORMAL"),
+        "closing Lab must return Vim to Normal mode"
+    );
+}
+
+#[gpui::test]
+fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestAppContext) {
+    let text = "This essay is really basically just filled with kind of filler words.";
+    let (mut vcx, handle) = open_workspace(cx, text, true);
+    start_offline(&mut vcx, handle, LabKind::Filler);
+
+    let items: Vec<_> = match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => p.items.clone(),
+        other => panic!("expected Filler Proposal, got {other:?}"),
+    };
+    assert!(
+        items.len() >= 3,
+        "expected >= 3 filler marks, got {}",
+        items.len()
+    );
+    let r0 = items[0].suggestion.range.clone();
+    let r1 = items[1].suggestion.range.clone();
+    let reason0 = items[0].suggestion.reason.clone();
+    let reason1 = items[1].suggestion.reason.clone();
+    assert!(!reason0.is_empty() && !reason1.is_empty());
+
+    // Trigger (a): Mouse hover over mark 1 shows floating reason tooltip anchored near mark 1.
+    let mark1_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 1, cx)
+        })
+        .unwrap()
+        .expect("mark 1 must be laid out");
+    let mark1_center = point(
+        mark1_bounds.origin.x + mark1_bounds.size.width * 0.5,
+        mark1_bounds.origin.y + mark1_bounds.size.height * 0.5,
+    );
+    move_mouse(&mut vcx, mark1_center);
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip.as_deref(),
+        Some(reason1.as_str()),
+        "hovering a marked range must show its reason tooltip"
+    );
+
+    // Moving mouse off marks clears the hover tooltip.
+    move_mouse(&mut vcx, point(px(12.0), px(120.0)));
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip,
+        None,
+        "moving mouse away from marks must hide the hover tooltip"
+    );
+
+    // Trigger (b): Caret / Vim cursor placed inside mark 0 shows reason on BOTH tooltip & Lab card.
+    // Move Vim Normal cursor to line start (`0`) then forward 3 words into `"really"`.
+    vcx.simulate_keystrokes("0 w w w");
+    draw_frames(&mut vcx, 2);
+    let caret_snap = snap(&mut vcx, handle);
+    assert!(
+        r0.contains(&caret_snap.caret),
+        "precondition: Vim cursor ({}) should be inside mark 0 ({r0:?})",
+        caret_snap.caret
+    );
+    assert_eq!(
+        caret_snap.lab_tooltip.as_deref(),
+        Some(reason0.as_str()),
+        "caret inside mark must show floating reason tooltip"
+    );
+    assert_eq!(
+        caret_snap.lab_card_hint.as_deref(),
+        Some(reason0.as_str()),
+        "caret inside mark must display reason on the Lab card"
+    );
+
+    // Trigger (c): Stepping with `n` / `p` selects each item and updates card & tooltip reason.
+    vcx.simulate_keystrokes("n");
+    draw_frames(&mut vcx, 4);
+    let step0 = snap(&mut vcx, handle);
+    assert_eq!(step0.selection, r0, "step 1 must select mark 0");
+    assert_eq!(step0.lab_card_hint.as_deref(), Some(reason0.as_str()));
+    assert_eq!(step0.lab_tooltip.as_deref(), Some(reason0.as_str()));
+
+    vcx.simulate_keystrokes("n");
+    draw_frames(&mut vcx, 4);
+    let step1 = snap(&mut vcx, handle);
+    assert_eq!(step1.selection, r1, "step 2 must select mark 1");
+    assert_eq!(step1.lab_card_hint.as_deref(), Some(reason1.as_str()));
+    assert_eq!(step1.lab_tooltip.as_deref(), Some(reason1.as_str()));
+
+    vcx.simulate_keystrokes("p");
+    draw_frames(&mut vcx, 4);
+    let back0 = snap(&mut vcx, handle);
+    assert_eq!(
+        back0.selection, r0,
+        "`p` must move selection back to mark 0"
+    );
+    assert_eq!(back0.lab_card_hint.as_deref(), Some(reason0.as_str()));
+
+    // Return to Proposal and click directly on mark 0 in the editor -> dismisses mark 0.
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+    let mark0_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 0, cx)
+        })
+        .unwrap()
+        .expect("mark 0 must be laid out");
+    let mark0_center = point(
+        mark0_bounds.origin.x + mark0_bounds.size.width * 0.5,
+        mark0_bounds.origin.y + mark0_bounds.size.height * 0.5,
+    );
+    click_at(&mut vcx, mark0_center);
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => {
+            assert_eq!(
+                p.items.len(),
+                items.len() - 1,
+                "clicking a mark in the editor must dismiss that individual mark"
+            );
+            assert_eq!(p.items[0].suggestion.range, r1);
+        }
+        other => panic!("expected Proposal with remaining marks, got {other:?}"),
+    }
+
+    // Trim click-to-revive: clicking a faded Trim cut toggles Revived <-> Proposed.
+    let (mut vcx, handle) = open_workspace(
+        cx,
+        "This is really basically just a long draft sentence. In order to keep things simple, I kind of cut the extra words out of the paragraph.",
+        false,
+    );
+    start_offline(&mut vcx, handle, LabKind::Trim(TrimLevel::Half));
+    let cut0_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 0, cx)
+        })
+        .unwrap()
+        .expect("cut 0 must be laid out");
+    let cut0_center = point(
+        cut0_bounds.origin.x + cut0_bounds.size.width * 0.5,
+        cut0_bounds.origin.y + cut0_bounds.size.height * 0.5,
+    );
+    click_at(&mut vcx, cut0_center);
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => assert_eq!(
+            p.items[0].decision,
+            CutDecision::Revived,
+            "clicking a faded Trim cut must revive it"
+        ),
+        other => panic!("expected Trim Proposal, got {other:?}"),
+    }
+    click_at(&mut vcx, cut0_center);
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => assert_eq!(
+            p.items[0].decision,
+            CutDecision::Proposed,
+            "clicking a revived Trim cut again must mark it to cut again"
+        ),
+        other => panic!("expected Trim Proposal, got {other:?}"),
+    }
+
+    // Typos click-to-keep: clicking a Typo mark keeps the original (drops the typo).
+    let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence today.", false);
+    start_offline(&mut vcx, handle, LabKind::Typos);
+    let typo_count = match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => p.items.len(),
+        other => panic!("expected Typos Proposal, got {other:?}"),
+    };
+    assert!(typo_count >= 2, "expected >= 2 typos, got {typo_count}");
+    let typo0_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 0, cx)
+        })
+        .unwrap()
+        .expect("typo 0 must be laid out");
+    let typo0_center = point(
+        typo0_bounds.origin.x + typo0_bounds.size.width * 0.5,
+        typo0_bounds.origin.y + typo0_bounds.size.height * 0.5,
+    );
+    click_at(&mut vcx, typo0_center);
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Proposal(p) => assert_eq!(
+            p.items.len(),
+            typo_count - 1,
+            "clicking a Typo mark must keep the original and remove that suggestion"
+        ),
+        other => panic!("expected Typos Proposal, got {other:?}"),
+    }
+}

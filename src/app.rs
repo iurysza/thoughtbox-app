@@ -343,6 +343,13 @@ pub mod test_support {
     pub fn lab_text_bounds(ws: &Workspace, cx: &App) -> Option<crate::lab::ScanTextBounds> {
         ws.editor.read(cx).last_text_bounds()
     }
+
+    /// First painted window-space rectangle of Lab item `idx` (Proposal or Walking).
+    pub fn lab_mark_bounds(ws: &Workspace, idx: usize, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let proposal = ws.ui.lab.proposal()?;
+        let range = proposal.items.get(idx)?.suggestion.range.clone();
+        ws.editor.read(cx).range_rects(range).into_iter().next()
+    }
 }
 
 mod effects;
@@ -432,7 +439,7 @@ impl SharedApp {
 
 pub(crate) fn keystroke_to_chord(ks: &Keystroke) -> Option<String> {
     let key = match ks.key.as_str() {
-        "enter" => "Return",
+        "enter" | "return" => "Return",
         "escape" => "Escape",
         "tab" => "Tab",
         "space" => "Space",

@@ -48,6 +48,7 @@ pub enum EditorViewEvent {
     InvokeCommand(String),
     CycleTone { from: String, to: String },
     ClickedWhilePanelOpen,
+    ClickedLabPassage { offset: usize },
 }
 
 /// Edit vs Read-only mode for [`EditorView`].
@@ -240,6 +241,7 @@ pub struct EditorView {
     pub(super) drag_moved: bool,
     pub(super) drag_pointer: Option<Point<Pixels>>,
     pub(super) drag_scroll_task: Option<Task<()>>,
+    pub(super) lab_click_pos: Option<Point<Pixels>>,
     /// Caret reveal requested by a keyboard/Vim/edit move; re-checked against the fresh
     /// layout at paint so the scroll margin also holds when the caret's block was off-screen.
     pub(super) pending_reveal: bool,
@@ -343,6 +345,7 @@ impl EditorView {
             drag_moved: false,
             drag_pointer: None,
             drag_scroll_task: None,
+            lab_click_pos: None,
             pending_reveal: false,
             painted_scroll_y: 0.0,
             hover: None,
@@ -654,6 +657,7 @@ impl EditorView {
         self.drag_moved = false;
         self.drag_pointer = None;
         self.drag_scroll_task = None;
+        self.lab_click_pos = None;
     }
 
     pub fn caret_window_position(&self) -> Option<Point<Pixels>> {
@@ -779,7 +783,7 @@ impl EditorView {
         }
     }
 
-    fn block_local(&self, byte: usize) -> Option<(usize, usize)> {
+    pub(super) fn block_local(&self, byte: usize) -> Option<(usize, usize)> {
         if self.block_spans.is_empty() {
             let lines = self.doc.lines();
             for (i, l) in lines.iter().enumerate() {
@@ -1004,57 +1008,9 @@ impl EditorView {
             }
         }
     }
-
-    /// Lab walkthrough: keeps `range` inside a calm central band of the editor viewport,
-    /// leaving `bottom_clearance` free at the window bottom (the Lab card sits there).
-    ///
-    /// Does nothing while the range already sits in the band, so stepping between close
-    /// marks never jumps. Otherwise its top lands at ~38% of the band. When the range is
-    /// not laid out yet, it scrolls its block into view and reports [`BandScroll::Pending`]
-    /// so the caller retries next frame.
-    pub fn scroll_range_into_band(
-        &mut self,
-        range: Range<usize>,
-        bottom_clearance: Pixels,
-        window_height: Pixels,
-    ) -> BandScroll {
-        let vb = self.list.viewport_bounds();
-        let top = vb.origin.y.max(px(0.0));
-        let bottom = (vb.origin.y + vb.size.height).min(window_height - bottom_clearance);
-        let in_viewport =
-            |b: &Bounds<Pixels>| b.origin.y >= vb.origin.y && b.bottom() <= vb.bottom();
-        let bounds = self.text_bounds(range.clone()).filter(|b| in_viewport(b));
-        let Some(b) = bounds.filter(|_| vb.size.height > px(0.0) && bottom > top) else {
-            if let Some((bi, _)) = self.block_local(range.start) {
-                self.list.scroll_to_reveal_item(bi + 1);
-            }
-            return BandScroll::Pending;
-        };
-        let band_h = bottom - top;
-        let calm_top = top + band_h * 0.12;
-        if b.origin.y >= calm_top && b.bottom() <= bottom {
-            return BandScroll::Settled;
-        }
-        let target = top + band_h * 0.38;
-        let delta = b.origin.y - target;
-        if delta.abs() < px(1.0) {
-            return BandScroll::Settled;
-        }
-        self.list.scroll_by(delta);
-        BandScroll::Moved
-    }
 }
 
-/// Outcome of [`EditorView::scroll_range_into_band`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BandScroll {
-    /// Already inside the band; nothing moved.
-    Settled,
-    /// Scrolled; check again next frame to confirm.
-    Moved,
-    /// Not laid out yet; its block was revealed, retry next frame.
-    Pending,
-}
+pub use super::lab_hit::BandScroll;
 
 impl EntityInputHandler for EditorView {
     fn text_for_range(

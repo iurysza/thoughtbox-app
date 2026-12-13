@@ -7,7 +7,7 @@
 pub mod card;
 pub mod menu;
 
-pub use card::{LabCardEvent, LabCardView};
+pub use card::{LabCardEvent, LabCardView, lab_tip_view};
 pub use menu::{LabMenuEvent, LabMenuView};
 
 use gpui::Pixels;

@@ -94,8 +94,8 @@ pub(crate) fn build_app_window(
             ed
         });
 
-        // The context menu keeps editor focus (contextmenu.ts), so its keys must be taken
-        // before GPUI matches editor keybindings; interceptors run first.
+        // The context menu and active Lab card keep editor focus, so their keys must be taken
+        // before GPUI matches editor keybindings or Vim Normal mode swallows them.
         let this_window = w.window_handle();
         let me: WeakEntity<AppWindow> = cx.entity().downgrade();
         let context_menu_keys = cx.intercept_keystrokes(move |ev, w, cx| {
@@ -103,7 +103,7 @@ pub(crate) fn build_app_window(
                 return;
             }
             let Some(me) = me.upgrade() else { return };
-            me.update(cx, |this: &mut AppWindow, cx| {
+            let handled = me.update(cx, |this: &mut AppWindow, cx| {
                 if matches!(this.ui.overlay, ActiveOverlay::ContextMenu { .. }) {
                     let key = KeyDownEvent {
                         keystroke: ev.keystroke.clone(),
@@ -111,19 +111,34 @@ pub(crate) fn build_app_window(
                         prefer_character_input: false,
                     };
                     this.handle_overlay_key(&key, w, cx);
+                    false
+                } else {
+                    this.handle_lab_keystroke(&ev.keystroke, w, cx)
                 }
             });
+            if handled {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
         });
 
         let editor_sub = cx.subscribe_in(&editor, w, |win: &mut AppWindow, _, ev, w, cx| {
             match ev {
                 EditorViewEvent::Edited => win.after_edit(cx),
-                EditorViewEvent::SelectionChanged => win.sync_workspace(cx),
+                EditorViewEvent::SelectionChanged => {
+                    if win.ui.lab.is_open() {
+                        win.sync_lab_views(cx);
+                    }
+                    win.sync_workspace(cx);
+                }
                 EditorViewEvent::InvokeCommand(cmd) => {
                     win.run_command(cmd, w, cx);
                 }
                 EditorViewEvent::CycleTone { from, to } => {
                     win.play_cycle_tick(from.clone(), to);
+                }
+                EditorViewEvent::ClickedLabPassage { offset } => {
+                    win.on_lab_passage_clicked(*offset, w, cx);
                 }
                 EditorViewEvent::ClickedWhilePanelOpen => {
                     if let Some(old_vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
@@ -653,6 +668,7 @@ pub(crate) fn build_app_window(
             message: String::new(),
             message_stamp: None,
             lab_reveal: None,
+            lab_hovered_mark: None,
         };
         if initial_panel.as_deref() == Some("link") {
             let win = cx.entity().downgrade();

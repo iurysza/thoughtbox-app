@@ -298,13 +298,23 @@ impl AppWindow {
 
     /// `Esc` with no overlay or menu: walking summarizes, any other pass goes away.
     pub(crate) fn lab_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let was_walking = matches!(self.ui.lab, LabPhase::Walking { .. });
         self.lab_run = self.lab_run.wrapping_add(1);
+        self.lab_hovered_mark = None;
         self.ui.lab.escape();
-        if !self.ui.lab.is_open() {
-            self.editor.update(cx, |ed, _| ed.stop_lab_scan());
-        }
-        self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+        let closed = !self.ui.lab.is_open();
+        self.editor.update(cx, |ed, cx| {
+            if closed {
+                ed.stop_lab_scan();
+            }
+            if was_walking && ed.doc().vim_mode() == editor::VimMode::Visual {
+                let start = ed.doc().selection().start;
+                ed.doc_mut().select(start..start);
+            }
+            ed.focus(w, cx);
+        });
         self.sync_lab_views(cx);
+        self.sync_workspace(cx);
         cx.notify();
     }
 
@@ -314,14 +324,20 @@ impl AppWindow {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let was_walking = matches!(self.ui.lab, LabPhase::Walking { .. });
         let fx = match kind {
             CardActionKind::ApplyAll => {
+                self.lab_hovered_mark = None;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.ui.lab.apply_all()
             }
-            CardActionKind::Walk => {
+            CardActionKind::Walk | CardActionKind::WalkLast => {
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
-                let fx = self.ui.lab.walk();
+                let fx = if kind == CardActionKind::WalkLast {
+                    self.ui.lab.walk_last()
+                } else {
+                    self.ui.lab.walk()
+                };
                 if matches!(self.ui.lab, LabPhase::Walking { .. }) {
                     self.lab_card_view
                         .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
@@ -330,11 +346,13 @@ impl AppWindow {
             }
             CardActionKind::Dismiss => {
                 self.lab_run = self.lab_run.wrapping_add(1);
+                self.lab_hovered_mark = None;
                 self.ui.lab = LabPhase::Closed;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 LabEffect::None
             }
             CardActionKind::Summarize => {
+                self.lab_hovered_mark = None;
                 self.ui.lab.escape();
                 LabEffect::None
             }
@@ -342,7 +360,13 @@ impl AppWindow {
         };
         self.run_lab_effect(fx, cx);
         if !matches!(self.ui.lab, LabPhase::Walking { .. }) {
-            self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+            self.editor.update(cx, |ed, cx| {
+                if was_walking && ed.doc().vim_mode() == editor::VimMode::Visual {
+                    let start = ed.doc().selection().start;
+                    ed.doc_mut().select(start..start);
+                }
+                ed.focus(w, cx);
+            });
         }
         self.sync_lab_views(cx);
         self.sync_workspace(cx);
@@ -368,7 +392,8 @@ impl AppWindow {
                 }
                 other => other,
             },
-            _ => LabEffect::None,
+            Some(LabFamily::Marks) => self.ui.lab.walk_mark(cmd),
+            None => LabEffect::None,
         }
     }
 
@@ -397,7 +422,17 @@ impl AppWindow {
             // Settled over the next frames by `settle_lab_reveal`, once the card has painted
             // and the mark is laid out: into the band above the card, never behind it.
             LabEffect::Reveal(range) => {
-                if range.end <= self.editor.read(cx).doc().text().len() {
+                let valid = self.editor.update(cx, |ed, cx| {
+                    let len = ed.doc().text().len();
+                    if range.start <= range.end && range.end <= len {
+                        ed.doc_mut().select(range.clone());
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if valid {
                     self.lab_reveal = Some((range, 8));
                     cx.notify();
                 }
@@ -442,9 +477,193 @@ impl AppWindow {
         };
         if reset {
             self.lab_run = self.lab_run.wrapping_add(1);
+            self.lab_hovered_mark = None;
             self.ui.lab = LabPhase::Closed;
             self.editor.update(cx, |ed, _| ed.stop_lab_scan());
         }
+    }
+
+    /// Capture-phase Lab key routing (`cx.intercept_keystrokes`): runs BEFORE GPUI action
+    /// bindings and BEFORE `EditorView` / Vim Normal mode so Lab proposal & walking keys
+    /// (`Cmd+Return`, `Shift+Cmd+Return`, `n`, `p`, `g`, `r`, `f`, `k`, `d`, `c`, `Esc`)
+    /// always fire the Lab card action instead of being swallowed by Vim.
+    pub(crate) fn handle_lab_keystroke(
+        &mut self,
+        ks: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ui.lab.is_open()
+            || self.ui.overlay.is_open()
+            || self.ui.lab_menu.is_some()
+            || self.ui.left_drawer.is_some()
+        {
+            return false;
+        }
+        let focus = self.current_focus_target(w, cx);
+        if !matches!(focus, FocusTarget::Editor | FocusTarget::LabCard) {
+            return false;
+        }
+        if self.editor.read(cx).has_marked_text() {
+            return false;
+        }
+
+        // Global Lab chords (`Cmd+Return` = lab.apply, `Shift+Cmd+Return` = lab.walk).
+        if let Some(chord) = crate::keystroke_to_chord(ks)
+            && let Some(cmd) = self.prefs.keybindings.command_for(&chord)
+        {
+            match cmd {
+                "lab.apply" => {
+                    if matches!(
+                        self.ui.lab.kind().map(LabKind::family),
+                        Some(LabFamily::Trim | LabFamily::Typos)
+                    ) && self.ui.lab.proposal().is_some()
+                    {
+                        self.lab_card_action(CardActionKind::ApplyAll, w, cx);
+                        return true;
+                    }
+                }
+                "lab.walk" => match self.ui.lab {
+                    LabPhase::Proposal(_) => {
+                        self.lab_card_action(CardActionKind::Walk, w, cx);
+                        return true;
+                    }
+                    LabPhase::Walking { .. } => {
+                        self.lab_card_action(CardActionKind::Step(WalkCommand::Next), w, cx);
+                        return true;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        let m = ks.modifiers;
+        let plain = !m.platform && !m.control && !m.alt && !m.shift;
+        if !plain {
+            return false;
+        }
+
+        if ks.key == "escape" {
+            self.lab_escape(w, cx);
+            return true;
+        }
+
+        match &self.ui.lab {
+            LabPhase::Proposal(p) if !p.items.is_empty() => match ks.key.as_str() {
+                "n" => {
+                    self.lab_card_action(CardActionKind::Walk, w, cx);
+                    true
+                }
+                "p" => {
+                    self.lab_card_action(CardActionKind::WalkLast, w, cx);
+                    true
+                }
+                _ => false,
+            },
+            LabPhase::Walking { proposal, .. } => {
+                let family = proposal.kind.family();
+                if let Some(cmd) = WalkCommand::from_key(&ks.key, family) {
+                    self.lab_card_action(CardActionKind::Step(cmd), w, cx);
+                }
+                // Walking owns plain keys so stray Vim/typing keys cannot clobber prose mid-walk.
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Click directly on a Trim/Typo/Mark passage in the editor:
+    /// Trim toggles revive, Typos keeps the original, Marks dismisses the individual mark.
+    pub(crate) fn on_lab_passage_clicked(
+        &mut self,
+        offset: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ui.lab.click(offset) {
+            return;
+        }
+        self.lab_hovered_mark = None;
+        if matches!(self.ui.lab, LabPhase::Walking { .. }) {
+            let fx = self.ui.lab.current_reveal();
+            self.run_lab_effect(fx, cx);
+        } else {
+            self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+        }
+        self.sync_lab_views(cx);
+        self.sync_workspace(cx);
+        cx.notify();
+    }
+
+    /// Updates the hovered Lab mark index on pointer motion (notifying only on change).
+    pub(crate) fn update_lab_hover(
+        &mut self,
+        pos: Point<Pixels>,
+        dragging: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = if !self.ui.lab.is_open()
+            || self.ui.read
+            || self.ui.overlay.is_open()
+            || self.ui.lab_menu.is_some()
+            || dragging
+        {
+            None
+        } else {
+            self.editor
+                .read(cx)
+                .hit_lab_item_at(pos)
+                .map(|(idx, _)| idx)
+        };
+        if next != self.lab_hovered_mark {
+            self.lab_hovered_mark = next;
+            cx.notify();
+        }
+    }
+
+    /// Item index under the editor caret/selection in Proposal mode.
+    pub(crate) fn lab_caret_item(&self, cx: &App) -> Option<usize> {
+        let LabPhase::Proposal(p) = &self.ui.lab else {
+            return None;
+        };
+        let sel = self.editor.read(cx).doc().selection();
+        p.item_for_selection(&sel)
+    }
+
+    /// Floating Lab reason tooltip `(reason_text, anchor_bounds)` for hover, walking, or caret.
+    pub(crate) fn active_lab_tip(&self, cx: &App) -> Option<(String, Bounds<Pixels>)> {
+        if self.ui.read || self.ui.overlay.is_open() || self.ui.lab_menu.is_some() {
+            return None;
+        }
+        let proposal = self.ui.lab.proposal()?;
+        let candidate = |idx: usize| -> Option<(String, Bounds<Pixels>)> {
+            let item = proposal.items.get(idx)?;
+            let reason = proposal.item_reason(idx)?;
+            let anchor = self
+                .editor
+                .read(cx)
+                .range_rects(item.suggestion.range.clone())
+                .into_iter()
+                .next()?;
+            Some((reason, anchor))
+        };
+        if let Some(idx) = self.lab_hovered_mark
+            && let Some(found) = candidate(idx)
+        {
+            return Some(found);
+        }
+        if let LabPhase::Walking { step, .. } = &self.ui.lab
+            && let Some(found) = candidate(*step)
+        {
+            return Some(found);
+        }
+        if let Some(idx) = self.lab_caret_item(cx)
+            && let Some(found) = candidate(idx)
+        {
+            return Some(found);
+        }
+        None
     }
 
     /// Walking keys reach the pass from wherever focus is in the page (`LAB_WALK` keymap).
@@ -476,14 +695,15 @@ impl AppWindow {
     pub(crate) fn sync_lab_views(&mut self, cx: &mut App) {
         let palette = crate::chrome::palette_from_theme(self.prefs.current_theme());
         let menu = self.ui.lab_menu.clone();
-        let model = LabCardModel::from_phase(&self.ui.lab);
+        let focused = self.lab_caret_item(cx);
+        let model = LabCardModel::from_phase_with_focus(&self.ui.lab, focused);
         let prefs = self.prefs.clone();
         let instant = self.app.is_smoke;
         self.lab_menu_view.update(cx, |v, cx| {
             v.sync(menu.as_ref(), &prefs, &palette, instant, cx)
         });
         self.lab_card_view
-            .update(cx, |v, cx| v.sync(model, &prefs, &palette, cx));
+            .update(cx, |v, cx| v.sync(model, &prefs, &palette, instant, cx));
     }
 
     pub(crate) fn scan_look_config(&self) -> ScanLookConfig {

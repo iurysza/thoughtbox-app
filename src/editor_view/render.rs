@@ -1012,6 +1012,9 @@ impl Render for EditorView {
                                 this.anchor = Some(i);
                             }
                             this.drag = DragMode::Char;
+                            this.lab_click_pos = (!e.modifiers.shift
+                                && matches!(this.opts.lab, EditorLabView::Marks { .. }))
+                            .then_some(e.position);
                         }
                     }
                     if this.opts.active_panel_vid.is_some()
@@ -1025,8 +1028,14 @@ impl Render for EditorView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    let click_pos = (!this.drag_moved).then_some(this.lab_click_pos).flatten();
                     this.stop_drag_autoscroll();
+                    if let Some(pos) = click_pos
+                        && let Some((_, offset)) = this.hit_lab_item_at(pos)
+                    {
+                        cx.emit(EditorViewEvent::ClickedLabPassage { offset });
+                    }
                 }),
             )
             .on_mouse_up_out(

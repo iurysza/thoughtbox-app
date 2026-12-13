@@ -526,6 +526,48 @@ impl LabProposal {
         })
     }
 
+    /// Item overlapped by `selection` (or holding `selection.start` when collapsed).
+    pub fn item_for_selection(&self, selection: &Range<usize>) -> Option<usize> {
+        if selection.is_empty() {
+            self.item_at(selection.start)
+        } else {
+            self.items
+                .iter()
+                .position(|i| i.suggestion.range == *selection)
+                .or_else(|| {
+                    self.items.iter().position(|i| {
+                        i.suggestion.range.start < selection.end
+                            && selection.start < i.suggestion.range.end
+                    })
+                })
+        }
+    }
+
+    /// Human-readable reason or fix preview for item `idx`.
+    /// - Typos: `"<original> → <replacement>"` (plus `" · <reason>"` when present).
+    /// - Marks: the mark's reason (if non-empty).
+    /// - Trim: the item's reason if non-empty.
+    pub fn item_reason(&self, idx: usize) -> Option<String> {
+        let item = self.items.get(idx)?;
+        match self.kind.family() {
+            LabFamily::Typos => {
+                let under = self
+                    .text
+                    .get(item.suggestion.range.clone())
+                    .unwrap_or_default();
+                let mut line = format!("{under} \u{2192} {}", item.suggestion.replacement);
+                if !item.suggestion.reason.is_empty() {
+                    line.push_str(" \u{b7} ");
+                    line.push_str(&item.suggestion.reason);
+                }
+                Some(line)
+            }
+            LabFamily::Marks | LabFamily::Trim => {
+                (!item.suggestion.reason.is_empty()).then(|| item.suggestion.reason.clone())
+            }
+        }
+    }
+
     /// Ranges a Ghost all would ghost.
     pub fn ghost_ranges(&self) -> Vec<Range<usize>> {
         self.items
@@ -597,20 +639,27 @@ pub enum WalkCommand {
     Ghost,
     Revive,
     Next,
+    Prev,
     Cancel,
     Fix,
     Keep,
+    Dismiss,
 }
 
 impl WalkCommand {
     pub fn from_key(key: &str, family: LabFamily) -> Option<Self> {
-        match (family, key) {
+        match key.to_ascii_lowercase().as_str() {
+            "n" => return Some(Self::Next),
+            "p" => return Some(Self::Prev),
+            _ => {}
+        }
+        match (family, key.to_ascii_lowercase().as_str()) {
             (LabFamily::Trim, "g") => Some(Self::Ghost),
             (LabFamily::Trim, "r") => Some(Self::Revive),
-            (LabFamily::Trim, "n") => Some(Self::Next),
             (LabFamily::Trim, "c") => Some(Self::Cancel),
             (LabFamily::Typos, "f") => Some(Self::Fix),
             (LabFamily::Typos, "k") => Some(Self::Keep),
+            (LabFamily::Marks, "d") => Some(Self::Dismiss),
             _ => None,
         }
     }
@@ -689,19 +738,29 @@ impl LabPhase {
         fx
     }
 
-    /// Walk through (`walk()`): proposal → walking at step 0.
+    /// Walk through (`walk()`): proposal → walking at step 0 (Trim, Typos, and Marks).
     pub fn walk(&mut self) -> LabEffect {
+        self.walk_at(true)
+    }
+
+    /// Walk through starting on the last item (`p` from proposal).
+    pub fn walk_last(&mut self) -> LabEffect {
+        self.walk_at(false)
+    }
+
+    fn walk_at(&mut self, first: bool) -> LabEffect {
         let Self::Proposal(p) = self else {
             return LabEffect::None;
         };
-        if p.items.is_empty() || p.kind.family() == LabFamily::Marks {
+        if p.items.is_empty() {
             return LabEffect::None;
         }
         let mut proposal = p.clone();
         proposal.order_len = proposal.items.len();
-        let first = proposal.items[0].suggestion.range.clone();
-        *self = Self::Walking { proposal, step: 0 };
-        LabEffect::Reveal(first)
+        let step = if first { 0 } else { proposal.items.len() - 1 };
+        let target = proposal.items[step].suggestion.range.clone();
+        *self = Self::Walking { proposal, step };
+        LabEffect::Reveal(target)
     }
 
     /// Current walk step as `(position, total)` for the card (1-based position).
@@ -711,11 +770,33 @@ impl LabPhase {
         };
         Some(match proposal.kind.family() {
             LabFamily::Typos => (
-                proposal.order_len - proposal.items.len() + step + 1,
+                (proposal.order_len.saturating_sub(proposal.items.len()) + step + 1)
+                    .min(proposal.order_len),
                 proposal.order_len,
             ),
             _ => (step + 1, proposal.items.len()),
         })
+    }
+
+    /// Cycles the active walking step forward (`delta = 1`) or backward (`delta = -1`),
+    /// wrapping cleanly across all pass types (Trim, Typos, and Marks).
+    pub fn step_nav(&mut self, forward: bool) -> LabEffect {
+        let Self::Walking { proposal, step } = self else {
+            return LabEffect::None;
+        };
+        let len = proposal.items.len();
+        if len == 0 {
+            *self = Self::Closed;
+            return LabEffect::None;
+        }
+        *step = if forward {
+            (*step + 1) % len
+        } else if *step == 0 {
+            len - 1
+        } else {
+            *step - 1
+        };
+        LabEffect::Reveal(proposal.items[*step].suggestion.range.clone())
     }
 
     /// Trim walk decisions (`choose()`).
@@ -726,9 +807,14 @@ impl LabPhase {
         if proposal.kind.family() != LabFamily::Trim {
             return LabEffect::None;
         }
-        if cmd == WalkCommand::Cancel {
-            *self = Self::Closed;
-            return LabEffect::None;
+        match cmd {
+            WalkCommand::Cancel => {
+                *self = Self::Closed;
+                return LabEffect::None;
+            }
+            WalkCommand::Next => return self.step_nav(true),
+            WalkCommand::Prev => return self.step_nav(false),
+            _ => {}
         }
         let Some(item) = proposal.items.get_mut(*step) else {
             return LabEffect::None;
@@ -757,7 +843,8 @@ impl LabPhase {
         }
     }
 
-    /// Typo walk decision (`decide()`): returns the fix to apply when fixing.
+    /// Typo walk decision (`decide()`): returns the fix to apply when fixing,
+    /// keeps/drops the item, or cycles with `Next`/`Prev`.
     pub fn decide(&mut self, cmd: WalkCommand) -> LabEffect {
         let Self::Walking { proposal, step } = self else {
             return LabEffect::None;
@@ -765,12 +852,37 @@ impl LabPhase {
         if proposal.kind.family() != LabFamily::Typos {
             return LabEffect::None;
         }
+        match cmd {
+            WalkCommand::Next => return self.step_nav(true),
+            WalkCommand::Prev => return self.step_nav(false),
+            _ => {}
+        }
         let Some(item) = proposal.items.get(*step) else {
             return LabEffect::None;
         };
         match cmd {
             WalkCommand::Fix => LabEffect::Apply(vec![item.suggestion.clone()]),
             WalkCommand::Keep => {
+                let idx = *step;
+                self.drop_item(idx, None);
+                self.reveal_current()
+            }
+            _ => LabEffect::None,
+        }
+    }
+
+    /// Marks walk actions: cycle with `Next`/`Prev` or `Dismiss` the active mark.
+    pub fn walk_mark(&mut self, cmd: WalkCommand) -> LabEffect {
+        let Self::Walking { proposal, step } = self else {
+            return LabEffect::None;
+        };
+        if proposal.kind.family() != LabFamily::Marks {
+            return LabEffect::None;
+        }
+        match cmd {
+            WalkCommand::Next => self.step_nav(true),
+            WalkCommand::Prev => self.step_nav(false),
+            WalkCommand::Dismiss => {
                 let idx = *step;
                 self.drop_item(idx, None);
                 self.reveal_current()
@@ -792,9 +904,13 @@ impl LabPhase {
                 proposal.drop_item(idx, applied);
                 if proposal.items.is_empty() {
                     *self = Self::Closed;
-                } else if *step >= proposal.items.len() {
-                    let p = proposal.clone();
-                    *self = Self::Proposal(p);
+                } else {
+                    if idx < *step {
+                        *step = step.saturating_sub(1);
+                    }
+                    if *step >= proposal.items.len() {
+                        *step %= proposal.items.len();
+                    }
                 }
             }
             _ => {}
@@ -816,22 +932,27 @@ impl LabPhase {
         self.reveal_current()
     }
 
-    /// Click on a passage in proposal mode: trim toggles revive, typos keep the original,
-    /// marks dismiss.
+    /// Click on a passage in proposal or walking mode: trim toggles revive, typos keep the
+    /// original, marks dismiss.
     pub fn click(&mut self, offset: usize) -> bool {
-        let Self::Proposal(p) = self else {
-            return false;
-        };
-        let Some(idx) = p.item_at(offset) else {
-            return false;
-        };
-        match p.kind.family() {
-            LabFamily::Trim => {
-                let item = &mut p.items[idx];
-                item.decision = match item.decision {
-                    CutDecision::Revived => CutDecision::Proposed,
-                    _ => CutDecision::Revived,
+        let (family, idx) = match self {
+            Self::Proposal(p) | Self::Walking { proposal: p, .. } => {
+                let Some(idx) = p.item_at(offset) else {
+                    return false;
                 };
+                (p.kind.family(), idx)
+            }
+            _ => return false,
+        };
+        match family {
+            LabFamily::Trim => {
+                if let Self::Proposal(p) | Self::Walking { proposal: p, .. } = self {
+                    let item = &mut p.items[idx];
+                    item.decision = match item.decision {
+                        CutDecision::Revived => CutDecision::Proposed,
+                        _ => CutDecision::Revived,
+                    };
+                }
             }
             LabFamily::Typos | LabFamily::Marks => self.drop_item(idx, None),
         }
@@ -847,295 +968,6 @@ impl LabPhase {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Card view model
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LabCardPhase {
-    Reading,
-    Proposal,
-    Walking,
-    Failed,
-}
-
-/// One card button: label plus key badge.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardAction {
-    pub label: &'static str,
-    pub badge: &'static str,
-    pub action: CardActionKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CardActionKind {
-    ApplyAll,
-    Walk,
-    Dismiss,
-    Summarize,
-    Step(WalkCommand),
-}
-
-/// Everything the card shows (`report()` in `lab.ts`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabCardModel {
-    pub phase: LabCardPhase,
-    pub kind: LabKind,
-    pub name: String,
-    pub state_text: String,
-    pub hint_text: String,
-    pub actions: Vec<CardAction>,
-    pub step: Option<(usize, usize)>,
-    pub scoped: bool,
-}
-
-const fn act(label: &'static str, badge: &'static str, action: CardActionKind) -> CardAction {
-    CardAction {
-        label,
-        badge,
-        action,
-    }
-}
-
-const ESC: &str = "Esc";
-const APPLY: &str = "\u{2318}\u{21b5}";
-const WALK: &str = "\u{21e7}\u{2318}\u{21b5}";
-
-fn percent_change(before: usize, after: usize) -> i64 {
-    if before == 0 {
-        return 0;
-    }
-    let p = ((after as f64 - before as f64) / before as f64 * 100.0).round() as i64;
-    if p == 0 { 0 } else { p }
-}
-
-impl LabCardModel {
-    pub fn from_phase(phase: &LabPhase) -> Option<Self> {
-        let kind = phase.kind()?;
-        let family = kind.family();
-        let name = kind.label().to_string();
-        let hint = family_hint(family).to_string();
-        let model = |card_phase, state_text: String, hint_text: String, actions, scoped| {
-            Some(Self {
-                phase: card_phase,
-                kind,
-                name: name.clone(),
-                state_text,
-                hint_text,
-                actions,
-                step: phase.step(),
-                scoped,
-            })
-        };
-        match phase {
-            LabPhase::Closed => None,
-            LabPhase::Reading { scope, .. } => {
-                let actions = match family {
-                    LabFamily::Trim => vec![
-                        act("Ghost all", APPLY, CardActionKind::ApplyAll),
-                        act("Cancel", ESC, CardActionKind::Dismiss),
-                    ],
-                    _ => vec![act("Done", ESC, CardActionKind::Dismiss)],
-                };
-                model(
-                    LabCardPhase::Reading,
-                    "Reading\u{2026}".into(),
-                    hint,
-                    actions,
-                    scope.is_some(),
-                )
-            }
-            LabPhase::Failed { reason, .. } => model(
-                LabCardPhase::Failed,
-                String::new(),
-                reason.clone(),
-                vec![act("Done", ESC, CardActionKind::Dismiss)],
-                false,
-            ),
-            LabPhase::Proposal(p) => {
-                let (state, actions) = match family {
-                    LabFamily::Trim => {
-                        let (before, after) = p.trim_counts();
-                        let pct = percent_change(before, after)
-                            .to_string()
-                            .replace('-', "\u{2212}");
-                        (
-                            format!("{before} \u{2192} {after} words \u{b7} {pct}%"),
-                            vec![
-                                act("Ghost all", APPLY, CardActionKind::ApplyAll),
-                                act("Walk through", WALK, CardActionKind::Walk),
-                                act("Cancel", ESC, CardActionKind::Dismiss),
-                            ],
-                        )
-                    }
-                    LabFamily::Typos => (
-                        format!("{} found", p.items.len()),
-                        vec![
-                            act("Fix all", APPLY, CardActionKind::ApplyAll),
-                            act("Walk through", WALK, CardActionKind::Walk),
-                            act("Done", ESC, CardActionKind::Dismiss),
-                        ],
-                    ),
-                    LabFamily::Marks => (
-                        format!("{} marked", p.items.len()),
-                        vec![act("Done", ESC, CardActionKind::Dismiss)],
-                    ),
-                };
-                model(
-                    LabCardPhase::Proposal,
-                    state,
-                    hint,
-                    actions,
-                    p.scope.is_some(),
-                )
-            }
-            LabPhase::Walking { proposal, step } => {
-                let (pos, total) = phase.step().unwrap_or((step + 1, proposal.items.len()));
-                let (hint_text, actions) = match family {
-                    LabFamily::Typos => {
-                        let line = proposal.items.get(*step).map_or(hint.clone(), |item| {
-                            let under = proposal
-                                .text
-                                .get(item.suggestion.range.clone())
-                                .unwrap_or_default();
-                            let reason = if item.suggestion.reason.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" \u{b7} {}", item.suggestion.reason)
-                            };
-                            format!("{under} \u{2192} {}{reason}", item.suggestion.replacement)
-                        });
-                        (
-                            line,
-                            vec![
-                                act("Fix", "f", CardActionKind::Step(WalkCommand::Fix)),
-                                act("Keep", "k", CardActionKind::Step(WalkCommand::Keep)),
-                                act("Stop", ESC, CardActionKind::Summarize),
-                            ],
-                        )
-                    }
-                    _ => (
-                        hint,
-                        vec![
-                            act("Ghost", "g", CardActionKind::Step(WalkCommand::Ghost)),
-                            act("Revive", "r", CardActionKind::Step(WalkCommand::Revive)),
-                            act("Next", "n", CardActionKind::Step(WalkCommand::Next)),
-                            act("Cancel", "c", CardActionKind::Step(WalkCommand::Cancel)),
-                        ],
-                    ),
-                };
-                model(
-                    LabCardPhase::Walking,
-                    format!("{pos} of {total}"),
-                    hint_text,
-                    actions,
-                    proposal.scope.is_some(),
-                )
-            }
-        }
-    }
-
-    /// Card width (`cardWidth()` for trim proposals, CSS default otherwise).
-    pub fn width(&self) -> f32 {
-        match (self.kind.family(), self.phase) {
-            (LabFamily::Trim, LabCardPhase::Proposal | LabCardPhase::Walking) => {
-                601.5 + 7.0 * (self.name.chars().count() as f32 - 11.0)
-            }
-            _ => 0.0,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Snapshots (public test seam)
-// ---------------------------------------------------------------------------
-
-/// Plain-data view of the open Lab menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabMenuSnapshot {
-    pub zone: LabMenuZone,
-    pub index: usize,
-    pub pending_level: usize,
-    pub scope: Option<LabScopeChoice>,
-    pub rows: Vec<String>,
-    pub levels: Vec<String>,
-}
-
-impl LabMenuSnapshot {
-    pub fn of(menu: &LabMenu) -> Self {
-        Self {
-            zone: menu.zone,
-            index: menu.index,
-            pending_level: menu.pending_level,
-            scope: menu.scope.choice(),
-            rows: LabMenu::row_labels(),
-            levels: LabMenu::level_labels(),
-        }
-    }
-}
-
-/// Plain-data view of the Lab pass card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabCardSnapshot {
-    pub phase: LabCardPhase,
-    pub kind: String,
-    pub name: String,
-    pub state_text: String,
-    pub hint_text: String,
-    pub actions: Vec<String>,
-    pub step: Option<(usize, usize)>,
-}
-
-impl LabCardSnapshot {
-    pub fn of(card: &LabCardModel) -> Self {
-        Self {
-            phase: card.phase,
-            kind: card.kind.id().to_string(),
-            name: card.name.clone(),
-            state_text: card.state_text.clone(),
-            hint_text: card.hint_text.clone(),
-            actions: card.actions.iter().map(|a| a.label.to_string()).collect(),
-            step: card.step,
-        }
-    }
-}
-
-/// Lab motion state for tests (`lab.css` transitions, `fx/scan-shader.ts`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LabMotion {
-    pub menu_animating: bool,
-    pub card_animating: bool,
-    pub scan_active: bool,
-    pub scan_style: crate::prefs::ScanStyle,
-    pub scan_strength: crate::prefs::ScanStrength,
-    pub scan_speed: crate::prefs::ScanSpeed,
-    pub scan_y: Option<f32>,
-}
-
-/// One sweep of the scan over `height` pixels (`sweepPlan`), in seconds.
-pub fn sweep_secs(speed: crate::prefs::ScanSpeed, height: f32) -> f32 {
-    let (lo, hi) = speed.bounds_secs();
-    (height.max(1.0) / speed.px_per_sec()).clamp(lo, hi)
-}
-
-/// Sweep position 0..=1 at `elapsed` seconds: top to bottom, eased, then again.
-pub fn sweep_progress(speed: crate::prefs::ScanSpeed, height: f32, elapsed: f32) -> f32 {
-    let period = sweep_secs(speed, height);
-    let t = (elapsed.max(0.0) % period) / period;
-    crate::anim::Easing::EaseInOut.apply(t)
-}
-
-/// Offline result for a pass (used live after the scan and by `--lab` smoke captures).
-pub fn offline_suggestions(
-    text: &str,
-    kind: LabKind,
-    scope: Option<Range<usize>>,
-) -> Vec<Suggestion> {
-    match kind {
-        LabKind::Trim(level) => studio::trim(text, level.percent(), scope),
-        _ => match scope {
-            Some(r) => studio::scoped_suggestions(text, kind.id(), r),
-            None => studio::suggestions(text, kind.id()),
-        },
-    }
-}
+#[path = "lab_card.rs"]
+mod card_model;
+pub use card_model::*;

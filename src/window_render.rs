@@ -170,6 +170,7 @@ impl Render for AppWindow {
 
         let mut root = design::focus::root(div().relative().size_full().overflow_hidden().bg(bg))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
+                this.update_lab_hover(e.position, e.dragging(), cx);
                 let now = cx.background_executor().now();
                 let viewport = w.viewport_size();
                 let reduced_motion =
@@ -609,7 +610,19 @@ impl Render for AppWindow {
             ));
         }
 
-        // LAYER 3 (z-30): Lab pass card and passive Lab menu (`Cmd+K`).
+        // LAYER 3 (z-30): Lab reason tooltip, Lab pass card and passive Lab menu (`Cmd+K`).
+        if let Some((reason, anchor)) = self.active_lab_tip(cx)
+            && let Some(tip) = crate::ui::lab::lab_tip_view(
+                &reason,
+                anchor,
+                viewport,
+                self.lab_card_view.read(cx).painted_top(),
+                &palette,
+                self.prefs.ui_scale,
+            )
+        {
+            root = root.child(tip);
+        }
         root = root
             .child(self.lab_card_view.clone())
             .child(self.lab_menu_view.clone());
