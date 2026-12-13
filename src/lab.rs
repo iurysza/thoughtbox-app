@@ -19,10 +19,9 @@ pub const GUIDE_LABEL: &str = "The Lab guide…";
 /// Note shown beside the guide row.
 pub const GUIDE_NOTE: &str = "Overview";
 /// The guide card's Trim entry (`TRIMS_ABOUT`, `lab.ts:197`).
-pub const TRIMS_ABOUT: &str = "Fades passages to cut roughly 10%, 20%, 30%, or 50%. Click faded text to revive, or Ghost all to apply.";
+pub const TRIMS_ABOUT: &str = "Fades passages you can spare, from 10% to 50% of your draft. Click any faded passage to revive it, or select Ghost all to apply.";
 /// The guide card's closing callout (`GUIDE_NOTE`, `lab.ts:198`).
-pub const GUIDE_CALLOUT: &str =
-    "Never rewrites your prose. Marks and trims only; typo fixes ask first.";
+pub const GUIDE_CALLOUT: &str = "The Lab never rewrites your prose. It only marks and trims, and every typo fix waits for your approval.";
 
 /// The guide card's sections in order: `(title, [(label, about)])` (`lab.ts:573-615`).
 pub fn guide_sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
@@ -33,11 +32,11 @@ pub fn guide_sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
             .map(|k| (k.label().to_string(), k.about()))
             .collect()
     };
-    let trims = format!(
-        "{} to {}",
-        TrimLevel::Slight.label(),
-        TrimLevel::Half.label()
-    );
+    let trims = TrimLevel::ALL
+        .iter()
+        .map(|l| l.label())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
     vec![
         ("Proofread", ideas(false)),
         ("Mark", ideas(true)),
@@ -162,13 +161,17 @@ impl LabKind {
     pub const fn about(self) -> &'static str {
         match self {
             Self::Typos => {
-                "Catches misspellings, repeated words, and punctuation slips. Review each fix before applying."
+                "Catches misspellings, doubled words and punctuation slips. You review every fix before anything changes."
             }
-            Self::Weak => "Flags low-value or repetitive sentences.",
-            Self::Long => "Flags dense sentences where readers may lose the thread.",
-            Self::Convoluted => "Flags tangled phrasing that hides a simple point.",
-            Self::Tone => "Flags words stiffer or more casual than the surrounding text.",
-            Self::Filler => "Flags softeners and padding that add no meaning.",
+            Self::Weak => {
+                "Highlights sentences that repeat an earlier idea or carry little weight."
+            }
+            Self::Long => "Finds sprawling sentences where readers can lose the thread.",
+            Self::Convoluted => "Shows where tangled phrasing gets in the way of a clear point.",
+            Self::Tone => {
+                "Spots words that read stiffer or more casual than the rest of the piece."
+            }
+            Self::Filler => "Calls out softeners and padding you can cut without losing meaning.",
             Self::Trim(_) => TRIMS_ABOUT,
         }
     }
@@ -338,6 +341,8 @@ pub const MENU_PASS_COMMANDS: [&str; 7] = [
 
 pub const MENU_ROW_COUNT: usize = 1 + LabKind::IDEAS.len();
 pub const MENU_LEVEL_COUNT: usize = 1 + TrimLevel::ALL.len();
+/// Row highlighted when The Lab menu opens ("Fix punctuation and typos").
+pub const DEFAULT_MENU_ROW: usize = 1;
 
 fn wrap(value: isize, count: usize) -> usize {
     let c = count as isize;
@@ -348,7 +353,7 @@ impl LabMenu {
     pub fn open(pending_level: usize, scope: MenuScope, restore: Range<usize>) -> Self {
         Self {
             zone: LabMenuZone::Row,
-            index: 0,
+            index: DEFAULT_MENU_ROW,
             pending_level,
             scope,
             restore,

@@ -1929,6 +1929,86 @@ fn finding2_cmd_k_opens_passive_lab_without_auto_trim_and_esc_closes(cx: &mut Te
     );
 }
 
+/// Opening The Lab menu (via `Cmd+K` or clicking the bottom LAB pill) highlights
+/// "Fix punctuation and typos" by default so `Enter` runs it right away, while Up/Down
+/// and pointer motion move cleanly from there.
+#[gpui::test]
+fn lab_menu_opens_on_fix_punctuation_and_typos_and_runs_on_enter(cx: &mut TestAppContext) {
+    use thoughtbox::lab::{DEFAULT_MENU_ROW, LabKind, LabMenuZone, MenuChoice};
+
+    let body = "# Notes\n\nThe best ideas show up on long runs, not at the desk.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    // 1. Opening via Cmd+K selects "Fix punctuation and typos" (row 1).
+    vcx.simulate_keystrokes("cmd-k");
+    let opened = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("Cmd+K must open The Lab menu");
+    assert_eq!(opened.zone, LabMenuZone::Row);
+    assert_eq!(opened.index, DEFAULT_MENU_ROW);
+    assert_eq!(opened.current_choice(), MenuChoice::Idea(LabKind::Typos));
+
+    // 2. Arrow Down moves to "Mark the weakest sentences"; Arrow Up returns to Typos then Guide.
+    vcx.simulate_keystrokes("down");
+    let down = snap(&mut vcx, handle).lab_menu.expect("menu stays open");
+    assert_eq!(down.index, DEFAULT_MENU_ROW + 1);
+    assert_eq!(down.current_choice(), MenuChoice::Idea(LabKind::Weak));
+    vcx.simulate_keystrokes("up up");
+    let up = snap(&mut vcx, handle).lab_menu.expect("menu stays open");
+    assert_eq!(up.index, 0);
+    assert_eq!(up.current_choice(), MenuChoice::Guide);
+
+    // 3. Closing and reopening resets cleanly back to "Fix punctuation and typos".
+    vcx.simulate_keystrokes("escape cmd-k");
+    let reopened = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("Cmd+K must reopen The Lab menu");
+    assert_eq!(reopened.zone, LabMenuZone::Row);
+    assert_eq!(reopened.index, DEFAULT_MENU_ROW);
+    assert_eq!(reopened.current_choice(), MenuChoice::Idea(LabKind::Typos));
+
+    // 4. Pressing Enter immediately runs "Fix punctuation and typos".
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let after_enter = snap(&mut vcx, handle);
+    assert!(after_enter.lab_menu.is_none());
+    assert_eq!(
+        after_enter.lab,
+        LabPhase::Reading {
+            kind: LabKind::Typos,
+            scope: None,
+        },
+        "Enter on freshly opened Lab menu must start Fix punctuation and typos"
+    );
+
+    // 5. Dismiss pass, then click the bottom LAB pill (`1280x807` window, centered at bottom):
+    //    stationary cursor over the bottom trim-level strip must NOT steal initial selection
+    //    from "Fix punctuation and typos".
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    let lab_pill = point(px(640.0), px(781.0));
+    click_at(&mut vcx, lab_pill, 1, Modifiers::none());
+    let via_pill = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("clicking LAB pill must open The Lab menu");
+    assert_eq!(via_pill.zone, LabMenuZone::Row);
+    assert_eq!(via_pill.index, DEFAULT_MENU_ROW);
+    assert_eq!(via_pill.current_choice(), MenuChoice::Idea(LabKind::Typos));
+
+    // 6. Actively moving the pointer onto another row updates selection cleanly.
+    //    Lab menu panel is 620px wide centered at bottom=13px; row 2 sits ~205px from bottom.
+    vcx.simulate_mouse_move(point(px(640.0), px(570.0)), None, Modifiers::none());
+    vcx.run_until_parked();
+    let hovered = snap(&mut vcx, handle)
+        .lab_menu
+        .expect("menu remains open on pointer hover");
+    assert_eq!(hovered.zone, LabMenuZone::Row);
+    assert_ne!(
+        hovered.index, DEFAULT_MENU_ROW,
+        "moving pointer to another row should move selection cleanly"
+    );
+}
+
 /// `lab.ts:568-570`: Return on 'The Lab guide…' opens the guide card (`cards.open('lab-guide')`),
 /// never a status toast; Esc closes it and focus goes back to the editor.
 #[gpui::test]
@@ -1938,7 +2018,7 @@ fn lab_guide_row_opens_guide_card_and_esc_closes(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("cmd-k");
     assert!(snap(&mut vcx, handle).lab_menu.is_some());
-    vcx.simulate_keystrokes("enter");
+    vcx.simulate_keystrokes("up enter");
     vcx.run_until_parked();
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.overlay, ActiveOverlay::LabGuide);

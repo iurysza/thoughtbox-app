@@ -49,6 +49,9 @@ pub struct LabMenuView {
     shown: Option<LabMenu>,
     open: bool,
     anim: Tween,
+    /// Last pointer position seen while open; seeded on first render so a stationary cursor
+    /// (such as right after clicking the bottom LAB pill) never steals the initial selection.
+    pointer: Option<Point<Pixels>>,
 }
 
 impl EventEmitter<LabMenuEvent> for LabMenuView {}
@@ -62,6 +65,7 @@ impl LabMenuView {
             shown: None,
             open: false,
             anim: Tween::settled_at(0.0, cx.background_executor().now()),
+            pointer: None,
         }
     }
 
@@ -92,6 +96,7 @@ impl LabMenuView {
         }
         if next_open != self.open {
             self.open = next_open;
+            self.pointer = None;
             let (target, dur) = match (next_open, reduced(prefs)) {
                 (_, true) => (f32::from(u8::from(next_open)), MENU_REDUCED),
                 (true, false) => (1.0, MENU_IN),
@@ -203,6 +208,9 @@ impl Render for LabMenuView {
         let Some(menu) = self.shown.clone().filter(|_| self.open || t > 0.001) else {
             return div().into_any_element();
         };
+        if self.open && self.pointer.is_none() {
+            self.pointer = Some(w.mouse_position());
+        }
         let p = self.palette;
         let scale = ui_scale(&self.prefs);
         let width = (MENU_WIDTH * scale.max(1.0)).min(f32::from(w.viewport_size().width) - 32.0);
@@ -240,8 +248,16 @@ impl Render for LabMenuView {
                             .child(n),
                     )
                 })
-                .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-                    if *hovered {
+                .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                    if !this.open || this.pointer == Some(e.position) {
+                        return;
+                    }
+                    this.pointer = Some(e.position);
+                    if this
+                        .shown
+                        .as_ref()
+                        .is_none_or(|m| m.zone != LabMenuZone::Row || m.index != i)
+                    {
                         cx.emit(LabMenuEvent::HoverRow(i));
                     }
                 }))
@@ -343,8 +359,16 @@ impl Render for LabMenuView {
                                 .child(a),
                         )
                     })
-                    .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-                        if *hovered {
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        if !this.open || this.pointer == Some(e.position) {
+                            return;
+                        }
+                        this.pointer = Some(e.position);
+                        if this
+                            .shown
+                            .as_ref()
+                            .is_none_or(|m| m.zone != LabMenuZone::Level || m.index != i)
+                        {
                             cx.emit(LabMenuEvent::HoverLevel(i));
                         }
                     }))

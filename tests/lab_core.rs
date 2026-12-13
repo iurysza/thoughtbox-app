@@ -38,28 +38,44 @@ fn guide_card_sections_match_original() {
     assert_eq!(sections[0].1[0].0, "Fix punctuation and typos");
     assert_eq!(
         sections[0].1[0].1,
-        "Catches misspellings, repeated words, and punctuation slips. Review each fix before applying."
+        "Catches misspellings, doubled words and punctuation slips. You review every fix before anything changes."
     );
     assert_eq!(sections[1].1.len(), 5);
+    for (label, about) in &sections[1].1 {
+        assert!(
+            !about.starts_with("Flags "),
+            "Mark description for {label:?} should not use repetitive 'Flags ...' starter: {about:?}"
+        );
+    }
     assert_eq!(
         sections[1].1[4].1,
-        "Flags softeners and padding that add no meaning."
+        "Calls out softeners and padding you can cut without losing meaning."
     );
-    assert_eq!(sections[2].1[0].0, "Slight trim to Cut in half");
+    assert_eq!(
+        sections[2].1[0].0,
+        "Slight trim \u{b7} Tighten more \u{b7} Even sharper \u{b7} Cut in half"
+    );
     assert_eq!(sections[2].1[0].1, TRIMS_ABOUT);
     assert_eq!(
         GUIDE_CALLOUT,
-        "Never rewrites your prose. Marks and trims only; typo fixes ask first."
+        "The Lab never rewrites your prose. It only marks and trims, and every typo fix waits for your approval."
     );
 }
 
 #[test]
 fn menu_rows_and_levels_wrap() {
     let mut m = LabMenu::open(0, MenuScope::NoSelection, 0..0);
+    assert_eq!((m.zone, m.index), (LabMenuZone::Row, DEFAULT_MENU_ROW));
+    assert_eq!(m.current_choice(), MenuChoice::Idea(LabKind::Typos));
+    m.move_row(-1);
+    assert_eq!((m.zone, m.index), (LabMenuZone::Row, 0));
+    assert_eq!(m.current_choice(), MenuChoice::Guide);
     m.move_row(-1);
     assert_eq!((m.zone, m.index), (LabMenuZone::Row, 6));
     m.move_row(1);
     assert_eq!(m.index, 0);
+    m.move_row(1);
+    assert_eq!(m.index, DEFAULT_MENU_ROW);
     m.move_level(-1);
     assert_eq!((m.zone, m.index), (LabMenuZone::Level, 4));
     m.move_level(1);
