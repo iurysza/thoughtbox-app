@@ -862,3 +862,51 @@ fn socket_path_too_long_is_reported() {
             .starts_with("Control socket path exceeds 103 bytes")
     );
 }
+
+#[test]
+fn reviews_saved_in_the_file_are_listed_and_follow_outside_edits() {
+    use editor::review::{Anchor, Kind, ReviewItem, Scope, Status};
+
+    let dir = scratch();
+    let mut doc = editor::Editor::decode(DRAFT);
+    doc.set_reviews(vec![ReviewItem {
+        id: "rsaved".into(),
+        kind: Kind::Suggestion,
+        scope: Scope::Inline,
+        body: "Sharper.".into(),
+        status: Status::Open,
+        created_at: 1,
+        author: Some("agent".into()),
+        suggestion: Some("strong".into()),
+        anchor: Some(Anchor {
+            context_before: "This clear opening feels ".into(),
+            context_after: " and sets a steady rhythm".into(),
+            ..Anchor::new(2, 25, 34, "very good")
+        }),
+    }]);
+    let saved = doc.encode();
+    assert!(saved.contains("\"reviews\":["));
+    let same = dir.join("same.md");
+    fs::write(&same, &saved).unwrap();
+    let moved = dir.join("moved.md");
+    fs::write(
+        &moved,
+        saved.replacen("This clear", "A new first line.\n\nThis clear", 1),
+    )
+    .unwrap();
+    let host = Host::start(
+        &dir.join("control.sock"),
+        &[same.to_str().unwrap(), moved.to_str().unwrap()],
+    );
+
+    let listed = host.json(&["review", "list", "--window", "w1", "--json"]);
+    assert_eq!(listed["reviews"][0]["id"], "rsaved");
+    assert_eq!(listed["reviews"][0]["anchor"]["block"], 2);
+    assert_eq!(listed["counts"]["open"], 1);
+
+    let listed = host.json(&["review", "list", "--window", "w2", "--json"]);
+    let anchor = &listed["reviews"][0]["anchor"];
+    assert_eq!(anchor["block"], 4);
+    assert_eq!(anchor["start"], 25);
+    assert!(anchor.get("detached").is_none(), "{anchor}");
+}

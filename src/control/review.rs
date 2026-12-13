@@ -8,92 +8,11 @@ use editor::BlockKind;
 
 use super::doc::{Block, utf16_len, utf16_offset};
 
-const CONTEXT_CHARS: usize = 24;
+use editor::review::CONTEXT_CHARS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    General,
-    Comment,
-    Suggestion,
-}
-
-impl Kind {
-    pub fn tag(self) -> &'static str {
-        match self {
-            Kind::General => "general",
-            Kind::Comment => "comment",
-            Kind::Suggestion => "suggestion",
-        }
-    }
-
-    fn parse(tag: &str) -> Option<Self> {
-        match tag {
-            "general" => Some(Kind::General),
-            "comment" => Some(Kind::Comment),
-            "suggestion" => Some(Kind::Suggestion),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope {
-    Document,
-    Paragraph,
-    Inline,
-}
-
-impl Scope {
-    pub fn tag(self) -> &'static str {
-        match self {
-            Scope::Document => "document",
-            Scope::Paragraph => "paragraph",
-            Scope::Inline => "inline",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Open,
-    Applied,
-    Resolved,
-}
-
-impl Status {
-    pub fn tag(self) -> &'static str {
-        match self {
-            Status::Open => "open",
-            Status::Applied => "applied",
-            Status::Resolved => "resolved",
-        }
-    }
-}
-
-/// Where an anchored item points. `start` and `end` are UTF-16 offsets in the block text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Anchor {
-    pub block: usize,
-    pub start: usize,
-    pub end: usize,
-    pub quote: String,
-    pub context_before: String,
-    pub context_after: String,
-    pub detached: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReviewItem {
-    pub id: String,
-    pub kind: Kind,
-    pub scope: Scope,
-    pub body: String,
-    pub status: Status,
-    pub created_at: u64,
-    pub author: Option<String>,
-    pub suggestion: Option<String>,
-    pub anchor: Option<Anchor>,
-}
+// The item model, its record form and anchor remapping live in the editor, which saves
+// reviews in the file's `write_on` record and remaps them on every edit.
+pub use editor::review::{Anchor, Kind, ReviewItem, Scope, Status, remap_reviews};
 
 /// A refused review operation: the page's `{ ok: false, code, error, ...details }`.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,51 +37,9 @@ impl Failure {
     }
 }
 
-/// Deterministic FNV-1a 32-bit hash over UTF-16 code units, as 8 hex chars.
-pub fn content_hash(text: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    for unit in text.encode_utf16() {
-        h ^= u32::from(unit);
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    format!("{h:08x}")
-}
-
-impl ReviewItem {
-    pub fn to_json(&self) -> Value {
-        let mut item = Map::new();
-        item.insert("id".into(), json!(self.id));
-        item.insert("kind".into(), json!(self.kind.tag()));
-        item.insert("scope".into(), json!(self.scope.tag()));
-        item.insert("body".into(), json!(self.body));
-        item.insert("status".into(), json!(self.status.tag()));
-        item.insert("createdAt".into(), json!(self.created_at));
-        if let Some(author) = &self.author {
-            item.insert("author".into(), json!(author));
-        }
-        if let Some(suggestion) = &self.suggestion {
-            item.insert("suggestion".into(), json!(suggestion));
-        }
-        if let Some(anchor) = &self.anchor {
-            let mut a = Map::new();
-            a.insert("block".into(), json!(anchor.block));
-            a.insert("start".into(), json!(anchor.start));
-            a.insert("end".into(), json!(anchor.end));
-            a.insert("quote".into(), json!(anchor.quote));
-            a.insert("contentHash".into(), json!(content_hash(&anchor.quote)));
-            if !anchor.context_before.is_empty() {
-                a.insert("contextBefore".into(), json!(anchor.context_before));
-            }
-            if !anchor.context_after.is_empty() {
-                a.insert("contextAfter".into(), json!(anchor.context_after));
-            }
-            if anchor.detached {
-                a.insert("detached".into(), json!(true));
-            }
-            item.insert("anchor".into(), Value::Object(a));
-        }
-        Value::Object(item)
-    }
+/// An item as the CLI prints it: the same object the `write_on` record stores.
+pub fn item_json(item: &ReviewItem) -> Value {
+    serde_json::from_str(&editor::json::stringify(&item.to_json())).unwrap_or(Value::Null)
 }
 
 /// A CLI number as the page reads it: absent or null is `None`, anything that is not a
@@ -292,15 +169,7 @@ pub fn resolve_anchor(
                 format!("Block {index} is blank and cannot be annotated."),
             ));
         }
-        let anchor = Anchor {
-            block: index,
-            start: 0,
-            end: utf16_len(&target.text),
-            quote: target.text.clone(),
-            context_before: String::new(),
-            context_after: String::new(),
-            detached: false,
-        };
+        let anchor = Anchor::new(index, 0, utf16_len(&target.text), target.text.clone());
         return Ok((Scope::Paragraph, anchor));
     };
 
@@ -381,13 +250,14 @@ pub fn resolve_anchor(
     let (index, start, end) = chosen;
     let text = &blocks[index].text;
     let anchor = Anchor {
-        block: index,
-        start: utf16_offset(text, start),
-        end: utf16_offset(text, end),
-        quote: quote.to_string(),
         context_before: tail_units(text, start, CONTEXT_CHARS).to_string(),
         context_after: head_units(text, end, CONTEXT_CHARS).to_string(),
-        detached: false,
+        ..Anchor::new(
+            index,
+            utf16_offset(text, start),
+            utf16_offset(text, end),
+            quote,
+        )
     };
     Ok((Scope::Inline, anchor))
 }
@@ -550,8 +420,8 @@ mod tests {
     #[test]
     fn hash_matches_the_original() {
         // FNV-1a over UTF-16 of "" and "a", as the original computes them.
-        assert_eq!(content_hash(""), "811c9dc5");
-        assert_eq!(content_hash("a"), "e40c292c");
+        assert_eq!(editor::review::content_hash(""), "811c9dc5");
+        assert_eq!(editor::review::content_hash("a"), "e40c292c");
     }
 
     #[test]

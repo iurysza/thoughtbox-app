@@ -36,7 +36,7 @@ fn serialize_matches_the_original() {
             blocks: html_to_blocks(s(st, "html"), None),
             groups: groups_from(st.get("groups").unwrap()),
             overflow: s(st, "overflow").into(),
-            reviews: None,
+            reviews: Vec::new(),
         };
         assert_eq!(
             serialize(&state),

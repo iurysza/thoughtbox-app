@@ -24,6 +24,7 @@ use crate::emphasis::{read_emphasis, reading_of, write_emphasis};
 use crate::json::{self, Json};
 use crate::links::safe_href;
 use crate::model::{Block, BlockKind, Groups, Run, VariantGroup, is_id};
+use crate::review::{self, ReviewItem};
 
 const OVERFLOW_MARK: &str = "<!-- overflow -->";
 const META_OPEN: &str = "<!-- write_on ";
@@ -35,8 +36,8 @@ pub struct DocState {
     pub blocks: Vec<Block>,
     pub groups: Groups,
     pub overflow: String,
-    /// Review notes, kept as they were read (a JSON array), or None.
-    pub reviews: Option<Json>,
+    /// Review comments and suggestions, saved in the `write_on` record.
+    pub reviews: Vec<ReviewItem>,
 }
 
 impl Default for DocState {
@@ -45,7 +46,7 @@ impl Default for DocState {
             blocks: vec![Block::blank()],
             groups: Groups::default(),
             overflow: String::new(),
-            reviews: None,
+            reviews: Vec::new(),
         }
     }
 }
@@ -1010,20 +1011,10 @@ fn groups_in_document_order(blocks: &[Block], groups: &Groups) -> Groups {
 struct Layout {
     blocks: Vec<Block>,
     groups: Groups,
-    reviews: Option<Json>,
+    reviews: Vec<ReviewItem>,
     body: String,
     overflow: String,
     plain: bool,
-}
-
-fn tidy_reviews(reviews: &Option<Json>) -> Option<Json> {
-    match reviews {
-        Some(Json::Array(items)) => {
-            let kept: Vec<Json> = items.iter().filter(|i| i.is_object()).cloned().collect();
-            (!kept.is_empty()).then_some(Json::Array(kept))
-        }
-        _ => None,
-    }
 }
 
 fn layout(state: &DocState, include_reviews: bool) -> Layout {
@@ -1036,9 +1027,9 @@ fn layout(state: &DocState, include_reviews: bool) -> Layout {
     }
     let groups = groups_in_document_order(&blocks, &state.groups);
     let reviews = if include_reviews {
-        tidy_reviews(&state.reviews)
+        review::dedupe(state.reviews.clone())
     } else {
-        None
+        Vec::new()
     };
     let raw_overflow = state.overflow.replace("\r\n", "\n").replace('\r', "\n");
     let overflow = if crate::chars::has_non_space(&raw_overflow) {
@@ -1047,7 +1038,7 @@ fn layout(state: &DocState, include_reviews: bool) -> Layout {
         String::new()
     };
     let has_marks = !groups.is_empty()
-        || reviews.is_some()
+        || !reviews.is_empty()
         || blocks
             .iter()
             .any(|b| b.vid.is_some() || b.runs.iter().any(|r| r.ghost || r.vid.is_some()));
@@ -1137,8 +1128,8 @@ fn parts(state: &DocState, pretty: bool) -> Vec<String> {
             ("html".to_string(), Json::String(blocks_to_html(&blocks))),
             ("groups".to_string(), groups_json(&groups)),
         ];
-        if let Some(r) = reviews {
-            record.push(("reviews".to_string(), r));
+        if !reviews.is_empty() {
+            record.push(("reviews".to_string(), review::reviews_to_json(&reviews)));
         }
         list.push(format!(
             "{META_OPEN}{}{META_CLOSE}",
@@ -1384,14 +1375,14 @@ pub fn parse(file_text: &str) -> ParsedFile {
     };
     let mut blocks = markdown_to_blocks(&text);
     let mut groups = Groups::default();
-    let mut reviews = None;
+    let mut reviews = Vec::new();
     let mut note = damaged.then(|| {
         "The alternatives saved in this file could not be read. The text is intact.".to_string()
     });
     if let Meta::Read(meta) = meta {
         let mut unread = Vec::new();
         let mut recorded = html_to_blocks(&meta.html, Some(&mut unread));
-        let loaded_reviews = tidy_reviews(&meta.reviews);
+        let loaded_reviews = review::tidy_reviews(meta.reviews.as_ref());
         let mut ids: Vec<&String> = Vec::new();
         for b in &recorded {
             for v in std::iter::once(&b.vid)
@@ -1448,7 +1439,7 @@ pub fn parse(file_text: &str) -> ParsedFile {
                     kept_count += 1;
                 }
             }
-            reviews = loaded_reviews;
+            reviews = review::remap_reviews_blocks(&loaded_reviews, &recorded, &blocks);
             note = Some(format!(
                 "The text was changed outside Write On, so it was read as it is now. {kept_count} of {total} alternatives were kept."
             ));

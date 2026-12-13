@@ -8,9 +8,12 @@ use crate::blocks::{self, BlockEdit, Mark, Pos};
 use crate::chars::floor_boundary;
 use crate::format::{self, DocState};
 use crate::history::History;
-use crate::json::Json;
 use crate::model::{Block, BlockKind, Groups, Rng, Scope, VariantGroup, new_id};
-use crate::vim::{self, GoalCol, Motion, Operator, Register, VimRange};
+use crate::review::{self, ReviewItem};
+use crate::vim::{self, GoalCol, Motion, Operator, Register, VimLayout, VimRange};
+
+/// Lines `Ctrl+D` and `Ctrl+U` move when no layout says how tall the page is.
+pub const DEFAULT_HALF_PAGE: usize = 10;
 
 /// How a line shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +118,7 @@ pub struct Editor {
     blocks: Vec<Block>,
     groups: Groups,
     overflow: String,
-    reviews: Option<Json>,
+    reviews: Vec<ReviewItem>,
     text: String,
     starts: Vec<usize>,
     anchor: Pos,
@@ -127,6 +130,10 @@ pub struct Editor {
     vim: VimState,
     register: Option<Register>,
     goal: Option<GoalCol>,
+    /// The x a run of wrapped-line moves keeps to (the original's `goalX`).
+    goal_x: Option<f32>,
+    half_page: usize,
+    autoformat: bool,
     note: Option<String>,
 }
 
@@ -190,7 +197,7 @@ impl Editor {
             blocks,
             groups,
             overflow: state.overflow,
-            reviews: state.reviews,
+            reviews: review::dedupe(state.reviews),
             text: String::new(),
             starts: Vec::new(),
             anchor: Pos::default(),
@@ -202,6 +209,9 @@ impl Editor {
             vim: VimState::default(),
             register: None,
             goal: None,
+            goal_x: None,
+            half_page: DEFAULT_HALF_PAGE,
+            autoformat: true,
             note,
         };
         editor.refresh();
@@ -316,6 +326,20 @@ impl Editor {
 
     pub fn groups(&self) -> &Groups {
         &self.groups
+    }
+
+    /// The review comments and suggestions, anchored to the text as it is now.
+    pub fn reviews(&self) -> &[ReviewItem] {
+        &self.reviews
+    }
+
+    /// Replaces the review items (repeated ids keep their first). Like the original's
+    /// `setReviews`, this is not an undo step. Returns whether anything changed.
+    pub fn set_reviews(&mut self, reviews: Vec<ReviewItem>) -> bool {
+        let next = review::dedupe(reviews);
+        let changed = next != self.reviews;
+        self.reviews = next;
+        changed
     }
 
     pub fn can_undo(&self) -> bool {
@@ -437,6 +461,20 @@ impl Editor {
         self.change(None, true, |d| d.overflow = overflow)
     }
 
+    /// Whether typed Markdown turns into formatting (on by default): see `autoformat`.
+    pub fn set_autoformat(&mut self, on: bool) {
+        self.autoformat = on;
+    }
+
+    pub fn autoformat_enabled(&self) -> bool {
+        self.autoformat
+    }
+
+    /// Lines `Ctrl+D` and `Ctrl+U` move when `key` is used without a layout.
+    pub fn set_vim_half_page(&mut self, lines: usize) {
+        self.half_page = lines.max(1);
+    }
+
     /// Ends the current run of typing, so the next edit is its own undo step.
     pub fn break_undo_group(&mut self) {
         self.history.break_group();
@@ -470,6 +508,9 @@ impl Editor {
                 let now = self.now();
                 self.history.record(self.snapshot(), key, now);
             }
+            if !self.reviews.is_empty() {
+                self.reviews = review::remap_reviews_blocks(&self.reviews, &self.blocks, &blocks);
+            }
             self.blocks = blocks;
             self.groups = groups;
             self.overflow = draft.overflow;
@@ -499,6 +540,7 @@ impl Editor {
             self.history.break_group();
         }
         self.goal = None;
+        self.goal_x = None;
         match self.mode {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine if anchor != head => {
                 let text = self.blocks[head.block.max(anchor.block)].text();
@@ -558,12 +600,24 @@ impl Editor {
         if text.is_empty() {
             return self.delete_selection();
         }
-        let key = if text.contains(['\n', '\r']) {
-            None
-        } else {
-            Some("type")
-        };
-        self.replace(text, key)
+        let typing = !text.contains(['\n', '\r']);
+        let key = typing.then_some("type");
+        let changed = self.replace(text, key);
+        if changed && typing && text.ends_with(crate::autoformat::is_trigger) {
+            self.apply_autoformat();
+        }
+        changed
+    }
+
+    /// Turns the Markdown just typed before the caret into formatting, as its own undo step,
+    /// so one undo brings the typed markers back.
+    fn apply_autoformat(&mut self) -> bool {
+        let (start, end) = self.ordered();
+        if !self.autoformat || start != end {
+            return false;
+        }
+        let edit = crate::autoformat::typed(&self.blocks, start);
+        self.step(None, edit)
     }
 
     /// Pastes `text` over the selection: its own undo step.
@@ -684,6 +738,9 @@ impl Editor {
             self.history.redo(current)
         };
         let Some(state) = entry else { return false };
+        if !self.reviews.is_empty() {
+            self.reviews = review::remap_reviews_blocks(&self.reviews, &self.blocks, &state.blocks);
+        }
         self.blocks = state.blocks;
         self.groups = state.groups;
         self.overflow = state.overflow;
@@ -1053,6 +1110,7 @@ impl Editor {
         }
         self.vim = VimState::default();
         self.goal = None;
+        self.goal_x = None;
         if on {
             self.mode = VimMode::Insert;
             self.enter_normal(false);
@@ -1082,6 +1140,7 @@ impl Editor {
 
     fn enter_normal(&mut self, step_back: bool) {
         self.goal = None;
+        self.goal_x = None;
         let (s, e) = self.ordered();
         let target = if step_back && s == e && s.offset > 0 {
             Pos::new(
@@ -1103,6 +1162,7 @@ impl Editor {
 
     fn enter_insert(&mut self, at: Option<Pos>) {
         self.goal = None;
+        self.goal_x = None;
         if let Some(at) = at {
             let at = self.clamp(at);
             self.anchor = at;
@@ -1243,6 +1303,7 @@ impl Editor {
         let edit = vim::delete_motion_range(&self.blocks, range, for_change, Some(&self.groups));
         self.register = edit.register;
         self.goal = None;
+        self.goal_x = None;
         self.change_blocks(edit.blocks, edit.caret, None);
         if for_change {
             self.enter_insert(None);
@@ -1250,6 +1311,7 @@ impl Editor {
     }
 
     fn run_motion(&mut self, motion: Motion) {
+        self.goal_x = None;
         if matches!(self.mode, VimMode::Visual | VimMode::VisualLine) {
             let n = self.consume_count();
             let vertical = matches!(motion, Motion::Down | Motion::Up);
@@ -1318,6 +1380,7 @@ impl Editor {
                     );
                     self.register = edit.register;
                     self.goal = None;
+                    self.goal_x = None;
                     self.change_blocks(edit.blocks, edit.caret, None);
                     if for_change {
                         self.enter_insert(None);
@@ -1341,7 +1404,104 @@ impl Editor {
         Some((self.current_pos(), n))
     }
 
-    fn normal_key(&mut self, k: Keys, name: &str) -> bool {
+    /// `gj`/`gk`, and `j`/`k` when they follow wrapped lines. Operators and Visual Line mode
+    /// keep whole lines, as in the original.
+    fn run_wrapped(&mut self, down: bool, layout: Option<&mut dyn VimLayout>) {
+        if self.vim.pending_op.is_some() || self.mode == VimMode::VisualLine {
+            self.run_motion(if down { Motion::Down } else { Motion::Up });
+            return;
+        }
+        let n = self.consume_count();
+        self.wrapped_move(down, n, layout);
+    }
+
+    /// `Ctrl+D` / `Ctrl+U`: half a page of wrapped lines down or up, times the count.
+    fn run_page(&mut self, down: bool, layout: Option<&mut dyn VimLayout>) {
+        if self.cancel_pending_op() {
+            return;
+        }
+        let n = self.consume_count().unwrap_or(1);
+        let half = layout
+            .as_ref()
+            .map_or(self.half_page, |l| l.half_page_lines())
+            .max(1);
+        self.wrapped_move(down, Some(half.saturating_mul(n)), layout);
+    }
+
+    fn wrapped_move(&mut self, down: bool, n: Option<usize>, layout: Option<&mut dyn VimLayout>) {
+        let goal = self.goal_x.or(match self.goal {
+            Some(None) => Some(f32::INFINITY),
+            _ => None,
+        });
+        let from = self.current_pos();
+        let blocks = &self.blocks;
+        let (pos, x) = match layout {
+            Some(layout) => {
+                vim::apply_visual_vertical_motion(blocks, from, down, n, goal, &mut |b| {
+                    layout.block_lines(b)
+                })
+            }
+            None => vim::apply_visual_vertical_motion(blocks, from, down, n, goal, &mut |b| {
+                vim::logical_lines(&blocks[b])
+            }),
+        };
+        self.goal_x = Some(x);
+        if matches!(self.mode, VimMode::Visual | VimMode::VisualLine) {
+            self.vim.cursor = pos;
+            self.paint_visual();
+        } else {
+            self.move_to(pos);
+        }
+    }
+
+    /// The count typed so far in Vim normal or visual mode (operator count times motion
+    /// count), without using it up. The app reads it before a wrapped-line move of its own.
+    pub fn vim_count(&self) -> Option<usize> {
+        let a = self.vim.op_count.parse::<usize>().ok();
+        let b = self.vim.count.parse::<usize>().ok();
+        match (a, b) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(1) * b.unwrap_or(1)),
+        }
+    }
+
+    /// Moves the Vim cursor to `byte` in `text()` as a vertical motion would, for an app that
+    /// measures wrapped lines itself: it uses up the count, extends a visual selection, and
+    /// with a pending operator (`dj`, `yk`) acts on the whole lines from the cursor to there.
+    /// Outside normal and visual mode it moves the caret. The kept column stays as it was, so
+    /// the app keeps its own x for a run of moves.
+    pub fn vim_move_to_byte(&mut self, byte: usize) -> bool {
+        let at = self.pos_of(byte);
+        match self.mode {
+            VimMode::Off | VimMode::Insert => {
+                self.history.break_group();
+                self.move_to(at);
+            }
+            VimMode::Visual | VimMode::VisualLine => {
+                self.consume_count();
+                self.vim.cursor = vim::clamp_normal(&self.blocks, at);
+                self.paint_visual();
+            }
+            VimMode::Normal => {
+                let target = vim::clamp_normal(&self.blocks, at);
+                if let Some(op) = self.vim.pending_op {
+                    self.effective_count();
+                    let from = self.current_pos().block;
+                    let range = VimRange::Line {
+                        from: from.min(target.block),
+                        to: from.max(target.block),
+                    };
+                    self.run_operator_on_range(op, Some(range));
+                } else {
+                    self.consume_count();
+                    self.move_to(target);
+                }
+            }
+        }
+        true
+    }
+
+    fn normal_key(&mut self, k: Keys, name: &str, layout: Option<&mut dyn VimLayout>) -> bool {
         let visual = matches!(self.mode, VimMode::Visual | VimMode::VisualLine);
         let plain = !k.ctrl && !k.cmd && !k.alt;
         // Counts.
@@ -1360,8 +1520,21 @@ impl Editor {
                 self.run_motion(Motion::Top);
                 return true;
             }
+            if plain && (name == "j" || name == "k") {
+                self.run_wrapped(name == "j", layout);
+                return true;
+            }
             self.clear_pending();
             return name != "Escape";
+        }
+        if k.ctrl && !k.shift && !k.cmd && !k.alt && (name == "d" || name == "u") {
+            self.run_page(name == "d", layout);
+            return true;
+        }
+        if plain && (name == "j" || name == "k") && layout.as_ref().is_some_and(|l| l.wrapped_jk())
+        {
+            self.run_wrapped(name == "j", layout);
+            return true;
         }
         let motion = if plain {
             match name {
@@ -1471,6 +1644,7 @@ impl Editor {
                     {
                         self.register = edit.register;
                         self.goal = None;
+                        self.goal_x = None;
                         self.change_blocks(edit.blocks, edit.caret, None);
                     }
                 }
@@ -1487,6 +1661,7 @@ impl Editor {
                             &self.groups,
                         );
                         self.goal = None;
+                        self.goal_x = None;
                         self.change_blocks(blocks, caret, Some(groups));
                     }
                 }
@@ -1498,6 +1673,7 @@ impl Editor {
                             }
                         }
                         self.goal = None;
+                        self.goal_x = None;
                     }
                 }
                 _ => return self.has_pending_then_clear(),
@@ -1512,6 +1688,7 @@ impl Editor {
                     }
                 }
                 self.goal = None;
+                self.goal_x = None;
             }
             return true;
         }
@@ -1650,11 +1827,22 @@ impl Editor {
     /// A key press, named like `"a"`, `"Shift+Tab"`, `"Ctrl+N"`, `"Cmd+Shift+Z"`, `"Escape"`,
     /// `"Enter"`, `"Backspace"`, `"Delete"`, `"Left"`. Returns whether the editor used it.
     pub fn key(&mut self, chord: &str) -> bool {
+        self.key_in(chord, None)
+    }
+
+    /// `key`, with the page layout for Vim's wrapped-line motions: `gj`, `gk`, `Ctrl+D`,
+    /// `Ctrl+U`, and `j`/`k` when `layout.wrapped_jk()`. Without a layout (`key`) each block
+    /// is one line and a half page is `set_vim_half_page` lines.
+    pub fn key_with_layout(&mut self, chord: &str, layout: &mut dyn VimLayout) -> bool {
+        self.key_in(chord, Some(layout))
+    }
+
+    fn key_in(&mut self, chord: &str, layout: Option<&mut dyn VimLayout>) -> bool {
         let (k, name) = parse_chord(chord);
         let name = name.as_str();
         match self.mode {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => {
-                return self.normal_key(k, name);
+                return self.normal_key(k, name, layout);
             }
             VimMode::Insert if name == "Escape" && !k.ctrl && !k.cmd => {
                 self.enter_normal(true);

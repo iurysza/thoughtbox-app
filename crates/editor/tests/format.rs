@@ -18,7 +18,7 @@ fn state(html: &str, groups: &str, overflow: &str) -> DocState {
         blocks: html_to_blocks(html, None),
         groups: g,
         overflow: overflow.into(),
-        reviews: None,
+        reviews: Vec::new(),
     }
 }
 

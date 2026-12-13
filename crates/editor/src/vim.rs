@@ -801,6 +801,201 @@ pub fn open_line_above(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
     (next, Pos::new(from.block, 0))
 }
 
+// --- wrapped lines ----------------------------------------------------------------------------
+
+/// One character box on a laid-out line: its UTF-8 byte offset in the block's text and where
+/// it sits across the line, in any unit the layout uses (pixels in the app).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualItem {
+    pub offset: usize,
+    pub left: f32,
+    pub width: f32,
+}
+
+/// One wrapped line of a block as laid out on screen. `left` is where an empty line starts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VisualLine {
+    pub left: f32,
+    pub items: Vec<VisualItem>,
+}
+
+/// A character box with its vertical place, as a layout measures it, for `group_visual_lines`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualBox {
+    pub offset: usize,
+    pub left: f32,
+    pub width: f32,
+    pub top: f32,
+    pub height: f32,
+}
+
+/// The page layout Vim's wrapped-line motions read (`gj`, `gk`, `Ctrl+D`, `Ctrl+U`, and `j`
+/// and `k` when they follow wrapped lines). The app implements it over its text layout.
+pub trait VimLayout {
+    /// The wrapped lines of block `block` as laid out now, top to bottom. Offsets are UTF-8
+    /// bytes into the block's text. An empty list reads as one empty line.
+    fn block_lines(&mut self, block: usize) -> Vec<VisualLine>;
+
+    /// How many lines `Ctrl+D` and `Ctrl+U` move: half the visible page.
+    fn half_page_lines(&self) -> usize;
+
+    /// Whether plain `j` and `k` move by wrapped lines too (the original's Vim visual lines
+    /// setting). Operators and Visual Line mode keep whole lines either way.
+    fn wrapped_jk(&self) -> bool {
+        false
+    }
+}
+
+/// Groups character boxes into lines: a box whose top is within half a line of the previous
+/// line's joins it (the original's `groupVisualLines`).
+pub fn group_visual_lines(items: &[VisualBox]) -> Vec<VisualLine> {
+    if items.is_empty() {
+        return vec![VisualLine::default()];
+    }
+    let mut lines: Vec<(f32, f32, VisualLine)> = Vec::new();
+    for item in items {
+        let entry = VisualItem {
+            offset: item.offset,
+            left: item.left,
+            width: item.width,
+        };
+        match lines.last_mut() {
+            Some((top, height, line))
+                if (item.top - *top).abs() <= height.max(item.height) * 0.5 =>
+            {
+                line.items.push(entry);
+            }
+            _ => lines.push((
+                item.top,
+                item.height,
+                VisualLine {
+                    left: item.left,
+                    items: vec![entry],
+                },
+            )),
+        }
+    }
+    lines.into_iter().map(|(_, _, line)| line).collect()
+}
+
+/// The offset on `line` nearest `target_x` (by box centre); infinity is the last box.
+pub fn pick_visual_line_offset(line: Option<&VisualLine>, target_x: f32) -> usize {
+    let Some(items) = line.map(|l| &l.items).filter(|i| !i.is_empty()) else {
+        return 0;
+    };
+    if target_x == f32::INFINITY {
+        return items[items.len() - 1].offset;
+    }
+    let centre = |i: &VisualItem| (i.left + i.width / 2.0 - target_x).abs();
+    let mut best = &items[0];
+    for item in &items[1..] {
+        if centre(item) < centre(best) - 1e-6 {
+            best = item;
+        }
+    }
+    best.offset
+}
+
+/// A block as one unwrapped line with each grapheme one unit wide: what wrapped-line motions
+/// see with no layout, where they act like `j` and `k`.
+pub fn logical_lines(block: &Block) -> Vec<VisualLine> {
+    let text = block.text();
+    vec![VisualLine {
+        left: 0.0,
+        items: graphemes(&text)
+            .iter()
+            .enumerate()
+            .map(|(col, g)| VisualItem {
+                offset: g.start,
+                left: col as f32,
+                width: 1.0,
+            })
+            .collect(),
+    }]
+}
+
+/// Where `count` wrapped lines down (or up) from `pos` lands, and the x to keep for the next
+/// vertical move (the original's `applyVisualVerticalMotion`). `goal_x` infinity keeps to
+/// the line end, as after `$`.
+pub fn apply_visual_vertical_motion(
+    blocks: &[Block],
+    pos: Pos,
+    down: bool,
+    count: Option<usize>,
+    goal_x: Option<f32>,
+    measure: &mut dyn FnMut(usize) -> Vec<VisualLine>,
+) -> (Pos, f32) {
+    let from = clamp_normal(blocks, pos);
+    let n = count.unwrap_or(1).max(1);
+    let mut cache: Vec<(usize, Vec<VisualLine>)> = Vec::new();
+    let mut lines_of = |block: usize| -> Vec<VisualLine> {
+        if let Some((_, lines)) = cache.iter().find(|(b, _)| *b == block) {
+            return lines.clone();
+        }
+        let mut lines = measure(block);
+        if lines.is_empty() {
+            lines.push(VisualLine::default());
+        }
+        cache.push((block, lines.clone()));
+        lines
+    };
+    let mut block = from.block;
+    let mut lines = lines_of(block);
+    let mut line_idx = 0;
+    let mut current: Option<VisualItem> = None;
+    'exact: for (i, line) in lines.iter().enumerate() {
+        for item in &line.items {
+            if item.offset == from.offset {
+                line_idx = i;
+                current = Some(*item);
+                break 'exact;
+            }
+        }
+    }
+    if current.is_none() {
+        for (i, line) in lines.iter().enumerate() {
+            for item in &line.items {
+                if item.offset <= from.offset {
+                    line_idx = i;
+                    current = Some(*item);
+                }
+            }
+        }
+    }
+    let want_x = goal_x.unwrap_or_else(|| match current {
+        Some(item) => item.left + item.width / 2.0,
+        None => lines.get(line_idx).map_or(0.0, |l| l.left),
+    });
+    let mut moved = false;
+    for _ in 0..n {
+        if down {
+            if line_idx + 1 < lines.len() {
+                line_idx += 1;
+            } else if block + 1 < blocks.len() {
+                block += 1;
+                lines = lines_of(block);
+                line_idx = 0;
+            } else {
+                break;
+            }
+        } else if line_idx > 0 {
+            line_idx -= 1;
+        } else if block > 0 {
+            block -= 1;
+            lines = lines_of(block);
+            line_idx = lines.len() - 1;
+        } else {
+            break;
+        }
+        moved = true;
+    }
+    if !moved {
+        return (from, want_x);
+    }
+    let offset = pick_visual_line_offset(lines.get(line_idx), want_x);
+    (clamp_normal(blocks, Pos::new(block, offset)), want_x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,5 +1044,74 @@ mod tests {
                 end: Pos::new(0, 3)
             })
         );
+    }
+
+    /// "aaaa bbbb" wrapped after "aaaa " into two lines of five units.
+    fn wrapped(block: &Block) -> Vec<VisualLine> {
+        let text = block.text();
+        let g = graphemes(&text);
+        let mut lines = vec![VisualLine::default(), VisualLine::default()];
+        for (i, seg) in g.iter().enumerate() {
+            let (line, col) = (i / 5, i % 5);
+            lines[line.min(1)].items.push(VisualItem {
+                offset: seg.start,
+                left: col as f32,
+                width: 1.0,
+            });
+        }
+        lines.retain(|l| !l.items.is_empty());
+        lines
+    }
+
+    #[test]
+    fn wrapped_line_motions() {
+        let blocks = doc(&["aaaa bbbb", "cc", ""]);
+        let mut measure = |b: usize| wrapped(&blocks[b]);
+        let (p, x) =
+            apply_visual_vertical_motion(&blocks, Pos::new(0, 2), true, None, None, &mut measure);
+        assert_eq!((p, x), (Pos::new(0, 7), 2.5));
+        let (p, x) = apply_visual_vertical_motion(&blocks, p, true, None, Some(x), &mut measure);
+        assert_eq!((p, x), (Pos::new(1, 1), 2.5));
+        let (p, _) =
+            apply_visual_vertical_motion(&blocks, p, false, Some(2), Some(x), &mut measure);
+        assert_eq!(p, Pos::new(0, 2));
+        let (p, _) = apply_visual_vertical_motion(
+            &blocks,
+            Pos::new(0, 0),
+            true,
+            Some(9),
+            None,
+            &mut measure,
+        );
+        assert_eq!(p, Pos::new(2, 0));
+        let (p, _) =
+            apply_visual_vertical_motion(&blocks, Pos::new(0, 0), false, None, None, &mut measure);
+        assert_eq!(p, Pos::new(0, 0));
+        let (p, _) = apply_visual_vertical_motion(
+            &blocks,
+            Pos::new(1, 0),
+            false,
+            None,
+            Some(f32::INFINITY),
+            &mut measure,
+        );
+        assert_eq!(p, Pos::new(0, 8));
+    }
+
+    #[test]
+    fn grouping_boxes_into_lines() {
+        let b = |offset, left, top| VisualBox {
+            offset,
+            left,
+            width: 10.0,
+            top,
+            height: 20.0,
+        };
+        let lines = group_visual_lines(&[b(0, 0.0, 0.0), b(1, 10.0, 2.0), b(2, 0.0, 24.0)]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1].items[0].offset, 2);
+        assert_eq!(pick_visual_line_offset(lines.first(), 14.0), 1);
+        assert_eq!(pick_visual_line_offset(lines.first(), f32::INFINITY), 1);
+        assert_eq!(pick_visual_line_offset(None, 3.0), 0);
     }
 }

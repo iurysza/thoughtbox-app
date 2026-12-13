@@ -25,7 +25,21 @@ Rendering: `lines() -> Vec<Line>` (range, `LineKind`, paragraph group), `spans()
 
 Formatting: `toggle_bold/italic/underline/code`, `set_link`, `toggle_ghost`, `toggle_heading(level)`,
 `toggle_code_block/quote/bullet_list/numbered_list`. Keys: `key("Ctrl+B")`, `key("Escape")` and so on.
-Vim: `set_vim(true)`, `vim_mode()`, `key("d")`, `key("w")`.
+Vim: `set_vim(true)`, `vim_mode()`, `key("d")`, `key("w")`. Wrapped-line motions (`gj`, `gk`,
+`Ctrl+D`, `Ctrl+U`, and `j`/`k` when the layout says so) read the app's layout through the
+`VimLayout` trait: `key_with_layout(chord, &mut layout)`. Without one, each block is one line and
+a half page is `set_vim_half_page(n)` lines. An app that measures lines itself can call
+`vim_count()` and then `vim_move_to_byte(byte)`, which keeps operators, visual selections and
+counts working.
+
+Typed Markdown (`autoformat`, on by default, `set_autoformat(false)` to turn it off): a closing
+`**`, `*` or `` ` `` formats the words, and `# ` to `###### `, `> `, `- `, `1. ` and ```` ``` ````
+at the start of a paragraph change the line kind. Each is its own undo step, so one undo brings
+the typed markers back.
+
+Reviews: `reviews()` and `set_reviews(items)` (`review::ReviewItem`, UTF-16 anchors as on the
+`writeon` wire). They are saved in the `write_on` record and remapped on every edit, undo and
+redo; an item whose text is gone is marked detached and re-attaches if the text comes back.
 
 ## Checks
 
@@ -44,7 +58,8 @@ parse, emphasis, Vim motions and operator ranges, alternative targets and senten
 - Unicode classes (`\p{L}`, `\p{P}` and others) use `char` properties, close but not identical.
 - `select()` to a new place ends a run of typing, so the next insert is its own undo step. The
   original only splits typing after 700 ms; that timer is kept too (`set_time_ms` for tests).
-- Review notes are kept and written back as read, but not remapped when the text changes.
-- Typing `**word**` does not turn bold: the user guide mentions it, but the original source
-  does not implement it.
-- Vim visual-line wrapping, page motions and `g d` need layout and are not here.
+- Typed Markdown follows the original up to 1.3 (`typedEmphasis`, `promoteHeading`) plus the
+  line kinds added later. The current original turns it off ("command-only rich formatting").
+- Review context strings never split a surrogate pair, so they can be a unit shorter than the
+  original's 24. `createdAt` is read as a whole, non-negative number of milliseconds.
+- `gj` and `gk` with an operator act on whole lines, like `j` and `k`. `g d` is not here.

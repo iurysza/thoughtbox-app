@@ -17,6 +17,7 @@
 //! assert_eq!(editor::Editor::decode(&file).text(), "It is a test.");
 //! ```
 
+pub mod autoformat;
 pub mod blocks;
 pub mod chars;
 pub mod editor;
@@ -26,6 +27,7 @@ pub mod history;
 pub mod json;
 pub mod links;
 pub mod model;
+pub mod review;
 pub mod text;
 pub mod vim;
 
@@ -33,3 +35,5 @@ pub use blocks::{Pos, Target};
 pub use editor::{Editor, GroupSpan, Line, LineKind, Span, VimMode};
 pub use format::{DocState, ParsedFile, parse, serialize};
 pub use model::{Block, BlockKind, Groups, Run, Scope, VariantGroup};
+pub use review::ReviewItem;
+pub use vim::{VimLayout, VisualBox, VisualItem, VisualLine};

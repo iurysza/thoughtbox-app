@@ -48,6 +48,9 @@ impl UiFlags {
     }
 }
 
+/// One document window. `reviews` is the list the CLI and the app read and change; `sync`
+/// keeps it and the editor's own copy (which the saved file holds) the same, and remaps its
+/// anchors when the editor's text changed since they were last placed.
 pub struct Window {
     pub id: String,
     pub path: Option<PathBuf>,
@@ -55,17 +58,52 @@ pub struct Window {
     pub reviews: Vec<ReviewItem>,
     pub ui: UiFlags,
     pub active_id: Option<String>,
+    /// Block texts `reviews` are anchored to.
+    seen: Vec<String>,
 }
 
 impl Window {
+    /// A window on `editor`, starting with the reviews its file holds.
     pub fn new(id: String, path: Option<PathBuf>, editor: Editor) -> Self {
         Self {
             id,
             path,
+            reviews: editor.reviews().to_vec(),
+            seen: editor::review::block_texts(editor.blocks()),
             editor,
-            reviews: Vec::new(),
             ui: UiFlags::default(),
             active_id: None,
+        }
+    }
+
+    /// Replaces the editor (the app's copy after an edit) and syncs reviews with it.
+    pub fn set_editor(&mut self, editor: Editor) {
+        self.editor = editor;
+        self.sync();
+    }
+
+    /// Brings `reviews` up to date with the editor's text and hands them to the editor, so
+    /// `editor.encode()` saves them. Anchors follow the edit: the editor's own remapped anchor
+    /// is used when it has the item (it saw each step), else the text before and after are
+    /// compared. Status, body and the list itself always come from `reviews`.
+    pub fn sync(&mut self) {
+        let now = editor::review::block_texts(self.editor.blocks());
+        if now != self.seen {
+            let stepped = self.editor.reviews();
+            self.reviews = review::remap_reviews(&self.reviews, &self.seen, &now)
+                .into_iter()
+                .map(|item| match stepped.iter().find(|e| e.id == item.id) {
+                    Some(own) if own.anchor.is_some() => ReviewItem {
+                        anchor: own.anchor.clone(),
+                        ..item
+                    },
+                    _ => item,
+                })
+                .collect();
+            self.seen = now;
+        }
+        if self.editor.reviews() != self.reviews.as_slice() {
+            self.editor.set_reviews(self.reviews.clone());
         }
     }
 
@@ -332,6 +370,9 @@ impl Workspace {
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<Map<String, Value>, RpcError> {
+        for window in &mut self.windows {
+            window.sync();
+        }
         if method == "windows" {
             let front = self.front().map(str::to_string);
             let list: Vec<Value> = self
@@ -345,7 +386,11 @@ impl Workspace {
         }
 
         let id = self.target(params)?;
-        let mut out = self.answer(&id, method, params)?;
+        let answer = self.answer(&id, method, params);
+        if let Some(window) = self.window_mut(&id) {
+            window.sync();
+        }
+        let mut out = answer?;
         out.insert("window".into(), json!(id));
         Ok(out)
     }
@@ -375,7 +420,7 @@ impl Workspace {
                 let open_only = params.get("status").and_then(Value::as_str) == Some("open");
                 let reviews: Vec<Value> = review::partition(&window.reviews, open_only)
                     .iter()
-                    .map(|item| item.to_json())
+                    .map(|item| review::item_json(item))
                     .collect();
                 Ok(object(json!({
                     "reviews": reviews,
@@ -403,7 +448,9 @@ impl Workspace {
                 window.active_id = Some(item.id.clone());
                 window.reviews.push(item.clone());
                 window.ui.reveal_review();
-                Ok(object(json!({ "ok": true, "review": item.to_json() })))
+                Ok(object(
+                    json!({ "ok": true, "review": review::item_json(&item) }),
+                ))
             }
             "review.batch" => self.batch(id, params),
             "review.focus" => {
@@ -414,7 +461,9 @@ impl Workspace {
                 let item = window.find(&target)?.clone();
                 window.active_id = Some(item.id.clone());
                 window.ui.reveal_review();
-                Ok(object(json!({ "ok": true, "review": item.to_json() })))
+                Ok(object(
+                    json!({ "ok": true, "review": review::item_json(&item) }),
+                ))
             }
             "review.resolve" => {
                 let Some(target) = review_id(params) else {
@@ -555,7 +604,7 @@ impl Workspace {
         window.active_id = Some(created[0].id.clone());
         window.reviews.extend(created.iter().cloned());
         window.ui.reveal_review();
-        let reviews: Vec<Value> = created.iter().map(ReviewItem::to_json).collect();
+        let reviews: Vec<Value> = created.iter().map(review::item_json).collect();
         Ok(object(
             json!({ "ok": true, "reviews": reviews, "count": created.len() }),
         ))
@@ -566,5 +615,121 @@ fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
         _ => Map::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixed(u64);
+
+    impl Entropy for Fixed {
+        fn review_id(&mut self) -> String {
+            self.0 += 1;
+            format!("r{}", self.0)
+        }
+        fn now_ms(&mut self) -> u64 {
+            1_000
+        }
+    }
+
+    const DOC: &str = "# Draft\n\nThis clear opening feels very good.\n\nThe end.";
+
+    fn params(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    fn workspace(file: &str) -> (Workspace, String) {
+        let mut ws = Workspace::new(Box::new(Fixed(0)));
+        let id = ws.open(None, Editor::decode(file));
+        (ws, id)
+    }
+
+    fn first_anchor(ws: &mut Workspace) -> Value {
+        let listed = ws.handle("review.list", &Map::new()).unwrap();
+        listed["reviews"][0]["anchor"].clone()
+    }
+
+    #[test]
+    fn reviews_in_the_file_are_listed() {
+        let mut e = Editor::decode(DOC);
+        e.set_reviews(vec![ReviewItem {
+            id: "r9".into(),
+            kind: Kind::Comment,
+            scope: review::Scope::Paragraph,
+            body: "Open stronger.".into(),
+            status: Status::Open,
+            created_at: 5,
+            author: None,
+            suggestion: None,
+            anchor: Some(review::Anchor::new(
+                2,
+                0,
+                35,
+                "This clear opening feels very good.",
+            )),
+        }]);
+        let (mut ws, _) = workspace(&e.encode());
+        let listed = ws.handle("review.list", &Map::new()).unwrap();
+        assert_eq!(listed["reviews"][0]["id"], "r9");
+        assert_eq!(listed["counts"]["open"], 1);
+    }
+
+    #[test]
+    fn app_edits_remap_cli_reviews_and_the_file_saves_them() {
+        let (mut ws, id) = workspace(DOC);
+        ws.handle(
+            "review.comment",
+            &params(json!({ "quote": "very good", "body": "Vague." })),
+        )
+        .unwrap();
+        assert_eq!(first_anchor(&mut ws)["block"], 2);
+
+        // The app edits its own copy, which has never seen the CLI's review, and hands it
+        // back the way `src/main.rs` does.
+        let mut doc = ws.window(&id).unwrap().editor.clone();
+        doc.set_reviews(Vec::new());
+        doc.select(0..0);
+        doc.paste("Intro\n\n");
+        doc.select(doc.text().find("very").unwrap()..doc.text().find("very").unwrap());
+        doc.insert("really ");
+        ws.window_mut(&id).unwrap().editor = doc;
+
+        let anchor = first_anchor(&mut ws);
+        assert_eq!(anchor["block"], 4);
+        assert_eq!(anchor["start"], 32);
+        assert_eq!(anchor["quote"], "very good");
+        assert!(anchor.get("detached").is_none());
+
+        let saved = ws.window(&id).unwrap().editor.encode();
+        assert!(saved.contains("\"reviews\":["), "{saved}");
+        let back = Editor::decode(&saved);
+        assert_eq!(back.reviews()[0].anchor.as_ref().unwrap().start, 32);
+    }
+
+    #[test]
+    fn set_editor_uses_the_editors_stepwise_anchors() {
+        let (mut ws, id) = workspace(DOC);
+        ws.handle(
+            "review.comment",
+            &params(json!({ "quote": "The end.", "body": "Weak ending." })),
+        )
+        .unwrap();
+        let window = ws.window_mut(&id).unwrap();
+        let mut doc = window.editor.clone();
+        assert_eq!(doc.reviews().len(), 1);
+        let at = doc.text().find("The end.").unwrap();
+        doc.select(at..at + "The end.".len());
+        doc.insert("Gone");
+        assert!(doc.reviews()[0].anchor.as_ref().unwrap().detached);
+        doc.undo();
+        window.set_editor(doc);
+        let anchor = window.reviews[0].anchor.clone().unwrap();
+        assert!(!anchor.detached);
+        assert_eq!(anchor.block, 4);
+        window.reviews[0].status = Status::Resolved;
+        window.sync();
+        assert_eq!(window.editor.reviews()[0].status, Status::Resolved);
     }
 }
