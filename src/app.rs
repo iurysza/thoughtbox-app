@@ -270,6 +270,51 @@ pub mod test_support {
                 .update(cx, |ed, cx| ed.simulate_ime_commit(text, window, cx));
         }
     }
+
+    /// Starts a Lab pass as the menu would (hermetic: it waits in `Reading`).
+    pub fn start_lab(
+        ws: &mut Workspace,
+        kind: crate::lab::LabKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Workspace>,
+    ) {
+        ws.start_lab(kind, None, window, cx);
+    }
+
+    /// Delivers the offline model's suggestions for the pass in `Reading`.
+    pub fn deliver_offline_lab(ws: &mut Workspace, cx: &mut gpui::Context<Workspace>) {
+        let Some(kind) = ws.ui.lab.kind() else {
+            return;
+        };
+        let text = ws.editor.read(cx).doc().text().to_string();
+        let found = crate::lab::offline_suggestions(&text, kind, None);
+        ws.deliver_lab(found, cx);
+    }
+
+    /// Runs a Lab card button (Walk, Ghost all, Done…) as a click would.
+    pub fn lab_card_action(
+        ws: &mut Workspace,
+        kind: crate::lab::CardActionKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Workspace>,
+    ) {
+        ws.lab_card_action(kind, window, cx);
+    }
+
+    /// Shows a status message as any command would.
+    pub fn set_status_message(ws: &mut Workspace, text: &str, cx: &mut gpui::Context<Workspace>) {
+        ws.message = text.to_string();
+        cx.notify();
+    }
+
+    /// Window bounds of the current walkthrough mark, from the painted text layout.
+    pub fn lab_current_mark_bounds(ws: &Workspace, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let crate::state::LabPhase::Walking { proposal, step } = &ws.ui.lab else {
+            return None;
+        };
+        let range = proposal.items.get(*step)?.suggestion.range.clone();
+        ws.editor.read(cx).text_bounds(range)
+    }
 }
 
 mod effects;
@@ -704,7 +749,7 @@ fn parse_args() -> LaunchOptions {
     opts
 }
 
-fn app_support_dir() -> PathBuf {
+pub(crate) fn app_support_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join("Library/Application Support/Thoughtbox RS")
 }
@@ -718,7 +763,7 @@ fn default_socket_path() -> PathBuf {
     app_support_dir().join("control.sock")
 }
 
-fn load_prefs(path: &Path) -> prefs::Prefs {
+pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
     fs::read_to_string(path)
         .ok()
         .and_then(|raw| prefs::Prefs::from_json(&raw).ok())

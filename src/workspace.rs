@@ -19,12 +19,14 @@ use crate::prefs;
 use crate::sound;
 use crate::state::{
     ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, ChromeSnapshot, ExportFormat,
-    FocusTarget, LabPhase, MenuRow, PaletteRow, RightDrawer, ShareRow, SidebarRow, UiState,
+    FocusTarget, LabMenu, LabPhase, MenuRow, PaletteRow, RightDrawer, ShareRow, SidebarRow,
+    UiState,
 };
 #[cfg(feature = "test-support")]
 use crate::state::{DrawerMotion, OverlayMotion};
 use crate::storage;
 use crate::text_field::TextField;
+use crate::ui::lab::{LabCardView, LabMenuView};
 use crate::ui::{AlternativesPanel, OverflowPanel, ReviewPanel};
 use crate::ui::{
     context_menu::{self, ContextMenu},
@@ -63,6 +65,11 @@ pub struct UiSnapshot {
     pub left_drawer: Option<AltPanelState>,
     pub right_drawer: RightDrawer,
     pub lab: LabPhase,
+    pub lab_menu: Option<LabMenu>,
+    /// The bottom-chrome-free status line, if one is showing.
+    pub status_message: Option<String>,
+    /// Window top edge of the Lab card as painted (`None` while closed).
+    pub lab_card_top: Option<f32>,
     pub markdown: String,
     pub selection: Range<usize>,
     pub caret: usize,
@@ -123,6 +130,11 @@ pub struct AppWindow {
     pub(crate) _overflow_sub: Subscription,
     pub(crate) review_panel: Entity<ReviewPanel>,
     pub(crate) _review_sub: Subscription,
+    pub(crate) lab_menu_view: Entity<LabMenuView>,
+    pub(crate) _lab_menu_sub: Subscription,
+    pub(crate) lab_card_view: Entity<LabCardView>,
+    pub(crate) _lab_card_sub: Subscription,
+    pub(crate) lab_run: u64,
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
     pub(crate) lab_scan_started: Instant,
@@ -133,6 +145,10 @@ pub struct AppWindow {
     pub(crate) tone: sound::ToneSession<String>,
     pub(crate) caret_enabled: bool,
     pub(crate) message: String,
+    /// The status message on screen and when it appeared; it clears after `MESSAGE_TTL`.
+    pub(crate) message_stamp: Option<(String, Instant)>,
+    /// Lab walkthrough mark to settle into the viewport's central band, with tries left.
+    pub(crate) lab_reveal: Option<(std::ops::Range<usize>, u8)>,
 }
 
 /// Public name for a Thought Box document window entity.
@@ -202,6 +218,8 @@ impl Workspace {
             || ovf_panel.is_animating(now)
             || rev_panel.is_animating(now)
             || self.overlay_motion.animating(now)
+            || self.lab_menu_view.read(cx).is_animating(now)
+            || self.lab_card_view.read(cx).is_animating(now)
             || self.tooltip.is_animating(now)
             || self.linkedin.is_animating(now);
         let (words, chars, selection_active) =
@@ -232,7 +250,7 @@ impl Workspace {
             wordcount_text,
             vim_badge,
             alternates_active: self.ui.alternates_on,
-            lab_active: self.ui.lab.is_open(),
+            lab_active: self.ui.lab.is_open() || self.ui.lab_menu.is_some(),
             overflow_active: self.ui.right_drawer == RightDrawer::Overflow,
             review_active: self.ui.right_drawer == RightDrawer::Review,
             review_badge_count: review_open_count,
@@ -298,6 +316,9 @@ impl Workspace {
             left_drawer: self.ui.left_drawer.clone(),
             right_drawer: self.ui.right_drawer,
             lab: self.ui.lab.clone(),
+            lab_menu: self.ui.lab_menu.clone(),
+            status_message: (!self.message.is_empty()).then(|| self.message.clone()),
+            lab_card_top: self.lab_card_view.read(cx).painted_top().map(f32::from),
             markdown: editor::format::blocks_to_markdown(ed.doc().blocks(), true),
             selection: ed.doc().selection(),
             caret: ed.caret_offset(),

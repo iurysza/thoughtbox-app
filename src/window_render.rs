@@ -8,11 +8,11 @@ use gpui::{prelude::*, *};
 use crate::chrome::{ChromeControl, ChromeState, LinkedInEvent, VimModeLabel};
 use crate::control::review::Status as ReviewStatus;
 use crate::editor_view::{
-    AlternateMarks, CaretVisibility, EditorLabView, EditorMode, EditorViewOptions, RenderMode,
+    AlternateMarks, CaretVisibility, EditorMode, EditorViewOptions, RenderMode,
 };
-use crate::panels::{LabState, PanelAction, PanelCallback};
-use crate::state::{ActiveOverlay, LabPhase};
-use crate::{AppWindow, chrome, design, menubar, open_document_window, panels};
+use crate::panels::{PanelAction, PanelCallback};
+use crate::state::ActiveOverlay;
+use crate::{AppWindow, chrome, design, menubar, open_document_window};
 
 fn chrome_hover_listener(
     ctl: ChromeControl,
@@ -72,6 +72,8 @@ impl Render for AppWindow {
                 || self.overflow_panel.read(cx).is_animating(now)
                 || self.review_panel.read(cx).is_animating(now)
                 || self.overlay_motion.animating(now)
+                || self.lab_menu_view.read(cx).is_animating(now)
+                || self.lab_card_view.read(cx).is_animating(now)
                 || self.tooltip.is_animating(now)
                 || self.linkedin.is_animating(now))
         {
@@ -79,20 +81,7 @@ impl Render for AppWindow {
         }
 
         // Push current render options into the EditorView entity.
-        let lab_view = match &self.ui.lab {
-            LabPhase::Closed => EditorLabView::Closed,
-            LabPhase::Scanning { .. } => EditorLabView::Scanning {
-                started: self.lab_scan_started,
-            },
-            LabPhase::Active {
-                suggestions,
-                walk_index,
-                ..
-            } => EditorLabView::Active {
-                suggestions: suggestions.clone(),
-                walk_index: *walk_index,
-            },
-        };
+        let lab_view = self.editor_lab_view();
         let opts = EditorViewOptions {
             prefs: self.prefs.clone(),
             mode: if self.ui.read {
@@ -124,6 +113,8 @@ impl Render for AppWindow {
         self.editor.update(cx, |ed, _| {
             ed.set_options_silent(opts);
         });
+        self.settle_lab_reveal(w, cx);
+        self.expire_message(now, cx);
 
         let doc_snapshot = self.editor.read(cx).doc().clone();
         let review_open_count = reviews
@@ -186,12 +177,21 @@ impl Render for AppWindow {
             // Window bubble phase: Esc closes open Alternatives even when focus is back in the
             // editor (`web/src/features/panel.ts:480-484`), while NEVER closing Overflow/Review.
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if let Some(action) = this.lab_walk_key(e, w, cx) {
+                    this.lab_card_action(action, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape" && !this.ui.overlay.is_open() {
-                    if this.ui.lab.is_open() {
-                        this.ui.lab = LabPhase::Closed;
+                    if this.ui.lab_menu.is_some() {
+                        this.close_lab_menu(w, cx);
                         w.prevent_default();
                         cx.stop_propagation();
-                        cx.notify();
+                    } else if this.ui.lab.is_open() {
+                        this.lab_escape(w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
                     } else if this.ui.left_drawer.is_some() {
                         let fx = this.ui.close_alternatives();
                         this.apply_effects(fx, w, cx);
@@ -578,56 +578,123 @@ impl Render for AppWindow {
             ));
         }
 
-        // LAYER 3 (z-30): Lab floating bar / walk card.
-        if self.ui.lab.is_open() {
-            let lab_state = LabState {
-                mode: self.ui.lab.mode().to_string(),
-                trim_percent: self.ui.lab.trim_percent(),
-                suggestions: self.ui.lab.suggestions().to_vec(),
-                walk_index: self.ui.lab.walk_index(),
-                scanning: self.ui.lab.is_scanning(),
-                scan_y: 260.0,
-                scope_words: match &self.ui.lab {
-                    LabPhase::Active { scope_words, .. } => *scope_words,
-                    _ => None,
-                },
-                total_words: words,
-            };
-            if lab_state.walk_index.is_some() {
-                root = root.child(panels::lab_walk_card_view(
-                    &palette,
-                    &self.prefs,
-                    &lab_state,
-                    on_action.clone(),
-                ));
-            } else {
-                root = root.child(panels::lab_bar_view(
-                    &palette,
-                    &self.prefs,
-                    &lab_state,
-                    on_action.clone(),
-                ));
-            }
-        }
+        // LAYER 3 (z-30): Lab pass card and passive Lab menu (`Cmd+K`).
+        root = root
+            .child(self.lab_card_view.clone())
+            .child(self.lab_menu_view.clone());
 
         if let Some(layer) = self.render_overlay(&palette, &doc_snapshot, &on_action, cx) {
             root = root.child(layer);
         }
 
+        // Status line: top centre under the title bar, clear of every bottom control, the
+        // Lab card and its hints. It clears itself after `MESSAGE_TTL`.
         if !self.message.is_empty() {
             root = root.child(
                 div()
+                    .id("status-message")
+                    .debug_selector(|| "status-message".into())
                     .absolute()
-                    .bottom(px(52.0))
-                    .left(px(21.0))
-                    .font_family(chrome::MONO_FONT)
-                    .text_size(px(11.0))
-                    .text_color(palette.accent_hsla())
-                    .child(self.message.clone()),
+                    .top(px(chrome::TITLEBAR_HEIGHT + 14.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .max_w(px(560.0))
+                            .px(px(10.0))
+                            .py(px(3.0))
+                            .rounded(px(6.0))
+                            .bg(palette.popover_hsla())
+                            .border_1()
+                            .border_color(palette.popover_edge_hsla())
+                            .font_family(chrome::MONO_FONT)
+                            .text_size(px(11.0))
+                            .text_color(palette.accent_hsla())
+                            .truncate()
+                            .child(self.message.clone()),
+                    ),
             );
         }
 
         root
+    }
+}
+
+/// How long a status message stays on screen.
+pub(crate) const MESSAGE_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Space the Lab card is assumed to take at the window bottom before it has painted.
+const LAB_CARD_FALLBACK_CLEARANCE: f32 = 190.0;
+/// Gap kept between the active mark and the top of the Lab card.
+const LAB_CARD_GAP: f32 = 24.0;
+
+impl AppWindow {
+    /// Stamps a new status message and clears it once `MESSAGE_TTL` has passed.
+    fn expire_message(&mut self, now: std::time::Instant, cx: &mut Context<Self>) {
+        if self.message.is_empty() {
+            self.message_stamp = None;
+            return;
+        }
+        match &self.message_stamp {
+            Some((text, at)) if *text == self.message => {
+                if now.saturating_duration_since(*at) >= MESSAGE_TTL {
+                    self.message.clear();
+                    self.message_stamp = None;
+                }
+            }
+            _ => {
+                self.message_stamp = Some((self.message.clone(), now));
+                let stamped = self.message.clone();
+                let bg = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    bg.timer(MESSAGE_TTL).await;
+                    let woke = this.update(cx, |win, cx| {
+                        if win.message == stamped {
+                            cx.notify();
+                        }
+                    });
+                    // A closed window has no message left to clear.
+                    drop(woke);
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Walkthrough: scrolls the active mark into the calm band above the Lab card, over a
+    /// few frames while layout catches up, then stops.
+    fn settle_lab_reveal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use crate::editor_view::view::BandScroll;
+        let Some((range, tries)) = self.lab_reveal.clone() else {
+            return;
+        };
+        let vh = w.viewport_size().height;
+        let clearance = match self.lab_card_view.read(cx).painted_top() {
+            Some(top) => (vh - top + px(LAB_CARD_GAP)).max(px(0.0)),
+            None => px(LAB_CARD_FALLBACK_CLEARANCE),
+        };
+        let outcome = self.editor.update(cx, |ed, cx| {
+            if range.end > ed.doc().text().len() {
+                return BandScroll::Settled;
+            }
+            let out = ed.scroll_range_into_band(range.clone(), clearance, vh);
+            if out != BandScroll::Settled {
+                cx.notify();
+            }
+            out
+        });
+        // A painted card means the clearance is real; settle only once it is known.
+        let card_known = self.lab_card_view.read(cx).painted_top().is_some();
+        self.lab_reveal = match outcome {
+            BandScroll::Settled if card_known || tries == 0 => None,
+            _ if tries == 0 => None,
+            _ => Some((range, tries - 1)),
+        };
+        if self.lab_reveal.is_some() {
+            w.request_animation_frame();
+        }
     }
 }
 

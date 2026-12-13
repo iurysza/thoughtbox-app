@@ -19,7 +19,6 @@ use crate::anim::{CaretBlink, Easing, Tween};
 use crate::control::review::ReviewItem;
 use crate::design::motion;
 use crate::prefs::Prefs;
-use crate::studio::Suggestion;
 use crate::text_field::{from16, to16};
 
 /// Window-coordinate geometry of a painted whole-paragraph blockwise selection frame and rail.
@@ -111,17 +110,42 @@ impl RenderMode {
     }
 }
 
+/// How the Lab scan looks and moves (`fx/scan-shader.ts` params).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScanLook {
+    pub started: Instant,
+    pub style: crate::prefs::ScanStyle,
+    pub strength: crate::prefs::ScanStrength,
+    pub speed: crate::prefs::ScanSpeed,
+}
+
+/// How one Lab passage is painted (`lab.css:442-475`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabPaintKind {
+    /// Trim cut proposed or ghosting: faded to 0.22.
+    Cut,
+    /// Trim cut the writer revived: plain text.
+    Revived,
+    /// Typo, weak sentence, tone, filler and so on: crimson underline.
+    Mark,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabPaintItem {
+    pub range: std::ops::Range<usize>,
+    pub kind: LabPaintKind,
+}
+
 /// Discriminated union for Lab overlays painted inside [`EditorView`].
 #[derive(Clone, Debug, Default)]
 pub enum EditorLabView {
     #[default]
     Closed,
-    Scanning {
-        started: Instant,
-    },
-    Active {
-        suggestions: Vec<Suggestion>,
-        walk_index: Option<usize>,
+    Scanning(ScanLook),
+    Marks {
+        items: Vec<LabPaintItem>,
+        /// Item under review while walking through.
+        current: Option<usize>,
     },
 }
 
@@ -904,6 +928,56 @@ impl EditorView {
             }
         }
     }
+
+    /// Lab walkthrough: keeps `range` inside a calm central band of the editor viewport,
+    /// leaving `bottom_clearance` free at the window bottom (the Lab card sits there).
+    ///
+    /// Does nothing while the range already sits in the band, so stepping between close
+    /// marks never jumps. Otherwise its top lands at ~38% of the band. When the range is
+    /// not laid out yet, it scrolls its block into view and reports [`BandScroll::Pending`]
+    /// so the caller retries next frame.
+    pub fn scroll_range_into_band(
+        &mut self,
+        range: Range<usize>,
+        bottom_clearance: Pixels,
+        window_height: Pixels,
+    ) -> BandScroll {
+        let vb = self.list.viewport_bounds();
+        let top = vb.origin.y.max(px(0.0));
+        let bottom = (vb.origin.y + vb.size.height).min(window_height - bottom_clearance);
+        let in_viewport =
+            |b: &Bounds<Pixels>| b.origin.y >= vb.origin.y && b.bottom() <= vb.bottom();
+        let bounds = self.text_bounds(range.clone()).filter(|b| in_viewport(b));
+        let Some(b) = bounds.filter(|_| vb.size.height > px(0.0) && bottom > top) else {
+            if let Some((bi, _)) = self.block_local(range.start) {
+                self.list.scroll_to_reveal_item(bi + 1);
+            }
+            return BandScroll::Pending;
+        };
+        let band_h = bottom - top;
+        let calm_top = top + band_h * 0.12;
+        if b.origin.y >= calm_top && b.bottom() <= bottom {
+            return BandScroll::Settled;
+        }
+        let target = top + band_h * 0.38;
+        let delta = b.origin.y - target;
+        if delta.abs() < px(1.0) {
+            return BandScroll::Settled;
+        }
+        self.list.scroll_by(delta);
+        BandScroll::Moved
+    }
+}
+
+/// Outcome of [`EditorView::scroll_range_into_band`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandScroll {
+    /// Already inside the band; nothing moved.
+    Settled,
+    /// Scrolled; check again next frame to confirm.
+    Moved,
+    /// Not laid out yet; its block was revealed, retry next frame.
+    Pending,
 }
 
 impl EntityInputHandler for EditorView {

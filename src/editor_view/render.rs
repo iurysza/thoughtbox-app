@@ -10,25 +10,57 @@ use gpui::{prelude::*, *};
 use super::keymap as k;
 use super::metrics;
 use super::text::{AltMark, LabMark, ReviewMark, RichTextElement, StyledRun, TextSpec};
-use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent};
-use crate::anim;
+use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind, ScanLook};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::control::review::Status as ReviewStatus;
 use crate::prefs;
 
-fn paint_scan_beam(x: f32, width: f32, beam_y: f32, lab_hex: u32, w: &mut Window) {
-    let layers: &[(f32, f32)] = &[
-        (34.0, 0.06),
-        (22.0, 0.12),
-        (12.0, 0.22),
-        (6.0, 0.40),
-        (2.0, 0.88),
-    ];
-    for &(h, alpha) in layers {
+/// Paints the scan band at `beam_y` in the look the writer picked (`fx/scan-shader.ts`):
+/// `beam` is a tight bright line, `liquid` a soft wide wash with a slow wobble, `prism` three
+/// offset bands. Alpha scales with strength.
+fn paint_scan_beam(
+    x: f32,
+    width: f32,
+    beam_y: f32,
+    lab_hex: u32,
+    look: &ScanLook,
+    phase: f32,
+    w: &mut Window,
+) {
+    let k = look.strength.scale();
+    let band = |h: f32, alpha: f32, dy: f32, w: &mut Window| {
         w.paint_quad(fill(
-            Bounds::new(point(px(x), px(beam_y - h * 0.5)), size(px(width), px(h))),
-            hsla_hex_alpha(lab_hex, alpha),
+            Bounds::new(
+                point(px(x), px(beam_y + dy - h * 0.5)),
+                size(px(width), px(h)),
+            ),
+            hsla_hex_alpha(lab_hex, (alpha * k).min(1.0)),
         ));
+    };
+    match look.style {
+        prefs::ScanStyle::Beam => {
+            for &(h, a) in &[
+                (34.0, 0.06),
+                (22.0, 0.12),
+                (12.0, 0.22),
+                (6.0, 0.40),
+                (2.0, 0.88),
+            ] {
+                band(h, a, 0.0, w);
+            }
+        }
+        prefs::ScanStyle::Liquid => {
+            let wobble = (phase * std::f32::consts::TAU).sin() * 4.0;
+            for &(h, a) in &[(90.0, 0.05), (60.0, 0.08), (36.0, 0.12), (18.0, 0.18)] {
+                band(h, a, wobble, w);
+            }
+        }
+        prefs::ScanStyle::Prism => {
+            for &(dy, a) in &[(-8.0, 0.30), (0.0, 0.70), (8.0, 0.30)] {
+                band(14.0, a * 0.35, dy, w);
+                band(2.0, a, dy, w);
+            }
+        }
     }
 }
 
@@ -219,10 +251,10 @@ impl EditorView {
                 }
             }
             // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
-            if let EditorLabView::Active { suggestions, .. } = &self.opts.lab
-                && suggestions
+            if let EditorLabView::Marks { items, .. } = &self.opts.lab
+                && items
                     .iter()
-                    .any(|sug| sug.replacement.is_empty() && sug.range.contains(&at))
+                    .any(|it| it.kind == LabPaintKind::Cut && it.range.contains(&at))
             {
                 color = color.opacity(metrics::LAB_TRIM_OPACITY);
             }
@@ -394,19 +426,15 @@ impl EditorView {
         // - Trim cuts (`replacement.is_empty()`): dimmed to 0.22 opacity in text runs above;
         //   only the active walk-through item gets a crimson underline (`is-current`).
         // - Non-trim marks (`[data-mark]`): crimson underline; active walk item adds wash.
-        if let EditorLabView::Active {
-            suggestions,
-            walk_index,
-        } = &self.opts.lab
-        {
+        if let EditorLabView::Marks { items, current } = &self.opts.lab {
             let lab_wash = hsla_hex_alpha(palette.lab, prefs::strength::LAB_WASH);
             let lab_col = hsla_hex(palette.lab);
-            for (idx, sug) in suggestions.iter().enumerate() {
+            for (idx, sug) in items.iter().enumerate() {
                 if sug.range.end <= start || sug.range.start >= block_end {
                     continue;
                 }
-                let is_current = *walk_index == Some(idx);
-                let is_trim = sug.replacement.is_empty();
+                let is_current = *current == Some(idx);
+                let is_trim = sug.kind != LabPaintKind::Mark;
                 let wash = (!is_trim && is_current).then_some(lab_wash);
                 let underline = (!is_trim || is_current).then_some(lab_col);
                 if wash.is_none() && underline.is_none() {
@@ -549,9 +577,9 @@ impl Render for EditorView {
         let caret_alpha = self.compute_caret_alpha(editor_focused, now);
         self.last_caret_alpha = caret_alpha;
         let block_sel_t = self.sync_block_selection_anim(&doc_lines, now, w);
-        let lab_scan_started = match self.opts.lab {
-            EditorLabView::Scanning { started } => Some(started),
-            EditorLabView::Closed | EditorLabView::Active { .. } => None,
+        let lab_scan_started = match &self.opts.lab {
+            EditorLabView::Scanning(look) => Some(*look),
+            EditorLabView::Closed | EditorLabView::Marks { .. } => None,
         };
         if lab_scan_started.is_some() && !is_smoke {
             w.request_animation_frame();
@@ -1028,18 +1056,22 @@ impl Render for EditorView {
                             ElementInputHandler::new(b, entity.clone()),
                             cx,
                         );
-                        if let Some(started) = lab_scan_started {
+                        if let Some(look) = lab_scan_started {
+                            let elapsed = now.saturating_duration_since(look.started).as_secs_f32();
+                            let height = f32::from(b.size.height);
+                            let phase = elapsed / crate::lab::sweep_secs(look.speed, height);
                             let beam_y = if is_smoke {
                                 f32::from(b.origin.y + b.size.height * 0.52)
                             } else {
-                                let progress = anim::scan_beam_progress(started, now);
+                                let progress =
+                                    crate::lab::sweep_progress(look.speed, height, elapsed);
                                 let top = f32::from(b.origin.y) + metrics::SCROLL_FADE_END_PX;
                                 let span = (f32::from(b.size.height)
                                     - metrics::SCROLL_FADE_END_PX * 2.0)
                                     .max(80.0);
                                 top + span * progress
                             };
-                            paint_scan_beam(col_left, col_w, beam_y, palette.lab, w);
+                            paint_scan_beam(col_left, col_w, beam_y, palette.lab, &look, phase, w);
                         }
                         if !translucent {
                             paint_scroll_fade(b, palette.bg, w);

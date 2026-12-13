@@ -340,10 +340,10 @@ pub fn sentences(text: &str) -> Vec<Range<usize>> {
 // Paragraphs and scope
 
 #[derive(Debug, Clone)]
-struct Para<'a> {
-    n: usize,
-    start: usize,
-    text: &'a str,
+pub(crate) struct Para<'a> {
+    pub(crate) n: usize,
+    pub(crate) start: usize,
+    pub(crate) text: &'a str,
 }
 
 fn heading_marker(line: &str) -> Option<usize> {
@@ -368,7 +368,7 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 /// The body paragraphs the Lab offers the AI: no headings and no `write_on` record,
 /// clipped to `scope` when there is one. Paragraphs are numbered from 1.
-fn offered<'a>(text: &'a str, scope: Option<&Range<usize>>) -> Vec<Para<'a>> {
+pub(crate) fn offered<'a>(text: &'a str, scope: Option<&Range<usize>>) -> Vec<Para<'a>> {
     let mut out = Vec::new();
     for (line_start, line) in lines(text) {
         if heading_marker(line).is_some() || is_comment(line) {
@@ -611,12 +611,12 @@ pub struct LabSentence {
 }
 
 #[derive(Debug, Clone)]
-struct Unit<'a> {
-    s: usize,
-    n: usize,
+pub(crate) struct Unit<'a> {
+    pub(crate) s: usize,
+    pub(crate) n: usize,
     start: usize,
     end: usize,
-    text: &'a str,
+    pub(crate) text: &'a str,
 }
 
 #[derive(Debug, Clone)]
@@ -635,7 +635,7 @@ struct TrimAnswer {
     rejected: usize,
 }
 
-fn trim_units<'a>(paras: &[Para<'a>]) -> Vec<Unit<'a>> {
+pub(crate) fn trim_units<'a>(paras: &[Para<'a>]) -> Vec<Unit<'a>> {
     let mut units = Vec::new();
     for p in paras {
         for r in sentences(p.text) {
@@ -1128,7 +1128,7 @@ pub struct Rejected {
 }
 
 /// Finds `quote` in `text` at or after `from`, also matching straight quotes to curly.
-fn locate(text: &str, quote: &str, from: usize) -> Option<Range<usize>> {
+pub(crate) fn locate(text: &str, quote: &str, from: usize) -> Option<Range<usize>> {
     if from > text.len() || quote.is_empty() {
         return None;
     }

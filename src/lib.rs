@@ -4,6 +4,7 @@
 //! exposed publicly; all internal shell modules remain crate-private.
 
 pub mod app;
+pub mod lab;
 pub mod prefs;
 pub mod state;
 
@@ -15,6 +16,7 @@ mod chrome_fx;
 mod control;
 mod design;
 mod editor_view;
+mod lab_ai;
 mod menubar;
 mod panels;
 mod share;
@@ -26,6 +28,7 @@ mod ui;
 mod updates;
 mod window_commands;
 mod window_init;
+mod window_lab;
 mod window_render;
 mod window_services;
 mod workspace;

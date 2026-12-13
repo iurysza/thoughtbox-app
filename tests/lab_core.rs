@@ -1,0 +1,159 @@
+//! Lab core: menu, walkthrough and card model (moved out of `src/lab.rs`).
+
+use std::ops::Range;
+
+use thoughtbox::lab::*;
+
+fn sug(range: Range<usize>, rep: &str) -> Suggestion {
+    Suggestion {
+        range,
+        replacement: rep.into(),
+        reason: String::new(),
+    }
+}
+
+#[test]
+fn menu_rows_and_levels_match_original() {
+    let rows = LabMenu::row_labels();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(rows[0], "The Lab guide…");
+    assert_eq!(rows[5], "Mark words that don\u{2019}t fit the tone");
+    assert_eq!(
+        LabMenu::level_labels(),
+        [
+            "Original",
+            "Slight trim",
+            "Tighten more",
+            "Even sharper",
+            "Cut in half"
+        ]
+    );
+}
+
+#[test]
+fn menu_rows_and_levels_wrap() {
+    let mut m = LabMenu::open(0, MenuScope::NoSelection, 0..0);
+    m.move_row(-1);
+    assert_eq!((m.zone, m.index), (LabMenuZone::Row, 6));
+    m.move_row(1);
+    assert_eq!(m.index, 0);
+    m.move_level(-1);
+    assert_eq!((m.zone, m.index), (LabMenuZone::Level, 4));
+    m.move_level(1);
+    assert_eq!(m.index, 0);
+    m.move_row(-1);
+    assert_eq!((m.zone, m.index), (LabMenuZone::Row, 6));
+    m.pending_level = 2;
+    m.move_level(1);
+    assert_eq!(m.index, 3);
+    assert_eq!(m.current_choice(), MenuChoice::Trim(TrimLevel::Sharper));
+}
+
+#[test]
+fn menu_classifies_keys() {
+    let m = LabMenu::open(0, MenuScope::NoSelection, 0..0);
+    assert_eq!(m.classify("Ctrl+K", Some("x")), LabMenuKey::Row(-1));
+    assert_eq!(m.classify("Left", None), LabMenuKey::Block);
+    assert_eq!(m.classify("Cmd+K", Some("lab")), LabMenuKey::Close);
+    assert_eq!(m.classify("Cmd+Q", Some("quit")), LabMenuKey::Pass);
+    assert_eq!(m.classify("Cmd+B", Some("bold")), LabMenuKey::Block);
+    let text = "one two three four five six seven eight nine ten eleven";
+    let mut s = LabMenu::open(0, MenuScope::from_selection(text, 0..text.len()), 0..0);
+    assert_eq!(
+        s.classify("Right", None),
+        LabMenuKey::Scope(LabScopeChoice::WholePiece)
+    );
+    s.set_scope(LabScopeChoice::WholePiece);
+    assert_eq!(s.scope.chosen_range(), None);
+}
+
+#[test]
+fn scope_labels() {
+    let text = "one two three";
+    let short = MenuScope::from_selection(text, 0..7);
+    assert_eq!(
+        short.selection_label().as_deref(),
+        Some("Selection · 2/10 words")
+    );
+    assert_eq!(short.note().as_deref(), Some("Selection needs 10+ words"));
+    assert_eq!(
+        MenuScope::from_selection(text, 3..3),
+        MenuScope::NoSelection
+    );
+}
+
+#[test]
+fn trim_proposal_card_and_walk() {
+    let text = "aa bb cc dd ee ff gg hh ii jj".to_string();
+    let mut phase = LabPhase::Reading {
+        kind: LabKind::Trim(TrimLevel::Slight),
+        scope: None,
+    };
+    phase.deliver(vec![sug(0..3, ""), sug(6..9, "")], text);
+    let card = LabCardModel::from_phase(&phase).unwrap();
+    assert_eq!(card.state_text, "10 → 8 words · −20%");
+    assert_eq!(card.name, "Slight trim");
+    assert!(phase.click(1));
+    let card = LabCardModel::from_phase(&phase).unwrap();
+    assert_eq!(card.state_text, "10 → 9 words · −10%");
+    assert_eq!(phase.walk(), LabEffect::Reveal(0..3));
+    assert_eq!(phase.step(), Some((1, 2)));
+    phase.choose(WalkCommand::Next);
+    assert_eq!(phase.step(), Some((2, 2)));
+    phase.escape();
+    assert!(matches!(phase, LabPhase::Proposal(_)));
+    phase.escape();
+    assert_eq!(phase, LabPhase::Closed);
+}
+
+#[test]
+fn trim_walk_all_decided_ghosts() {
+    let mut phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Trim(TrimLevel::Half),
+        None,
+        vec![sug(0..2, ""), sug(3..5, "")],
+        "ab cd ef".into(),
+    ));
+    phase.walk();
+    phase.choose(WalkCommand::Revive);
+    assert_eq!(
+        phase.choose(WalkCommand::Ghost),
+        LabEffect::Ghost(std::iter::once(3..5).collect())
+    );
+    assert_eq!(phase, LabPhase::Closed);
+}
+
+#[test]
+fn typos_walk_fix_and_keep() {
+    let mut phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Typos,
+        None,
+        vec![sug(0..3, "the"), sug(4..7, "cat")],
+        "teh cta sat".into(),
+    ));
+    let card = LabCardModel::from_phase(&phase).unwrap();
+    assert_eq!(card.state_text, "2 found");
+    phase.walk();
+    let fx = phase.decide(WalkCommand::Fix);
+    let LabEffect::Apply(list) = fx else { panic!() };
+    phase.drop_item(0, Some((&list[0], "the cta sat".into())));
+    assert_eq!(phase.step(), Some((2, 2)));
+    phase.decide(WalkCommand::Keep);
+    assert_eq!(phase, LabPhase::Closed);
+}
+
+#[test]
+fn empty_delivery_fails_with_outcome() {
+    let mut phase = LabPhase::Reading {
+        kind: LabKind::Filler,
+        scope: None,
+    };
+    phase.deliver(Vec::new(), String::new());
+    assert_eq!(
+        phase,
+        LabPhase::Failed {
+            kind: LabKind::Filler,
+            reason: "Nothing to mark.".into()
+        }
+    );
+}

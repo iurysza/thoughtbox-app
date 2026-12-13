@@ -385,8 +385,10 @@ pub enum Appearance {
 // Fonts, sizes, widths
 // ---------------------------------------------------------------------------
 
+mod scan;
 mod typography;
 
+pub use scan::*;
 pub use typography::*;
 use typography::{index_of, snap};
 
@@ -397,33 +399,6 @@ fn valid_theme_id(id: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Prefs
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ScanStyle {
-    #[default]
-    Beam,
-    Liquid,
-    Prism,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ScanGlow {
-    Subtle,
-    #[default]
-    Default,
-    Vivid,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ScanSpeed {
-    Slow,
-    #[default]
-    Default,
-    Fast,
-}
 
 /// Everything Settings keeps across launches. Serialize with `to_json` / `from_json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -468,6 +443,7 @@ pub struct Prefs {
     pub ai_endpoint: String,
     pub ai_format: Option<String>,
     pub keybindings: Keybindings,
+    pub motion: Motion,
 }
 
 impl Default for Prefs {
@@ -506,6 +482,7 @@ impl Default for Prefs {
             ai_endpoint: String::new(),
             ai_format: None,
             keybindings: Keybindings::default(),
+            motion: Motion::Full,
         }
     }
 }

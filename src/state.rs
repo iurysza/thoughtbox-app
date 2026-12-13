@@ -10,7 +10,6 @@ use std::ops::Range;
 use editor::Scope;
 
 use crate::control::review::{Kind as ReviewKind, ReviewItem, Status as ReviewStatus};
-use crate::studio::Suggestion;
 
 /// Filter mode for the right-hand Review sidebar (`web/src/features/review.ts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,34 +142,6 @@ pub fn take_overflow_selection(overflow: &str, range: Range<usize>) -> Option<(S
         (false, false) => format!("{left}\n\n{right}"),
     };
     Some((taken, remaining))
-}
-
-/// UI state for The Lab floating bar, walk-through card, and scan beam.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LabState {
-    pub mode: String,
-    pub trim_percent: u32,
-    pub suggestions: Vec<Suggestion>,
-    pub walk_index: Option<usize>,
-    pub scanning: bool,
-    pub scan_y: f32,
-    pub scope_words: Option<usize>,
-    pub total_words: usize,
-}
-
-impl Default for LabState {
-    fn default() -> Self {
-        Self {
-            mode: "trim".to_string(),
-            trim_percent: 10,
-            suggestions: Vec::new(),
-            walk_index: None,
-            scanning: false,
-            scan_y: 260.0,
-            scope_words: None,
-            total_words: 0,
-        }
-    }
 }
 
 /// UI state for the Command Palette modal.
@@ -458,64 +429,7 @@ impl ActiveOverlay {
     }
 }
 
-/// Explicit state machine for The Lab (closed, scanning, showing marks, or walking suggestions).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum LabPhase {
-    #[default]
-    Closed,
-    Scanning {
-        mode: String,
-        trim_percent: u32,
-    },
-    Active {
-        mode: String,
-        trim_percent: u32,
-        suggestions: Vec<Suggestion>,
-        walk_index: Option<usize>,
-        scope_words: Option<usize>,
-        total_words: usize,
-    },
-}
-
-impl LabPhase {
-    pub fn is_open(&self) -> bool {
-        !matches!(self, Self::Closed)
-    }
-
-    pub fn is_scanning(&self) -> bool {
-        matches!(self, Self::Scanning { .. })
-    }
-
-    pub fn mode(&self) -> &str {
-        match self {
-            Self::Closed => "trim",
-            Self::Scanning { mode, .. } | Self::Active { mode, .. } => mode.as_str(),
-        }
-    }
-
-    pub fn trim_percent(&self) -> u32 {
-        match self {
-            Self::Closed => 10,
-            Self::Scanning { trim_percent, .. } | Self::Active { trim_percent, .. } => {
-                *trim_percent
-            }
-        }
-    }
-
-    pub fn suggestions(&self) -> &[Suggestion] {
-        match self {
-            Self::Active { suggestions, .. } => suggestions.as_slice(),
-            _ => &[],
-        }
-    }
-
-    pub fn walk_index(&self) -> Option<usize> {
-        match self {
-            Self::Active { walk_index, .. } => *walk_index,
-            _ => None,
-        }
-    }
-}
+pub use crate::lab::{LabMenu, LabPhase};
 
 /// Logical focus owner across the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -527,6 +441,8 @@ pub enum FocusTarget {
     PaletteField,
     LinkField,
     OverlayCard,
+    LabMenu,
+    LabCard,
 }
 
 /// Single coherent UI state for one document window.
@@ -541,6 +457,8 @@ pub struct UiState {
     pub right_drawer: RightDrawer,
     pub overlay: ActiveOverlay,
     pub lab: LabPhase,
+    /// Passive Lab menu (`Cmd+K`), independent of the pass.
+    pub lab_menu: Option<LabMenu>,
     /// Focus target remembered before an overlay opened, restored when it closes.
     pub saved_focus: FocusTarget,
 }
@@ -554,6 +472,7 @@ impl Default for UiState {
             right_drawer: RightDrawer::None,
             overlay: ActiveOverlay::None,
             lab: LabPhase::Closed,
+            lab_menu: None,
             saved_focus: FocusTarget::Editor,
         }
     }
@@ -589,6 +508,7 @@ impl UiState {
             }
             self.right_drawer = RightDrawer::None;
             self.lab = LabPhase::Closed;
+            self.lab_menu = None;
             if matches!(
                 self.overlay,
                 ActiveOverlay::Share { .. }
@@ -801,16 +721,18 @@ mod tests {
         let mut ui = UiState::default();
         ui.open_alternatives("g9".into(), true);
         ui.toggle_overflow(FocusTarget::Editor);
-        ui.lab = LabPhase::Scanning {
-            mode: "trim".into(),
-            trim_percent: 20,
+        ui.lab = LabPhase::Reading {
+            kind: crate::lab::LabKind::Trim(crate::lab::TrimLevel::Tighten),
+            scope: None,
         };
+        ui.lab_menu = Some(LabMenu::open(0, crate::lab::MenuScope::NoSelection, 0..0));
 
         let fx = ui.set_read(true);
         assert!(ui.read);
         assert!(ui.left_drawer.is_none());
         assert_eq!(ui.right_drawer, RightDrawer::None);
         assert_eq!(ui.lab, LabPhase::Closed);
+        assert!(ui.lab_menu.is_none());
         assert_eq!(
             fx,
             vec![

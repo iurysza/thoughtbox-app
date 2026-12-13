@@ -46,8 +46,6 @@ pub const CARET_BLINK_PERIOD: Duration = Duration::from_millis(1000);
 pub const CARET_BLINK_ON: Duration = Duration::from_millis(600);
 /// Smooth fade ramp duration at ON->OFF and OFF->ON transitions (`100 ms`).
 pub const CARET_BLINK_FADE: Duration = Duration::from_millis(100);
-/// Lab scan beam full ping-pong cycle (`2400 ms`).
-pub const LAB_SCAN_CYCLE_SECS: f32 = 2.4;
 
 /// Evaluates a 1D cubic-bezier curve `B(u)` for control points `(0, p1, p2, 1)`.
 fn cubic_bezier_sample(p1: f32, p2: f32, u: f32) -> f32 {
@@ -240,19 +238,6 @@ impl CaretBlink {
             DRAG_AUTOSCROLL_TICK.min(Duration::from_secs_f32((period - phase).max(0.004)))
         }
     }
-}
-
-/// Returns a smooth 0..=1 sweep position for the Lab scan beam.
-pub fn scan_beam_progress(started: Instant, now: Instant) -> f32 {
-    let secs = now.saturating_duration_since(started).as_secs_f32();
-    let cycle = (secs % LAB_SCAN_CYCLE_SECS) / LAB_SCAN_CYCLE_SECS;
-    // Ping-pong with ease-in-out
-    let tri = if cycle < 0.5 {
-        cycle * 2.0
-    } else {
-        (1.0 - cycle) * 2.0
-    };
-    Easing::EaseInOut.apply(tri)
 }
 
 #[cfg(test)]

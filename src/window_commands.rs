@@ -9,11 +9,11 @@ use gpui::*;
 use crate::control::review::Status as ReviewStatus;
 use crate::panels::PanelAction;
 use crate::state::{
-    ActiveOverlay, CommandPaletteState, ExportFormat, LabPhase, LinkPopoverState, PaletteRow,
-    ShareRow, SourceOverlayState,
+    ActiveOverlay, CommandPaletteState, ExportFormat, LinkPopoverState, PaletteRow, ShareRow,
+    SourceOverlayState,
 };
 use crate::ui::{context_menu, palette, share as share_menu};
-use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, studio, updates};
+use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, updates};
 
 impl AppWindow {
     pub(crate) fn handle_panel_action(
@@ -80,32 +80,6 @@ impl AppWindow {
                     }
                 }
             }
-            PanelAction::SelectLabMode(mode) => {
-                let trim_percent = self.ui.lab.trim_percent();
-                self.ui.lab = LabPhase::Active {
-                    mode,
-                    trim_percent,
-                    suggestions: Vec::new(),
-                    walk_index: None,
-                    scope_words: None,
-                    total_words: 0,
-                };
-                self.refresh_lab(cx);
-            }
-            PanelAction::SelectTrimPercent(pct) => {
-                self.ui.lab = LabPhase::Active {
-                    mode: "trim".into(),
-                    trim_percent: pct,
-                    suggestions: Vec::new(),
-                    walk_index: None,
-                    scope_words: None,
-                    total_words: 0,
-                };
-                self.refresh_lab(cx);
-            }
-            PanelAction::ApplyLabAll => self.apply_lab_all(cx),
-            PanelAction::WalkLabNext | PanelAction::SkipLabWalk => self.walk_lab(cx),
-            PanelAction::AcceptLabWalk => self.accept_lab_walk(cx),
             PanelAction::FocusReview(id) => self.focus_review_by_id(&id, cx),
             PanelAction::ApplyReview(id) => self.apply_review_by_id(&id, cx),
             PanelAction::ResolveReview(id) => self.resolve_review_by_id(&id, cx),
@@ -613,25 +587,9 @@ impl AppWindow {
                     self.apply_effects(fx, w, cx);
                 }
             }
-            "lab" => {
-                if self.ui.lab.is_open() {
-                    self.ui.lab = LabPhase::Closed;
-                } else {
-                    self.ui.read = false;
-                    self.lab_scan_started = cx.background_executor().now();
-                    // Passive Lab menu on `Cmd+K`: never auto-run trim cuts on open.
-                    self.ui.lab = LabPhase::Active {
-                        mode: "trim".into(),
-                        trim_percent: studio::DEFAULT_TRIM_PERCENT,
-                        suggestions: Vec::new(),
-                        walk_index: None,
-                        scope_words: None,
-                        total_words: 0,
-                    };
-                }
-            }
-            "lab.apply" => self.apply_lab_all(cx),
-            "lab.walk" => self.walk_lab(cx),
+            "lab" => self.toggle_lab_menu(w, cx),
+            "lab.apply" => self.lab_card_action(crate::lab::CardActionKind::ApplyAll, w, cx),
+            "lab.walk" => self.lab_card_action(crate::lab::CardActionKind::Walk, w, cx),
             "palette" => {
                 if matches!(self.ui.overlay, ActiveOverlay::Palette(_)) {
                     let fx = self.ui.close_overlay();

@@ -12,6 +12,7 @@ use crate::state::{
     SourceOverlayState, UiState,
 };
 use crate::text_field::{TextField, TextFieldEvent};
+use crate::ui::lab::{LabCardEvent, LabCardView, LabMenuEvent, LabMenuView};
 use crate::ui::{
     AlternativesEvent, AlternativesPanel, OverflowEvent, OverflowPanel, ReviewEvent, ReviewPanel,
 };
@@ -19,7 +20,7 @@ use crate::ui::{
     context_menu::ContextMenu, export::Export, link::Link, overlay::Motion, palette::Palette,
     share::Share, shortcuts::Shortcuts,
 };
-use crate::{AppWindow, SharedApp, chrome, prefs, sound, state, storage, studio};
+use crate::{AppWindow, SharedApp, chrome, prefs, sound, state, storage};
 
 pub(crate) struct WindowInit {
     pub app: SharedApp,
@@ -520,6 +521,23 @@ pub(crate) fn build_app_window(
             },
         );
 
+        let lab_menu_view = cx.new(|cx| LabMenuView::new(&loaded_prefs, &palette, cx));
+        let lab_menu_sub = cx.subscribe_in(
+            &lab_menu_view,
+            w,
+            |win: &mut AppWindow, _, ev: &LabMenuEvent, w, cx| {
+                win.on_lab_menu_event(ev, w, cx);
+            },
+        );
+        let lab_card_view = cx.new(|cx| LabCardView::new(&loaded_prefs, &palette, cx));
+        let lab_card_sub = cx.subscribe_in(
+            &lab_card_view,
+            w,
+            |win: &mut AppWindow, _, ev: &LabCardEvent, w, cx| {
+                win.on_lab_card_event(ev, w, cx);
+            },
+        );
+
         let mut ui = UiState {
             read: initial_read,
             alternates_on: true,
@@ -583,26 +601,25 @@ pub(crate) fn build_app_window(
             _ => {}
         }
 
-        let lab_open = initial_lab.is_some()
-            || initial_scan
-            || matches!(initial_panel.as_deref(), Some("lab"));
-        if lab_open {
-            let mode = initial_lab.unwrap_or_else(|| "trim".to_string());
-            ui.lab = if initial_scan {
-                LabPhase::Scanning {
-                    mode,
-                    trim_percent: studio::DEFAULT_TRIM_PERCENT,
-                }
+        let initial_lab_kind = initial_lab
+            .as_deref()
+            .and_then(|id| crate::lab::LabKind::parse(id, crate::lab::TrimLevel::Slight))
+            .or_else(|| {
+                (initial_scan || matches!(initial_panel.as_deref(), Some("lab")))
+                    .then_some(crate::lab::LabKind::Trim(crate::lab::TrimLevel::Slight))
+            });
+        if let Some(kind) = initial_lab_kind {
+            if initial_scan {
+                ui.lab = LabPhase::Reading { kind, scope: None };
+            } else if initial_lab.is_none() && matches!(initial_panel.as_deref(), Some("lab")) {
+                let (text, sel) = editor.read_with(cx, |ed, _| {
+                    (ed.doc().text().to_string(), ed.doc().selection())
+                });
+                let scope = crate::lab::MenuScope::from_selection(&text, sel.clone());
+                ui.lab_menu = Some(crate::lab::LabMenu::open(0, scope, sel));
             } else {
-                LabPhase::Active {
-                    mode,
-                    trim_percent: studio::DEFAULT_TRIM_PERCENT,
-                    suggestions: Vec::new(),
-                    walk_index: None,
-                    scope_words: None,
-                    total_words: 0,
-                }
-            };
+                ui.lab = LabPhase::Reading { kind, scope: None };
+            }
         }
 
         let init_now = cx.background_executor().now();
@@ -637,6 +654,11 @@ pub(crate) fn build_app_window(
             _overflow_sub: overflow_sub,
             review_panel,
             _review_sub: review_sub,
+            lab_menu_view,
+            _lab_menu_sub: lab_menu_sub,
+            lab_card_view,
+            _lab_card_sub: lab_card_sub,
+            lab_run: 0,
             cached_reviews: Vec::new(),
             cached_active_review: None,
             lab_scan_started: init_now,
@@ -647,6 +669,8 @@ pub(crate) fn build_app_window(
             tone: sound::ToneSession::new(),
             caret_enabled: initial_caret,
             message: String::new(),
+            message_stamp: None,
+            lab_reveal: None,
         };
         if initial_panel.as_deref() == Some("link") {
             let win = cx.entity().downgrade();
@@ -664,19 +688,19 @@ pub(crate) fn build_app_window(
         if win.ui.left_drawer.is_some() {
             win.sync_alt_field_text(cx);
         }
-        if win.ui.lab.is_open() && !win.ui.lab.is_scanning() {
-            win.refresh_lab(cx);
-            if initial_walk
-                && let LabPhase::Active {
-                    suggestions,
-                    walk_index,
-                    ..
-                } = &mut win.ui.lab
-                && !suggestions.is_empty()
-            {
-                *walk_index = Some(0);
+        if let Some(kind) = initial_lab_kind
+            && !initial_scan
+            && initial_lab.is_some()
+        {
+            let text = win.editor.read(cx).doc().text().to_string();
+            let found = crate::lab::offline_suggestions(&text, kind, None);
+            win.deliver_lab(found, cx);
+            if initial_walk {
+                let fx = win.ui.lab.walk();
+                win.run_lab_effect(fx, cx);
             }
         }
+        win.sync_lab_views(cx);
         win.sync_workspace(cx);
         win
     })

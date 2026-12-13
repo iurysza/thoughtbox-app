@@ -8,9 +8,7 @@ use editor::VimMode;
 use gpui::*;
 
 use crate::control::review::{ReviewItem, Status as ReviewStatus};
-use crate::state::{
-    ActiveOverlay, FocusTarget, LabPhase, RightDrawer, UiEffect, take_overflow_selection,
-};
+use crate::state::{ActiveOverlay, FocusTarget, RightDrawer, UiEffect, take_overflow_selection};
 use crate::ui::overlay::Kind;
 use crate::ui::{AlternativesProps, DrawerVisibility, OverflowProps, ReviewProps};
 use crate::{AppWindow, ai_client, chrome, open_document_window, prefs, sound, studio};
@@ -46,6 +44,10 @@ impl AppWindow {
             }
         } else if self.overflow_panel.read(cx).is_focused(w, cx) {
             FocusTarget::OverflowField
+        } else if self.lab_menu_view.read(cx).is_focused(w) {
+            FocusTarget::LabMenu
+        } else if self.lab_card_view.read(cx).is_focused(w) {
+            FocusTarget::LabCard
         } else if self.editor.read(cx).is_focused(w) {
             FocusTarget::Editor
         } else {
@@ -99,6 +101,13 @@ impl AppWindow {
                             continue;
                         }
                         self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
+                    }
+                    FocusTarget::LabMenu => {
+                        self.lab_menu_view.update(cx, |v, cx| v.focus(w, cx));
+                    }
+                    FocusTarget::LabCard => {
+                        self.lab_card_view
+                            .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
                     }
                 },
             }
@@ -388,146 +397,9 @@ impl AppWindow {
         {
             self.message = format!("Draft failed: {err}");
         }
-        if self.ui.lab.is_open() && !self.ui.lab.is_scanning() {
-            self.refresh_lab(cx);
-        }
+        self.lab_after_edit(cx);
+        self.sync_lab_views(cx);
         self.sync_workspace(cx);
-    }
-
-    pub(crate) fn refresh_lab(&mut self, cx: &App) {
-        let mode = self.ui.lab.mode().to_string();
-        let trim_percent = self.ui.lab.trim_percent();
-        let ed = self.editor.read(cx);
-        let doc = ed.doc();
-        let sel = doc.selection();
-        let text = doc.text().to_string();
-        let sel_opt = (!sel.is_empty()).then_some(sel);
-        let ghost_ranges: Vec<Range<usize>> = doc
-            .spans()
-            .into_iter()
-            .filter(|s| s.ghost)
-            .map(|s| s.range)
-            .collect();
-        let raw = if mode == "trim" {
-            studio::trim(&text, trim_percent, sel_opt.clone())
-        } else if let Some(range) = sel_opt.clone() {
-            studio::scoped_suggestions(&text, &mode, range)
-        } else {
-            studio::suggestions(&text, &mode)
-        };
-        let suggestions: Vec<studio::Suggestion> = raw
-            .into_iter()
-            .filter(|sug| {
-                !ghost_ranges
-                    .iter()
-                    .any(|g| sug.range.start < g.end && g.start < sug.range.end)
-            })
-            .collect();
-        let scope_words = sel_opt
-            .as_ref()
-            .map(|r| studio::selection_words(&text, r.clone()))
-            .filter(|&n| n >= studio::SCOPED_LAB_MIN_WORDS);
-        self.ui.lab = LabPhase::Active {
-            mode,
-            trim_percent,
-            suggestions,
-            walk_index: None,
-            scope_words,
-            total_words: doc.word_count(),
-        };
-    }
-
-    pub(crate) fn apply_lab_all(&mut self, cx: &mut Context<Self>) {
-        let suggestions = self.ui.lab.suggestions().to_vec();
-        if suggestions.is_empty() {
-            return;
-        }
-        let mut sorted = suggestions;
-        sorted.sort_by_key(|b| std::cmp::Reverse(b.range.start));
-        let applied = self.editor.update(cx, |ed, cx| {
-            let mut count = 0usize;
-            for sug in sorted {
-                if sug.range.end <= ed.doc().text().len()
-                    && ed.doc().text()[sug.range.clone()] != sug.replacement
-                {
-                    ed.doc_mut().select(sug.range);
-                    ed.doc_mut().insert(&sug.replacement);
-                    count += 1;
-                }
-            }
-            ed.sync_list_len();
-            cx.notify();
-            count
-        });
-        self.refresh_lab(cx);
-        if applied > 0 {
-            self.after_edit(cx);
-            self.message = format!("Applied {applied} Lab suggestions");
-        }
-    }
-
-    pub(crate) fn walk_lab(&mut self, cx: &mut Context<Self>) {
-        let target_range = if let LabPhase::Active {
-            suggestions,
-            walk_index,
-            ..
-        } = &mut self.ui.lab
-        {
-            if suggestions.is_empty() {
-                return;
-            }
-            let next = match *walk_index {
-                Some(i) => (i + 1) % suggestions.len(),
-                None => 0,
-            };
-            *walk_index = Some(next);
-            Some(suggestions[next].range.clone())
-        } else {
-            None
-        };
-        if let Some(r) = target_range {
-            self.editor.update(cx, |ed, cx| {
-                if r.end <= ed.doc().text().len() {
-                    ed.doc_mut().select(r);
-                    ed.reveal_caret();
-                    cx.notify();
-                }
-            });
-        }
-    }
-
-    pub(crate) fn accept_lab_walk(&mut self, cx: &mut Context<Self>) {
-        let Some(idx) = self.ui.lab.walk_index() else {
-            return;
-        };
-        let Some(sug) = self.ui.lab.suggestions().get(idx).cloned() else {
-            return;
-        };
-        let changed = self.editor.update(cx, |ed, cx| {
-            if sug.range.end <= ed.doc().text().len()
-                && ed.doc().text()[sug.range.clone()] != sug.replacement
-            {
-                ed.doc_mut().select(sug.range);
-                ed.doc_mut().insert(&sug.replacement);
-                ed.sync_list_len();
-                cx.notify();
-                true
-            } else {
-                false
-            }
-        });
-        if changed {
-            self.after_edit(cx);
-            if let LabPhase::Active {
-                suggestions,
-                walk_index,
-                ..
-            } = &mut self.ui.lab
-                && !suggestions.is_empty()
-            {
-                *walk_index = Some(idx.min(suggestions.len() - 1));
-            }
-        }
     }
 
     pub(crate) fn save(&mut self, w: &mut Window, cx: &mut Context<Self>) {

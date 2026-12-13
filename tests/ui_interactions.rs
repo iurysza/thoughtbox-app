@@ -1816,7 +1816,6 @@ fn finding1_context_menu_multi_word_selection_uses_generic_selection_label(
 /// Finding #2 (`slice1-findings.md` — `s2/02`, `s2/03`): `Cmd+K` opens the passive Lab menu
 /// without immediately auto-running trim cuts across the document, and `Esc` closes Lab.
 #[gpui::test]
-#[ignore = "Slice 5: Lab menu"]
 fn finding2_cmd_k_opens_passive_lab_without_auto_trim_and_esc_closes(cx: &mut TestAppContext) {
     let body = "# Notes from a long run\n\nThe best ideas show up on long runs, not at the desk. I come home with one sentence and the rough shape of a post.\n\nThen I sit down and try it three ways before I pick one.";
     let (mut vcx, handle) = open_test_workspace(cx, body);
@@ -1824,24 +1823,24 @@ fn finding2_cmd_k_opens_passive_lab_without_auto_trim_and_esc_closes(cx: &mut Te
     vcx.simulate_keystrokes("cmd-k");
     let opened = snap(&mut vcx, handle);
     assert!(
-        opened.lab.is_open(),
-        "Finding #2: Cmd+K must open Lab, got {:?}",
+        opened.lab_menu.is_some(),
+        "Finding #2: Cmd+K must open the passive Lab menu"
+    );
+    assert!(
+        !opened.lab.is_open(),
+        "Finding #2: Cmd+K must NOT auto-run trim or start a Lab pass, got {:?}",
         opened.lab
     );
-    if let LabPhase::Active { suggestions, .. } = &opened.lab {
-        assert!(
-            suggestions.is_empty(),
-            "Finding #2: Cmd+K must open passive Lab menu (Original) without immediately auto-running trim suggestions, got {} suggestions",
-            suggestions.len()
-        );
-    }
 
     vcx.simulate_keystrokes("escape");
     let closed = snap(&mut vcx, handle);
-    assert_eq!(
-        closed.lab,
-        LabPhase::Closed,
-        "Finding #2: Esc must close Lab, got {:?}",
+    assert!(
+        closed.lab_menu.is_none(),
+        "Finding #2: Esc must close the Lab menu"
+    );
+    assert!(
+        !closed.lab.is_open(),
+        "Finding #2: Esc must leave Lab closed, got {:?}",
         closed.lab
     );
 }
@@ -2102,4 +2101,190 @@ fn finding8_multiline_selection_rects_are_contiguous_without_vertical_gaps(
             pair[1]
         );
     }
+}
+
+fn lab_walk_document() -> String {
+    let mut out = String::from("# A long run of notes\n\n");
+    for i in 1..=36 {
+        out.push_str(&format!(
+            "Paragraph {i} is really basically just about the morning run. In order to get out early, I kind of set the alarm for six. The river path was quiet and the air was cold.\n\n"
+        ));
+    }
+    out
+}
+
+fn draw_frames(vcx: &mut VisualTestContext, n: usize) {
+    for _ in 0..n {
+        advance_ms(vcx, 16);
+    }
+}
+
+/// Lab walkthrough: every step scrolls its mark into the calm band above the Lab card. The
+/// active text is never hidden behind the card or pushed under the title bar.
+#[gpui::test]
+fn lab_walkthrough_keeps_active_mark_above_card(cx: &mut TestAppContext) {
+    let body = lab_walk_document();
+    let (mut vcx, handle) = open_test_workspace(cx, &body);
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(
+                ws,
+                thoughtbox::lab::LabKind::Trim(thoughtbox::lab::TrimLevel::Half),
+                w,
+                cx,
+            );
+            test_support::deliver_offline_lab(ws, cx);
+            test_support::lab_card_action(ws, thoughtbox::lab::CardActionKind::Walk, w, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 12);
+    let total = match &snap(&mut vcx, handle).lab {
+        LabPhase::Walking { proposal, .. } => proposal.items.len(),
+        other => panic!("Walk must start a walkthrough, got {other:?}"),
+    };
+    assert!(
+        total >= 6,
+        "need a long walk to test scrolling, got {total}"
+    );
+
+    let mut scrolled = false;
+    for step in 0..total.min(24) {
+        let s = snap(&mut vcx, handle);
+        let card_top = s.lab_card_top.expect("Lab card must paint while walking");
+        let mark = handle
+            .update(&mut vcx, |ws, _, cx| {
+                test_support::lab_current_mark_bounds(ws, cx)
+            })
+            .unwrap()
+            .unwrap_or_else(|| panic!("step {step}: active mark must be laid out"));
+        let (top, bottom) = (f32::from(mark.origin.y), f32::from(mark.bottom()));
+        assert!(
+            bottom <= card_top - 8.0,
+            "step {step}: active mark (bottom {bottom}) must sit above the Lab card (top {card_top})"
+        );
+        assert!(
+            top >= 28.0,
+            "step {step}: active mark (top {top}) must stay below the title bar"
+        );
+        scrolled |= s.editor_scroll_y > 0.0;
+        vcx.simulate_keystrokes("n");
+        draw_frames(&mut vcx, 12);
+        if !matches!(snap(&mut vcx, handle).lab, LabPhase::Walking { .. }) {
+            break;
+        }
+    }
+    assert!(
+        scrolled,
+        "walking a long document must scroll marks into view"
+    );
+}
+
+/// Lab card: Esc steps back from walking, Esc again closes it, and Done never leaves it stuck.
+#[gpui::test]
+fn lab_card_esc_and_done_always_close(cx: &mut TestAppContext) {
+    let body = lab_walk_document();
+    let (mut vcx, handle) = open_test_workspace(cx, &body);
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(
+                ws,
+                thoughtbox::lab::LabKind::Trim(thoughtbox::lab::TrimLevel::Slight),
+                w,
+                cx,
+            );
+            test_support::deliver_offline_lab(ws, cx);
+            test_support::lab_card_action(ws, thoughtbox::lab::CardActionKind::Walk, w, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 4);
+    assert!(matches!(
+        snap(&mut vcx, handle).lab,
+        LabPhase::Walking { .. }
+    ));
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        matches!(snap(&mut vcx, handle).lab, LabPhase::Proposal(_)),
+        "Esc while walking returns to the proposal"
+    );
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(!closed.lab.is_open(), "second Esc closes the Lab card");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_card_top,
+        None,
+        "card must stop painting"
+    );
+
+    // A marking pass closes with Done.
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, thoughtbox::lab::LabKind::Filler, w, cx);
+            test_support::deliver_offline_lab(ws, cx);
+            test_support::lab_card_action(ws, thoughtbox::lab::CardActionKind::Dismiss, w, cx);
+        })
+        .unwrap();
+    assert!(
+        !snap(&mut vcx, handle).lab.is_open(),
+        "Done closes a marking pass"
+    );
+
+    // Cmd+K then a click outside the menu dismisses it and focus returns to the editor.
+    vcx.simulate_keystrokes("cmd-k");
+    assert!(snap(&mut vcx, handle).lab_menu.is_some());
+    click_at(&mut vcx, point(px(40.0), px(120.0)), 1, Modifiers::none());
+    let after = snap(&mut vcx, handle);
+    assert!(
+        after.lab_menu.is_none(),
+        "click outside dismisses the Lab menu"
+    );
+    assert_eq!(after.focus, FocusTarget::Editor);
+}
+
+/// Status messages ('Applied 6 Lab suggestions', export notices) clear themselves after a
+/// few seconds and sit clear of the bottom chrome.
+#[gpui::test]
+fn status_message_auto_clears_and_avoids_bottom_chrome(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Some words to keep the editor company.");
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::set_status_message(ws, "Applied 6 Lab suggestions", cx)
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some("Applied 6 Lab suggestions")
+    );
+    let b = vcx
+        .debug_bounds("status-message")
+        .expect("status message must paint");
+    let vh = 807.0;
+    assert!(
+        f32::from(b.bottom()) < vh - 80.0,
+        "status message must sit clear of the bottom chrome, bottom {}",
+        f32::from(b.bottom())
+    );
+
+    advance_ms(&mut vcx, 1500);
+    assert!(
+        snap(&mut vcx, handle).status_message.is_some(),
+        "still showing mid-way"
+    );
+    advance_ms(&mut vcx, 1700);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message,
+        None,
+        "status message must clear after ~3s"
+    );
+
+    // A new message restarts the clock.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::set_status_message(ws, "Copied formatted piece", cx)
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 1);
+    advance_ms(&mut vcx, 3200);
+    assert_eq!(snap(&mut vcx, handle).status_message, None);
 }
