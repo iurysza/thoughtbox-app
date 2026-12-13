@@ -962,8 +962,8 @@ impl Render for ReviewPanel {
                 .child("⌃⇧] next · ⌃⇧↵ apply · ⌃⇧E resolve"),
         );
 
-        // `web/styles/base.css:47-48` — fixed overlay drawer uses `--panel-glass` (0.84 alpha).
-        let panel_bg = palette.panel_glass_hsla();
+        // Opaque drawer surface: no backdrop blur in GPUI, so glass let page text bleed through.
+        let panel_bg = palette.panel_drawer_hsla();
 
         let inner = div()
             .absolute()

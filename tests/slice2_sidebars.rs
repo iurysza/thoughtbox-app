@@ -1291,3 +1291,161 @@ fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppCon
         "clicking the same Alternatives group must preserve draft input instead of resetting"
     );
 }
+
+fn overflow_scroll(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+) -> (f32, f32) {
+    handle
+        .update(vcx, |ws, _w, app_cx| {
+            test_support::overflow_scroll(ws, app_cx)
+        })
+        .expect("workspace window should remain open")
+}
+
+fn wheel_at(vcx: &mut VisualTestContext, pos: Point<Pixels>, dy: f32) {
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: pos,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(dy))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    vcx.run_until_parked();
+}
+
+/// Overflow with more text than fits the drawer: typing past the bottom follows the caret,
+/// the mouse wheel scrolls the scratchpad both ways, and the page never scrolls underneath.
+#[gpui::test]
+fn slice2_overflow_long_text_scrolls_inside_drawer(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(
+        cx,
+        &(1..=40)
+            .map(|i| format!("Page paragraph {i}."))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.run_until_parked();
+    vcx.cx
+        .background_executor
+        .advance_clock(Duration::from_millis(400));
+    vcx.run_until_parked();
+    assert!(is_overflow_open(&snap(&mut vcx, handle)));
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
+
+    for i in 0..60 {
+        vcx.simulate_input(&format!("overflow chunk {i}"));
+        vcx.simulate_keystrokes("enter");
+    }
+    vcx.simulate_input("LAST LINE");
+    vcx.run_until_parked();
+
+    let page_before = snap(&mut vcx, handle).editor_scroll_y;
+    let (typed_off, max) = overflow_scroll(&mut vcx, handle);
+    assert!(
+        max > 200.0,
+        "60 lines must overflow the drawer (max offset {max})"
+    );
+    assert!(
+        typed_off > max - 40.0,
+        "typing past the bottom must follow the caret (offset {typed_off}, max {max})"
+    );
+
+    // Wheel up inside Overflow scrolls the scratchpad, never the page.
+    let inside = point(px(1140.0), px(500.0));
+    wheel_at(&mut vcx, inside, 300.0);
+    let (up_off, _) = overflow_scroll(&mut vcx, handle);
+    assert!(
+        up_off < typed_off - 100.0,
+        "wheel up did not scroll Overflow ({typed_off} -> {up_off})"
+    );
+    wheel_at(&mut vcx, inside, -150.0);
+    let (down_off, _) = overflow_scroll(&mut vcx, handle);
+    assert!(
+        down_off > up_off + 50.0,
+        "wheel down did not scroll Overflow ({up_off} -> {down_off})"
+    );
+    assert!(
+        (snap(&mut vcx, handle).editor_scroll_y - page_before).abs() < 0.5,
+        "wheel over Overflow leaked into the page scroll"
+    );
+}
+
+/// Alternatives edit live: typing into the new bullet makes it a real alternative without
+/// Enter (shown in the page at once), N alternatives render exactly N bullets (no trailing
+/// empty dot), Return starts a fresh bullet, and no "return adds" hint is rendered.
+#[gpui::test]
+fn slice2_alternatives_live_edit_without_enter_and_no_trailing_bullet(cx: &mut TestAppContext) {
+    use thoughtbox::state::RowKind;
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let line0 = snap(&mut vcx, handle)
+        .visible_lines
+        .first()
+        .expect("line 0")
+        .clone();
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+
+    // Type without Enter: the row is already a live alternative shown in the page.
+    vcx.simulate_input("Dawn");
+    let live = snap(&mut vcx, handle);
+    assert!(
+        live.markdown.contains("Dawn"),
+        "typing must apply live, got {:?}",
+        live.markdown
+    );
+    let kinds: Vec<_> = live.sidebar_rows.iter().map(|r| r.kind.clone()).collect();
+    assert_eq!(
+        live.sidebar_rows.len(),
+        2,
+        "2 alternatives = 2 bullets, got {kinds:?}"
+    );
+    assert!(
+        !kinds.contains(&RowKind::Draft),
+        "no dangling empty bullet, got {kinds:?}"
+    );
+    assert_eq!(live.focus, FocusTarget::AlternativesRow(1));
+
+    // Keep typing in place: still one row, edited live.
+    vcx.simulate_input("break");
+    let edited = snap(&mut vcx, handle);
+    assert!(
+        edited.markdown.contains("Dawnbreak"),
+        "got {:?}",
+        edited.markdown
+    );
+    assert_eq!(edited.sidebar_rows.len(), 2);
+
+    // Return adds a new (empty) bullet row; typing fills it in live.
+    vcx.simulate_keystrokes("enter");
+    let fresh = snap(&mut vcx, handle);
+    assert_eq!(
+        fresh.sidebar_rows.len(),
+        3,
+        "Return must add a new bullet row"
+    );
+    assert_eq!(fresh.focus, FocusTarget::AlternativesRow(2));
+    vcx.simulate_input("Dusk");
+    let three = snap(&mut vcx, handle);
+    assert_eq!(three.sidebar_rows.len(), 3, "3 alternatives = 3 bullets");
+    assert!(three.sidebar_rows.iter().all(|r| r.kind != RowKind::Draft));
+    assert!(three.markdown.contains("Dusk"));
+    assert!(
+        three
+            .sidebar_controls
+            .iter()
+            .all(|c| !c.contains("return adds")),
+        "no 'return adds' hint, got {:?}",
+        three.sidebar_controls
+    );
+}

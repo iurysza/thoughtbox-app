@@ -123,6 +123,16 @@ pub struct TooltipState {
     hovered: Option<ChromeControl>,
     note: Option<TooltipNote>,
     phase: TooltipPhase,
+    /// A right drawer (Review / Overflow) covers the bottom-right corner: the Review and
+    /// Overflow keybinding tips would land on top of its controls & key hint, so they hide.
+    corner: CornerCover,
+}
+
+/// Whether a right drawer currently covers the bottom-right chrome corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CornerCover {
+    Clear,
+    Drawer,
 }
 
 impl TooltipState {
@@ -133,7 +143,23 @@ impl TooltipState {
             phase: TooltipPhase::Hidden {
                 last_hidden_at: None,
             },
+            corner: CornerCover::Clear,
         }
+    }
+
+    pub fn set_right_drawer_open(&mut self, open: bool) {
+        self.corner = if open {
+            CornerCover::Drawer
+        } else {
+            CornerCover::Clear
+        };
+    }
+
+    /// Hover tips for controls sitting under an open right drawer are suppressed so they
+    /// never fight Review's Next/Apply/Resolve row or its key hint.
+    fn hover_tip_suppressed(&self, control: ChromeControl) -> bool {
+        self.corner == CornerCover::Drawer
+            && matches!(control, ChromeControl::Review | ChromeControl::Overflow)
     }
 
     pub fn hovered(&self) -> Option<ChromeControl> {
@@ -281,6 +307,9 @@ impl TooltipState {
             return None;
         }
         let control = self.hovered?;
+        if self.hover_tip_suppressed(control) {
+            return None;
+        }
         let text = control.tip_label(bindings)?;
         Some(VisibleTooltip {
             control,
@@ -604,6 +633,28 @@ mod tests {
         let mut custom = Keybindings::default();
         custom.set("save", &[]).expect("unbind save");
         assert_eq!(ChromeControl::Save.tip_label(&custom), None);
+    }
+
+    #[test]
+    fn right_drawer_hides_corner_tips_that_collide_with_review_controls() {
+        let bindings = Keybindings::default();
+        let t0 = Instant::now();
+        let mut tip = TooltipState::new(t0);
+        tip.attend_enter(ChromeControl::Review, &bindings, t0);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
+        tip.set_right_drawer_open(true);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
+        tip.attend_leave(ChromeControl::Review, t0);
+        tip.attend_enter(ChromeControl::Overflow, &bindings, t0);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
+        // Controls outside the drawer keep their tips.
+        tip.attend_leave(ChromeControl::Overflow, t0);
+        tip.attend_enter(ChromeControl::Save, &bindings, t0);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
+        tip.set_right_drawer_open(false);
+        tip.attend_leave(ChromeControl::Save, t0);
+        tip.attend_enter(ChromeControl::Review, &bindings, t0);
+        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_some());
     }
 
     #[test]

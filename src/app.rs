@@ -213,6 +213,23 @@ pub mod test_support {
         window.refresh();
     }
 
+    /// Overflow scratchpad scroll offset (positive = scrolled down) and its max.
+    pub fn overflow_scroll(ws: &Workspace, cx: &App) -> (f32, f32) {
+        let p = ws.overflow_panel.read(cx);
+        (
+            -f32::from(p.scroll.offset().y),
+            f32::from(p.scroll.max_offset().y),
+        )
+    }
+
+    /// Painted caret top (window y) and the editor list viewport `(top, height)`.
+    pub fn editor_caret_geometry(ws: &Workspace, cx: &App) -> Option<(f32, f32, f32)> {
+        let ed = ws.editor.read(cx);
+        let caret = ed.caret_window_position()?;
+        let (top, h) = ed.viewport_top_and_height();
+        Some((f32::from(caret.y), top, h))
+    }
+
     /// Sets sidebar width (`Default` 280 px vs `Wide` 364 px), triggering the 180 ms width tween.
     pub fn set_sidebar_width(ws: &mut Workspace, wide: bool, window: &mut Window, cx: &mut App) {
         let next_w = if wide {

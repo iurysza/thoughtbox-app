@@ -474,6 +474,8 @@ impl AppWindow {
                     self.tooltip
                         .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
                 }
+                self.tooltip
+                    .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);
             }
             "use" => {
@@ -487,6 +489,8 @@ impl AppWindow {
                     self.tooltip
                         .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
                 }
+                self.tooltip
+                    .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);
             }
             "review.next" | "review.previous" => {

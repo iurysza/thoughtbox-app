@@ -131,6 +131,8 @@ impl AppWindow {
     }
 
     pub(crate) fn sync_sidebar_props(&mut self, cx: &mut App) {
+        self.tooltip
+            .set_right_drawer_open(self.ui.right_drawer != RightDrawer::None && !self.ui.read);
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
         let is_smoke = self.app.is_smoke;
         let (alt_props, overflow_text, para_map, apply_guards) = {

@@ -936,6 +936,23 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    // macOS Control+Click is a secondary click: open the context menu.
+                    if e.modifiers.control && !e.modifiers.platform {
+                        if this.opts.mode.is_read_only() {
+                            return;
+                        }
+                        this.focus.focus(w, cx);
+                        let (i, row_end) = this.hit_doc(e.position);
+                        let selection = this.doc.selection();
+                        if selection.is_empty() || i < selection.start || i > selection.end {
+                            this.select_to(i, false, row_end, cx);
+                        }
+                        cx.emit(EditorViewEvent::ContextMenu {
+                            position: e.position,
+                        });
+                        cx.notify();
+                        return;
+                    }
                     this.focus.focus(w, cx);
                     this.drag_moved = false;
                     this.blink.reset_at(cx.background_executor().now());
@@ -958,7 +975,7 @@ impl Render for EditorView {
                             cx.emit(EditorViewEvent::SelectionChanged);
                         }
                         _ => {
-                            this.go(i, e.modifiers.shift, row_end, cx);
+                            this.select_to(i, e.modifiers.shift, row_end, cx);
                             if !e.modifiers.shift {
                                 this.anchor = Some(i);
                             }
@@ -994,7 +1011,7 @@ impl Render for EditorView {
                     let (i, row_end) = this.hit_doc(e.position);
                     let selection = this.doc.selection();
                     if selection.is_empty() || i < selection.start || i > selection.end {
-                        this.go(i, false, row_end, cx);
+                        this.select_to(i, false, row_end, cx);
                     }
                     cx.emit(EditorViewEvent::ContextMenu {
                         position: e.position,
@@ -1043,6 +1060,19 @@ impl Render for EditorView {
                         }
                         if !translucent {
                             paint_scroll_fade(b, palette.bg, w);
+                        }
+                        // Record the scroll the cache was painted at, then settle any pending
+                        // keyboard caret reveal against this frame's fresh layout.
+                        let rescroll = entity.update(cx, |ed, _| {
+                            ed.painted_scroll_y = ed.scroll_y();
+                            if !ed.pending_reveal || is_smoke {
+                                return false;
+                            }
+                            ed.pending_reveal = false;
+                            ed.apply_caret_margin() == Some(true)
+                        });
+                        if rescroll {
+                            w.request_animation_frame();
                         }
                     },
                 )

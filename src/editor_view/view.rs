@@ -225,6 +225,12 @@ pub struct EditorView {
     pub(super) drag_moved: bool,
     pub(super) drag_pointer: Option<Point<Pixels>>,
     pub(super) drag_scroll_task: Option<Task<()>>,
+    /// Caret reveal requested by a keyboard/Vim/edit move; re-checked against the fresh
+    /// layout at paint so the scroll margin also holds when the caret's block was off-screen.
+    pub(super) pending_reveal: bool,
+    /// `scroll_y()` at the moment `cache` was painted, so stale cache positions can be
+    /// converted to content coordinates even after `scroll_by` calls between frames.
+    pub(super) painted_scroll_y: f32,
     pub(super) hover: Option<usize>,
     pub(super) marked: Option<Range<usize>>,
     pub(super) blink: CaretBlink,
@@ -294,6 +300,13 @@ fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
 }
 
 impl EditorView {
+    /// Window-space `(top, height)` of the scrolling document viewport (test probes).
+    #[cfg(feature = "test-support")]
+    pub fn viewport_top_and_height(&self) -> (f32, f32) {
+        let vb = self.list.viewport_bounds();
+        (f32::from(vb.top()), f32::from(vb.size.height))
+    }
+
     pub fn new(doc: Editor, opts: EditorViewOptions, cx: &mut Context<Self>) -> Self {
         let block_count = doc.lines().len().max(1);
         // Item 0 = top spacer (18vh), Items 1..=N = blocks, Item N+1 = bottom spacer (45vh)
@@ -312,6 +325,8 @@ impl EditorView {
             drag_moved: false,
             drag_pointer: None,
             drag_scroll_task: None,
+            pending_reveal: false,
+            painted_scroll_y: 0.0,
             hover: None,
             marked: None,
             blink: CaretBlink::new_at(cx.background_executor().now()),
@@ -525,7 +540,7 @@ impl EditorView {
         let (i, row_end) = self.hit_doc(pos);
         match self.drag {
             DragMode::Char => {
-                self.go(i, true, row_end, cx);
+                self.select_to(i, true, row_end, cx);
             }
             DragMode::Word(a, b) => {
                 let wr = self.doc.word_range_at(i);
@@ -650,11 +665,59 @@ impl EditorView {
         ))
     }
 
+    /// Keyboard / Vim / edit caret reveal with a generous scroll margin (`editor.css:9`
+    /// `scroll-padding-block`): the viewport follows BEFORE the caret reaches the edge and
+    /// keeps the active line away from the top/bottom bands.
     pub fn reveal_caret(&mut self) {
-        let byte = self.caret_byte();
-        if let Some((bi, _)) = self.block_local(byte) {
-            self.list.scroll_to_reveal_item(bi + 1);
+        self.pending_reveal = true;
+        if self.apply_caret_margin().is_none() {
+            let byte = self.caret_byte();
+            if let Some((bi, _)) = self.block_local(byte) {
+                self.list.scroll_to_reveal_item(bi + 1);
+            }
         }
+    }
+
+    /// Scroll so the caret row sits inside `[top + margin, bottom - margin]` of the list
+    /// viewport. Returns `None` when the caret's block has no painted layout yet (off-screen),
+    /// `Some(true)` when it scrolled and `Some(false)` when the caret was already inside.
+    pub(super) fn apply_caret_margin(&mut self) -> Option<bool> {
+        let vb = self.list.viewport_bounds();
+        let vh = f32::from(vb.size.height);
+        if vh <= 1.0 {
+            return None;
+        }
+        let byte = self.caret_byte();
+        let (bi, local) = self.block_local(byte)?;
+        let (caret_y, lh) = {
+            let map = self.cache.borrow();
+            let layout = map.get(&bi)?;
+            let p = if self.at_row_end {
+                layout.position_at_row_end(local)
+            } else {
+                layout.position_for(local)
+            };
+            (f32::from(p.y), f32::from(layout.line_height))
+        };
+        // Content-space caret top, independent of scrolls since the cache was painted.
+        let content_y = caret_y - f32::from(vb.top()) + self.painted_scroll_y;
+        let margin = caret_scroll_margin(vh, lh);
+        let cur = self.scroll_y();
+        let top_limit = cur + margin;
+        let bottom_limit = cur + vh - margin;
+        let delta = if content_y < top_limit {
+            content_y - top_limit
+        } else if content_y + lh > bottom_limit {
+            content_y + lh - bottom_limit
+        } else {
+            0.0
+        };
+        let delta = if cur + delta < 0.0 { -cur } else { delta };
+        if delta.abs() < 0.5 {
+            return Some(false);
+        }
+        self.list.scroll_by(px(delta));
+        Some(true)
     }
 
     pub fn replace_selection(
@@ -724,7 +787,15 @@ impl EditorView {
         }
     }
 
-    pub(super) fn go(&mut self, i: usize, extend: bool, row_end: bool, cx: &mut Context<Self>) {
+    /// Pointer caret move: the caret lands under the mouse, so never margin-scroll the page
+    /// away from it (drag edge auto-scroll owns scrolling during drags).
+    pub(super) fn select_to(
+        &mut self,
+        i: usize,
+        extend: bool,
+        row_end: bool,
+        cx: &mut Context<Self>,
+    ) {
         let i = self
             .doc
             .text()
@@ -738,9 +809,14 @@ impl EditorView {
         self.at_row_end = row_end;
         self.doc.select(a.min(i)..a.max(i));
         self.blink.reset_at(cx.background_executor().now());
-        self.reveal_caret();
         cx.emit(EditorViewEvent::SelectionChanged);
         cx.notify();
+    }
+
+    /// Keyboard caret move: select, then reveal the caret with the scroll margin.
+    pub(super) fn go(&mut self, i: usize, extend: bool, row_end: bool, cx: &mut Context<Self>) {
+        self.select_to(i, extend, row_end, cx);
+        self.reveal_caret();
     }
 
     pub(super) fn try_hover_cycle(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
@@ -1040,4 +1116,11 @@ impl EntityInputHandler for EditorView {
         let (i, _) = self.hit_doc(p);
         Some(to16(self.doc.text(), i..i).start)
     }
+}
+
+/// Scroll margin kept between the caret row and the viewport edges: ~22% of the viewport,
+/// never less than the scroll fade band plus one line, never more than ~40%.
+pub(super) fn caret_scroll_margin(viewport_h: f32, line_h: f32) -> f32 {
+    let fade = super::metrics::SCROLL_FADE_END_PX + line_h;
+    (viewport_h * 0.22).max(fade).min(viewport_h * 0.4)
 }

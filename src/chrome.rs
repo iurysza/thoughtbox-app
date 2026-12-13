@@ -253,9 +253,12 @@ impl ThemePalette {
         hsla_hex(self.accent)
     }
 
-    /// `--panel-glass`: `rgba(var(--panel-rgb), 0.84)`.
-    pub fn panel_glass_hsla(&self) -> Hsla {
-        hsla_hex_alpha(self.panel, 0.84)
+    /// Opaque drawer surface for the Alternatives / Overflow / Review sidebars. The web app
+    /// used `--panel-glass` + `backdrop-filter: blur`; GPUI has no backdrop blur, so a 0.84
+    /// alpha panel let page text bleed through. Drawers sit on the solid panel colour instead
+    /// (a translucent window still shows through the window ground, never the page text).
+    pub fn panel_drawer_hsla(&self) -> Hsla {
+        hsla_hex(self.panel)
     }
 
     pub fn popover_hsla(&self) -> Hsla {

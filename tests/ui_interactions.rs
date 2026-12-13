@@ -1068,11 +1068,11 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
     );
 }
 
-/// D4 / Opus re-review problem 2: Alternatives draft text must not be held in stale shadow state.
-/// Typing "one", Return, typing "two" (uncommitted draft), Up (moves to "one"), Return must NOT
-/// add stale "two" (or duplicate "one") as a new variant; it must simply focus the empty draft row.
+/// D4 / Opus re-review problem 2, updated for live editing: a new bullet becomes a real
+/// alternative as soon as it is typed into (no Enter needed). Typing "one", Return, "two",
+/// Up (to "one"), Return must not duplicate "one" or re-add "two"; it opens one empty bullet.
 #[gpui::test]
-fn alternatives_stale_draft_up_return_does_not_add_stale_variant(cx: &mut TestAppContext) {
+fn alternatives_live_draft_up_return_adds_no_duplicate(cx: &mut TestAppContext) {
     let text = "Morning waits.\n\nSecond paragraph.";
     let (mut vcx, handle) = open_test_workspace(cx, text);
     let initial = snap(&mut vcx, handle);
@@ -1123,29 +1123,39 @@ fn alternatives_stale_draft_up_return_does_not_add_stale_variant(cx: &mut TestAp
         at_one.sidebar_input_text
     );
 
-    // Pressing Return while on existing row 1 must focus the empty draft row WITHOUT adding
-    // stale "two" (or duplicating "one") as a third variant.
+    // "two" is already live. Return on row 1 opens one fresh empty bullet after the
+    // existing ones, without duplicating "one" or adding "two" twice.
     vcx.simulate_keystrokes("enter");
     let after_return = snap(&mut vcx, handle);
     assert_eq!(
         after_return.focus,
-        FocusTarget::AlternativesRow(2),
-        "stale draft bug: Return on existing row 1 added an extra variant (focus={:?})",
+        FocusTarget::AlternativesRow(3),
+        "Return should focus a new empty bullet after Morning/one/two (focus={:?})",
         after_return.focus
     );
+    assert_eq!(after_return.sidebar_input_text.as_deref(), Some(""));
+    let texts: Vec<_> = after_return
+        .sidebar_rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect();
     assert_eq!(
-        after_return.sidebar_input_text.as_deref(),
-        Some(""),
-        "Return on existing row should focus an empty draft row, got {:?}",
-        after_return.sidebar_input_text
+        texts,
+        ["Morning", "one", "two", ""],
+        "no duplicate / stale rows"
     );
-    assert!(
-        !after_return.markdown.contains("two"),
-        "stale draft 'two' leaked into document markdown: {:?}",
-        after_return.markdown
+    assert_eq!(
+        after_return.sidebar_rows.len(),
+        4,
+        "3 alternatives + the fresh bullet"
     );
 
-    // Walk back up from draft row 2: must visit strictly "one" (row 1) -> "Morning" (row 0).
+    // Walk back up: "two" (row 2) -> "one" (row 1) -> "Morning" (row 0).
+    vcx.simulate_keystrokes("up");
+    let walk2 = snap(&mut vcx, handle);
+    assert_eq!(walk2.focus, FocusTarget::AlternativesRow(2));
+    assert_eq!(walk2.sidebar_input_text.as_deref(), Some("two"));
+
     vcx.simulate_keystrokes("up");
     let walk1 = snap(&mut vcx, handle);
     assert_eq!(walk1.focus, FocusTarget::AlternativesRow(1));
@@ -1155,6 +1165,8 @@ fn alternatives_stale_draft_up_return_does_not_add_stale_variant(cx: &mut TestAp
     let walk0 = snap(&mut vcx, handle);
     assert_eq!(walk0.focus, FocusTarget::AlternativesRow(0));
     assert_eq!(walk0.sidebar_input_text.as_deref(), Some("Morning"));
+    // Leaving the empty bullet drops it: 3 alternatives = 3 bullets.
+    assert_eq!(walk0.sidebar_rows.len(), 3);
 }
 
 /// D4 rule: With Vim mode enabled, keys typed into a focused sidebar field (`AlternativesRow`)
@@ -2102,4 +2114,143 @@ fn finding8_multiline_selection_rects_are_contiguous_without_vertical_gaps(
             pair[1]
         );
     }
+}
+
+// ============================================================================
+// Caret auto-scroll with scroll margin (keyboard + Vim)
+// ============================================================================
+
+fn caret_geometry(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+) -> (f32, f32, f32) {
+    handle
+        .update(vcx, |ws, _w, app_cx| {
+            test_support::editor_caret_geometry(ws, app_cx)
+        })
+        .expect("workspace window should remain open")
+        .expect("caret must be painted inside the editor viewport")
+}
+
+/// Asserts the caret row stays inside the viewport with a generous (>= ~20%) bottom margin.
+fn assert_caret_inside_margin(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+    label: &str,
+) {
+    let (caret_y, top, h) = caret_geometry(vcx, handle);
+    let rel = caret_y - top;
+    assert!(
+        rel >= h * 0.15 && rel <= h * 0.80,
+        "{label}: caret row at {rel:.1}px of a {h:.1}px viewport left the scroll margin band"
+    );
+}
+
+fn drive_caret_down(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+    key: &str,
+    presses: usize,
+    label: &str,
+) {
+    let mut scrolled_at = None;
+    for i in 0..presses {
+        vcx.simulate_keystrokes(key);
+        vcx.run_until_parked();
+        let s = snap(vcx, handle);
+        if scrolled_at.is_none() && s.editor_scroll_y > 1.0 {
+            scrolled_at = Some(i);
+            // Scrolling must start BEFORE the caret reaches the bottom edge.
+            let (caret_y, top, h) = caret_geometry(vcx, handle);
+            assert!(
+                caret_y - top < h * 0.85,
+                "{label}: viewport only started following at the bottom edge ({:.1}/{h:.1})",
+                caret_y - top
+            );
+        }
+        if scrolled_at.is_some() {
+            assert_caret_inside_margin(vcx, handle, label);
+        }
+    }
+    let s = snap(vcx, handle);
+    assert!(
+        scrolled_at.is_some() && s.editor_scroll_y > 200.0,
+        "{label}: caret moved down {presses} rows but editor_scroll_y stayed at {}",
+        s.editor_scroll_y
+    );
+}
+
+#[gpui::test]
+fn arrow_down_auto_scrolls_long_doc_with_margin(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, &long_document());
+    vcx.simulate_keystrokes("cmd-up");
+    vcx.run_until_parked();
+    let start = snap(&mut vcx, handle);
+    assert!(
+        start.editor_scroll_y.abs() < 1.0,
+        "precondition: doc starts at the top"
+    );
+    drive_caret_down(&mut vcx, handle, "down", 40, "arrow down");
+
+    // Moving back up keeps the caret inside the top margin too.
+    let bottom = snap(&mut vcx, handle).editor_scroll_y;
+    for _ in 0..12 {
+        vcx.simulate_keystrokes("up");
+        vcx.run_until_parked();
+    }
+    assert!(
+        snap(&mut vcx, handle).editor_scroll_y < bottom - 1.0,
+        "arrow up never scrolled the viewport back"
+    );
+    assert_caret_inside_margin(&mut vcx, handle, "arrow up");
+}
+
+#[gpui::test]
+fn vim_j_auto_scrolls_long_doc_with_margin(cx: &mut TestAppContext) {
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), prefs);
+    vcx.simulate_keystrokes("escape g g");
+    vcx.run_until_parked();
+    assert!(snap(&mut vcx, handle).editor_scroll_y.abs() < 1.0);
+    drive_caret_down(&mut vcx, handle, "j", 40, "vim j");
+    let bottom = snap(&mut vcx, handle).editor_scroll_y;
+    for _ in 0..12 {
+        vcx.simulate_keystrokes("k");
+        vcx.run_until_parked();
+    }
+    assert!(
+        snap(&mut vcx, handle).editor_scroll_y < bottom - 1.0,
+        "vim k never scrolled the viewport back"
+    );
+    assert_caret_inside_margin(&mut vcx, handle, "vim k");
+}
+
+/// macOS Control+Click is a secondary click: it opens the editor context menu like a right-click.
+#[gpui::test]
+fn control_click_opens_context_menu(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("line 0").clone();
+    let pos = point(
+        line0.origin.x + px(115.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(
+        &mut vcx,
+        pos,
+        1,
+        Modifiers {
+            control: true,
+            ..Modifiers::none()
+        },
+    );
+    let opened = snap(&mut vcx, handle);
+    assert!(
+        matches!(opened.overlay, ActiveOverlay::ContextMenu { .. }),
+        "Control+Click must open the context menu, got {:?}",
+        opened.overlay
+    );
 }
