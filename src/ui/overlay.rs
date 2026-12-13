@@ -213,6 +213,13 @@ impl Frame {
         }
     }
 
+    /// Non-focus-trapping wrapper for overlays that intentionally keep focus in the editor
+    /// (such as [`ContextMenu`]): applies pop-in opacity without attaching a full-window
+    /// `.track_focus(...)` hitbox that would steal focus on outside clicks.
+    pub(crate) fn wrap_passive(&self, el: Div, cx: &App) -> Div {
+        el.opacity(self.effective_opacity(cx))
+    }
+
     pub(crate) fn wrap(&self, el: Div, _: &mut Window, cx: &mut App) -> Div {
         let opacity = self.effective_opacity(cx);
         if self.exiting {

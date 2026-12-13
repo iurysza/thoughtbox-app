@@ -203,6 +203,7 @@ impl AppWindow {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let was_read = self.ui.read;
         let cur_focus = self.current_focus_target(w, cx);
         match command {
             "read" => {
@@ -684,6 +685,7 @@ impl AppWindow {
             "quit" => cx.quit(),
             _ => return false,
         }
+        self.sync_read_pref(was_read, w, cx);
         self.sync_workspace(cx);
         cx.notify();
         true

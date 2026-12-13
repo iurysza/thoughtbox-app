@@ -529,9 +529,9 @@ pub(crate) fn open_document_window(
                     app: app.clone(),
                     doc,
                     store: Some(store),
-                    loaded_prefs,
+                    loaded_prefs: loaded_prefs.clone(),
                     window_id,
-                    initial_read: false,
+                    initial_read: loaded_prefs.read_mode,
                     initial_panel: None,
                     initial_palette_query: None,
                     initial_lab: None,
@@ -951,7 +951,11 @@ pub fn run_cli() {
     let output_size = opts.output_size;
     let smoke_out = opts.smoke;
     let initial_read =
-        !opts.edit && opts.panel.is_none() && opts.lab_mode.is_none() && !opts.lab_scan;
+        if opts.edit || opts.panel.is_some() || opts.lab_mode.is_some() || opts.lab_scan {
+            false
+        } else {
+            loaded_prefs.read_mode
+        };
     let initial_panel = opts.panel;
     let initial_palette_query = opts.palette_query;
     let section = opts.settings_tab.unwrap_or_default();

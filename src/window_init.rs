@@ -161,57 +161,7 @@ pub(crate) fn build_app_window(
                     }
                 }
                 EditorViewEvent::ContextMenu { position } => {
-                    if win.ui.read {
-                        return;
-                    }
-                    let cur_focus = win.current_focus_target(w, cx);
-                    // `web/src/features/contextmenu.ts:47-60`, `doc/ghost.ts:32-66`, `doc/overflow.ts:27-47`.
-                    let (target_label, has_target, is_ghosted, can_ghost, can_stash) =
-                        win.editor.read_with(cx, |ed, _| {
-                            let doc = ed.doc();
-                            let sel = doc.selection();
-                            let has_sel = !sel.is_empty();
-                            let i = sel.start;
-                            let ghost = doc.ghost_will_revive();
-                            let target = doc.target();
-                            let non_blank_block = doc.lines().into_iter().any(|l| {
-                                l.range.start <= i
-                                    && i <= l.range.end
-                                    && doc.text()[l.range.clone()]
-                                        .chars()
-                                        .any(|c| !c.is_whitespace())
-                            });
-                            let sel_non_ws = has_sel
-                                && doc.text()[sel.clone()].chars().any(|c| !c.is_whitespace());
-                            // Multi-word/ranged selections use generic " for selection" (`target_label: None`).
-                            let label = if has_sel {
-                                None
-                            } else {
-                                target.as_ref().map(|t| t.text.clone())
-                            };
-                            (
-                                label,
-                                target.is_some(),
-                                ghost == Some(true),
-                                ghost.is_some(),
-                                sel_non_ws || (!has_sel && non_blank_block),
-                            )
-                        });
-                    let menu = ContextMenuState {
-                        x: f32::from(position.x),
-                        y: f32::from(position.y),
-                        target_label,
-                        has_target,
-                        is_ghosted,
-                        can_ghost,
-                        can_stash,
-                    };
-                    let enabled = [has_target, has_target, can_ghost, can_stash];
-                    let selected = enabled.iter().position(|&e| e).unwrap_or(0);
-                    let fx = win
-                        .ui
-                        .open_overlay(ActiveOverlay::ContextMenu { menu, selected }, cur_focus);
-                    win.apply_effects(fx, w, cx);
+                    win.open_context_menu_at(*position, w, cx);
                 }
             }
             cx.notify();
@@ -645,13 +595,15 @@ pub(crate) fn build_app_window(
             }
         }
 
+        let mut window_prefs = loaded_prefs.clone();
+        window_prefs.read_mode = initial_read;
         let init_now = cx.background_executor().now();
         let mut win = AppWindow {
             app: app.clone(),
             window_id,
             storage: store,
-            applied_translucency: loaded_prefs.translucent,
-            prefs: loaded_prefs.clone(),
+            applied_translucency: window_prefs.translucent,
+            prefs: window_prefs,
             ui,
             editor,
             _editor_sub: editor_sub,

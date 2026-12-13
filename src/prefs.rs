@@ -418,6 +418,9 @@ pub struct Prefs {
     /// The pick for the dark look.
     pub dark_theme: String,
     pub appearance: Appearance,
+    /// Remembered Read Mode flag (`web/src/main.ts:49` `REMEMBERED = ['read', ...]`).
+    /// Defaults to `true` on a fresh install (`web/src/state.ts:22`) and persists once toggled.
+    pub read_mode: bool,
     pub vim_mode: bool,
     pub vim_wrapped_lines: bool,
     pub translucent: bool,
@@ -458,6 +461,7 @@ impl Default for Prefs {
             light_theme: DEFAULT_LIGHT_THEME.to_string(),
             dark_theme: DEFAULT_THEME.to_string(),
             appearance: Appearance::Dark,
+            read_mode: true,
             vim_mode: false,
             vim_wrapped_lines: false,
             translucent: false,
