@@ -119,6 +119,26 @@ struct BlockRenderCtx<'a> {
 }
 
 impl EditorView {
+    /// Moves focus and caret (preserving an existing selection that contains `position`)
+    /// before opening the editor context menu (`web/src/features/contextmenu.ts:122-135`).
+    pub fn prepare_context_menu_at(
+        &mut self,
+        position: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.opts.mode.is_read_only() {
+            return false;
+        }
+        self.focus.focus(w, cx);
+        let (i, row_end) = self.hit_doc(position);
+        let selection = self.doc.selection();
+        if selection.is_empty() || i < selection.start || i > selection.end {
+            self.select_to(i, false, row_end, cx);
+        }
+        true
+    }
+
     fn build_block_element(&self, block_idx: usize, ctx: &BlockRenderCtx<'_>) -> AnyElement {
         let palette = ctx.palette;
         let review_spans = ctx.review_spans;
@@ -966,19 +986,12 @@ impl Render for EditorView {
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     // macOS Control+Click is a secondary click: open the context menu.
                     if e.modifiers.control && !e.modifiers.platform {
-                        if this.opts.mode.is_read_only() {
-                            return;
+                        if this.prepare_context_menu_at(e.position, w, cx) {
+                            cx.emit(EditorViewEvent::ContextMenu {
+                                position: e.position,
+                            });
+                            cx.notify();
                         }
-                        this.focus.focus(w, cx);
-                        let (i, row_end) = this.hit_doc(e.position);
-                        let selection = this.doc.selection();
-                        if selection.is_empty() || i < selection.start || i > selection.end {
-                            this.select_to(i, false, row_end, cx);
-                        }
-                        cx.emit(EditorViewEvent::ContextMenu {
-                            position: e.position,
-                        });
-                        cx.notify();
                         return;
                     }
                     this.focus.focus(w, cx);
@@ -1034,17 +1047,12 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
-                    if this.opts.mode.is_read_only() { return; }
-                    this.focus.focus(w, cx);
-                    let (i, row_end) = this.hit_doc(e.position);
-                    let selection = this.doc.selection();
-                    if selection.is_empty() || i < selection.start || i > selection.end {
-                        this.select_to(i, false, row_end, cx);
+                    if this.prepare_context_menu_at(e.position, w, cx) {
+                        cx.emit(EditorViewEvent::ContextMenu {
+                            position: e.position,
+                        });
+                        cx.notify();
                     }
-                    cx.emit(EditorViewEvent::ContextMenu {
-                        position: e.position,
-                    });
-                    cx.notify();
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {

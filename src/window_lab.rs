@@ -28,6 +28,7 @@ impl AppWindow {
         if self.ui.read {
             let fx = self.ui.set_read(false);
             self.apply_effects(fx, w, cx);
+            self.sync_read_pref(true, w, cx);
         }
         let (text, sel) = self.editor.read_with(cx, |ed, _| {
             (ed.doc().text().to_string(), ed.doc().selection())
@@ -66,6 +67,15 @@ impl AppWindow {
         match ev {
             LabMenuEvent::Key(LabMenuKey::Close, _) | LabMenuEvent::Dismiss => {
                 self.close_lab_menu(w, cx);
+            }
+            LabMenuEvent::RightClickOutside(position) => {
+                self.close_lab_menu(w, cx);
+                let ready = self
+                    .editor
+                    .update(cx, |ed, cx| ed.prepare_context_menu_at(*position, w, cx));
+                if ready {
+                    self.open_context_menu_at(*position, w, cx);
+                }
             }
             LabMenuEvent::Key(LabMenuKey::Pass, command) => {
                 let command = command.clone();

@@ -184,13 +184,26 @@ impl Render for ContextMenu {
         // so a second right-click immediately re-opens at the new word without being
         // swallowed by a full-window scrim.
         let close_out = on_action.clone();
+        let close_scroll = on_action.clone();
         let panel = stop_clicks(panel).on_mouse_down_out(move |event, window, cx| {
-            if event.button != MouseButton::Right {
+            let is_secondary = event.button == MouseButton::Right
+                || (event.button == MouseButton::Left
+                    && event.modifiers.control
+                    && !event.modifiers.platform);
+            if !is_secondary {
                 close_out(PanelAction::CloseOverlays, window, cx);
             }
         });
-        self.frame
-            .wrap(div().absolute().inset_0().child(panel), w, cx)
+        self.frame.wrap_passive(
+            div()
+                .absolute()
+                .inset_0()
+                .on_scroll(move |_, window, cx| {
+                    close_scroll(PanelAction::CloseOverlays, window, cx);
+                })
+                .child(panel),
+            cx,
+        )
     }
 }
 

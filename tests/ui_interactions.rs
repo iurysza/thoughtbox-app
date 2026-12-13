@@ -2465,4 +2465,139 @@ fn control_click_opens_context_menu(cx: &mut TestAppContext) {
         "Control+Click must open the context menu, got {:?}",
         opened.overlay
     );
+
+    // A second Control+Click on another word while the menu is open must retarget cleanly.
+    let word1 = point(
+        line0.origin.x + px(24.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(
+        &mut vcx,
+        word1,
+        1,
+        Modifiers {
+            control: true,
+            ..Modifiers::none()
+        },
+    );
+    let retargeted = snap(&mut vcx, handle);
+    assert_eq!(
+        retargeted
+            .context_menu_items
+            .first()
+            .map(|r| r.label.as_str()),
+        Some("Alternatives for “Morning”"),
+        "second Control+Click must retarget ContextMenu directly, got {:?}",
+        retargeted.context_menu_items
+    );
+    assert_eq!(retargeted.focus, FocusTarget::Editor);
+}
+
+/// Regression tests for real-macOS right-click failures:
+/// - Right-clicking through an open Lab menu must dismiss Lab and open the context menu on the word.
+/// - Left-clicking outside the context menu must close it without stealing focus from the editor.
+/// - Scrolling while the context menu is open must close the menu (`contextmenu.ts:153`).
+/// - Toggling Read Mode must persist `Prefs::read_mode` (`main.ts:49`) so relaunch does not trap
+///   the user back in Read Mode where right-click is suppressed.
+#[gpui::test]
+fn right_click_through_lab_menu_scroll_close_and_read_mode_persistence(cx: &mut TestAppContext) {
+    let body = "Morning sunlight hits the desk.\n\nSecond paragraph for scrolling.\n\nThird line.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("line 0").clone();
+    let word_sunlight = point(
+        line0.origin.x + px(115.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    let word_morning = point(
+        line0.origin.x + px(24.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+
+    // 1. Open Lab menu (Cmd+K), then right-click a word: Lab closes and ContextMenu opens.
+    vcx.simulate_keystrokes("cmd-k");
+    assert!(snap(&mut vcx, handle).lab_menu.is_some());
+    right_click_at(&mut vcx, word_sunlight);
+    let after_rc = snap(&mut vcx, handle);
+    assert!(
+        after_rc.lab_menu.is_none(),
+        "right-click outside Lab menu must dismiss it"
+    );
+    assert_eq!(
+        after_rc
+            .context_menu_items
+            .first()
+            .map(|r| r.label.as_str()),
+        Some("Alternatives for “sunlight”"),
+        "right-click through Lab menu must open ContextMenu on clicked word: {:?}",
+        after_rc.context_menu_items
+    );
+    assert_eq!(after_rc.focus, FocusTarget::Editor);
+
+    // 2. Second right-click on another word retargets directly.
+    right_click_at(&mut vcx, word_morning);
+    let retargeted = snap(&mut vcx, handle);
+    assert_eq!(
+        retargeted
+            .context_menu_items
+            .first()
+            .map(|r| r.label.as_str()),
+        Some("Alternatives for “Morning”"),
+    );
+
+    // 3. Scrolling closes the context menu cleanly.
+    vcx.simulate_event(ScrollEvent {
+        position: point(px(40.0), px(120.0)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-36.0))),
+        ..Default::default()
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::None,
+        "scrolling outside ContextMenu must dismiss it"
+    );
+
+    // 4. Open again, left-click outside in empty margin -> closes menu and keeps Editor focus.
+    right_click_at(&mut vcx, word_sunlight);
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { .. }
+    ));
+    click_at(&mut vcx, point(px(24.0), px(120.0)), 1, Modifiers::none());
+    let after_left = snap(&mut vcx, handle);
+    assert_eq!(after_left.overlay, ActiveOverlay::None);
+    assert_eq!(
+        after_left.focus,
+        FocusTarget::Editor,
+        "dismissing ContextMenu by left-clicking outside must leave focus on Editor"
+    );
+
+    // 5. Read Mode toggle updates persisted `Prefs::read_mode` and round-trips through JSON.
+    assert!(Prefs::default().read_mode);
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    let read_on_prefs = handle
+        .read_with(&vcx, |ws, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert!(
+        read_on_prefs.read_mode,
+        "entering Read Mode must persist read_mode=true"
+    );
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    let read_off_prefs = handle
+        .read_with(&vcx, |ws, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert!(
+        !read_off_prefs.read_mode,
+        "exiting Read Mode must persist read_mode=false"
+    );
+    let roundtrip = Prefs::from_json(&read_off_prefs.to_json()).unwrap();
+    assert!(!roundtrip.read_mode);
+
+    // Right-click works immediately after exiting Read Mode.
+    right_click_at(&mut vcx, word_sunlight);
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { .. }
+    ));
 }

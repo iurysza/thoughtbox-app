@@ -341,6 +341,84 @@ impl AppWindow {
         self.app.sync_all_windows(cx.entity_id(), &updated, cx);
     }
 
+    /// Persists `read_mode` whenever a user action flips Read Mode (`web/src/main.ts:49,103`).
+    pub(crate) fn sync_read_pref(
+        &mut self,
+        was_read: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ui.read != was_read && self.prefs.read_mode != self.ui.read {
+            self.prefs.read_mode = self.ui.read;
+            self.commit_prefs(w, cx);
+        }
+    }
+
+    /// Opens the editor context menu at `position` (`web/src/features/contextmenu.ts:122-135`),
+    /// activating an unfocused live window so arrow/Return/Esc navigation reaches the menu.
+    pub(crate) fn open_context_menu_at(
+        &mut self,
+        position: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ui.read {
+            return;
+        }
+        if self.app.is_live() && !w.is_window_active() {
+            cx.activate(true);
+            w.activate_window();
+        }
+        let cur_focus = self.current_focus_target(w, cx);
+        // `web/src/features/contextmenu.ts:47-60`, `doc/ghost.ts:32-66`, `doc/overflow.ts:27-47`.
+        let (target_label, has_target, is_ghosted, can_ghost, can_stash) =
+            self.editor.read_with(cx, |ed, _| {
+                let doc = ed.doc();
+                let sel = doc.selection();
+                let has_sel = !sel.is_empty();
+                let i = sel.start;
+                let ghost = doc.ghost_will_revive();
+                let target = doc.target();
+                let non_blank_block = doc.lines().into_iter().any(|l| {
+                    l.range.start <= i
+                        && i <= l.range.end
+                        && doc.text()[l.range.clone()]
+                            .chars()
+                            .any(|c| !c.is_whitespace())
+                });
+                let sel_non_ws =
+                    has_sel && doc.text()[sel.clone()].chars().any(|c| !c.is_whitespace());
+                // Multi-word/ranged selections use generic " for selection" (`target_label: None`).
+                let label = if has_sel {
+                    None
+                } else {
+                    target.as_ref().map(|t| t.text.clone())
+                };
+                (
+                    label,
+                    target.is_some(),
+                    ghost == Some(true),
+                    ghost.is_some(),
+                    sel_non_ws || (!has_sel && non_blank_block),
+                )
+            });
+        let menu = crate::state::ContextMenuState {
+            x: f32::from(position.x),
+            y: f32::from(position.y),
+            target_label,
+            has_target,
+            is_ghosted,
+            can_ghost,
+            can_stash,
+        };
+        let enabled = [has_target, has_target, can_ghost, can_stash];
+        let selected = enabled.iter().position(|&e| e).unwrap_or(0);
+        let fx = self
+            .ui
+            .open_overlay(ActiveOverlay::ContextMenu { menu, selected }, cur_focus);
+        self.apply_effects(fx, w, cx);
+    }
+
     pub(crate) fn sync_workspace(&self, cx: &App) {
         let doc = self.editor.read(cx).doc().clone();
         if let Ok(mut ws) = self.app.workspace.lock()

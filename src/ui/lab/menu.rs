@@ -37,6 +37,8 @@ pub enum LabMenuEvent {
     RunLevel(usize),
     /// Click outside the menu.
     Dismiss,
+    /// Secondary click outside the menu: dismiss and open the editor context menu there.
+    RightClickOutside(Point<Pixels>),
 }
 
 pub struct LabMenuView {
@@ -409,9 +411,20 @@ impl Render for LabMenuView {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_, _, _, cx| {
+                cx.listener(|_, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    cx.emit(LabMenuEvent::Dismiss);
+                    if e.modifiers.control && !e.modifiers.platform {
+                        cx.emit(LabMenuEvent::RightClickOutside(e.position));
+                    } else {
+                        cx.emit(LabMenuEvent::Dismiss);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(LabMenuEvent::RightClickOutside(e.position));
                 }),
             )
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
