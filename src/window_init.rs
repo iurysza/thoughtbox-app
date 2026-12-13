@@ -141,6 +141,7 @@ pub(crate) fn build_app_window(
         let editor_sub = cx.subscribe_in(&editor, w, |win: &mut AppWindow, _, ev, w, cx| {
             match ev {
                 EditorViewEvent::Edited => win.after_edit(cx),
+                EditorViewEvent::TypedKey => win.play_typing_key(),
                 EditorViewEvent::SelectionChanged => {
                     if win.ui.lab.is_open() {
                         win.sync_lab_views(cx);
@@ -803,6 +804,7 @@ pub(crate) fn build_app_window(
                 }
             });
         }
+        win.sound.prepare();
         win.style_fields(cx);
         drop(win.pull_workspace_reviews(cx));
         win.sync_sidebar_props(cx);

@@ -680,8 +680,8 @@ pub fn run_cli() {
     }
 
     if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
-        // The original exact-capture fixture forces Sound off.
-        loaded_prefs.sound = false;
+        // The original exact-capture fixture forces Sound off unless `--sound` is requested.
+        loaded_prefs.sound = opts.sound_on;
     }
 
     let (store, recovered) = storage::Storage::open(opts.file.clone(), support_dir.clone())

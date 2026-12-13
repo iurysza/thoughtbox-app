@@ -115,6 +115,7 @@ pub(super) struct LaunchOptions {
     pub lab_walk: bool,
     pub no_caret: bool,
     pub sample_reviews: bool,
+    pub sound_on: bool,
 }
 
 impl Default for LaunchOptions {
@@ -146,6 +147,7 @@ impl Default for LaunchOptions {
             lab_walk: false,
             no_caret: false,
             sample_reviews: false,
+            sound_on: false,
         }
     }
 }
@@ -247,6 +249,7 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--walk" => opts.lab_walk = true,
             "--no-caret" => opts.no_caret = true,
             "--sample-reviews" => opts.sample_reviews = true,
+            "--sound" => opts.sound_on = true,
             other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
             other => {
                 eprintln!("Unknown option: {other}");

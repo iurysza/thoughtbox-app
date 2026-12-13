@@ -22,9 +22,11 @@ impl AppWindow {
 
     pub(crate) fn play_cycle_tick(&mut self, from: String, to: &str) {
         let tone = self.tone.change(from, &to.to_string(), Self::now_ms());
-        self.app
-            .effects
-            .play_tick(self.prefs.sound, &self.sound, tone);
+        self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
+    }
+
+    pub(crate) fn play_typing_key(&self) {
+        self.app.effects.play_typing(&self.prefs, &self.sound);
     }
 
     pub(crate) fn ai_client(&self) -> ai_client::AiClient {
@@ -324,10 +326,22 @@ impl AppWindow {
 
     pub(crate) fn apply_shared_prefs(&mut self, next: &prefs::Prefs, cx: &mut Context<Self>) {
         let vim_changed = self.prefs.vim_mode != next.vim_mode;
+        let prev_bed = self.prefs.scan_sound.resolve(self.prefs.scan_style);
+        let next_bed = next.scan_sound.resolve(next.scan_style);
+        let was_sound = self.prefs.sound;
         self.prefs = next.clone();
         self.app
             .effects
             .sync_sound_enabled(&mut self.sound, next.sound);
+        if matches!(self.ui.lab, crate::state::LabPhase::Reading { .. })
+            && (prev_bed != next_bed || was_sound != next.sound)
+        {
+            if !next.sound || next_bed.is_none() {
+                self.app.effects.stop_scan_bed(&self.sound);
+            } else {
+                self.app.effects.start_scan_bed(&self.prefs, &self.sound);
+            }
+        }
         let now = cx.background_executor().now();
         self.linkedin.sync_enabled(next.linkedin_joke, now);
         if vim_changed {
@@ -766,7 +780,7 @@ impl AppWindow {
                 win.sync_sidebar_props(cx);
                 win.app
                     .effects
-                    .play_tick(win.prefs.sound, &win.sound, sound::Tone::High);
+                    .play_cycle(&win.prefs, &win.sound, sound::Tone::High);
                 win.after_edit(cx);
                 cx.notify();
             }) {

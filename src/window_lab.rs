@@ -130,6 +130,7 @@ impl AppWindow {
                 if matches!(self.ui.lab.kind(), Some(LabKind::Trim(_))) {
                     self.ui.lab = LabPhase::Closed;
                     self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                    self.app.effects.stop_scan_bed(&self.sound);
                 }
             }
             MenuChoice::Trim(level) => self.start_lab(LabKind::Trim(level), scope, w, cx),
@@ -163,6 +164,7 @@ impl AppWindow {
         let look = self.scan_look_config();
         let motion = self.prefs.motion;
         self.sync_lab_views(cx);
+        self.app.effects.start_scan_bed(&self.prefs, &self.sound);
         self.editor.update(cx, |ed, cx| {
             ed.start_lab_scan(look, motion, now);
             cx.notify();
@@ -266,6 +268,10 @@ impl AppWindow {
             .collect();
         let has_items = !fresh.is_empty();
         self.ui.lab.deliver(fresh, text);
+        self.app.effects.stop_scan_bed(&self.sound);
+        if has_items {
+            self.app.effects.play_scan_reveal(&self.prefs, &self.sound);
+        }
         let motion = if self.app.is_smoke {
             Motion::Reduced
         } else {
@@ -314,6 +320,9 @@ impl AppWindow {
             }
             ed.focus(w, cx);
         });
+        if closed {
+            self.app.effects.stop_scan_bed(&self.sound);
+        }
         self.sync_lab_views(cx);
         self.sync_workspace(cx);
         cx.notify();
@@ -330,10 +339,12 @@ impl AppWindow {
             CardActionKind::ApplyAll => {
                 self.lab_hovered_mark = None;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                self.app.effects.stop_scan_bed(&self.sound);
                 self.ui.lab.apply_all()
             }
             CardActionKind::Walk | CardActionKind::WalkLast => {
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                self.app.effects.stop_scan_bed(&self.sound);
                 let fx = if kind == CardActionKind::WalkLast {
                     self.ui.lab.walk_last()
                 } else {
@@ -350,6 +361,7 @@ impl AppWindow {
                 self.lab_hovered_mark = None;
                 self.ui.lab = LabPhase::Closed;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                self.app.effects.stop_scan_bed(&self.sound);
                 LabEffect::None
             }
             CardActionKind::Summarize => {
@@ -458,6 +470,7 @@ impl AppWindow {
                     ed.sync_list_len();
                     cx.notify();
                 });
+                self.app.effects.play_ghost(&self.prefs, &self.sound);
                 self.after_edit(cx);
                 self.message = format!("Ghosted {count} passages");
             }
@@ -481,6 +494,7 @@ impl AppWindow {
             self.lab_hovered_mark = None;
             self.ui.lab = LabPhase::Closed;
             self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+            self.app.effects.stop_scan_bed(&self.sound);
         }
     }
 

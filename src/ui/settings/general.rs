@@ -16,8 +16,9 @@ use gpui::{prelude::*, *};
 use super::SettingsWindow;
 use super::widgets::{Look, button, card, row, toggle};
 use crate::app::SharedApp;
-use crate::prefs::Prefs;
+use crate::prefs::{Prefs, ScanSound, SoundPack, TypingSound};
 use crate::share::{self, ObsidianVault};
+use crate::sound::{Sound, Tone};
 use crate::text_field::{TextField, TextFieldEvent};
 
 /// Width of fields and popups (`fieldWidth`, :1115).
@@ -220,12 +221,23 @@ fn shortened(path: &Path) -> String {
 // Page state
 // ---------------------------------------------------------------------------
 
+/// Which popup menu is open on the General page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GeneralMenu {
+    Closed,
+    Vault,
+    SoundPack,
+    ScanSound,
+    TypingSound,
+}
+
 /// State of the General page that outlives one render.
 pub(super) struct GeneralPage {
     discovery: Discovery,
     /// Only the latest lookup's answer is shown (`obsidianLookups`).
     lookups: u64,
-    vault_menu: bool,
+    menu: GeneralMenu,
+    sound: Sound,
     subfolder: Entity<TextField>,
     _events: [Subscription; 2],
 }
@@ -261,7 +273,8 @@ impl GeneralPage {
         let mut page = Self {
             discovery: Discovery::Looking,
             lookups: 0,
-            vault_menu: false,
+            menu: GeneralMenu::Closed,
+            sound: shared.effects.sound_backend(prefs.sound),
             subfolder,
             _events: [changed, left],
         };
@@ -270,9 +283,16 @@ impl GeneralPage {
         page
     }
 
-    /// Esc: closes the vault popup. Returns whether Esc was taken.
+    /// Esc: closes any open popup. Returns whether Esc was taken.
     pub(super) fn dismiss_transient(&mut self) -> bool {
-        std::mem::replace(&mut self.vault_menu, false)
+        let was_open = self.menu != GeneralMenu::Closed;
+        self.menu = GeneralMenu::Closed;
+        was_open
+    }
+
+    /// Stops any scan bed audition preview when leaving General or closing Settings.
+    pub(super) fn stop_preview(&self, shared: &SharedApp) {
+        shared.effects.stop_scan_bed(&self.sound);
     }
 }
 
@@ -470,6 +490,7 @@ pub(super) fn popup(
     let opener = set_open.clone();
     let trigger = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .w(px(FIELD_WIDTH))
         .h(px(24.0))
         .px(px(10.0))
@@ -522,7 +543,8 @@ pub(super) fn popup(
                 } => {
                     let closer = set_open.clone();
                     div()
-                        .id(("item", i))
+                        .id(SharedString::from(format!("{id}-item-{i}")))
+                        .debug_selector(move || format!("{id}-item-{i}"))
                         .mx(px(4.0))
                         .px(px(8.0))
                         .h(px(24.0))
@@ -581,23 +603,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap(px(22.0))
-        .child(card(
-            look,
-            "Sound",
-            vec![row(
-                look,
-                "Play sounds",
-                "Sound effects for cycling alternatives, undo, and other actions.",
-                toggle(
-                    look,
-                    "general-sound",
-                    prefs.sound,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.change(cx, |p| p.sound = !p.sound)
-                    }),
-                ),
-            )],
-        ))
+        .child(sound_card(view, prefs, look, cx))
         .child(sharing_card(view, prefs, look, cx))
         .child(card(
             look,
@@ -613,6 +619,173 @@ pub(super) fn render(
                     .cursor_default(),
             )],
         ))
+}
+
+fn sound_card(
+    view: &SettingsWindow,
+    prefs: &Prefs,
+    look: Look,
+    cx: &mut Context<SettingsWindow>,
+) -> Div {
+    let page = &view.general;
+    let mut rows = vec![row(
+        look,
+        "Play sounds",
+        "Sound effects for cycling alternatives, ghosting, and The Lab.",
+        toggle(
+            look,
+            "general-sound",
+            prefs.sound,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                let mut enabled = false;
+                this.change(cx, |p| {
+                    p.sound = !p.sound;
+                    enabled = p.sound;
+                });
+                this.shared
+                    .effects
+                    .sync_sound_enabled(&mut this.general.sound, enabled);
+                if !enabled {
+                    this.general.menu = GeneralMenu::Closed;
+                }
+            }),
+        ),
+    )];
+
+    if prefs.sound {
+        let pack_items: Vec<MenuItem> = SoundPack::ALL
+            .into_iter()
+            .map(|pack| {
+                MenuItem::choice(
+                    pack.label(),
+                    prefs.sound_pack == pack,
+                    move |this, _, cx| {
+                        this.change(cx, |p| p.sound_pack = pack);
+                        let next = snapshot(this);
+                        this.shared
+                            .effects
+                            .sync_sound_enabled(&mut this.general.sound, next.sound);
+                        this.shared
+                            .effects
+                            .play_cycle(&next, &this.general.sound, Tone::High);
+                    },
+                )
+            })
+            .collect();
+        rows.push(row(
+            look,
+            "Sound pack",
+            "Alternative cycling, ghosting, and revive sounds.",
+            popup(
+                look,
+                "general-sound-pack",
+                prefs.sound_pack.label().into(),
+                page.menu == GeneralMenu::SoundPack,
+                pack_items,
+                |this, open| {
+                    this.general.menu = if open {
+                        GeneralMenu::SoundPack
+                    } else {
+                        GeneralMenu::Closed
+                    };
+                },
+                cx,
+            ),
+        ));
+
+        let mut scan_items = Vec::new();
+        for scan in ScanSound::ALL {
+            if scan == ScanSound::Off {
+                scan_items.push(MenuItem::Separator);
+            }
+            scan_items.push(MenuItem::choice(
+                scan.label(),
+                prefs.scan_sound == scan,
+                move |this, _, cx| {
+                    this.change(cx, |p| p.scan_sound = scan);
+                    let next = snapshot(this);
+                    this.shared
+                        .effects
+                        .sync_sound_enabled(&mut this.general.sound, next.sound);
+                    this.shared
+                        .effects
+                        .preview_scan_bed(&next, &this.general.sound);
+                },
+            ));
+        }
+        let scan_note: SharedString = match prefs.scan_sound {
+            ScanSound::Auto => {
+                let resolved = prefs
+                    .scan_sound
+                    .resolve(prefs.scan_style)
+                    .map_or("Off", |r| r.label());
+                format!("Follows scan style ({resolved}).").into()
+            }
+            ScanSound::Off => "No audio while The Lab scans.".into(),
+            _ => "Ambient loop and reveal chime while The Lab scans.".into(),
+        };
+        rows.push(row(
+            look,
+            "Scan beam sound",
+            scan_note,
+            popup(
+                look,
+                "general-scan-sound",
+                prefs.scan_sound.label().into(),
+                page.menu == GeneralMenu::ScanSound,
+                scan_items,
+                |this, open| {
+                    this.general.menu = if open {
+                        GeneralMenu::ScanSound
+                    } else {
+                        GeneralMenu::Closed
+                    };
+                },
+                cx,
+            ),
+        ));
+
+        let mut typing_items = Vec::new();
+        for (i, typing) in TypingSound::ALL.into_iter().enumerate() {
+            if i == 1 {
+                typing_items.push(MenuItem::Separator);
+            }
+            typing_items.push(MenuItem::choice(
+                typing.label(),
+                prefs.typing_sound == typing,
+                move |this, _, cx| {
+                    this.change(cx, |p| p.typing_sound = typing);
+                    let next = snapshot(this);
+                    this.shared
+                        .effects
+                        .sync_sound_enabled(&mut this.general.sound, next.sound);
+                    this.shared.effects.play_typing(&next, &this.general.sound);
+                },
+            ));
+        }
+        rows.push(row(
+            look,
+            "Typing sound",
+            "Keystroke feedback while writing in the editor.",
+            popup(
+                look,
+                "general-typing-sound",
+                prefs.typing_sound.label().into(),
+                page.menu == GeneralMenu::TypingSound,
+                typing_items,
+                |this, open| {
+                    this.general.menu = if open {
+                        GeneralMenu::TypingSound
+                    } else {
+                        GeneralMenu::Closed
+                    };
+                },
+                cx,
+            ),
+        ));
+    }
+
+    card(look, "Sound", rows)
 }
 
 fn sharing_card(
@@ -738,9 +911,15 @@ fn sharing_card(
                 look,
                 "general-vault",
                 title,
-                page.vault_menu,
+                page.menu == GeneralMenu::Vault,
                 items,
-                |this, open| this.general.vault_menu = open,
+                |this, open| {
+                    this.general.menu = if open {
+                        GeneralMenu::Vault
+                    } else {
+                        GeneralMenu::Closed
+                    };
+                },
                 cx,
             ),
         ));

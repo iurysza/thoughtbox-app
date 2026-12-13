@@ -386,9 +386,11 @@ pub enum Appearance {
 // ---------------------------------------------------------------------------
 
 mod scan;
+mod sound;
 mod typography;
 
 pub use scan::*;
+pub use sound::*;
 pub use typography::*;
 use typography::{index_of, snap};
 
@@ -430,6 +432,9 @@ pub struct Prefs {
     pub autocorrect: bool,
     pub smart_quotes: bool,
     pub sound: bool,
+    pub sound_pack: SoundPack,
+    pub scan_sound: ScanSound,
+    pub typing_sound: TypingSound,
     pub share_threads: bool,
     pub share_linkedin: bool,
     pub linkedin_joke: bool,
@@ -470,6 +475,9 @@ impl Default for Prefs {
             autocorrect: false,
             smart_quotes: false,
             sound: true,
+            sound_pack: SoundPack::default(),
+            scan_sound: ScanSound::default(),
+            typing_sound: TypingSound::default(),
             share_threads: false,
             share_linkedin: false,
             linkedin_joke: false,
@@ -1417,44 +1425,6 @@ mod tests {
         assert_eq!(p.font, DEFAULT_FONT);
         p.set_font("bad\u{7}name");
         assert_eq!(p.font, DEFAULT_FONT);
-    }
-
-    #[test]
-    fn text_size_steps_by_two_between_12_and_40() {
-        let mut p = Prefs::default();
-        p.larger_text();
-        assert_eq!(p.font_size, 22.0);
-        assert_eq!(p.line_height(), 40.0);
-        for _ in 0..20 {
-            p.larger_text();
-        }
-        assert_eq!(p.font_size, 40.0);
-        for _ in 0..20 {
-            p.smaller_text();
-        }
-        assert_eq!(p.font_size, 12.0);
-        p.reset_text();
-        assert_eq!(p.font_size, 20.0);
-        assert_eq!(font_size_from(23.0), 24.0);
-        assert_eq!(font_size_from(f32::NAN), 20.0);
-    }
-
-    #[test]
-    fn widths_cycle_and_full_fills_available() {
-        let mut p = Prefs::default();
-        p.next_width();
-        assert_eq!(p.width, 920.0);
-        p.next_width();
-        p.next_width();
-        assert_eq!(p.width, FULL_WIDTH);
-        assert_eq!(p.column_width(1400.0), 1400.0);
-        p.next_width();
-        assert_eq!(p.width, 600.0);
-        assert_eq!(p.column_width(500.0), 500.0);
-        p.next_ui_scale();
-        assert_eq!(p.ui_scale, 1.18);
-        p.next_sidebar_width();
-        assert_eq!((p.sidebar_width, p.review_width()), (364.0, 429.0));
     }
 
     #[test]

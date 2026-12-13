@@ -162,25 +162,35 @@ impl EffectsPort {
         }
     }
 
-    pub(crate) fn play_tick(
+    pub(crate) fn play_cycle(
         &self,
-        enabled: bool,
+        prefs: &crate::prefs::Prefs,
         sound: &crate::sound::Sound,
         tone: crate::sound::Tone,
     ) {
-        if !enabled {
+        if !prefs.sound {
             return;
         }
         match self {
             Self::Live { .. } => {
-                sound.tick(tone);
+                sound.play_cycle(prefs.sound_pack, tone);
             }
             Self::Hermetic { .. } => {
                 #[cfg(feature = "test-support")]
                 {
-                    let name = match tone {
-                        crate::sound::Tone::High => "tick-high",
-                        crate::sound::Tone::Low => "tick-low",
+                    let name = match (prefs.sound_pack, tone) {
+                        (crate::prefs::SoundPack::Classic, crate::sound::Tone::High) => "tick-high",
+                        (crate::prefs::SoundPack::Classic, crate::sound::Tone::Low) => "tick-low",
+                        (crate::prefs::SoundPack::Wood, crate::sound::Tone::High) => "wood-high",
+                        (crate::prefs::SoundPack::Wood, crate::sound::Tone::Low) => "wood-low",
+                        (crate::prefs::SoundPack::Glass, crate::sound::Tone::High) => "glass-high",
+                        (crate::prefs::SoundPack::Glass, crate::sound::Tone::Low) => "glass-low",
+                        (crate::prefs::SoundPack::Mechanical, crate::sound::Tone::High) => {
+                            "mech-high"
+                        }
+                        (crate::prefs::SoundPack::Mechanical, crate::sound::Tone::Low) => {
+                            "mech-low"
+                        }
                     };
                     self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
                 }
@@ -188,17 +198,169 @@ impl EffectsPort {
         }
     }
 
-    pub(crate) fn play_thump(&self, enabled: bool, sound: &crate::sound::Sound) {
-        if !enabled {
+    pub(crate) fn play_ghost(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
+        if !prefs.sound {
             return;
         }
         match self {
             Self::Live { .. } => {
-                sound.thump();
+                sound.play_ghost(prefs.sound_pack);
             }
             Self::Hermetic { .. } => {
                 #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::PlaySound("thump".to_string()));
+                {
+                    let name = match prefs.sound_pack {
+                        crate::prefs::SoundPack::Classic => "thump",
+                        crate::prefs::SoundPack::Wood | crate::prefs::SoundPack::Mechanical => {
+                            "ghost-paper"
+                        }
+                        crate::prefs::SoundPack::Glass => "ghost-veil",
+                    };
+                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn play_revive(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
+        if !prefs.sound {
+            return;
+        }
+        match self {
+            Self::Live { .. } => {
+                sound.play_revive(prefs.sound_pack);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                {
+                    let name = match prefs.sound_pack {
+                        crate::prefs::SoundPack::Classic => "thump",
+                        crate::prefs::SoundPack::Wood | crate::prefs::SoundPack::Mechanical => {
+                            "revive-paper"
+                        }
+                        crate::prefs::SoundPack::Glass => "revive-veil",
+                    };
+                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn play_boom(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
+        if !prefs.sound {
+            return;
+        }
+        match self {
+            Self::Live { .. } => {
+                sound.boom();
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PlaySound("boom".to_string()));
+            }
+        }
+    }
+
+    pub(crate) fn play_typing(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
+        if !prefs.sound || prefs.typing_sound == crate::prefs::TypingSound::Off {
+            return;
+        }
+        match self {
+            Self::Live { .. } => {
+                sound.play_typing(prefs.typing_sound);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                {
+                    let name = match prefs.typing_sound {
+                        crate::prefs::TypingSound::Off => return,
+                        crate::prefs::TypingSound::Topre => "key-topre",
+                        crate::prefs::TypingSound::Felt => "key-felt",
+                        crate::prefs::TypingSound::Typewriter => "key-typewriter",
+                    };
+                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn start_scan_bed(&self, prefs: &crate::prefs::Prefs, sound: &crate::sound::Sound) {
+        if !prefs.sound {
+            return;
+        }
+        let Some(resolved) = prefs.scan_sound.resolve(prefs.scan_style) else {
+            return;
+        };
+        match self {
+            Self::Live { .. } => {
+                sound.start_scan_bed(resolved);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PlaySound(format!(
+                    "scan-bed-{}",
+                    resolved.label().to_ascii_lowercase().replace(' ', "-")
+                )));
+            }
+        }
+    }
+
+    pub(crate) fn preview_scan_bed(
+        &self,
+        prefs: &crate::prefs::Prefs,
+        sound: &crate::sound::Sound,
+    ) {
+        if !prefs.sound {
+            return;
+        }
+        let Some(resolved) = prefs.scan_sound.resolve(prefs.scan_style) else {
+            self.stop_scan_bed(sound);
+            return;
+        };
+        match self {
+            Self::Live { .. } => {
+                sound.preview_scan_bed(resolved);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PlaySound(format!(
+                    "scan-preview-{}",
+                    resolved.label().to_ascii_lowercase().replace(' ', "-")
+                )));
+            }
+        }
+    }
+
+    pub(crate) fn stop_scan_bed(&self, sound: &crate::sound::Sound) {
+        match self {
+            Self::Live { .. } => {
+                sound.stop_scan_bed();
+            }
+            Self::Hermetic { .. } => {}
+        }
+    }
+
+    pub(crate) fn play_scan_reveal(
+        &self,
+        prefs: &crate::prefs::Prefs,
+        sound: &crate::sound::Sound,
+    ) {
+        if !prefs.sound {
+            return;
+        }
+        let Some(resolved) = prefs.scan_sound.resolve(prefs.scan_style) else {
+            return;
+        };
+        match self {
+            Self::Live { .. } => {
+                sound.play_scan_reveal(resolved);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::PlaySound(format!(
+                    "scan-reveal-{}",
+                    resolved.label().to_ascii_lowercase().replace(' ', "-")
+                )));
             }
         }
     }

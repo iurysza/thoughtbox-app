@@ -293,40 +293,47 @@ impl AppWindow {
                 }
             }
             "ai-alternatives" => self.add_ai_alternatives(w, cx),
-            "alternatives.next" => {
+            "alternatives.next" | "alternatives.previous" => {
+                let delta = if command == "alternatives.next" {
+                    1
+                } else {
+                    -1
+                };
                 let cycled = self.editor.update(cx, |ed, cx| {
-                    let ok = ed.doc_mut().cycle(1);
+                    let from = ed.doc().target().map(|t| t.text);
+                    let ok = ed.doc_mut().cycle(delta);
                     if ok {
+                        let to = ed.doc().target().map(|t| t.text);
                         ed.sync_list_len();
                         cx.notify();
+                        Some((from, to))
+                    } else {
+                        None
                     }
-                    ok
                 });
-                if cycled {
-                    self.app
-                        .effects
-                        .play_tick(self.prefs.sound, &self.sound, sound::Tone::High);
-                    self.after_edit(cx);
-                }
-            }
-            "alternatives.previous" => {
-                let cycled = self.editor.update(cx, |ed, cx| {
-                    let ok = ed.doc_mut().cycle(-1);
-                    if ok {
-                        ed.sync_list_len();
-                        cx.notify();
+                if let Some((from, to)) = cycled {
+                    match (from, to) {
+                        (Some(f), Some(t)) => self.play_cycle_tick(f, &t),
+                        _ => {
+                            let tone = if delta > 0 {
+                                sound::Tone::High
+                            } else {
+                                sound::Tone::Low
+                            };
+                            self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
+                        }
                     }
-                    ok
-                });
-                if cycled {
-                    self.app
-                        .effects
-                        .play_tick(self.prefs.sound, &self.sound, sound::Tone::Low);
                     self.after_edit(cx);
                 }
             }
             "alternates" => self.ui.alternates_on = !self.ui.alternates_on,
             "ghost" => {
+                let will_revive = self
+                    .editor
+                    .read(cx)
+                    .doc()
+                    .ghost_will_revive()
+                    .unwrap_or(false);
                 let ok = self.editor.update(cx, |ed, cx| {
                     let r = ed.doc_mut().toggle_ghost();
                     if r {
@@ -335,7 +342,11 @@ impl AppWindow {
                     r
                 });
                 if ok {
-                    self.app.effects.play_thump(self.prefs.sound, &self.sound);
+                    if will_revive {
+                        self.app.effects.play_revive(&self.prefs, &self.sound);
+                    } else {
+                        self.app.effects.play_ghost(&self.prefs, &self.sound);
+                    }
                     self.after_edit(cx);
                 }
             }
@@ -710,6 +721,7 @@ impl AppWindow {
             "text.tab" => {
                 self.editor
                     .update(cx, |ed, cx| ed.replace_selection(None, "\t", cx));
+                self.play_typing_key();
             }
             "text.tabBack" => {}
             "minimize" => w.minimize_window(),

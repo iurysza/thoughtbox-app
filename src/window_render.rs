@@ -221,7 +221,7 @@ impl Render for AppWindow {
                                 now,
                             );
                         }
-                        this.app.effects.play_thump(this.prefs.sound, &this.sound);
+                        this.app.effects.play_boom(&this.prefs, &this.sound);
                         cx.notify();
                     }
                 }

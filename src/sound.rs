@@ -9,24 +9,36 @@
 //!   graphs: a triangle blip for the ticks, a falling sine with band-passed noise for the
 //!   boom, a noise swell cut by a low sine for the thump. [`wav`] wraps the samples in a
 //!   16-bit mono WAV file.
-//! - [`Sound`] plays them with macOS `afplay`, off the calling thread, only when sound is
-//!   enabled. Under `cargo test`, with `THOUGHTBOX_SILENT` or `THOUGHTBOX_SMOKE` set, or
-//!   off macOS, it never starts a process.
+//! - [`Sound`] plays both classic synthesized effects and embedded studio sound packs
+//!   through a persistent native macOS AudioToolbox low-latency mixer, off the calling
+//!   thread, only when sound is enabled. Under `cargo test`, with `THOUGHTBOX_SILENT` or
+//!   `THOUGHTBOX_SMOKE` set, or off macOS, it stays [`Output::Silent`] and never opens audio.
 
 use std::fmt;
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::io::{self, Write};
+#[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(test)]
 use std::thread;
+
+use crate::prefs::{ResolvedScanSound, SoundPack, TypingSound};
+use crate::sound_audio::{AudioMixer, StudioAsset};
 
 /// Sample rate of every rendered sound, as in the original.
 pub const RATE: u32 = 48_000;
 /// How long a pause ends a burst of changes, in milliseconds.
 pub const DEFAULT_IDLE_MS: u64 = 1750;
 /// Bumped when the synthesis changes, so stale cached WAV files are not played.
+#[cfg(test)]
 const RENDER_VERSION: u32 = 1;
-const AFPLAY: &str = "/usr/bin/afplay";
+/// Subtle organic pitch and velocity cadence for rapid typing bursts.
+const TYPING_RATES: [f64; 7] = [1.000, 1.015, 0.985, 1.008, 0.992, 1.018, 0.978];
+const TYPING_GAINS: [f32; 7] = [0.88, 0.96, 0.82, 0.94, 0.86, 0.95, 0.84];
 
 // ---------------------------------------------------------------------------------------
 // Tone session (`web/src/doc/tone.ts`)
@@ -213,11 +225,13 @@ pub fn render(name: SoundName) -> Vec<f32> {
 }
 
 /// A rendered sound as a WAV file.
+#[cfg(test)]
 pub fn render_wav(name: SoundName) -> Vec<u8> {
     wav(&render(name), RATE)
 }
 
 /// Mono 16-bit PCM WAV bytes. Samples are clamped to -1..=1.
+#[cfg(test)]
 pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + data_len as usize);
@@ -461,26 +475,25 @@ impl Band {
 /// Where sounds go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Output {
-    /// macOS `afplay`, one short process per sound.
-    Afplay,
-    /// Nowhere: tests, smoke runs and platforms without `afplay`.
+    /// Native macOS AudioToolbox low-latency AudioQueue mixer.
+    AudioQueue,
+    /// Nowhere: tests, smoke runs and non-macOS platforms.
     Silent,
 }
 
 impl Output {
     /// Silent under `cargo test`, when `THOUGHTBOX_SILENT` or `THOUGHTBOX_SMOKE` is set
-    /// (to anything but `0` or empty), or where `afplay` is missing; `afplay` otherwise.
+    /// (to anything but `0` or empty), or off macOS; `AudioQueue` otherwise.
     pub fn detect() -> Output {
         let flagged = |name: &str| std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0");
         if cfg!(test)
             || !cfg!(target_os = "macos")
             || flagged("THOUGHTBOX_SILENT")
             || flagged("THOUGHTBOX_SMOKE")
-            || !Path::new(AFPLAY).exists()
         {
             Output::Silent
         } else {
-            Output::Afplay
+            Output::AudioQueue
         }
     }
 }
@@ -488,7 +501,7 @@ impl Output {
 /// What a request to play did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Played {
-    /// Handed to `afplay` on a background thread.
+    /// Queued on the low-latency audio mixer thread.
     Started,
     /// Sound is turned off in Settings.
     Muted,
@@ -501,25 +514,25 @@ pub enum Played {
 pub struct Sound {
     enabled: bool,
     output: Output,
-    cache: PathBuf,
+    typing_step: Arc<AtomicUsize>,
 }
 
 impl Sound {
-    /// Sound with the detected output and WAV files cached in the temp directory.
+    /// Sound with the detected output.
     pub fn new(enabled: bool) -> Sound {
-        Sound::with_output(enabled, Output::detect(), default_cache())
+        Sound::with_output(enabled, Output::detect())
     }
 
     /// Sound that never plays.
     pub fn silent() -> Sound {
-        Sound::with_output(false, Output::Silent, default_cache())
+        Sound::with_output(false, Output::Silent)
     }
 
-    pub fn with_output(enabled: bool, output: Output, cache: PathBuf) -> Sound {
+    pub fn with_output(enabled: bool, output: Output) -> Sound {
         Sound {
             enabled,
             output,
-            cache,
+            typing_step: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -529,23 +542,25 @@ impl Sound {
 
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+        if !enabled && self.output == Output::AudioQueue {
+            AudioMixer::live().stop_all();
+        }
     }
 
     pub fn output(&self) -> Output {
         self.output
     }
 
-    /// Renders the WAV files ahead of time so the first sound is not late, as the
-    /// original wakes its audio context when a sound becomes likely.
+    /// Prewarms the classic synthesis clips ahead of time so the first sound is immediate.
     pub fn prepare(&self) -> Played {
         let ready = self.ready();
         if ready == Played::Started {
-            let cache = self.cache.clone();
-            thread::spawn(move || {
-                for name in SoundName::ALL {
-                    let _ = cached_wav(&cache, name);
-                }
-            });
+            AudioMixer::live().prewarm(vec![
+                StudioAsset::ClassicTickHigh,
+                StudioAsset::ClassicTickLow,
+                StudioAsset::ClassicBoom,
+                StudioAsset::ClassicThump,
+            ]);
         }
         ready
     }
@@ -562,25 +577,73 @@ impl Sound {
         self.play(SoundName::Thump)
     }
 
-    /// Plays `name` on a background thread and returns at once.
+    /// Plays `name` on the low-latency mixer and returns at once.
     pub fn play(&self, name: SoundName) -> Played {
+        self.play_asset(StudioAsset::from_classic(name), 1.0, 1.0)
+    }
+
+    /// Plays the active [`SoundPack`]'s High/Low cycle sound.
+    pub fn play_cycle(&self, pack: SoundPack, tone: Tone) -> Played {
+        let (asset, rate, gain) = StudioAsset::for_cycle(pack, tone);
+        self.play_asset(asset, rate, gain)
+    }
+
+    /// Plays the active [`SoundPack`]'s ghost (dismiss) sound.
+    pub fn play_ghost(&self, pack: SoundPack) -> Played {
+        self.play_asset(StudioAsset::for_ghost(pack), 1.0, 0.92)
+    }
+
+    /// Plays the active [`SoundPack`]'s revive (restore) sound.
+    pub fn play_revive(&self, pack: SoundPack) -> Played {
+        self.play_asset(StudioAsset::for_revive(pack), 1.0, 0.92)
+    }
+
+    /// Plays the next round-robin sliced keystroke hit for `typing`.
+    pub fn play_typing(&self, typing: TypingSound) -> Played {
+        let step = self.typing_step.fetch_add(1, Ordering::Relaxed);
+        let Some(asset) = StudioAsset::for_typing(typing, step) else {
+            return Played::Muted;
+        };
+        let rate = TYPING_RATES[step % TYPING_RATES.len()];
+        let gain = TYPING_GAINS[step % TYPING_GAINS.len()];
+        self.play_asset(asset, rate, gain)
+    }
+
+    /// Starts (or smoothly crossfades into) the seamless looping Lab scan beam bed.
+    pub fn start_scan_bed(&self, scan: ResolvedScanSound) -> Played {
         let ready = self.ready();
         if ready == Played::Started {
-            let cache = self.cache.clone();
-            thread::spawn(move || {
-                let Ok(file) = cached_wav(&cache, name) else {
-                    return;
-                };
-                let child = Command::new(AFPLAY)
-                    .arg(&file)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn();
-                if let Ok(mut child) = child {
-                    let _ = child.wait();
-                }
-            });
+            AudioMixer::live().start_bed(StudioAsset::for_scan_bed(scan), 0.72, None);
+        }
+        ready
+    }
+
+    /// Plays a short fade-in -> sustain -> fade-out audition of a Lab scan bed (for Settings).
+    pub fn preview_scan_bed(&self, scan: ResolvedScanSound) -> Played {
+        let ready = self.ready();
+        if ready == Played::Started {
+            AudioMixer::live().start_bed(StudioAsset::for_scan_bed(scan), 0.72, Some(650));
+        }
+        ready
+    }
+
+    /// Smoothly fades out the looping Lab scan beam bed (~300 ms).
+    pub fn stop_scan_bed(&self) -> Played {
+        if self.output == Output::AudioQueue {
+            AudioMixer::live().stop_bed();
+        }
+        self.ready()
+    }
+
+    /// Plays the paired Lab reveal lock-in sting as the reveal sweep begins.
+    pub fn play_scan_reveal(&self, scan: ResolvedScanSound) -> Played {
+        self.play_asset(StudioAsset::for_scan_reveal(scan), 1.0, 0.88)
+    }
+
+    fn play_asset(&self, asset: StudioAsset, rate: f64, gain: f32) -> Played {
+        let ready = self.ready();
+        if ready == Played::Started {
+            AudioMixer::live().play_one_shot(asset, rate, gain);
         }
         ready
     }
@@ -589,16 +652,13 @@ impl Sound {
         match (self.enabled, self.output) {
             (false, _) => Played::Muted,
             (true, Output::Silent) => Played::Silent,
-            (true, Output::Afplay) => Played::Started,
+            (true, Output::AudioQueue) => Played::Started,
         }
     }
 }
 
-fn default_cache() -> PathBuf {
-    std::env::temp_dir().join("thoughtbox-sounds")
-}
-
 /// The WAV file for `name` in `cache`, written once (atomically) and reused.
+#[cfg(test)]
 pub fn cached_wav(cache: &Path, name: SoundName) -> io::Result<PathBuf> {
     let file = cache.join(format!("{name}-v{RENDER_VERSION}.wav"));
     if file.is_file() {
@@ -940,18 +1000,30 @@ mod tests {
     #[test]
     fn playback_is_gated_and_silent_in_tests() {
         assert_eq!(Output::detect(), Output::Silent, "never audible under test");
-        let cache =
-            std::env::temp_dir().join(format!("thoughtbox-sound-gate-{}", std::process::id()));
         let on = Sound::new(true);
         assert_eq!(on.output(), Output::Silent);
         assert_eq!(on.tick(Tone::High), Played::Silent);
         assert_eq!(on.boom(), Played::Silent);
         assert_eq!(on.prepare(), Played::Silent);
+        assert_eq!(on.play_cycle(SoundPack::Wood, Tone::High), Played::Silent);
+        assert_eq!(on.play_ghost(SoundPack::Glass), Played::Silent);
+        assert_eq!(on.play_revive(SoundPack::Mechanical), Played::Silent);
+        assert_eq!(on.play_typing(TypingSound::Topre), Played::Silent);
+        assert_eq!(on.play_typing(TypingSound::Off), Played::Muted);
+        assert_eq!(
+            on.start_scan_bed(ResolvedScanSound::OpticalGlass),
+            Played::Silent
+        );
+        assert_eq!(
+            on.play_scan_reveal(ResolvedScanSound::OpticalGlass),
+            Played::Silent
+        );
+        assert_eq!(on.stop_scan_bed(), Played::Silent);
 
-        let mut muted = Sound::with_output(false, Output::Afplay, cache.clone());
+        let mut muted = Sound::with_output(false, Output::AudioQueue);
         assert_eq!(muted.thump(), Played::Muted);
         assert_eq!(muted.prepare(), Played::Muted);
-        assert!(!cache.exists(), "nothing rendered or played when muted");
+        assert_eq!(muted.play_cycle(SoundPack::Glass, Tone::Low), Played::Muted);
         muted.set_enabled(true);
         assert!(muted.enabled());
         assert_eq!(Sound::silent().tick(Tone::Low), Played::Muted);

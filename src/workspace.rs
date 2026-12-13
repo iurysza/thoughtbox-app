@@ -167,6 +167,14 @@ pub struct AppWindow {
 /// Public name for a Thought Box document window entity.
 pub type Workspace = AppWindow;
 
+impl Drop for AppWindow {
+    fn drop(&mut self) {
+        if matches!(self.ui.lab, LabPhase::Reading { .. }) {
+            self.app.effects.stop_scan_bed(&self.sound);
+        }
+    }
+}
+
 impl Workspace {
     /// Captures a read-only, plain-data snapshot of the current UI state and layout.
     pub fn snapshot(&self, window: &Window, cx: &gpui::App) -> UiSnapshot {

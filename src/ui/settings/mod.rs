@@ -255,6 +255,7 @@ impl SettingsWindow {
         }
         if self.section == Section::General {
             self.general.dismiss_transient();
+            self.general.stop_preview(&self.shared);
         }
         if self.section == Section::Ai {
             self.ai.dismiss_transient();
@@ -290,6 +291,7 @@ impl SettingsWindow {
     }
 
     fn remember_close(&self, w: &Window, cx: &mut App) {
+        self.general.stop_preview(&self.shared);
         *cx.default_global::<OpenSettings>() = OpenSettings::Closed {
             section: self.section,
             bounds: w.window_bounds(),

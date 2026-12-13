@@ -228,3 +228,60 @@ fn recorder_cancels_conflicts_then_replaces_and_resets(cx: &mut TestAppContext) 
     ui.simulate_keystrokes("escape");
     assert!(cx.update(|cx| test_support::settings_window(cx).is_none()));
 }
+
+#[gpui::test]
+fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let sibling = cx
+        .update(|cx| {
+            test_support::open_sibling(
+                editor,
+                "Second draft".to_string(),
+                size(px(1100.), px(720.)),
+                cx,
+            )
+        })
+        .unwrap();
+    let settings = open_settings(editor, cx);
+    let mut ui = VisualTestContext::from_window(settings, cx);
+
+    // Pick Sound pack -> Wood (index 1).
+    click_control(&mut ui, "general-sound-pack");
+    click_control(&mut ui, "general-sound-pack-item-1");
+
+    // Pick Scan beam sound -> Optical Glass (index 1).
+    click_control(&mut ui, "general-scan-sound");
+    click_control(&mut ui, "general-scan-sound-item-1");
+
+    // Pick Typing sound -> Topre (index 2, after separator at index 1).
+    click_control(&mut ui, "general-typing-sound");
+    click_control(&mut ui, "general-typing-sound-item-2");
+
+    for win in [editor, sibling] {
+        let p = win
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
+            .unwrap();
+        assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Wood);
+        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::OpticalGlass);
+        assert_eq!(p.typing_sound, thoughtbox::prefs::TypingSound::Topre);
+    }
+
+    // Esc dismisses an open sound popup without closing Settings.
+    click_control(&mut ui, "general-sound-pack");
+    ui.simulate_keystrokes("escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+
+    // Verify hermetic preview effects were recorded without touching OS audio.
+    let effects = editor
+        .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
+        .unwrap();
+    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
+        "wood-high".to_string()
+    )));
+    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
+        "scan-preview-optical-glass".to_string()
+    )));
+    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
+        "key-topre".to_string()
+    )));
+}

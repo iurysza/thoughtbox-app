@@ -23,6 +23,7 @@ mod menubar;
 mod panels;
 mod share;
 mod sound;
+mod sound_audio;
 mod startup_trace;
 mod storage;
 mod studio;
