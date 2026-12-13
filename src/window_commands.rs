@@ -99,14 +99,31 @@ impl AppWindow {
                 self.run_command(&cmd, w, cx);
             }
             PanelAction::ShareTo(target) => {
-                if self.editor.read(cx).doc().text().trim().is_empty() {
+                let plain = self.share_plain_text(cx);
+                if plain.trim().is_empty() {
                     return;
                 }
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
-                let doc = self.editor.read(cx).doc();
-                if target.eq_ignore_ascii_case("obsidian") {
-                    let md = doc.markdown();
+                if target.eq_ignore_ascii_case(share_menu::TWITTER_THREAD_ROW_ID) {
+                    let posts = share::split_x_thread(&plain);
+                    let count = posts.len();
+                    self.write_clipboard(share::format_x_thread(&posts), None, cx);
+                    let notice = if count <= 1 {
+                        "Copied post for X \u{00B7} press \u{2318}V".to_string()
+                    } else {
+                        format!("Copied {count}-post X thread \u{00B7} paste into X")
+                    };
+                    let now = cx.background_executor().now();
+                    self.tooltip.say(
+                        crate::chrome::ChromeControl::Share,
+                        &notice,
+                        std::time::Duration::from_secs(5),
+                        now,
+                    );
+                    self.message = notice;
+                } else if target.eq_ignore_ascii_case("obsidian") {
+                    let md = self.editor.read(cx).doc().markdown();
                     let title = self
                         .storage
                         .as_ref()
@@ -139,8 +156,7 @@ impl AppWindow {
                         self.message = "Copied Obsidian note with frontmatter".into();
                     }
                 } else if let Some(platform) = share::SharePlatform::parse(&target) {
-                    let text = editor::format::plain_text(doc.blocks(), true, false, false);
-                    match share::post_action(platform, &text) {
+                    match share::post_action(platform, &plain) {
                         share::ShareAction::Open { url } => {
                             self.app.effects.open_url(&url, cx);
                             self.message = format!("Opened {} composer", platform.label());
@@ -151,16 +167,15 @@ impl AppWindow {
                             let now = cx.background_executor().now();
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
-                                notice,
-                                std::time::Duration::from_secs(4),
+                                &notice,
+                                std::time::Duration::from_secs(5),
                                 now,
                             );
-                            self.message = notice.to_string();
+                            self.message = notice;
                         }
                     }
                 } else {
-                    let text = editor::format::plain_text(doc.blocks(), true, false, false);
-                    self.write_clipboard(text, None, cx);
+                    self.write_clipboard(plain, None, cx);
                     self.message = format!("Copied formatted piece for {target}");
                 }
             }
@@ -841,14 +856,22 @@ impl AppWindow {
         }
     }
 
-    pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
+    pub(crate) fn share_plain_text(&self, cx: &App) -> String {
         let doc = self.editor.read(cx).doc();
-        share_menu::rows(
-            &self.prefs,
-            !editor::format::plain_text(doc.blocks(), true, false, false)
-                .trim()
-                .is_empty(),
-        )
+        editor::format::plain_text(doc.blocks(), true, false, false)
+    }
+
+    pub(crate) fn share_summary(&self, cx: &App) -> share::XShareSummary {
+        share::x_share_summary(&self.share_plain_text(cx))
+    }
+
+    pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
+        let summary = self.share_summary(cx);
+        share_menu::rows(&self.prefs, &summary)
+    }
+
+    pub(crate) fn share_notice(&self, cx: &App) -> Option<String> {
+        self.share_summary(cx).over_limit_notice()
     }
 
     fn write_clipboard(&self, text: String, html: Option<String>, cx: &mut App) {
@@ -1060,7 +1083,7 @@ impl AppWindow {
                     if row.id == "export" {
                         self.run_command("source", w, cx);
                     } else {
-                        self.handle_panel_action(PanelAction::ShareTo(row.label.clone()), w, cx);
+                        self.handle_panel_action(PanelAction::ShareTo(row.id.clone()), w, cx);
                     }
                 }
                 swallow(w, cx);

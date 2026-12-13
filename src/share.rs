@@ -1,19 +1,7 @@
-//! Sharing a piece: compose links for X (Twitter), Threads and LinkedIn, a thread
-//! splitter for posts that are too long for one, and export to an Obsidian vault.
+//! Sharing a piece: compose links for X (Twitter), Threads and LinkedIn, a weighted X
+//! thread splitter, and export to an Obsidian vault.
 //!
-//! Ported from the original Write On (`web/src/features/share.ts`, `web/src/doc/obsidian.ts`,
-//! `Sources/WriteOn/ObsidianCLI.swift`, and the export parts of `AppSettings.swift` and
-//! `DocumentWindowController.swift`).
-//!
-//! - A compose link carries the text when it fits (4,000 characters, 8,000 bytes of link).
-//!   Otherwise the bare compose page opens and the text goes to the clipboard.
-//! - An exported note gets YAML frontmatter (title, created date, up to three tags) unless
-//!   it already has some. [`wikilinks`] can turn links to other notes into `[[wikilinks]]`.
-//! - [`obsidian_open_uri`] and [`obsidian_path_uri`] build `obsidian://` links that open
-//!   the exported note in Obsidian.
-//!
-//! The module only builds strings and writes the exported file; opening links and the
-//! clipboard are the caller's.
+//! Pure string/file helpers only; opening links and the clipboard stay in the shell.
 
 use std::fs;
 use std::io::{self, Write};
@@ -24,11 +12,35 @@ use serde_json::Value;
 // ---------------------------------------------------------------------------------------
 // Compose links (`share.ts`)
 
-/// What a link to a compose window is trusted with. Servers refuse a request much past
-/// 14,000 bytes, and the browser's own headers and cookies count toward that.
+/// What a link to a non-X compose window (Threads, LinkedIn) is trusted with. Servers
+/// refuse a request much past 14,000 bytes, and browser headers and cookies count too.
 pub const MOST_CHARACTERS: usize = 4000;
 pub const MOST_LINK: usize = 8000;
 pub const TOO_LONG: &str = "Too long to fill in: it is on the clipboard, ready to paste.";
+
+#[path = "share_x.rs"]
+mod x;
+
+pub use x::{X_POST_LIMIT, format_x_thread, split_x_thread, x_weighted_len};
+
+/// Maximum safe encoded URL length for `https://x.com/intent/post?text=...`.
+/// Beyond this, X's intent endpoint / redirect chain drops `text=` and opens blank.
+pub const X_INTENT_MAX_URL_BYTES: usize = 2_000;
+/// Clean X composer URL opened when long content is copied to the clipboard for pasting (`⌘V`).
+pub const X_COMPOSE_URL: &str = "https://x.com/compose/post";
+
+/// Formats a count with en-US thousands separators (`1420` -> `"1,420"`).
+pub fn format_grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// Where a piece can be posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,6 +90,14 @@ impl SharePlatform {
         }
     }
 
+    /// Clean composer page opened when text is too long for a prefilled web intent URL.
+    pub fn compose_fallback(self) -> &'static str {
+        match self {
+            SharePlatform::Twitter => X_COMPOSE_URL,
+            SharePlatform::Threads | SharePlatform::LinkedIn => self.compose(),
+        }
+    }
+
     /// What joins the compose address and `text=`.
     pub fn separator(self) -> char {
         match self {
@@ -100,7 +120,59 @@ pub struct ShareUrl {
     pub fits: bool,
 }
 
-/// The compose link for `text`, or the bare compose page when the text is too long.
+/// Live X-sharing assessment of a piece, used by the Share popover and `post` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XShareSummary {
+    /// Weighted character count under X's counting rules (URLs = 23, CJK/emoji = 2).
+    pub weighted_chars: usize,
+    /// True when the piece fits cleanly inside a direct `x.com/intent/post?text=...` URL.
+    pub fits_intent: bool,
+    /// Number of posts when split into an X thread (`0` if empty, `1` if single post).
+    pub thread_posts: usize,
+}
+
+impl XShareSummary {
+    pub fn has_text(&self) -> bool {
+        self.weighted_chars > 0
+    }
+
+    /// Calm status note shown in the Share popover when direct X intent links would break.
+    pub fn over_limit_notice(&self) -> Option<String> {
+        if !self.has_text() || self.fits_intent {
+            return None;
+        }
+        Some(format!(
+            "{} chars \u{00B7} too long for direct X link",
+            format_grouped(self.weighted_chars)
+        ))
+    }
+}
+
+/// Summarizes how `text` behaves when sharing to X.
+pub fn x_share_summary(text: &str) -> XShareSummary {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return XShareSummary {
+            weighted_chars: 0,
+            fits_intent: false,
+            thread_posts: 0,
+        };
+    }
+    let weighted_chars = x_weighted_len(trimmed);
+    let url = build_share_url(SharePlatform::Twitter, trimmed);
+    let thread_posts = if url.fits {
+        1
+    } else {
+        split_x_thread(trimmed).len()
+    };
+    XShareSummary {
+        weighted_chars,
+        fits_intent: url.fits,
+        thread_posts,
+    }
+}
+
+/// The compose link for `text`, or the clean compose page when the text is too long.
 pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
     let filled = format!(
         "{}{}text={}",
@@ -108,12 +180,19 @@ pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
         platform.separator(),
         encode_uri_component(text)
     );
-    let fits = text.chars().count() <= MOST_CHARACTERS && filled.len() <= MOST_LINK;
+    let fits = match platform {
+        SharePlatform::Twitter => {
+            x_weighted_len(text) <= X_POST_LIMIT && filled.len() <= X_INTENT_MAX_URL_BYTES
+        }
+        SharePlatform::Threads | SharePlatform::LinkedIn => {
+            text.chars().count() <= MOST_CHARACTERS && filled.len() <= MOST_LINK
+        }
+    };
     ShareUrl {
         url: if fits {
             filled
         } else {
-            platform.compose().to_string()
+            platform.compose_fallback().to_string()
         },
         fits,
     }
@@ -124,24 +203,31 @@ pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
 pub enum ShareAction {
     /// Open the link; the text is in it.
     Open { url: String },
-    /// Put the text on the clipboard, open the bare compose page and say so.
+    /// Put the text on the clipboard, open the clean compose page and say so.
     CopyThenOpen {
         text: String,
         url: String,
-        notice: &'static str,
+        notice: String,
     },
 }
 
-/// The original's `postTo`.
+/// The original's `postTo`, upgraded with safe X intent limits and clear feedback.
 pub fn post_action(platform: SharePlatform, text: &str) -> ShareAction {
     let ShareUrl { url, fits } = build_share_url(platform, text);
     if fits {
         ShareAction::Open { url }
     } else {
+        let notice = match platform {
+            SharePlatform::Twitter => format!(
+                "Copied {} chars \u{00B7} press \u{2318}V in X",
+                format_grouped(x_weighted_len(text))
+            ),
+            SharePlatform::Threads | SharePlatform::LinkedIn => TOO_LONG.to_string(),
+        };
         ShareAction::CopyThenOpen {
             text: text.to_string(),
             url,
-            notice: TOO_LONG,
+            notice,
         }
     }
 }
@@ -197,160 +283,12 @@ pub fn encode_uri_component(text: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------------------
-// Threads
-
 /// Splits `text` into posts of at most `limit` characters, breaking at paragraphs, then
 /// lines, sentences, words, and only as a last resort inside a word. With `numbered`,
 /// each post of a thread ends in ` 1/3` and the mark counts toward the limit. Text that
 /// fits in one post comes back whole and unnumbered.
 pub fn split_thread(text: &str, limit: usize, numbered: bool) -> Vec<String> {
-    let text = text.trim();
-    if text.is_empty() || limit == 0 {
-        return Vec::new();
-    }
-    if chars(text) <= limit {
-        return vec![text.to_string()];
-    }
-    if !numbered {
-        return pack(text, limit);
-    }
-    let mut digits = 1;
-    loop {
-        let room = limit.saturating_sub(2 * digits + 2).max(1);
-        let posts = pack(text, room);
-        let width = posts.len().to_string().len();
-        if width <= digits {
-            let n = posts.len();
-            return posts
-                .into_iter()
-                .enumerate()
-                .map(|(i, post)| format!("{post} {}/{n}", i + 1))
-                .collect();
-        }
-        digits = width;
-    }
-}
-
-fn chars(text: &str) -> usize {
-    text.chars().count()
-}
-
-/// Separators between the pieces of each level: paragraphs, lines, sentences, words,
-/// characters.
-const LEVELS: [&str; 5] = ["\n\n", "\n", " ", " ", ""];
-
-fn pack(text: &str, max: usize) -> Vec<String> {
-    let mut posts = Vec::new();
-    let mut current = String::new();
-    add(text, 0, "", max, &mut posts, &mut current);
-    if !current.is_empty() {
-        posts.push(current);
-    }
-    posts
-}
-
-fn add(
-    piece: &str,
-    level: usize,
-    lead: &str,
-    max: usize,
-    posts: &mut Vec<String>,
-    current: &mut String,
-) {
-    for (i, part) in pieces(piece, level, max).into_iter().enumerate() {
-        let sep = if i == 0 { lead } else { LEVELS[level] };
-        let joined = if current.is_empty() {
-            chars(&part)
-        } else {
-            chars(current) + chars(sep) + chars(&part)
-        };
-        if joined <= max {
-            if !current.is_empty() {
-                current.push_str(sep);
-            }
-            current.push_str(&part);
-        } else if chars(&part) <= max {
-            posts.push(std::mem::take(current));
-            *current = part;
-        } else {
-            add(&part, level + 1, sep, max, posts, current);
-        }
-    }
-}
-
-fn pieces(text: &str, level: usize, max: usize) -> Vec<String> {
-    match level {
-        0 => paragraphs(text),
-        1 => text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        2 => sentences(text),
-        3 => text.split_whitespace().map(str::to_string).collect(),
-        _ => {
-            let all: Vec<char> = text.chars().collect();
-            all.chunks(max.max(1)).map(|c| c.iter().collect()).collect()
-        }
-    }
-}
-
-fn paragraphs(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            if !current.is_empty() {
-                out.push(current.join("\n"));
-                current.clear();
-            }
-        } else {
-            current.push(line.trim_end());
-        }
-    }
-    if !current.is_empty() {
-        out.push(current.join("\n"));
-    }
-    out
-}
-
-/// Sentences end at `.`, `!`, `?` or `…` (and any closing quotes or brackets) before a
-/// space.
-fn sentences(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut iter = text.char_indices().peekable();
-    while let Some((i, c)) = iter.next() {
-        if !matches!(c, '.' | '!' | '?' | '\u{2026}') {
-            continue;
-        }
-        let mut end = i + c.len_utf8();
-        while let Some(&(j, close)) = iter.peek() {
-            if matches!(
-                close,
-                '"' | '\'' | ')' | ']' | '\u{201D}' | '\u{2019}' | '.' | '!' | '?'
-            ) {
-                end = j + close.len_utf8();
-                iter.next();
-            } else {
-                break;
-            }
-        }
-        if iter.peek().is_some_and(|(_, next)| next.is_whitespace()) {
-            let sentence = text[start..end].trim();
-            if !sentence.is_empty() {
-                out.push(sentence.to_string());
-            }
-            start = end;
-        }
-    }
-    let rest = text[start..].trim();
-    if !rest.is_empty() {
-        out.push(rest.to_string());
-    }
-    out
+    x::split_thread_with(text, limit, numbered, |s| s.chars().count())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -900,385 +838,5 @@ fn standardize(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Decodes a query value as a browser's `URLSearchParams` would (no `+` here).
-    fn query_value(url: &str, name: &str) -> Option<String> {
-        let query = url.split_once('?')?.1;
-        query.split('&').find_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
-            (k == name).then(|| percent_decode(v))
-        })
-    }
-
-    #[test]
-    fn builds_encoded_compose_urls() {
-        let sample = "Hello & welcome: 100% \u{201C}real\u{201D} #rust\nline two \u{1F600}";
-        let tw = build_share_url(SharePlatform::Twitter, sample);
-        assert!(tw.fits);
-        assert!(tw.url.starts_with("https://x.com/intent/post?text="));
-        assert_eq!(query_value(&tw.url, "text").as_deref(), Some(sample));
-        let th = build_share_url(SharePlatform::Threads, sample);
-        assert!(
-            th.url
-                .starts_with("https://www.threads.net/intent/post?text=")
-        );
-        assert_eq!(query_value(&th.url, "text").as_deref(), Some(sample));
-        let li = build_share_url(SharePlatform::LinkedIn, sample);
-        assert!(
-            li.url
-                .starts_with("https://www.linkedin.com/feed/?shareActive=true&text=")
-        );
-        assert_eq!(query_value(&li.url, "shareActive").as_deref(), Some("true"));
-        assert_eq!(query_value(&li.url, "text").as_deref(), Some(sample));
-    }
-
-    #[test]
-    fn falls_back_to_the_bare_compose_page_when_too_long() {
-        for platform in SharePlatform::ALL {
-            let over_chars = "a".repeat(MOST_CHARACTERS + 1);
-            assert_eq!(
-                build_share_url(platform, &over_chars),
-                ShareUrl {
-                    url: platform.compose().into(),
-                    fits: false
-                }
-            );
-            // 2,000 characters that each take nine bytes of link.
-            let over_link = "\u{00E9}\u{00E9}".repeat(700);
-            assert!(over_link.chars().count() <= MOST_CHARACTERS);
-            assert!(!build_share_url(platform, &over_link).fits);
-            let exactly = "a".repeat(MOST_CHARACTERS);
-            assert!(build_share_url(platform, &exactly).fits);
-        }
-        assert_eq!(
-            post_action(SharePlatform::Twitter, &"b".repeat(5000)),
-            ShareAction::CopyThenOpen {
-                text: "b".repeat(5000),
-                url: "https://x.com/intent/post".into(),
-                notice: TOO_LONG,
-            }
-        );
-        assert_eq!(
-            post_action(SharePlatform::Threads, "hi"),
-            ShareAction::Open {
-                url: "https://www.threads.net/intent/post?text=hi".into()
-            }
-        );
-    }
-
-    #[test]
-    fn encodes_like_javascript() {
-        assert_eq!(encode_uri_component("A-z_0.9!~*'()"), "A-z_0.9!~*'()");
-        assert_eq!(
-            encode_uri_component("a b&c=d/e?f#g+h"),
-            "a%20b%26c%3Dd%2Fe%3Ff%23g%2Bh"
-        );
-        assert_eq!(
-            encode_uri_component("\u{E9}\u{1F600}"),
-            "%C3%A9%F0%9F%98%80"
-        );
-        assert_eq!(encode_uri_component("\n"), "%0A");
-    }
-
-    #[test]
-    fn platforms_and_menu_rows() {
-        for p in SharePlatform::ALL {
-            assert_eq!(SharePlatform::parse(p.id()), Some(p));
-            assert_eq!(SharePlatform::parse(p.command()), Some(p));
-        }
-        assert_eq!(SharePlatform::Twitter.label(), "Twitter");
-        assert_eq!(SharePlatform::LinkedIn.separator(), '&');
-        assert_eq!(SharePlatform::parse("mastodon"), None);
-        let ids = |items: Vec<ShareMenuItem>| {
-            items.into_iter().map(ShareMenuItem::id).collect::<Vec<_>>()
-        };
-        assert_eq!(ids(menu_items(false, false, false)), ["twitter", "export"]);
-        assert_eq!(
-            ids(menu_items(true, true, true)),
-            ["twitter", "threads", "linkedin", "obsidian", "export"]
-        );
-        assert_eq!(
-            ids(menu_items(false, true, false)),
-            ["twitter", "linkedin", "export"]
-        );
-    }
-
-    #[test]
-    fn short_text_is_one_post() {
-        assert_eq!(split_thread("  Just this.  ", 280, true), ["Just this."]);
-        assert!(split_thread("   ", 280, true).is_empty());
-        assert!(split_thread("x", 0, false).is_empty());
-    }
-
-    #[test]
-    fn threads_break_at_paragraphs_then_sentences_then_words() {
-        let text = "First paragraph is short.\n\nSecond one has two sentences. Here is the other one!\n\nThird.";
-        let posts = split_thread(text, 40, false);
-        assert_eq!(
-            posts,
-            [
-                "First paragraph is short.",
-                "Second one has two sentences.",
-                "Here is the other one!\n\nThird."
-            ]
-        );
-        let words = split_thread(
-            "one two three four five six seven eight nine ten",
-            15,
-            false,
-        );
-        assert_eq!(
-            words,
-            ["one two three", "four five six", "seven eight", "nine ten"]
-        );
-        assert!(words.iter().all(|p| p.chars().count() <= 15));
-        let long_word = split_thread("aaaaaaaaaaaaaaaaaaaaaaaaa b", 10, false);
-        assert_eq!(long_word, ["aaaaaaaaaa", "aaaaaaaaaa", "aaaaa b"]);
-    }
-
-    #[test]
-    fn numbered_threads_fit_with_their_marks() {
-        let text = "word ".repeat(200);
-        for limit in [30, 60, 280] {
-            let posts = split_thread(&text, limit, true);
-            let n = posts.len();
-            assert!(n > 1);
-            for (i, post) in posts.iter().enumerate() {
-                assert!(post.chars().count() <= limit, "{post:?} over {limit}");
-                assert!(post.ends_with(&format!(" {}/{n}", i + 1)), "{post:?}");
-            }
-            let joined: Vec<&str> = posts
-                .iter()
-                .flat_map(|p| p.rsplit_once(' ').unwrap().0.split_whitespace())
-                .collect();
-            assert_eq!(joined.len(), 200, "no words lost or added at {limit}");
-        }
-        // Ten or more posts widen the mark.
-        let posts = split_thread(&"ab ".repeat(40), 12, true);
-        assert!(posts.len() >= 10);
-        assert!(posts.iter().all(|p| p.chars().count() <= 12), "{posts:?}");
-        assert!(posts[0].ends_with(&format!(" 1/{}", posts.len())));
-    }
-
-    #[test]
-    fn sentences_keep_their_closing_marks() {
-        assert_eq!(
-            sentences("He said \u{201C}stop.\u{201D} Then (quietly.) it ended... Done"),
-            [
-                "He said \u{201C}stop.\u{201D}",
-                "Then (quietly.)",
-                "it ended...",
-                "Done"
-            ]
-        );
-        assert_eq!(sentences("v1.2 is out"), ["v1.2 is out"]);
-        assert_eq!(paragraphs("a\nb\n\n \n\nc  \n"), ["a\nb", "c"]);
-    }
-
-    #[test]
-    fn frontmatter_is_detected_as_the_original() {
-        assert!(has_frontmatter("---\ntitle: x\n---\nbody"));
-        assert!(has_frontmatter("---\r\ntitle: x\r\n---\r\n"));
-        assert!(has_frontmatter("---\na: 1\n---"));
-        assert!(has_frontmatter("---\n\n---\n"));
-        assert!(!has_frontmatter("---\n---\n"));
-        assert!(!has_frontmatter("# Title\n---\na\n---\n"));
-        assert!(!has_frontmatter("---\na: 1\n----\n"));
-        assert!(!has_frontmatter("---\nno end"));
-    }
-
-    #[test]
-    fn tags_are_sanitized() {
-        assert_eq!(
-            sanitize_obsidian_tags(
-                &[
-                    "#Rust Lang",
-                    "rust_lang",
-                    "  ##Café  Ünïcode ",
-                    "a--b",
-                    "/x/y/",
-                    "!!!",
-                    "four"
-                ],
-                3
-            ),
-            ["rust-lang", "café-ünïcode", "a-b"]
-        );
-        assert_eq!(sanitize_obsidian_tags(&["/x/y/", "-z-"], 5), ["x/y", "z"]);
-        assert!(sanitize_obsidian_tags::<&str>(&[], 3).is_empty());
-    }
-
-    #[test]
-    fn tags_are_parsed_from_model_answers() {
-        assert_eq!(
-            parse_obsidian_tags(r#"{"tags":["Writing","AI Tools"]}"#, 3),
-            ["writing", "ai-tools"]
-        );
-        assert_eq!(
-            parse_obsidian_tags("```json\n[\"one\", \"two\", 3]\n```", 3),
-            ["one", "two"]
-        );
-        assert_eq!(
-            parse_obsidian_tags("```\n- alpha\n* beta\n1. gamma\n2) delta\n```", 3),
-            ["alpha", "beta", "gamma"]
-        );
-        assert_eq!(parse_obsidian_tags("x, y,z", 3), ["x", "y", "z"]);
-        assert_eq!(parse_obsidian_tags(r#"{"other":1}"#, 3), ["other1"]);
-        assert!(parse_obsidian_tags("   ", 3).is_empty());
-    }
-
-    #[test]
-    fn notes_get_frontmatter() {
-        let date = LocalDate::new(2026, 3, 7);
-        assert_eq!(
-            format_obsidian_note(
-                "Body text.",
-                "My \"Big\"\r\nIdea\\",
-                date,
-                &["Rust", "rust", "Writing", "AI", "Extra"]
-            ),
-            "---\ntitle: \"My \\\"Big\\\" Idea\\\\\"\ncreated: 2026-03-07\ntags:\n  - rust\n  - writing\n  - ai\n---\n\nBody text."
-        );
-        assert_eq!(
-            format_obsidian_note::<&str>("", "  ", date, &[]),
-            "---\ntitle: \"Untitled\"\ncreated: 2026-03-07\ntags: []\n---\n"
-        );
-        let already = "---\ntitle: kept\n---\nBody";
-        assert_eq!(format_obsidian_note(already, "New", date, &["x"]), already);
-    }
-
-    #[test]
-    fn dates_are_civil() {
-        assert_eq!(LocalDate::from_unix(0).iso(), "1970-01-01");
-        assert_eq!(LocalDate::from_unix(951_782_400).iso(), "2000-02-29");
-        assert_eq!(LocalDate::from_unix(1_797_033_600).iso(), "2026-12-12");
-        assert_eq!(LocalDate::from_unix(-86_400).iso(), "1969-12-31");
-        let today = LocalDate::today();
-        assert!(
-            today.year >= 2024 && (1..=12).contains(&today.month) && (1..=31).contains(&today.day)
-        );
-    }
-
-    #[test]
-    fn links_to_notes_become_wikilinks() {
-        let md = "See [Other note](Other%20note.md) and [the plan](plans/Plan.md#Next%20steps).\n\
-                  Keep [web](https://example.com/a.md), ![img](pic.md), [mail](mailto:a@b.md) and `[code](x.md)`.\n\
-                  [Same](Same.md) [anchor](#top) [abs](/x.md) [dot](./Dot.md)\n\
-                  ```\n[fenced](F.md)\n```\n";
-        assert_eq!(
-            wikilinks(md),
-            "See [[Other note]] and [[plans/Plan#Next steps|the plan]].\n\
-             Keep [web](https://example.com/a.md), ![img](pic.md), [mail](mailto:a@b.md) and `[code](x.md)`.\n\
-             [[Same]] [anchor](#top) [abs](/x.md) [[Dot|dot]]\n\
-             ```\n[fenced](F.md)\n```\n"
-        );
-        assert_eq!(
-            wikilinks("no links [here] at all ["),
-            "no links [here] at all ["
-        );
-    }
-
-    #[test]
-    fn vaults_are_read_from_the_cli() {
-        let out = "Work\t/Users/me/Work\n  \nbroken line\nPersonal\t/Users/me/Notes/../Personal\nDup\t/Users/me/Work/\nrel\tnot/absolute\n";
-        let vaults = parse_vaults_output(out);
-        assert_eq!(
-            vaults,
-            [
-                ObsidianVault {
-                    name: "Personal".into(),
-                    path: "/Users/me/Personal".into()
-                },
-                ObsidianVault {
-                    name: "Work".into(),
-                    path: "/Users/me/Work".into()
-                },
-            ]
-        );
-        let nested = vec![
-            ObsidianVault {
-                name: "Outer".into(),
-                path: "/v".into(),
-            },
-            ObsidianVault {
-                name: "Inner".into(),
-                path: "/v/inner".into(),
-            },
-        ];
-        assert_eq!(
-            matching_vault(Path::new("/v/inner/notes"), &nested)
-                .unwrap()
-                .name,
-            "Inner"
-        );
-        assert_eq!(
-            matching_vault(Path::new("/v/other"), &nested).unwrap().name,
-            "Outer"
-        );
-        assert!(matching_vault(Path::new("/vault2"), &nested).is_none());
-        assert_eq!(relative_subfolder(Path::new("/v/a/./b"), &nested[0]), "a/b");
-        assert_eq!(relative_subfolder(Path::new("/v"), &nested[0]), "");
-        assert_eq!(relative_subfolder(Path::new("/elsewhere"), &nested[0]), "");
-    }
-
-    #[test]
-    fn export_paths_and_names_are_safe() {
-        assert_eq!(sanitize_subfolder(" a\\ b /./../c// "), "a/b/c");
-        assert_eq!(sanitize_subfolder(""), "");
-        assert_eq!(
-            export_path(Path::new("/v/"), DEFAULT_SUBFOLDER),
-            PathBuf::from("/v/thoughtbox")
-        );
-        assert_eq!(
-            export_path(Path::new("/v"), "../../etc"),
-            PathBuf::from("/v/etc")
-        );
-        assert_eq!(export_path(Path::new("/v"), ""), PathBuf::from("/v"));
-        assert_eq!(safe_export_base_name(Some("a/b:c\\d"), "x"), "a b c d");
-        assert_eq!(safe_export_base_name(Some("..hidden.MD"), "x"), "hidden");
-        assert_eq!(
-            safe_export_base_name(Some("  "), " Fallback.md "),
-            "Fallback"
-        );
-        assert_eq!(safe_export_base_name(None, "..."), "Untitled");
-    }
-
-    #[test]
-    fn notes_export_into_the_vault() {
-        let root = std::env::temp_dir().join(format!("thoughtbox-share-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let vault = root.join("Vault");
-        let folder = export_path(&vault, "thoughtbox/drafts");
-        let note = format_obsidian_note("Body", "Idea: one", LocalDate::new(2026, 1, 2), &["x"]);
-        let file = export_note(&folder, Some("Idea: one"), "Untitled", &note).unwrap();
-        assert_eq!(file, vault.join("thoughtbox/drafts/Idea  one.md"));
-        assert_eq!(fs::read_to_string(&file).unwrap(), note);
-        let again = export_note(&folder, Some("Idea: one"), "Untitled", "new").unwrap();
-        assert_eq!(fs::read_to_string(again).unwrap(), "new");
-        assert_eq!(
-            fs::read_dir(&folder).unwrap().count(),
-            1,
-            "no stray temp files"
-        );
-
-        let vaults = vec![ObsidianVault {
-            name: "My Vault".into(),
-            path: vault.clone(),
-        }];
-        assert_eq!(
-            obsidian_uri_for(&file, &vaults),
-            "obsidian://open?vault=My%20Vault&file=thoughtbox%2Fdrafts%2FIdea%20%20one.md"
-        );
-        assert_eq!(
-            obsidian_uri_for(Path::new("/elsewhere/n.md"), &vaults),
-            "obsidian://open?path=%2Felsewhere%2Fn.md"
-        );
-        assert_eq!(
-            obsidian_open_uri("V", "a b"),
-            "obsidian://open?vault=V&file=a%20b"
-        );
-        fs::remove_dir_all(&root).unwrap();
-    }
-}
+#[path = "share_tests.rs"]
+mod share_tests;

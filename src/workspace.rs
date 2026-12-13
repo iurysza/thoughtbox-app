@@ -51,6 +51,7 @@ pub struct UiSnapshot {
     #[cfg(feature = "test-support")]
     pub overlay_motion: OverlayMotion,
     pub share_items: Vec<ShareRow>,
+    pub share_notice: Option<String>,
     pub share_button_active: bool,
     pub shortcuts_rows: Vec<(String, String, String)>,
     pub export_stats: Option<String>,
@@ -303,10 +304,10 @@ impl Workspace {
             tooltip_instant: visible_tip.as_ref().is_some_and(|t| t.instant),
         };
         let palette_rows = self.palette_rows(cx);
-        let share_items = if share_button_active {
-            self.share_rows(cx)
+        let (share_items, share_notice) = if share_button_active {
+            (self.share_rows(cx), self.share_notice(cx))
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
         let shortcuts_rows = if matches!(self.ui.overlay, ActiveOverlay::Shortcuts) {
             shortcuts::rows(&self.prefs)
@@ -340,6 +341,7 @@ impl Workspace {
                 menu_animating: self.overlay_motion.animating_kind(Kind::Context, now),
             },
             share_items,
+            share_notice,
             share_button_active,
             shortcuts_rows,
             export_stats,
@@ -354,6 +356,7 @@ impl Workspace {
             #[cfg(feature = "test-support")]
             overlay_controls: match &self.ui.overlay {
                 ActiveOverlay::Source(_) => self.export_view.read(cx).controls.borrow().clone(),
+                ActiveOverlay::Share { .. } => self.share_view.read(cx).controls.borrow().clone(),
                 ActiveOverlay::Link(_) => self.link_view.read(cx).controls.borrow().clone(),
                 ActiveOverlay::ContextMenu { .. } => {
                     self.context_view.read(cx).controls.borrow().clone()

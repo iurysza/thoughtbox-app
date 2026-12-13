@@ -1201,14 +1201,32 @@ fn slice3_share_keyboard_nav_up_down_home_end_wrap_enter_space_and_esc(cx: &mut 
     );
 }
 
-/// 16. Posts over 4000 chars go to the clipboard and open the bare compose URL
-/// (`share.ts:57-62, 183-196`).
+/// 16. Long posts (>280 weighted X chars) show calm over-limit feedback in Share, switch
+/// row 0 to `Copy & Open X (⌘V)`, copy to clipboard, and open `https://x.com/compose/post`
+/// instead of a broken oversized `/intent/post?text=...` URL.
 #[gpui::test]
 fn slice3_share_long_post_copies_to_clipboard_and_opens_base_compose_url(cx: &mut TestAppContext) {
     let body = vec!["calm"; 900].join(" ");
     assert!(body.chars().count() > 4000);
     let (mut vcx, handle) = open(cx, &body);
     open_share(&mut vcx, handle);
+    let s = snap(&mut vcx, handle);
+    assert_eq!(
+        s.share_notice.as_deref(),
+        Some("4,499 chars \u{00B7} too long for direct X link"),
+        "long doc must display calm over-limit notice in Share popover"
+    );
+    assert_eq!(
+        labels(&s.share_items, |r| r.id.as_str()),
+        ["twitter", "twitter-thread", "export"]
+    );
+    assert_eq!(s.share_items[0].label, "Copy & Open X (\u{2318}V)");
+    assert!(
+        s.share_items[1].label.starts_with("Copy as Thread ("),
+        "expected thread copy row, got {:?}",
+        s.share_items[1].label
+    );
+
     vcx.simulate_keystrokes("enter");
     match effects(&mut vcx, handle).as_slice() {
         [
@@ -1217,11 +1235,127 @@ fn slice3_share_long_post_copies_to_clipboard_and_opens_base_compose_url(cx: &mu
         ] => {
             assert_eq!(text, &body, "the whole post must go to the clipboard");
             assert_eq!(
-                url, "https://x.com/intent/post",
-                "long posts open the bare compose URL"
+                url, "https://x.com/compose/post",
+                "long posts open the clean X compose page for pasting"
             );
         }
         other => panic!("expected WriteClipboard then OpenUrl, got {other:?}"),
+    }
+    let after = snap(&mut vcx, handle);
+    assert_eq!(
+        after.status_message.as_deref(),
+        Some("Copied 4,499 chars \u{00B7} press \u{2318}V in X")
+    );
+}
+
+/// 16b. Short doc click on Twitter opens prefilled intent URL cleanly without over-limit notice.
+#[gpui::test]
+fn slice3_share_short_doc_click_opens_prefilled_intent_url(cx: &mut TestAppContext) {
+    let body = "Calm notes from a morning run.";
+    let (mut vcx, handle) = open(cx, body);
+    open_share(&mut vcx, handle);
+    let s = snap(&mut vcx, handle);
+    assert_eq!(
+        s.share_notice, None,
+        "short doc must show no over-limit note"
+    );
+    assert_eq!(
+        labels(&s.share_items, |r| r.label.as_str()),
+        ["Twitter", "Export…"]
+    );
+
+    click_control(&mut vcx, handle, "share.row.twitter");
+    match effects(&mut vcx, handle).as_slice() {
+        [OutsideEffect::OpenUrl(url)] => {
+            assert!(
+                url.starts_with("https://x.com/intent/post?text=Calm"),
+                "short doc must open prefilled X intent URL, got {url:?}"
+            );
+            assert!(url.len() <= 2000);
+        }
+        other => panic!("expected single OpenUrl for short doc, got {other:?}"),
+    }
+}
+
+/// 16c. Medium-long doc (~560 chars) offers both `Copy & Open X (⌘V)` and `Copy as Thread`,
+/// never emitting an oversized `/intent/post?text=...` link.
+#[gpui::test]
+fn slice3_share_medium_long_doc_offers_copy_and_thread_split_actions(cx: &mut TestAppContext) {
+    let body = [
+        "Most writing tools keep only the last sentence you typed, so every edit feels like a small gamble.",
+        "Thought Box keeps your other phrasings nearby in place. You can cycle through words, sentences, or whole paragraphs until the rhythm lands cleanly.",
+        "When a draft grows longer than a single X post, a direct intent link silently drops the text and opens an empty box.",
+        "Instead, Share tells you right away and lets you either copy the full piece to paste with Command-V or copy a cleanly numbered thread.",
+        "Every post stays under 280 characters without cutting a single word in half.",
+    ]
+    .join("\n\n");
+    assert!(
+        body.chars().count() > 280 && body.chars().count() < 4000,
+        "test body must sit in the medium-long range: {} chars",
+        body.chars().count()
+    );
+
+    let (mut vcx, handle) = open(cx, &body);
+    open_share(&mut vcx, handle);
+    let s = snap(&mut vcx, handle);
+    assert!(
+        s.share_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("too long for direct X link")),
+        "expected over-limit notice, got {:?}",
+        s.share_notice
+    );
+    assert_eq!(
+        labels(&s.share_items, |r| r.id.as_str()),
+        ["twitter", "twitter-thread", "export"]
+    );
+
+    // Clicking "Copy as Thread (N posts)" copies numbered <=280-char posts without opening a tab.
+    click_control(&mut vcx, handle, "share.row.twitter-thread");
+    let fx = effects(&mut vcx, handle);
+    match fx.as_slice() {
+        [OutsideEffect::WriteClipboard(thread)] => {
+            let posts: Vec<&str> = thread.split("\n\n---\n\n").collect();
+            assert!(posts.len() >= 2, "expected >=2 posts, got {posts:?}");
+            let n = posts.len();
+            for (i, post) in posts.iter().enumerate() {
+                assert!(
+                    post.chars().count() <= 280,
+                    "post {} over 280 chars: {post:?}",
+                    i + 1
+                );
+                assert!(
+                    post.ends_with(&format!(" {}/{n}", i + 1)),
+                    "post {} missing numbering: {post:?}",
+                    i + 1
+                );
+            }
+        }
+        other => panic!("Copy as Thread must only WriteClipboard (no OpenUrl), got {other:?}"),
+    }
+    let after_thread = snap(&mut vcx, handle);
+    assert!(
+        after_thread
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("X thread")),
+        "expected thread confirmation, got {:?}",
+        after_thread.status_message
+    );
+
+    // Reopen Share and click "Copy & Open X (⌘V)" -> copies full text & opens clean compose page.
+    open_share(&mut vcx, handle);
+    click_control(&mut vcx, handle, "share.row.twitter");
+    let fx2 = effects(&mut vcx, handle);
+    match &fx2[1..] {
+        [
+            OutsideEffect::WriteClipboard(text),
+            OutsideEffect::OpenUrl(url),
+        ] => {
+            assert_eq!(text, &body);
+            assert_eq!(url, "https://x.com/compose/post");
+        }
+        other => panic!("Copy & Open X must WriteClipboard then OpenUrl(compose), got {other:?}"),
     }
 }
 

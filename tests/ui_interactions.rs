@@ -1724,6 +1724,43 @@ fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) 
     );
 }
 
+#[gpui::test]
+fn share_post_shortcut_on_long_doc_copies_and_opens_clean_x_compose(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.sound = false;
+    prefs.typing_sound = thoughtbox::prefs::TypingSound::Off;
+    let body = ["Calm notes from a long morning run across Berlin."; 14].join(" ");
+    assert!(body.chars().count() > 280);
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &body, prefs);
+
+    // Direct `Ctrl+Shift+P` on a long doc must NEVER emit an oversized `/intent/post?text=...`.
+    vcx.simulate_keystrokes("ctrl-shift-p");
+
+    let effects = recorded_effects(&mut vcx, handle);
+    match effects.as_slice() {
+        [
+            OutsideEffect::WriteClipboard(text),
+            OutsideEffect::OpenUrl(url),
+        ] => {
+            assert_eq!(text, &body, "long piece must be copied to clipboard");
+            assert_eq!(
+                url, "https://x.com/compose/post",
+                "long piece must open clean X compose URL instead of broken intent link"
+            );
+        }
+        other => panic!("expected WriteClipboard then OpenUrl(compose), got {other:?}"),
+    }
+    let after = snap(&mut vcx, handle);
+    assert!(
+        after
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("Copied") && m.contains("\u{2318}V in X")),
+        "expected paste guidance status message, got {:?}",
+        after.status_message
+    );
+}
+
 // ============================================================================
 // Slice 1 live side-by-side parity findings (`slice1-findings.md`)
 // ============================================================================

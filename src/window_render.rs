@@ -955,13 +955,16 @@ impl AppWindow {
                 self.export_view.clone().into_any_element()
             }
             ActiveOverlay::Share { selected } => {
-                let items = self.share_rows(cx);
+                let summary = self.share_summary(cx);
+                let items = crate::ui::share::rows(&self.prefs, &summary);
+                let x_notice = summary.over_limit_notice();
                 self.share_view.update(cx, |view, cx| {
                     frame(&mut view.frame);
                     view.props = Some(ShareProps {
                         palette,
                         prefs,
                         rows: items,
+                        x_notice,
                         selected: *selected,
                         on_action,
                     });
