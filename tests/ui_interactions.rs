@@ -2709,3 +2709,175 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
         "after reveal + fade-out, scan must settle cleanly to Idle"
     );
 }
+
+// ============================================================================
+// Mouse cursor styles: chrome / status bar / margins vs editor prose vs links
+// ============================================================================
+
+#[gpui::test]
+fn link_hover_shows_pointing_hand_in_edit_and_read_mode_prose_shows_ibeam(cx: &mut TestAppContext) {
+    let md = "Read [Thought Box](https://example.com) in calm prose.";
+    let (mut vcx, handle) = open_test_workspace(cx, md);
+    draw_frames(&mut vcx, 2);
+
+    // "Read " = 0..5, "Thought Box" = 5..16, " in calm prose." = 16..31
+    let (link_pt, prose_pt) = handle
+        .read_with(&vcx, |ws, app_cx| {
+            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+                .expect("link span must be laid out");
+            let prose_b = test_support::editor_text_bounds(ws, 18..26, app_cx)
+                .expect("prose span must be laid out");
+            (link_b.center(), prose_b.center())
+        })
+        .unwrap();
+
+    // Hover over link in Edit Mode -> PointingHand (both GPUI window hit-test & EditorView state).
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 1);
+    let (win_cursor, ed_cursor) = handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            (
+                w.cursor_style_at(link_pt),
+                test_support::editor_cursor_style(ws, app_cx),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        win_cursor,
+        Some(gpui::CursorStyle::PointingHand),
+        "hovering inline link in Edit Mode must resolve PointingHand"
+    );
+    assert_eq!(ed_cursor, gpui::CursorStyle::PointingHand);
+
+    // Move off link onto normal prose -> IBeam.
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: prose_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 1);
+    let (win_cursor, ed_cursor) = handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            (
+                w.cursor_style_at(prose_pt),
+                test_support::editor_cursor_style(ws, app_cx),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        win_cursor,
+        Some(gpui::CursorStyle::IBeam),
+        "hovering normal prose must resolve IBeam"
+    );
+    assert_eq!(ed_cursor, gpui::CursorStyle::IBeam);
+
+    // Enter Read Mode (Ctrl+Shift+R): links remain PointingHand, prose remains IBeam.
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 2);
+    assert!(snap(&mut vcx, handle).chrome.read_mode);
+
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 1);
+    let (read_link_cursor, read_ed_cursor) = handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            (
+                w.cursor_style_at(link_pt),
+                test_support::editor_cursor_style(ws, app_cx),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        read_link_cursor,
+        Some(gpui::CursorStyle::PointingHand),
+        "hovering inline link in Read Mode must resolve PointingHand"
+    );
+    assert_eq!(read_ed_cursor, gpui::CursorStyle::PointingHand);
+}
+
+#[gpui::test]
+fn chrome_status_bar_and_margins_never_show_ibeam_cursor(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.vim_mode = true;
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), prefs);
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::set_status_message(ws, "Saved draft", app_cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+
+    let win_w = 1280.0_f32;
+    let win_h = 807.0_f32;
+    let status_bounds = vcx
+        .debug_bounds("status-message")
+        .expect("status message must paint");
+
+    let arrow_points: &[(&str, Point<Pixels>)] = &[
+        ("titlebar", point(px(win_w * 0.5), px(14.0))),
+        ("top chrome strip", point(px(win_w * 0.5), px(34.0))),
+        ("left window margin", point(px(24.0), px(win_h * 0.5))),
+        (
+            "right window margin",
+            point(px(win_w - 24.0), px(win_h * 0.5)),
+        ),
+        (
+            "bottom chrome strip",
+            point(px(win_w * 0.25), px(win_h - 24.0)),
+        ),
+        ("vim mode badge", point(px(16.0 + 24.0), px(70.0 + 10.0))),
+        (
+            "status message pill",
+            point(status_bounds.center().x, status_bounds.center().y),
+        ),
+    ];
+
+    let pointer_points: &[(&str, Point<Pixels>)] = &[
+        ("wordcount", point(px(16.0 + 48.0), px(48.0 + 12.0))),
+        ("shortcuts", point(px(win_w - 22.0 - 13.0), px(51.0 + 9.0))),
+        ("save", point(px(21.0 + 10.0), px(win_h - 22.0 - 10.0))),
+        ("open", point(px(55.0 + 10.0), px(win_h - 22.0 - 10.0))),
+        ("share", point(px(91.0 + 10.0), px(win_h - 22.0 - 10.0))),
+        ("lab", point(px(win_w * 0.5), px(win_h - 13.0 - 13.0))),
+        (
+            "alternates",
+            point(px(win_w * 0.5 + 37.0 + 13.0), px(win_h - 17.0 - 9.0)),
+        ),
+        (
+            "review",
+            point(px(win_w - 60.0 - 13.0), px(win_h - 23.0 - 9.0)),
+        ),
+        (
+            "overflow",
+            point(px(win_w - 22.0 - 13.0), px(win_h - 23.0 - 9.0)),
+        ),
+    ];
+
+    handle
+        .update(&mut vcx, |_ws, w, _app_cx| {
+            for &(label, pos) in arrow_points {
+                let style = w.cursor_style_at(pos);
+                assert_eq!(
+                    style,
+                    Some(gpui::CursorStyle::Arrow),
+                    "{label} at {pos:?} must show Arrow cursor, got {style:?}"
+                );
+            }
+            for &(label, pos) in pointer_points {
+                let style = w.cursor_style_at(pos);
+                assert_eq!(
+                    style,
+                    Some(gpui::CursorStyle::PointingHand),
+                    "{label} button at {pos:?} must show PointingHand cursor, got {style:?}"
+                );
+            }
+        })
+        .unwrap();
+}

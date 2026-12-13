@@ -8,6 +8,7 @@ use editor::{GroupSpan, Line, LineKind, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
 
 use super::keymap as k;
+use super::links::{BlockRunsInput, build_block_runs};
 use super::metrics;
 use super::paint_marks::{
     InlineReviewSpan, partition_reviews, resolve_active_panel_range, resolve_hover_target,
@@ -15,7 +16,7 @@ use super::paint_marks::{
 use super::scan::{measure_text_bounds, paint_scan_shader};
 use super::text::{
     AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
-    RichTextElement, StyledRun, TextSpec,
+    RichTextElement, TextSpec,
 };
 use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
@@ -164,111 +165,43 @@ impl EditorView {
             active_panel_range.is_some_and(|r| r.start < block_end && start < r.end);
 
         // Build intact styled runs (NEVER split for selection/review/lab backgrounds!).
-        let mut runs: Vec<StyledRun> = Vec::new();
         let mut code_ranges: Vec<Range<usize>> = Vec::new();
+        let mut link_ranges: Vec<Range<usize>> = Vec::new();
         let mut span_idx = 0usize;
         while spans.get(span_idx).is_some_and(|s| s.range.end <= start) {
             span_idx += 1;
         }
-        if !is_code {
-            for s in &spans[span_idx..] {
-                if s.range.start >= block_end {
-                    break;
+        for s in &spans[span_idx..] {
+            if s.range.start >= block_end {
+                break;
+            }
+            let lo = s.range.start.saturating_sub(start).min(text.len());
+            let hi = s.range.end.saturating_sub(start).min(text.len());
+            if lo < hi {
+                if !is_code && s.code {
+                    code_ranges.push(lo..hi);
                 }
-                if s.code {
-                    let lo = s.range.start.saturating_sub(start).min(text.len());
-                    let hi = s.range.end.saturating_sub(start).min(text.len());
-                    if lo < hi {
-                        code_ranges.push(lo..hi);
-                    }
+                if s.href.is_some() && self.drag == DragMode::None {
+                    link_ranges.push(lo..hi);
                 }
             }
         }
-        for (i, ch) in text.char_indices() {
-            let at = start + i;
-            while spans.get(span_idx).is_some_and(|s| s.range.end <= at) {
-                span_idx += 1;
-            }
-            let mut face = base_font.clone();
-            let mut color = if level > 0 {
-                face.weight = FontWeight::BOLD;
-                heading_hsla
-            } else if is_quote {
-                quote_text_hsla
-            } else {
-                text_hsla
-            };
-            if is_code {
-                face.family = chrome::MONO_FONT.into();
-            }
-            let mut underline: Option<UnderlineStyle> = None;
-            if let Some(s) = spans.get(span_idx).filter(|s| s.range.contains(&at)) {
-                if s.bold {
-                    face.weight = FontWeight::BOLD;
-                }
-                if s.italic {
-                    face.style = FontStyle::Italic;
-                }
-                if s.code {
-                    face.family = chrome::MONO_FONT.into();
-                }
-                if s.href.is_some() {
-                    color = accent_hsla;
-                    underline = Some(UnderlineStyle {
-                        thickness: px(1.5),
-                        color: Some(accent_hsla),
-                        ..Default::default()
-                    });
-                }
-                if s.ghost {
-                    color = color.opacity(metrics::GHOST_OPACITY);
-                }
-                if s.underline && underline.is_none() {
-                    underline = Some(UnderlineStyle {
-                        thickness: px(metrics::LAB_UNDERLINE_THICKNESS_PX),
-                        color: None,
-                        ..Default::default()
-                    });
-                }
-            }
-            // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
-            // During an active reveal sweep, per-row dimming runs in `RichTextElement::prepaint`.
-            if ctx.lab_reveal.is_settled()
-                && let EditorLabView::Marks { items, .. } = &self.opts.lab
-                && items
-                    .iter()
-                    .any(|it| it.kind == LabPaintKind::Cut && it.range.contains(&at))
-            {
-                color = color.opacity(metrics::LAB_TRIM_OPACITY);
-            }
-            if let Some(target_range) = active_panel_range {
-                let dim = if target_range.contains(&at) {
-                    1.0
-                } else if block_has_panel_target {
-                    1.0 - 0.34 * panel_t
-                } else {
-                    1.0 - 0.64 * panel_t
-                };
-                if dim < 0.999 {
-                    color = color.opacity(dim);
-                }
-            }
-            let sr = StyledRun {
-                len: ch.len_utf8(),
-                font: face,
-                color,
-                underline,
-            };
-            if let Some(last) = runs.last_mut()
-                && last.font == sr.font
-                && last.color == sr.color
-                && last.underline == sr.underline
-            {
-                last.len += sr.len;
-            } else {
-                runs.push(sr);
-            }
-        }
+        let runs = build_block_runs(BlockRunsInput {
+            text,
+            block_start: start,
+            level,
+            is_quote,
+            is_code,
+            base_font: &base_font,
+            palette,
+            spans,
+            span_idx,
+            lab_settled: ctx.lab_reveal.is_settled(),
+            lab: &self.opts.lab,
+            active_panel_range,
+            block_has_panel_target,
+            panel_t,
+        });
 
         let mut spec = TextSpec::from_palette(palette, self.opts.prefs.font.clone(), fs, lh);
         spec.color = if level > 0 {
@@ -295,6 +228,7 @@ impl EditorView {
         let decor_scale = self.opts.prefs.font_size / 20.0;
         el.runs = runs;
         el.code_ranges = code_ranges;
+        el.link_ranges = link_ranges;
         el.heading_level = level;
         el.decor_scale = decor_scale;
         el.block_selection_out = Some(self.block_selection_geom.clone());
@@ -704,7 +638,7 @@ impl Render for EditorView {
             div()
                 .w_full()
                 .pl(px(col_left))
-                .child(div().w(px(col_w)).child(row_el))
+                .child(div().w(px(col_w)).cursor_text().child(row_el))
                 .into_any_element()
         })
         .size_full();
@@ -714,7 +648,6 @@ impl Render for EditorView {
         div()
             .relative()
             .size_full()
-            .cursor_text()
             .track_focus(&self.focus)
             .key_context(key_ctx)
             .on_key_down(cx.listener(Self::handle_key_down))
@@ -1058,14 +991,17 @@ impl Render for EditorView {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 if e.dragging() {
                     this.drag_moved = true;
+                    this.hover_link = false;
                     this.block_sel_anim
                         .set_settled_at(1.0, cx.background_executor().now());
                     this.update_drag_autoscroll(e.position, w, cx);
                     this.apply_drag_at(e.position, cx);
                 } else {
                     let (i, _) = this.hit_doc(e.position);
-                    if this.hover != Some(i) {
+                    let on_link = this.is_point_on_link(e.position);
+                    if this.hover != Some(i) || this.hover_link != on_link {
                         this.hover = Some(i);
+                        this.hover_link = on_link;
                         cx.notify();
                     }
                 }

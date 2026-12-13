@@ -4,6 +4,7 @@
 pub mod bidi;
 pub mod keymap;
 mod lab_hit;
+mod links;
 pub mod metrics;
 mod paint_marks;
 mod render;

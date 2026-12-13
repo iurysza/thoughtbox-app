@@ -231,6 +231,20 @@ pub mod test_support {
         Some((f32::from(caret.y), top, h))
     }
 
+    /// Returns the editor's active hover cursor style (`PointingHand` over links, else `IBeam`).
+    pub fn editor_cursor_style(ws: &Workspace, cx: &App) -> gpui::CursorStyle {
+        ws.editor.read(cx).cursor_style()
+    }
+
+    /// Returns window-space bounds covering document byte `range` in the editor layout cache.
+    pub fn editor_text_bounds(
+        ws: &Workspace,
+        range: std::ops::Range<usize>,
+        cx: &App,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        ws.editor.read(cx).text_bounds(range)
+    }
+
     /// Sets sidebar width (`Default` 280 px vs `Wide` 364 px), triggering the 180 ms width tween.
     pub fn set_sidebar_width(ws: &mut Workspace, wide: bool, window: &mut Window, cx: &mut App) {
         let next_w = if wide {

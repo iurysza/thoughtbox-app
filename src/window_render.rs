@@ -168,7 +168,14 @@ impl Render for AppWindow {
         let bg =
             palette.bg_hsla_translucent(self.prefs.translucent, self.prefs.translucent_strength);
 
-        let mut root = design::focus::root(div().relative().size_full().overflow_hidden().bg(bg))
+        let mut root = design::focus::root(
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .bg(bg)
+                .cursor_default(),
+        )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 this.update_lab_hover(e.position, e.dragging(), cx);
                 let now = cx.background_executor().now();
@@ -434,6 +441,7 @@ impl Render for AppWindow {
                     .bottom_0()
                     .w(px(w))
                     .overflow_hidden()
+                    .cursor_default()
                     .child(self.alternatives_panel.clone()),
             );
         }
@@ -447,6 +455,7 @@ impl Render for AppWindow {
                     .bottom_0()
                     .w(px(w))
                     .overflow_hidden()
+                    .cursor_default()
                     .child(self.overflow_panel.clone()),
             );
         }
@@ -460,6 +469,7 @@ impl Render for AppWindow {
                     .bottom_0()
                     .w(px(w))
                     .overflow_hidden()
+                    .cursor_default()
                     .child(self.review_panel.clone()),
             );
         }
@@ -472,28 +482,79 @@ impl Render for AppWindow {
             None
         };
 
+        let ui_scale = if self.prefs.ui_scale.is_finite() && self.prefs.ui_scale > 0.0 {
+            self.prefs.ui_scale
+        } else {
+            1.0
+        };
+        let wordcount_text =
+            chrome::format_wordcount_selection(words, Some(chars), selection_active);
+        let wordcount_w =
+            (wordcount_text.len() as f32 * chrome::WORDCOUNT_FONT_SIZE * 0.68 * ui_scale + 16.0)
+                .max(120.0);
+        let wordcount_h = (chrome::WORDCOUNT_LINE_HEIGHT * ui_scale + 8.0).max(28.0);
+        let chrome_band_h = crate::editor_view::metrics::SCROLL_FADE_SOLID_PX;
+
         root = root
             .child(chrome::chrome_with_palette(&chrome_state, &palette))
+            // Non-interactive top & bottom chrome strips register default Arrow hitboxes above
+            // the editor so titlebar, scroll-fade bands, and bottom bar margins never show I-beam.
+            .child(
+                div()
+                    .id("chrome-top-strip")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top_0()
+                    .h(px(chrome_band_h))
+                    .cursor_default(),
+            )
+            .child(
+                div()
+                    .id("chrome-bottom-strip")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(chrome_band_h))
+                    .cursor_default(),
+            )
             .child(
                 div()
                     .id("chrome-wordcount-btn")
                     .absolute()
                     .left(px(chrome::WORDCOUNT_LEFT))
                     .top(px(chrome::WORDCOUNT_TOP))
-                    .w(px(160.0))
-                    .h(px(28.0))
+                    .w(px(wordcount_w))
+                    .h(px(wordcount_h))
                     .cursor_pointer()
                     .on_hover(chrome_hover_listener(ChromeControl::WordCount, cx))
                     .on_mouse_down(MouseButton::Left, chrome_click_listener("read", cx)),
             );
 
         if !self.ui.read {
+            if let Some(mode) = vim_mode {
+                let badge_w =
+                    (mode.text().len() as f32 * chrome::WORDCOUNT_FONT_SIZE * 0.72 * ui_scale
+                        + 16.0)
+                        .max(64.0);
+                let badge_h = chrome::WORDCOUNT_LINE_HEIGHT * ui_scale + 4.0;
+                root = root.child(
+                    div()
+                        .id("chrome-vim-badge")
+                        .absolute()
+                        .left(px(chrome::WORDCOUNT_LEFT))
+                        .top(px(chrome::TITLEBAR_HEIGHT + 22.0 + 20.0 * ui_scale))
+                        .w(px(badge_w))
+                        .h(px(badge_h))
+                        .cursor_default(),
+                );
+            }
             if let Some((li_left, li_bottom)) = linkedin_pos {
-                root = root.child(chrome::linkedin_button(
-                    li_left,
-                    li_bottom,
-                    palette.dim_icon_hsla(),
-                ));
+                root = root.child(
+                    chrome::linkedin_button(li_left, li_bottom, palette.dim_icon_hsla())
+                        .cursor_pointer(),
+                );
             }
             if self.ui.right_drawer == crate::state::RightDrawer::None {
                 root = root.child(
@@ -657,6 +718,7 @@ impl Render for AppWindow {
                             .text_size(px(11.0))
                             .text_color(palette.accent_hsla())
                             .truncate()
+                            .cursor_default()
                             .child(self.message.clone()),
                     ),
             );

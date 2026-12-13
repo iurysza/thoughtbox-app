@@ -249,6 +249,7 @@ pub struct EditorView {
     /// converted to content coordinates even after `scroll_by` calls between frames.
     pub(super) painted_scroll_y: f32,
     pub(super) hover: Option<usize>,
+    pub(super) hover_link: bool,
     pub(super) marked: Option<Range<usize>>,
     pub(super) blink: CaretBlink,
     pub(super) blink_task: Option<Task<()>>,
@@ -349,6 +350,7 @@ impl EditorView {
             pending_reveal: false,
             painted_scroll_y: 0.0,
             hover: None,
+            hover_link: false,
             marked: None,
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
@@ -762,6 +764,7 @@ impl EditorView {
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
+        self.hover_link = false;
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
         self.reveal_caret();
@@ -967,6 +970,7 @@ impl EditorView {
                 ))
         {
             self.hover = None;
+            self.hover_link = false;
             cx.emit(EditorViewEvent::InvokeCommand(command));
             w.prevent_default();
             cx.stop_propagation();
@@ -1002,6 +1006,7 @@ impl EditorView {
                 self.blink.reset_at(cx.background_executor().now());
                 self.reveal_caret();
                 self.hover = None;
+                self.hover_link = false;
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -1075,6 +1080,7 @@ impl EntityInputHandler for EditorView {
             self.anchor = None;
             self.at_row_end = false;
             self.hover = None;
+            self.hover_link = false;
             self.blink.reset_at(cx.background_executor().now());
             self.sync_list_len();
             self.reveal_caret();
@@ -1106,6 +1112,7 @@ impl EntityInputHandler for EditorView {
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
+        self.hover_link = false;
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
         self.reveal_caret();

@@ -382,6 +382,7 @@ pub struct RichTextElement {
     pub marked: Option<Range<usize>>,
     pub hover_tint: Option<HoverTint>,
     pub code_ranges: Vec<Range<usize>>,
+    pub link_ranges: Vec<Range<usize>>,
     pub alts: Vec<AltMark>,
     pub paragraph_alt: Option<ParagraphAltMark>,
     pub decor_scale: f32,
@@ -445,6 +446,7 @@ impl RichTextElement {
             marked: None,
             hover_tint: None,
             code_ranges: Vec::new(),
+            link_ranges: Vec::new(),
             alts: Vec::new(),
             paragraph_alt: None,
             decor_scale: 1.0,
@@ -674,6 +676,7 @@ impl RichTextElement {
 
 pub struct RichTextPrepaint {
     sx: Pixels,
+    link_hitboxes: Vec<Hitbox>,
 }
 
 impl Element for RichTextElement {
@@ -734,6 +737,7 @@ impl Element for RichTextElement {
                     marked: None,
                     hover_tint: None,
                     code_ranges: Vec::new(),
+                    link_ranges: Vec::new(),
                     alts: Vec::new(),
                     paragraph_alt: None,
                     decor_scale: 1.0,
@@ -808,8 +812,14 @@ impl Element for RichTextElement {
             px(0.0)
         };
 
+        let link_hitboxes = self
+            .link_ranges
+            .iter()
+            .flat_map(|r| layout.rects_for(r.clone()))
+            .map(|r| window.insert_hitbox(r, HitboxBehavior::Normal))
+            .collect();
         self.cache.borrow_mut().insert(self.id, layout);
-        RichTextPrepaint { sx }
+        RichTextPrepaint { sx, link_hitboxes }
     }
 
     fn paint(
@@ -826,9 +836,11 @@ impl Element for RichTextElement {
         let Some(layout) = cache.get(&self.id) else {
             return;
         };
-        let lh = layout.line_height;
-        let sx = prepaint.sx;
+        let (lh, sx) = (layout.line_height, prepaint.sx);
         let text_origin = point(bounds.left() - sx, bounds.top());
+        for hitbox in &prepaint.link_hitboxes {
+            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        }
 
         let paint_inner = |window: &mut Window, cx: &mut App| {
             // 1. UNDERLAY: Hover/caret tint behind hovered or careted alternative span.
@@ -1082,6 +1094,7 @@ impl Element for RichTextElement {
                 if self.spec.letter_spacing.abs() > 0.001
                     && line.wrap_boundaries().is_empty()
                     && !bidi::has_rtl(&line.text)
+                    && !self.runs.iter().any(|r| r.underline.is_some())
                     && let Some(&row_y) = tops.first()
                 {
                     paint_tracked_line(
