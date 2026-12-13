@@ -603,6 +603,22 @@ fn text_card(
                 )
                 .debug_selector(|| "appearance-highlight-current-line".into()),
             ),
+            row(
+                look,
+                "Blinking cursor",
+                "Pulse the text cursor while idle.",
+                super::widgets::toggle(
+                    look,
+                    "appearance-blink-caret",
+                    prefs.blink_caret,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.change(cx, |p| {
+                            p.blink_caret = !p.blink_caret;
+                        });
+                    }),
+                )
+                .debug_selector(|| "appearance-blink-caret".into()),
+            ),
         ],
     )
 }

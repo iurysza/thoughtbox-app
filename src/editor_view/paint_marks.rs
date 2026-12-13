@@ -27,7 +27,19 @@ pub enum HoverTint {
     },
     Paragraph {
         color: Hsla,
+        kind: editor::LineKind,
+        indent: f32,
     },
+}
+
+impl HoverTint {
+    pub(super) fn paragraph(color: Hsla, kind: editor::LineKind, indent: f32) -> Self {
+        Self::Paragraph {
+            color,
+            kind,
+            indent,
+        }
+    }
 }
 
 /// Left-gutter vertical pen bar + vertical variant dots for a paragraph alternative group
@@ -581,8 +593,24 @@ pub(super) fn paint_hover_tint(
     tint: &HoverTint,
 ) {
     match tint {
-        HoverTint::Paragraph { color } => {
-            w.paint_quad(fill(bounds, *color).corner_radii(px(4.0)));
+        HoverTint::Paragraph {
+            color,
+            kind,
+            indent,
+        } => {
+            let right_inset = match kind {
+                editor::LineKind::Code => metrics::CODE_INDENT_PX,
+                editor::LineKind::Quote => metrics::QUOTE_RIGHT_PAD_PX,
+                _ => 0.0,
+            };
+            let extra_y = super::selection::block_outer_pad_y(*kind);
+            let frame = super::selection::paragraph_frame_bounds(
+                bounds.left() - px(*indent),
+                bounds.size.width + px(*indent + right_inset),
+                bounds.top() - px(extra_y),
+                bounds.bottom() + px(extra_y),
+            );
+            w.paint_quad(fill(frame, *color).corner_radii(px(metrics::SELECTION_FRAME_RADIUS_PX)));
         }
         HoverTint::Inline {
             range,

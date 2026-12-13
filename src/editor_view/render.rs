@@ -215,7 +215,7 @@ impl EditorView {
         {
             let tint_color = hsla_hex_alpha(palette.hover, prefs::strength::HOVER);
             el.hover_tint = Some(match scope {
-                Scope::Paragraph => HoverTint::Paragraph { color: tint_color },
+                Scope::Paragraph => HoverTint::paragraph(tint_color, block.kind, indent),
                 Scope::Word | Scope::Sentence => {
                     let lo = hr.start.saturating_sub(start).min(text.len());
                     let hi = hr.end.saturating_sub(start).min(text.len());
@@ -442,7 +442,12 @@ impl Render for EditorView {
                 self.doc.vim_mode(),
                 VimMode::Normal | VimMode::Visual | VimMode::VisualLine
             );
-        if !is_smoke && editor_focused && self.opts.caret.is_shown() && show_caret_now {
+        if self.opts.prefs.blink_caret
+            && !is_smoke
+            && editor_focused
+            && self.opts.caret.is_shown()
+            && show_caret_now
+        {
             let wait = self.blink.next_wake(now);
             if self.blink_task.is_none() {
                 self.blink_task = Some(cx.spawn(async move |this, cx| {

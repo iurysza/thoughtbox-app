@@ -1332,11 +1332,15 @@ fn d5_palette_opens_over_150ms_and_closes_instantly(cx: &mut TestAppContext) {
 }
 
 /// Caret blink settled by live capture `oq1-caret-blink` (`OPEN-QUESTIONS-ANSWERED.md §1`):
-/// ~1,000 ms period (~600 ms ON, ~400 ms OFF). Catches frozen smoke-mode `caret_alpha = 1.0`
-/// and dead/one-shot blink timers under the GPUI test clock.
+/// ~1,000 ms period (~600 ms ON, ~400 ms OFF) when `prefs.blink_caret == true`. Catches frozen
+/// smoke-mode `caret_alpha = 1.0` and dead/one-shot blink timers under the GPUI test clock.
 #[gpui::test]
 fn caret_blinks_over_test_clock(cx: &mut TestAppContext) {
-    let (mut vcx, handle) = open_test_workspace(cx, "Caret blink check.");
+    let prefs = Prefs {
+        blink_caret: true,
+        ..Default::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Caret blink check.", prefs);
     let initial = snap(&mut vcx, handle);
     let line0 = initial.visible_lines.first().expect("visible line 0");
     click_at(
@@ -1379,6 +1383,43 @@ fn caret_blinks_over_test_clock(cx: &mut TestAppContext) {
         "caret should blink back ON at 1150ms in second ~1000ms cycle (caret_alpha={})",
         at_1150ms.caret_alpha
     );
+}
+
+/// Default `prefs.blink_caret == false` keeps the cursor steady at `1.0` with no blink wake timer.
+#[gpui::test]
+fn caret_stays_steady_without_blink_timer_by_default(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Steady caret check.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    for step_ms in [0u64, 250, 450, 450] {
+        if step_ms > 0 {
+            advance_ms(&mut vcx, step_ms);
+        }
+        let s = snap(&mut vcx, handle);
+        assert_eq!(
+            s.caret_alpha, 1.0,
+            "default non-blinking caret must remain steady at 1.0"
+        );
+        let has_timer = handle
+            .update(&mut vcx, |ws, _, cx| {
+                thoughtbox::app::test_support::editor_has_blink_timer(ws, cx)
+            })
+            .unwrap();
+        assert!(
+            !has_timer,
+            "default non-blinking caret must not schedule idle blink wake timers"
+        );
+    }
 }
 
 // ============================================================================
@@ -2616,7 +2657,7 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
     let tick_frames = |vcx: &mut VisualTestContext, n: usize| {
         for _ in 0..n {
             advance_ms(vcx, 16);
-            vcx.refresh().unwrap();
+            handle.update(vcx, |_, w, _| w.refresh()).unwrap();
             vcx.run_until_parked();
         }
     };
@@ -2692,8 +2733,8 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
         "after ~250ms fade, choreography must enter Revealing, got {during_reveal:?}"
     );
 
-    // Advance into bottom fade-out (~208ms of 240ms), then past fade-out -> cleanly Idle.
-    tick_frames(&mut vcx, 72);
+    // Advance into bottom fade-out (~128ms of 240ms), then past fade-out -> cleanly Idle.
+    tick_frames(&mut vcx, 62);
     let during_fadeout = handle
         .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();

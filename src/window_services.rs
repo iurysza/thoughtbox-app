@@ -351,6 +351,7 @@ impl AppWindow {
     pub(crate) fn apply_shared_prefs(&mut self, next: &prefs::Prefs, cx: &mut Context<Self>) {
         let vim_changed = self.prefs.vim_mode != next.vim_mode;
         let highlight_changed = self.prefs.highlight_current_line != next.highlight_current_line;
+        let blink_changed = self.prefs.blink_caret != next.blink_caret;
         let prev_bed = self.prefs.scan_sound.resolve(self.prefs.scan_style);
         let next_bed = next.scan_sound.resolve(next.scan_style);
         let was_sound = self.prefs.sound;
@@ -369,13 +370,16 @@ impl AppWindow {
         }
         let now = cx.background_executor().now();
         self.linkedin.sync_enabled(next.linkedin_joke, now);
-        if vim_changed {
+        if vim_changed || highlight_changed || blink_changed {
             self.editor.update(cx, |ed, cx| {
-                ed.doc_mut().set_vim(next.vim_mode);
+                if vim_changed {
+                    ed.doc_mut().set_vim(next.vim_mode);
+                }
+                if blink_changed {
+                    ed.reset_caret_blink(now);
+                }
                 cx.notify();
             });
-        } else if highlight_changed {
-            self.editor.update(cx, |_, cx| cx.notify());
         }
         self.style_fields(cx);
         self.sync_sidebar_props(cx);
@@ -384,7 +388,9 @@ impl AppWindow {
     pub(crate) fn style_fields(&mut self, cx: &mut Context<Self>) {
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
         let scale = self.prefs.ui_scale.max(0.5);
-        self.palette_field.update(cx, |f, _| {
+        let blink_caret = self.prefs.blink_caret;
+        self.palette_field.update(cx, |f, cx| {
+            f.set_blink_caret(blink_caret, cx);
             f.apply_palette(
                 &palette,
                 chrome::MONO_FONT,
@@ -394,7 +400,8 @@ impl AppWindow {
                 palette.dim_text_hsla(),
             );
         });
-        self.link_field.update(cx, |f, _| {
+        self.link_field.update(cx, |f, cx| {
+            f.set_blink_caret(blink_caret, cx);
             f.apply_palette(
                 &palette,
                 chrome::MONO_FONT,

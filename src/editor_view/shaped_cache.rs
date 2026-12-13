@@ -745,7 +745,13 @@ and layout caching exercise real typography across multiple wrapped visual rows.
         }
 
         let doc = Editor::decode(&md);
-        let opts = EditorViewOptions::default();
+        let opts = EditorViewOptions {
+            prefs: crate::prefs::Prefs {
+                blink_caret: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
 
         let t_open = Instant::now();
         let handle = cx

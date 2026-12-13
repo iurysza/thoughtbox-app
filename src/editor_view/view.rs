@@ -402,10 +402,26 @@ impl EditorView {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine
         );
         if editor_focused && (self.doc.selection().is_empty() || vim_block_caret) {
-            self.blink.alpha(now)
+            if self.opts.prefs.blink_caret {
+                self.blink.alpha(now)
+            } else {
+                1.0
+            }
         } else {
             0.0
         }
+    }
+
+    /// Resets the caret blink phase so toggling blinking on starts from a visible ON pulse.
+    pub fn reset_caret_blink(&mut self, now: Instant) {
+        self.blink.reset_at(now);
+        self.blink_task = None;
+    }
+
+    /// True while a caret blink wake timer is scheduled on this editor.
+    #[cfg(feature = "test-support")]
+    pub fn has_blink_timer(&self) -> bool {
+        self.blink_task.is_some()
     }
 
     /// Returns the caret alpha painted by the most recent [`EditorView::render`] frame.

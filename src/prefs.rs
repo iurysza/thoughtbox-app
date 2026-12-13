@@ -430,6 +430,8 @@ pub struct Prefs {
     pub translucent_strength: f32,
     #[serde(default)]
     pub highlight_current_line: bool,
+    #[serde(default)]
+    pub blink_caret: bool,
     pub spell_check: bool,
     pub autocorrect: bool,
     pub smart_quotes: bool,
@@ -474,6 +476,7 @@ impl Default for Prefs {
             translucent: false,
             translucent_strength: DEFAULT_TRANSLUCENCY,
             highlight_current_line: false,
+            blink_caret: false,
             spell_check: false,
             autocorrect: false,
             smart_quotes: false,
@@ -1345,22 +1348,26 @@ mod tests {
         assert_eq!(p.theme, "write-on");
         assert_eq!(p.colors(), (0x050a1c, 0xf5d1c0, 0x817cd4));
         assert_eq!(p.line_height(), 36.0);
-        assert!(!p.vim_mode && !p.translucent && !p.highlight_current_line && !p.spell_check);
+        assert!(
+            !p.vim_mode
+                && !p.translucent
+                && !p.highlight_current_line
+                && !p.blink_caret
+                && !p.spell_check
+        );
     }
 
     #[test]
-    fn highlight_current_line_defaults_false_and_round_trips() {
-        assert!(!Prefs::default().highlight_current_line);
-        // Existing prefs.json without the key stays backwards-compatible (defaults to false).
-        assert!(!Prefs::from_json("{}").unwrap().highlight_current_line);
-
+    fn highlight_current_line_and_blink_caret_default_false_and_round_trip() {
+        let legacy = Prefs::from_json("{}").unwrap();
+        assert!(!legacy.highlight_current_line && !legacy.blink_caret);
         let p = Prefs {
             highlight_current_line: true,
+            blink_caret: true,
             ..Default::default()
         };
         let back = Prefs::from_json(&p.to_json()).unwrap();
-        assert!(back.highlight_current_line);
-        assert_eq!(back, p);
+        assert!(back.highlight_current_line && back.blink_caret && back == p);
     }
 
     #[test]

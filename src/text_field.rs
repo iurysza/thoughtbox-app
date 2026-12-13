@@ -283,6 +283,7 @@ pub struct TextField {
     redo: Vec<(String, Range<usize>)>,
     undo_policy: UndoPolicy,
     blink: CaretBlink,
+    blink_enabled: bool,
     blink_task: Option<Task<()>>,
     was_focused: bool,
 }
@@ -311,6 +312,7 @@ impl TextField {
             redo: Vec::new(),
             undo_policy: UndoPolicy::Local,
             blink: CaretBlink::new_at(cx.background_executor().now()),
+            blink_enabled: false,
             blink_task: None,
             was_focused: false,
         }
@@ -382,6 +384,15 @@ impl TextField {
 
     pub fn set_wrap(&mut self, wrap: bool) {
         self.spec.wrap = wrap;
+    }
+
+    pub fn set_blink_caret(&mut self, blink: bool, cx: &mut Context<Self>) {
+        if self.blink_enabled != blink {
+            self.blink_enabled = blink;
+            self.blink.reset_at(cx.background_executor().now());
+            self.blink_task = None;
+            cx.notify();
+        }
     }
 
     pub fn apply_palette(
@@ -611,19 +622,24 @@ impl Render for TextField {
         self.was_focused = focused;
 
         let caret_alpha = if focused && self.sel.is_empty() {
-            let wait = self.blink.next_wake(now);
-            if self.blink_task.is_none() {
-                self.blink_task = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    if let Some(entity) = this.upgrade() {
-                        entity.update(cx, |f, cx| {
-                            f.blink_task = None;
-                            cx.notify();
-                        });
-                    }
-                }));
+            if self.blink_enabled {
+                let wait = self.blink.next_wake(now);
+                if self.blink_task.is_none() {
+                    self.blink_task = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        if let Some(entity) = this.upgrade() {
+                            entity.update(cx, |f, cx| {
+                                f.blink_task = None;
+                                cx.notify();
+                            });
+                        }
+                    }));
+                }
+                self.blink.alpha(now)
+            } else {
+                self.blink_task = None;
+                1.0
             }
-            self.blink.alpha(now)
         } else {
             self.blink_task = None;
             0.0

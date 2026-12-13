@@ -19,19 +19,21 @@ use super::view::EditorView;
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 
 /// Horizontal padding of the shaded active-line band past the text column edges.
-pub(super) const BAND_PAD_X: f32 = 10.0;
+/// Matches [`metrics::SELECTION_FRAME_PAD_X_PX`] so active-line bands, paragraph hover tints,
+/// and whole-paragraph selection frames share one unified left/right column grid.
+pub(super) const BAND_PAD_X: f32 = metrics::SELECTION_FRAME_PAD_X_PX;
 /// Corner radius of the shaded active-line band.
-pub(super) const BAND_RADIUS: f32 = 5.0;
+pub(super) const BAND_RADIUS: f32 = 6.0;
 /// Center offset of the tapered vertical indicator to the left of `col_left`.
 ///
-/// Sits strictly inside the open gap between paragraph-alternative margin bars
-/// (`PARAGRAPH_LEFT = 19.1`, right edge ~`17.7` px left of text) and the shaded band
-/// (`BAND_PAD_X = 10.0` px left of text), guaranteeing zero visual collision.
-pub(super) const INDICATOR_OFFSET_X: f32 = 13.8;
+/// Nestled cleanly along the inner left edge of the `-14px` band (matching the block-selection
+/// rail axis) while staying ~4px clear of paragraph-alternative margin bars (`PARAGRAPH_LEFT = 19.1`,
+/// right edge ~`17.7` px left of text), guaranteeing zero visual collision.
+pub(super) const INDICATOR_OFFSET_X: f32 = metrics::SELECTION_FRAME_PAD_X_PX - 1.2;
 /// Peak stroke width of the tapered vertical indicator at its midpoint.
 pub(super) const INDICATOR_WIDTH: f32 = 1.8;
-/// Slight vertical extension past the band top/bottom so tapered fade tips settle softly.
-const INDICATOR_OVERSHOOT_Y: f32 = 1.0;
+/// Slight vertical inset inside the band so tapered tips rest cleanly inside rounded corners.
+const INDICATOR_INSET_Y: f32 = 1.5;
 /// Fraction of indicator height tapered smoothly at each end (top and bottom).
 const TAPER_FRAC: f32 = 0.30;
 /// Number of trapezoid slices per tapered end for smooth Retina anti-aliasing.
@@ -202,8 +204,8 @@ pub(super) fn compute_row_highlight_geometry(
     CurrentLineGeometry {
         band,
         indicator_x: text_left - INDICATOR_OFFSET_X,
-        indicator_top: band_top - INDICATOR_OVERSHOOT_Y,
-        indicator_bottom: band_top + band_h + INDICATOR_OVERSHOOT_Y,
+        indicator_top: band_top + INDICATOR_INSET_Y,
+        indicator_bottom: band_top + band_h - INDICATOR_INSET_Y,
     }
 }
 
@@ -495,12 +497,12 @@ mod tests {
         let band_left = f32::from(geom.band.origin.x);
 
         assert!(
-            indicator_left >= para_bar_right + 2.5,
+            indicator_left >= para_bar_right + 3.5,
             "current-line indicator ({indicator_left}) must never collide with paragraph alt bar ({para_bar_right})"
         );
         assert!(
-            band_left >= indicator_right + 2.0,
-            "current-line indicator ({indicator_right}) should sit cleanly outside band ({band_left})"
+            indicator_left >= band_left && indicator_right <= col_left - 10.0,
+            "current-line indicator ({indicator_left}..{indicator_right}) should hug inner left edge of band ({band_left}) clear of text ({col_left})"
         );
     }
 

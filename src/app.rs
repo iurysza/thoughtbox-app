@@ -251,6 +251,11 @@ pub mod test_support {
         ws.editor.read(cx).cursor_style()
     }
 
+    /// Returns whether the editor currently has an active caret-blink timer scheduled.
+    pub fn editor_has_blink_timer(ws: &Workspace, cx: &App) -> bool {
+        ws.editor.read(cx).has_blink_timer()
+    }
+
     /// Returns window-space bounds of the active-line highlight band painted in the last frame.
     pub fn editor_current_line_highlight(
         ws: &Workspace,

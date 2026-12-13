@@ -418,4 +418,45 @@ fn highlight_current_line_toggle_persists_and_updates_editor_view(cx: &mut TestA
             .unwrap()
             .is_none()
     );
+
+    // Blinking cursor defaults to false with no blink timer scheduled.
+    assert!(
+        !editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws).blink_caret)
+            .unwrap()
+    );
+    assert!(
+        !editor
+            .update(cx, |ws, _, cx| test_support::editor_has_blink_timer(ws, cx))
+            .unwrap()
+    );
+
+    // Toggle "Blinking cursor" ON and verify persistence + live propagation to editor & sibling.
+    click_control(&mut settings_ui, "appearance-blink-caret");
+    editor_ui.run_until_parked();
+    for win in [editor, sibling] {
+        assert!(
+            win.update(cx, |ws, _, _| test_support::workspace_prefs(ws).blink_caret)
+                .unwrap()
+        );
+    }
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_has_blink_timer(ws, cx))
+            .unwrap()
+    );
+
+    // Toggle "Blinking cursor" OFF again and verify blink timer clears immediately.
+    click_control(&mut settings_ui, "appearance-blink-caret");
+    editor_ui.run_until_parked();
+    assert!(
+        !editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws).blink_caret)
+            .unwrap()
+    );
+    assert!(
+        !editor
+            .update(cx, |ws, _, cx| test_support::editor_has_blink_timer(ws, cx))
+            .unwrap()
+    );
 }

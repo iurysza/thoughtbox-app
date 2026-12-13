@@ -305,12 +305,34 @@ pub(super) fn paint_inline_pill_layout(
     }
 }
 
-fn block_outer_pad_y(kind: LineKind) -> f32 {
+pub(super) fn block_outer_pad_y(kind: LineKind) -> f32 {
     match kind {
         LineKind::Code => metrics::CODE_BLOCK_PAD_Y_PX,
         LineKind::Quote => 6.0,
         _ => 0.0,
     }
+}
+
+/// Unified paragraph-frame rectangle shared by whole-paragraph blockwise selection and
+/// `HoverTint::Paragraph` (`SELECTION_FRAME_PAD_X_PX`, `SELECTION_FRAME_PAD_Y_PX`,
+/// `SELECTION_FRAME_RADIUS_PX`), so both align pixel-for-pixel when active together.
+pub(super) fn paragraph_frame_bounds(
+    col_left: Pixels,
+    col_w: Pixels,
+    top: Pixels,
+    bottom: Pixels,
+) -> Bounds<Pixels> {
+    let pad_x = px(metrics::SELECTION_FRAME_PAD_X_PX);
+    let pad_y = px(metrics::SELECTION_FRAME_PAD_Y_PX);
+    let frame_top = top - pad_y;
+    let frame_bottom = bottom + pad_y;
+    Bounds::new(
+        point(col_left - pad_x, frame_top),
+        size(
+            col_w + pad_x * 2.0,
+            (frame_bottom - frame_top).max(px(12.0)),
+        ),
+    )
 }
 
 /// Computes the ONE unified blockwise selection frame + continuous left rail spanning
@@ -346,15 +368,19 @@ fn compute_blockwise_frame(
     let pad_y = px(metrics::SELECTION_FRAME_PAD_Y_PX);
     let offscreen_bleed = px(metrics::SELECTION_FRAME_RADIUS_PX + 2.0);
 
+    let full_frame = paragraph_frame_bounds(
+        col_left,
+        col_w,
+        first_layout.bounds.top() - px(lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind))),
+        last_layout.bounds.bottom() + px(lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind))),
+    );
     let frame_top = if vf == first_block {
-        let extra = lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind));
-        first_layout.bounds.top() - px(extra) - pad_y
+        full_frame.top()
     } else {
         viewport.top() - offscreen_bleed
     };
     let frame_bottom = if vl == last_block {
-        let extra = lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind));
-        last_layout.bounds.bottom() + px(extra) + pad_y
+        full_frame.bottom()
     } else {
         viewport.bottom() + offscreen_bleed
     };
@@ -366,8 +392,8 @@ fn compute_blockwise_frame(
     let cur_top = frame_top + (target_h - cur_h) * 0.5;
 
     let frame = Bounds::new(
-        point(col_left - pad_x, cur_top),
-        size(col_w + pad_x * 2.0, cur_h),
+        point(full_frame.origin.x, cur_top),
+        size(full_frame.size.width, cur_h),
     );
     let rail_inset = px((f32::from(cur_h) * 0.15).floor().clamp(2.0, 6.0));
     let rail = Bounds::new(
@@ -849,5 +875,26 @@ mod tests {
         );
         assert_eq!(tight_disjoint.boxes[0].corners, Corners::all(px(4.0)));
         assert_eq!(tight_disjoint.boxes[1].corners, Corners::all(px(4.0)));
+    }
+
+    #[test]
+    fn paragraph_frame_bounds_matches_selection_frame_metrics() {
+        let frame = paragraph_frame_bounds(px(200.0), px(780.0), px(120.0), px(228.0));
+        assert_eq!(
+            f32::from(frame.origin.x),
+            200.0 - metrics::SELECTION_FRAME_PAD_X_PX
+        );
+        assert_eq!(
+            f32::from(frame.size.width),
+            780.0 + metrics::SELECTION_FRAME_PAD_X_PX * 2.0
+        );
+        assert_eq!(
+            f32::from(frame.origin.y),
+            120.0 - metrics::SELECTION_FRAME_PAD_Y_PX
+        );
+        assert_eq!(
+            f32::from(frame.bottom()),
+            228.0 + metrics::SELECTION_FRAME_PAD_Y_PX
+        );
     }
 }
