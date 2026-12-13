@@ -360,8 +360,8 @@ mod tests {
         let total_h = (rows.len().max(1) as f32) * line_h;
         TextLayout {
             bounds: Bounds::new(point(px(100.0), px(top)), size(px(400.0), px(total_h))),
-            lines: Vec::new(),
-            rows,
+            lines: Rc::from(Vec::new()),
+            rows: Rc::from(rows),
             line_height: px(line_h),
             font_size: 20.0,
             letter_spacing: 0.0,

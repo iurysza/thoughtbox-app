@@ -333,13 +333,14 @@ pub(super) fn paint_wobble_stroke(w: &mut Window, stroke: &WobbleStroke<'_>) {
     let mid_start = stroke.from + lead_len;
     let mid_end = (stroke.to - trail_len).max(mid_start);
 
+    const WOBBLE_FADE_SLICES: usize = 4;
+
     // 1. Lead pen touch-down fade (0 -> 1).
     if lead_len > 0.25 {
-        let slices = ((lead_len / 1.5).ceil() as usize).clamp(4, 16);
-        for i in 0..slices {
-            let s0 = stroke.from + lead_len * (i as f32 / slices as f32);
-            let s1 = stroke.from + lead_len * ((i + 1) as f32 / slices as f32);
-            let alpha = (i as f32 + 0.5) / slices as f32;
+        for i in 0..WOBBLE_FADE_SLICES {
+            let s0 = stroke.from + lead_len * (i as f32 / WOBBLE_FADE_SLICES as f32);
+            let s1 = stroke.from + lead_len * ((i + 1) as f32 / WOBBLE_FADE_SLICES as f32);
+            let alpha = (i as f32 + 0.5) / WOBBLE_FADE_SLICES as f32;
             paint_quad_slice(w, s0, s1, with_alpha_factor(stroke.color, alpha));
         }
     }
@@ -377,11 +378,10 @@ pub(super) fn paint_wobble_stroke(w: &mut Window, stroke: &WobbleStroke<'_>) {
 
     // 3. Trail pen lift-off fade (1 -> 0).
     if trail_len > 0.25 {
-        let slices = ((trail_len / 1.5).ceil() as usize).clamp(4, 16);
-        for i in 0..slices {
-            let s0 = mid_end + trail_len * (i as f32 / slices as f32);
-            let s1 = mid_end + trail_len * ((i + 1) as f32 / slices as f32);
-            let alpha = 1.0 - (i as f32 + 0.5) / slices as f32;
+        for i in 0..WOBBLE_FADE_SLICES {
+            let s0 = mid_end + trail_len * (i as f32 / WOBBLE_FADE_SLICES as f32);
+            let s1 = mid_end + trail_len * ((i + 1) as f32 / WOBBLE_FADE_SLICES as f32);
+            let alpha = 1.0 - (i as f32 + 0.5) / WOBBLE_FADE_SLICES as f32;
             paint_quad_slice(w, s0, s1, with_alpha_factor(stroke.color, alpha));
         }
     }

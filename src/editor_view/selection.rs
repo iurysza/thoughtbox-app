@@ -75,10 +75,9 @@ pub(super) fn byte_to_block_pos(lines: &[Line], byte: usize) -> Option<(usize, u
     if lines.is_empty() {
         return None;
     }
-    for (i, line) in lines.iter().enumerate() {
-        if byte <= line.range.end {
-            return Some((i, byte.saturating_sub(line.range.start)));
-        }
+    let idx = lines.partition_point(|line| line.range.end < byte);
+    if let Some(line) = lines.get(idx) {
+        return Some((idx, byte.saturating_sub(line.range.start)));
     }
     let last = lines.len() - 1;
     let last_line = &lines[last];

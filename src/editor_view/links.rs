@@ -69,16 +69,14 @@ where
     F: FnMut(Range<usize>) -> Vec<Bounds<Pixels>>,
 {
     let block_len = block_end.saturating_sub(block_start);
-    for s in spans {
+    let start_ix = spans.partition_point(|s| s.range.end <= block_start);
+    for s in &spans[start_ix..] {
         if s.range.start >= block_end {
             break;
         }
         let Some(raw_href) = s.href.as_deref() else {
             continue;
         };
-        if s.range.end <= block_start {
-            continue;
-        }
         let lo = s.range.start.saturating_sub(block_start).min(block_len);
         let hi = s.range.end.saturating_sub(block_start).min(block_len);
         if lo < hi
@@ -111,33 +109,128 @@ pub(super) struct BlockRunsInput<'a> {
 /// Builds intact styled runs for one document block without splitting runs for selection,
 /// hover, review, or Lab washes. Inline links keep normal prose text color and distinguish
 /// themselves with an accent-colored underline only.
+///
+/// Runs in O(spans + lab_cuts) via an interval sweep over style boundaries (O(1) fast path
+/// for plain blocks with zero per-character `Font::clone()`).
 pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
-    let text_hsla = input.palette.text_hsla();
-    let heading_hsla = input.palette.heading_hsla();
-    let quote_text_hsla = hsla_hex_alpha(input.palette.text, metrics::QUOTE_TEXT_ALPHA);
-    let accent_hsla = input.palette.accent_hsla();
-    let mut span_idx = input.span_idx;
-    let mut runs: Vec<StyledRun> = Vec::new();
+    let text_len = input.text.len();
+    if text_len == 0 {
+        return Vec::new();
+    }
+    let block_start = input.block_start;
+    let block_end = block_start + text_len;
 
-    for (i, ch) in input.text.char_indices() {
-        let at = input.block_start + i;
-        while input.spans.get(span_idx).is_some_and(|s| s.range.end <= at) {
-            span_idx += 1;
+    let mut base_face = input.base_font.clone();
+    let base_color = if input.level > 0 {
+        base_face.weight = FontWeight::BOLD;
+        input.palette.heading_hsla()
+    } else if input.is_quote {
+        hsla_hex_alpha(input.palette.text, metrics::QUOTE_TEXT_ALPHA)
+    } else {
+        input.palette.text_hsla()
+    };
+    if input.is_code {
+        base_face.family = chrome::MONO_FONT.into();
+    }
+
+    let mut span_lo = input.span_idx;
+    while input
+        .spans
+        .get(span_lo)
+        .is_some_and(|s| s.range.end <= block_start)
+    {
+        span_lo += 1;
+    }
+    let mut span_hi = span_lo;
+    while input
+        .spans
+        .get(span_hi)
+        .is_some_and(|s| s.range.start < block_end)
+    {
+        span_hi += 1;
+    }
+    let block_spans = &input.spans[span_lo..span_hi];
+
+    // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
+    // During an active reveal sweep, per-row dimming runs in `RichTextElement::prepaint`.
+    let mut cut_ranges: Vec<Range<usize>> = Vec::new();
+    if input.lab_settled
+        && let EditorLabView::Marks { items, .. } = input.lab
+    {
+        for it in items {
+            if it.kind == LabPaintKind::Cut
+                && it.range.start < block_end
+                && it.range.end > block_start
+            {
+                cut_ranges.push(it.range.clone());
+            }
         }
-        let mut face = input.base_font.clone();
-        let mut color = if input.level > 0 {
-            face.weight = FontWeight::BOLD;
-            heading_hsla
-        } else if input.is_quote {
-            quote_text_hsla
+    }
+
+    let (panel_partial, panel_uniform_dim) = match input.active_panel_range {
+        None => (None, 1.0_f32),
+        Some(target) => {
+            if !input.block_has_panel_target {
+                (None, 1.0 - 0.64 * input.panel_t)
+            } else if target.start <= block_start && target.end >= block_end {
+                (None, 1.0)
+            } else {
+                (Some(target), 1.0)
+            }
+        }
+    };
+
+    // O(1) fast path: plain block with no inline spans, settled Lab cuts, or partial panel dim.
+    if block_spans.is_empty() && cut_ranges.is_empty() && panel_partial.is_none() {
+        let color = if panel_uniform_dim < 0.999 {
+            base_color.opacity(panel_uniform_dim)
         } else {
-            text_hsla
+            base_color
         };
-        if input.is_code {
-            face.family = chrome::MONO_FONT.into();
+        return vec![StyledRun {
+            len: text_len,
+            font: base_face,
+            color,
+            underline: None,
+        }];
+    }
+
+    let accent_hsla = input.palette.accent_hsla();
+    let mut cuts = Vec::with_capacity(2 + block_spans.len() * 2 + cut_ranges.len() * 2 + 2);
+    cuts.push(0);
+    cuts.push(text_len);
+    for s in block_spans {
+        cuts.push(s.range.start.saturating_sub(block_start).min(text_len));
+        cuts.push(s.range.end.saturating_sub(block_start).min(text_len));
+    }
+    for r in &cut_ranges {
+        cuts.push(r.start.saturating_sub(block_start).min(text_len));
+        cuts.push(r.end.saturating_sub(block_start).min(text_len));
+    }
+    if let Some(target) = panel_partial {
+        cuts.push(target.start.saturating_sub(block_start).min(text_len));
+        cuts.push(target.end.saturating_sub(block_start).min(text_len));
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    let mut runs: Vec<StyledRun> = Vec::with_capacity(cuts.len());
+    let mut si = 0usize;
+    for pair in cuts.windows(2) {
+        let lo = pair[0];
+        let hi = pair[1];
+        if lo >= hi {
+            continue;
         }
+        let at = block_start + lo;
+        while block_spans.get(si).is_some_and(|s| s.range.end <= at) {
+            si += 1;
+        }
+        let mut face = base_face.clone();
+        let mut color = base_color;
         let mut underline: Option<UnderlineStyle> = None;
-        if let Some(s) = input.spans.get(span_idx).filter(|s| s.range.contains(&at)) {
+
+        if let Some(s) = block_spans.get(si).filter(|s| s.range.contains(&at)) {
             if s.bold {
                 face.weight = FontWeight::BOLD;
             }
@@ -172,14 +265,8 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
                 });
             }
         }
-        // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
-        // During an active reveal sweep, per-row dimming runs in `RichTextElement::prepaint`.
-        if input.lab_settled
-            && let EditorLabView::Marks { items, .. } = input.lab
-            && items
-                .iter()
-                .any(|it| it.kind == LabPaintKind::Cut && it.range.contains(&at))
-        {
+
+        if !cut_ranges.is_empty() && cut_ranges.iter().any(|r| r.contains(&at)) {
             color = color.opacity(metrics::LAB_TRIM_OPACITY);
             if let Some(ul) = &mut underline
                 && let Some(c) = &mut ul.color
@@ -187,37 +274,39 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
                 *c = c.opacity(metrics::LAB_TRIM_OPACITY);
             }
         }
-        if let Some(target_range) = input.active_panel_range {
-            let dim = if target_range.contains(&at) {
+
+        let dim = if let Some(target_range) = panel_partial {
+            if target_range.contains(&at) {
                 1.0
-            } else if input.block_has_panel_target {
-                1.0 - 0.34 * input.panel_t
             } else {
-                1.0 - 0.64 * input.panel_t
-            };
-            if dim < 0.999 {
-                color = color.opacity(dim);
-                if let Some(ul) = &mut underline
-                    && let Some(c) = &mut ul.color
-                {
-                    *c = c.opacity(dim);
-                }
+                1.0 - 0.34 * input.panel_t
+            }
+        } else {
+            panel_uniform_dim
+        };
+        if dim < 0.999 {
+            color = color.opacity(dim);
+            if let Some(ul) = &mut underline
+                && let Some(c) = &mut ul.color
+            {
+                *c = c.opacity(dim);
             }
         }
-        let sr = StyledRun {
-            len: ch.len_utf8(),
-            font: face,
-            color,
-            underline,
-        };
+
+        let len = hi - lo;
         if let Some(last) = runs.last_mut()
-            && last.font == sr.font
-            && last.color == sr.color
-            && last.underline == sr.underline
+            && last.font == face
+            && last.color == color
+            && last.underline == underline
         {
-            last.len += sr.len;
+            last.len += len;
         } else {
-            runs.push(sr);
+            runs.push(StyledRun {
+                len,
+                font: face,
+                color,
+                underline,
+            });
         }
     }
     runs
@@ -554,5 +643,95 @@ mod tests {
         // Inside unsafe javascript: link -> rejected (None).
         let unsafe_hit = resolve_link_hit(&spans, 5, 40, point(px(280.0), px(214.0)), rects_for);
         assert_eq!(unsafe_hit, None);
+    }
+
+    #[test]
+    fn interval_sweep_handles_mixed_spans_lab_cuts_and_panel_dim_with_exact_lengths() {
+        use crate::editor_view::view::{LabPaintItem, LabPaintKind};
+        use gpui::{FontStyle, FontWeight};
+
+        let text = "Intro bold-and-italic ghost cut tail.";
+        let block_start = 100usize;
+        let spans = vec![
+            Span {
+                range: 106..121, // "bold-and-italic"
+                bold: true,
+                italic: true,
+                underline: false,
+                code: false,
+                ghost: false,
+                href: None,
+                group: None,
+            },
+            Span {
+                range: 122..127, // "ghost"
+                bold: false,
+                italic: false,
+                underline: false,
+                code: false,
+                ghost: true,
+                href: None,
+                group: None,
+            },
+        ];
+        let lab = EditorLabView::Marks {
+            items: vec![LabPaintItem {
+                range: 128..131, // "cut"
+                kind: LabPaintKind::Cut,
+            }],
+            current: None,
+            scope: None,
+        };
+        let target = 106..121;
+        let base_font = font(chrome::MONO_FONT);
+        let palette = chrome::WRITE_ON_DARK;
+
+        let runs = build_block_runs(BlockRunsInput {
+            text,
+            block_start,
+            level: 0,
+            is_quote: false,
+            is_code: false,
+            base_font: &base_font,
+            palette: &palette,
+            spans: &spans,
+            span_idx: 0,
+            lab_settled: true,
+            lab: &lab,
+            active_panel_range: Some(&target),
+            block_has_panel_target: true,
+            panel_t: 1.0,
+        });
+
+        let total: usize = runs.iter().map(|r| r.len).sum();
+        assert_eq!(total, text.len());
+        assert_eq!(runs.len(), 7);
+        let dim = 1.0_f32 - 0.34_f32;
+        // "Intro " (dimmed 1.0 - 0.34)
+        assert_eq!(runs[0].len, 6);
+        assert_eq!(runs[0].color, palette.text_hsla().opacity(dim));
+        // "bold-and-italic" (full opacity, bold + italic)
+        assert_eq!(runs[1].len, 15);
+        assert_eq!(runs[1].font.weight, FontWeight::BOLD);
+        assert_eq!(runs[1].font.style, FontStyle::Italic);
+        assert_eq!(runs[1].color, palette.text_hsla());
+        // "ghost" (ghost opacity * dim)
+        assert_eq!(runs[3].len, 5);
+        assert_eq!(
+            runs[3].color,
+            palette
+                .text_hsla()
+                .opacity(metrics::GHOST_OPACITY)
+                .opacity(dim)
+        );
+        // "cut" (trim opacity * dim)
+        assert_eq!(runs[5].len, 3);
+        assert_eq!(
+            runs[5].color,
+            palette
+                .text_hsla()
+                .opacity(metrics::LAB_TRIM_OPACITY)
+                .opacity(dim)
+        );
     }
 }

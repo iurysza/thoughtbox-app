@@ -164,7 +164,7 @@ impl VimLayout for CacheVimLayout<'_> {
             return self.fallback_block_lines(text);
         };
         let mut out = Vec::new();
-        for r in &layout.rows {
+        for r in layout.rows.iter() {
             let mut items = Vec::new();
             let slice_start = r.range.start.min(text.len());
             let slice_end = r.range.end.min(text.len());

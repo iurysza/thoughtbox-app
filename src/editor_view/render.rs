@@ -82,26 +82,6 @@ struct BlockRenderCtx<'a> {
 }
 
 impl EditorView {
-    /// Moves focus and caret (preserving an existing selection that contains `position`)
-    /// before opening the editor context menu (`web/src/features/contextmenu.ts:122-135`).
-    pub fn prepare_context_menu_at(
-        &mut self,
-        position: Point<Pixels>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.opts.mode.is_read_only() {
-            return false;
-        }
-        self.focus.focus(w, cx);
-        let (i, row_end) = self.hit_doc(position);
-        let selection = self.doc.selection();
-        if selection.is_empty() || i < selection.start || i > selection.end {
-            self.select_to(i, false, row_end, cx);
-        }
-        true
-    }
-
     fn build_block_element(&self, block_idx: usize, ctx: &BlockRenderCtx<'_>) -> AnyElement {
         let palette = ctx.palette;
         let inline_reviews = ctx.inline_reviews;
@@ -165,10 +145,7 @@ impl EditorView {
         // Build intact styled runs (NEVER split for selection/review/lab backgrounds!).
         let mut code_ranges: Vec<Range<usize>> = Vec::new();
         let mut link_ranges: Vec<Range<usize>> = Vec::new();
-        let mut span_idx = 0usize;
-        while spans.get(span_idx).is_some_and(|s| s.range.end <= start) {
-            span_idx += 1;
-        }
+        let span_idx = spans.partition_point(|s| s.range.end <= start);
         for s in &spans[span_idx..] {
             if s.range.start >= block_end {
                 break;
@@ -229,6 +206,7 @@ impl EditorView {
         el.link_ranges = link_ranges;
         el.heading_level = level;
         el.decor_scale = decor_scale;
+        el.shaped_cache = Some(self.shaped_cache.clone());
         #[cfg(feature = "test-support")]
         {
             el.shaped_counter = Some(self.frame_blocks_shaped.clone());
@@ -473,6 +451,10 @@ impl Render for EditorView {
             self.hovered_link = None;
         }
         self.cache.borrow_mut().clear();
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
         #[cfg(feature = "test-support")]
         {
             self.frame_blocks_shaped.set(0);
@@ -1057,14 +1039,16 @@ impl Render for EditorView {
                 } else {
                     let (i, _) = this.hit_doc(e.position);
                     let hit_link = this.hit_link_at(e.position);
-                    let hover_changed = this.hover != Some(i);
+                    let prev_alt = this.effective_hover_alt_at(this.hover);
+                    let next_alt = this.effective_hover_alt_at(Some(i));
+                    let alt_changed = prev_alt != next_alt;
                     let link_changed = this.hovered_link != hit_link;
-                    if hover_changed || link_changed {
-                        this.hover = Some(i);
+                    this.hover = Some(i);
+                    if link_changed {
                         this.hovered_link = hit_link;
-                        if link_changed {
-                            cx.emit(EditorViewEvent::HoveredLinkChanged);
-                        }
+                        cx.emit(EditorViewEvent::HoveredLinkChanged);
+                    }
+                    if alt_changed || link_changed {
                         cx.notify();
                     }
                 }

@@ -10,6 +10,7 @@ mod paint_marks;
 mod render;
 mod scan;
 mod selection;
+mod shaped_cache;
 pub mod text;
 pub mod view;
 mod vim_fx;

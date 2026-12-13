@@ -7,10 +7,12 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
-use editor::{Editor, GroupSpan, Line, Span, VimMode};
+use editor::{Editor, GroupSpan, Line, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
 
 use super::links::HoveredLink;
+use super::paint_marks::resolve_hover_target;
+use super::shaped_cache::{ShapedBlockCache, compute_list_splice, new_shaped_block_cache};
 use super::text::{LayoutCache, LineBox, hit_test};
 use super::vim_fx::{SmoothScroll, YankFlash};
 use crate::anim::{CaretBlink, Easing, Tween};
@@ -190,6 +192,7 @@ pub struct EditorView {
     pub(super) list: ListState,
     pub(super) list_item_count: usize,
     pub(super) cache: LayoutCache,
+    pub(super) shaped_cache: ShapedBlockCache,
     pub(super) block_spans: Vec<CachedBlockSpan>,
     pub(super) anchor: Option<usize>,
     pub(super) at_row_end: bool,
@@ -226,6 +229,8 @@ pub struct EditorView {
     pub(super) pending_doc_scans: usize,
     #[cfg(feature = "test-support")]
     pub(super) frame_full_doc_scans: usize,
+    #[cfg(test)]
+    pub(super) render_count: usize,
     #[cfg(feature = "test-support")]
     pub(super) selection_rects_geom: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
@@ -252,6 +257,7 @@ impl EditorView {
             list: ListState::new(total, ListAlignment::Top, px(240.0)),
             list_item_count: total,
             cache: Rc::new(RefCell::new(HashMap::new())),
+            shaped_cache: new_shaped_block_cache(),
             block_spans: Vec::new(),
             anchor: None,
             at_row_end: false,
@@ -284,6 +290,8 @@ impl EditorView {
             pending_doc_scans: 0,
             #[cfg(feature = "test-support")]
             frame_full_doc_scans: 0,
+            #[cfg(test)]
+            render_count: 0,
             #[cfg(feature = "test-support")]
             selection_rects_geom: Rc::new(RefCell::new(Vec::new())),
             block_selection_geom: Rc::new(Cell::new(None)),
@@ -315,6 +323,7 @@ impl EditorView {
         {
             return cached.clone();
         }
+        let prev_lines = self.cached_doc.as_ref().map(|c| Rc::clone(&c.lines));
         let lines = Rc::new(self.doc.lines());
         let spans = Rc::new(self.doc.spans());
         let groups = Rc::new(self.doc.alternatives());
@@ -327,7 +336,12 @@ impl EditorView {
             .collect();
         let wanted = self.block_spans.len().max(1) + 2;
         if wanted != self.list_item_count {
-            self.list.splice(0..self.list_item_count, wanted);
+            let (old_range, new_mid) = compute_list_splice(
+                prev_lines.as_deref().map(Vec::as_slice),
+                &lines,
+                self.list_item_count,
+            );
+            self.list.splice(old_range, new_mid);
             self.list_item_count = wanted;
         }
         #[cfg(feature = "test-support")]
@@ -466,7 +480,7 @@ impl EditorView {
         let mut out = Vec::new();
         for bi in keys {
             if let Some(layout) = map.get(&bi) {
-                for row in &layout.rows {
+                for row in layout.rows.iter() {
                     out.push(LineBox {
                         origin: point(layout.bounds.origin.x, layout.bounds.origin.y + row.y),
                         size: size(layout.bounds.size.width, row.h),
@@ -718,10 +732,11 @@ impl EditorView {
             }
             return None;
         }
-        for (i, s) in self.block_spans.iter().enumerate() {
-            if byte >= s.start && byte <= s.end {
-                return Some((i, byte - s.start));
-            }
+        let idx = self.block_spans.partition_point(|s| s.end < byte);
+        if let Some(s) = self.block_spans.get(idx)
+            && byte >= s.start
+        {
+            return Some((idx, byte - s.start));
         }
         self.block_spans
             .last()
@@ -866,6 +881,44 @@ impl EditorView {
         if let Some((ix, end)) = target {
             self.go(ix, extend, end, cx);
         }
+    }
+
+    /// Effective hovered alternative group for `hover_byte`, matching the guard in `render()`.
+    pub(super) fn effective_hover_alt_at(
+        &self,
+        hover_byte: Option<usize>,
+    ) -> Option<(Range<usize>, Scope)> {
+        if self.opts.mode.is_read_only()
+            || !self.opts.marks.is_shown()
+            || self.opts.panel_dim_t >= 0.01
+        {
+            return None;
+        }
+        let groups = match &self.cached_doc {
+            Some(c) if c.rev == self.doc_rev => c.groups.as_slice(),
+            _ => return None,
+        };
+        resolve_hover_target(groups, hover_byte, None, None)
+    }
+
+    /// Moves focus and caret (preserving an existing selection that contains `position`)
+    /// before opening the editor context menu (`web/src/features/contextmenu.ts:122-135`).
+    pub fn prepare_context_menu_at(
+        &mut self,
+        position: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.opts.mode.is_read_only() {
+            return false;
+        }
+        self.focus.focus(w, cx);
+        let (i, row_end) = self.hit_doc(position);
+        let selection = self.doc.selection();
+        if selection.is_empty() || i < selection.start || i > selection.end {
+            self.select_to(i, false, row_end, cx);
+        }
+        true
     }
 }
 
