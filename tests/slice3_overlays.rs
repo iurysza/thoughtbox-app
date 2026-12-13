@@ -683,7 +683,9 @@ fn slice3_palette_excludes_tab_sorts_enabled_first_single_chords_and_recent_firs
             .any(|p| !p[0].enabled && p[1].enabled),
         "enabled rows must sort before disabled rows"
     );
-    assert_eq!(names.first().map(String::as_str), Some("Undo"));
+    // Caret starts at the end of "desk.", where `word_at` resolves "desk", so
+    // "Ghost or Revive" is the first enabled command in Writing.
+    assert_eq!(names.first().map(String::as_str), Some("Ghost or Revive"));
     for (label, letter) in [("Bold", 'B'), ("Italic", 'I'), ("Save", 'S'), ("Undo", 'Z')] {
         let row = s
             .palette_rows
@@ -1725,4 +1727,160 @@ fn slice3_context_menu_hover_tracks_pointer_and_clicks_ai_alternatives(cx: &mut 
             .any(|e| matches!(e, OutsideEffect::AiRequest(_))),
         "clicking 'AI Alternatives for selection' must dispatch OutsideEffect::AiRequest"
     );
+}
+
+/// 27. Sub-word selections cannot be ghosted: ContextMenu (`can_ghost == false`), Command Palette
+/// (`enabled == false`), and `Ctrl+/` are all disabled for partial words, while whole-word
+/// selections enable ghosting and sub-word selections inside ghosted text still revive.
+#[gpui::test]
+fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut(
+    cx: &mut TestAppContext,
+) {
+    let (mut vcx, handle) = open(cx, "Morning sunlight hits the desk.");
+    let s = snap(&mut vcx, handle);
+
+    // Move caret to start of "Morning" and select the sub-word prefix "Mor" (0..3).
+    click_at(&mut vcx, line_point(&s, 0, 2.0), 1, Modifiers::none());
+    vcx.simulate_keystrokes("cmd-left shift-right shift-right shift-right");
+    let sub = snap(&mut vcx, handle);
+    assert_eq!(
+        sub.selection,
+        0..3,
+        "setup: expected sub-word selection 0..3 ('Mor'), got {:?}",
+        sub.selection
+    );
+
+    // Right-clicking inside the sub-word selection must keep the selection and disable Ghost.
+    right_click_at(&mut vcx, line_point(&sub, 0, 10.0));
+    let opened = snap(&mut vcx, handle);
+    match &opened.overlay {
+        ActiveOverlay::ContextMenu { menu, .. } => {
+            assert!(
+                !menu.can_ghost,
+                "ContextMenu can_ghost must be false for sub-word selection"
+            );
+            assert!(!menu.is_ghosted);
+        }
+        other => panic!("expected ContextMenu, got {other:?}"),
+    }
+    assert_eq!(opened.context_menu_items[2].label, "Ghost");
+    assert!(
+        !opened.context_menu_items[2].enabled,
+        "Ghost row must be disabled for sub-word selection: {:?}",
+        opened.context_menu_items
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Command Palette must also disable "Ghost or Revive" for the sub-word selection.
+    vcx.simulate_keystrokes("cmd-p");
+    let pal = snap(&mut vcx, handle);
+    let ghost_row = pal
+        .palette_rows
+        .iter()
+        .find(|r| r.command == "ghost")
+        .expect("palette must list ghost command");
+    assert!(
+        !ghost_row.enabled,
+        "Palette 'Ghost or Revive' must be disabled for sub-word selection: {ghost_row:?}"
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Ctrl+/ on the sub-word selection must be a no-op (nothing ghosted; Export still counts 5 words).
+    vcx.simulate_keystrokes("ctrl-/");
+    let after_ctrl_slash = snap(&mut vcx, handle);
+    assert_eq!(after_ctrl_slash.selection, 0..3);
+    right_click_at(&mut vcx, line_point(&after_ctrl_slash, 0, 10.0));
+    let still_unghosted = snap(&mut vcx, handle);
+    assert_eq!(still_unghosted.context_menu_items[2].label, "Ghost");
+    assert!(!still_unghosted.context_menu_items[2].enabled);
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("ctrl-u");
+    assert!(
+        snap(&mut vcx, handle)
+            .export_stats
+            .as_deref()
+            .is_some_and(|s| s.starts_with("5 words, ")),
+        "Ctrl+/ on a sub-word selection must not drop any words from export"
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Selecting the whole word "Morning" (0..7) must enable Ghost in ContextMenu, Palette, and Ctrl+/.
+    vcx.simulate_keystrokes("shift-right shift-right shift-right shift-right");
+    let full = snap(&mut vcx, handle);
+    assert_eq!(
+        full.selection,
+        0..7,
+        "setup: expected whole-word selection 0..7 ('Morning'), got {:?}",
+        full.selection
+    );
+
+    right_click_at(&mut vcx, line_point(&full, 0, 20.0));
+    let opened_full = snap(&mut vcx, handle);
+    match &opened_full.overlay {
+        ActiveOverlay::ContextMenu { menu, .. } => {
+            assert!(
+                menu.can_ghost,
+                "ContextMenu can_ghost must be true for whole-word selection"
+            );
+            assert!(!menu.is_ghosted);
+        }
+        other => panic!("expected ContextMenu, got {other:?}"),
+    }
+    assert!(opened_full.context_menu_items[2].enabled);
+    vcx.simulate_keystrokes("escape");
+
+    vcx.simulate_keystrokes("cmd-p");
+    let pal_full = snap(&mut vcx, handle);
+    let ghost_row = pal_full
+        .palette_rows
+        .iter()
+        .find(|r| r.command == "ghost")
+        .expect("palette must list ghost command");
+    assert!(
+        ghost_row.enabled,
+        "Palette 'Ghost or Revive' must be enabled for whole-word selection"
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Ctrl+/ now ghosts "Morning" (Export drops from 5 words to 4 words).
+    vcx.simulate_keystrokes("ctrl-/");
+    vcx.simulate_keystrokes("ctrl-u");
+    assert!(
+        snap(&mut vcx, handle)
+            .export_stats
+            .as_deref()
+            .is_some_and(|s| s.starts_with("4 words, ")),
+        "Ctrl+/ on whole word must ghost 'Morning'"
+    );
+    vcx.simulate_keystrokes("escape");
+
+    // Narrowing back to a sub-word selection ('Mor', 0..3) inside the ghosted word still allows Revive.
+    vcx.simulate_keystrokes("cmd-left shift-right shift-right shift-right");
+    let sub_ghost = snap(&mut vcx, handle);
+    assert_eq!(sub_ghost.selection, 0..3);
+    right_click_at(&mut vcx, line_point(&sub_ghost, 0, 10.0));
+    let opened_revive = snap(&mut vcx, handle);
+    match &opened_revive.overlay {
+        ActiveOverlay::ContextMenu { menu, .. } => {
+            assert!(
+                menu.can_ghost && menu.is_ghosted,
+                "Revive must remain enabled for a sub-word selection inside ghosted text"
+            );
+        }
+        other => panic!("expected ContextMenu, got {other:?}"),
+    }
+    assert_eq!(opened_revive.context_menu_items[2].label, "Revive");
+    assert!(opened_revive.context_menu_items[2].enabled);
+    vcx.simulate_keystrokes("escape");
+
+    vcx.simulate_keystrokes("ctrl-/");
+    vcx.simulate_keystrokes("ctrl-u");
+    assert!(
+        snap(&mut vcx, handle)
+            .export_stats
+            .as_deref()
+            .is_some_and(|s| s.starts_with("5 words, ")),
+        "Ctrl+/ on a sub-word selection inside ghosted text must revive it"
+    );
+    vcx.simulate_keystrokes("escape");
 }

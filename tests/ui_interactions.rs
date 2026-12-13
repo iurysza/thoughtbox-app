@@ -1997,7 +1997,9 @@ fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut Te
         "text.tab and text.tabBack must remain in DEFAULT_COMMANDS for the keymap"
     );
 
-    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    // Caret starts on a trailing blank line (no word target), matching `06-palette-empty.png`
+    // where the editor was blurred before opening the Command Palette.
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.\n\n");
     let initial = snap(&mut vcx, handle);
     assert!(
         initial.palette_rows.is_empty(),

@@ -3,7 +3,7 @@
 
 use crate::chars::has_non_space;
 use crate::model::{Block, BlockKind, Groups, Run, Scope};
-use crate::text::{fix_article, trailing_article, word_at};
+use crate::text::{contains_complete_word, fix_article, trailing_article, word_at};
 
 #[path = "targets.rs"]
 mod targets;
@@ -1052,6 +1052,27 @@ fn ghost_stretches(block: &Block) -> Vec<(usize, usize)> {
     found
 }
 
+fn selection_has_complete_word(blocks: &[Block], start: Pos, end: Pos) -> bool {
+    for (i, block) in blocks
+        .iter()
+        .enumerate()
+        .take(end.block + 1)
+        .skip(start.block)
+    {
+        let text = block.text();
+        let from = if i == start.block { start.offset } else { 0 };
+        let to = if i == end.block {
+            end.offset
+        } else {
+            text.len()
+        };
+        if contains_complete_word(&text, from, to) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Ctrl+/: which stretches to ghost or revive, and whether it revives.
 pub fn ghost_plan(blocks: &[Block], start: Pos, end: Pos) -> Option<(bool, Vec<(Pos, Pos)>)> {
     let (mut start, mut end) = (start, end);
@@ -1089,7 +1110,7 @@ pub fn ghost_plan(blocks: &[Block], start: Pos, end: Pos) -> Option<(bool, Vec<(
     if !touched.is_empty() {
         return Some((true, touched));
     }
-    if caret || !has_non_space(&extract_text(blocks, start, end)) {
+    if caret || !selection_has_complete_word(blocks, start, end) {
         return None;
     }
     Some((false, vec![(start, end)]))

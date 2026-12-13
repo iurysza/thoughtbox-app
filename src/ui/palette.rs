@@ -328,8 +328,8 @@ pub(crate) fn command_enabled(
     let has_sel = !doc.selection().is_empty();
     match command {
         "bold" | "italic" | "underline" | "code" | "link" | "heading.1" | "heading.2"
-        | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number" | "ghost"
-        | "stash" => has_sel,
+        | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number" | "stash" => has_sel,
+        "ghost" => doc.ghost_will_revive().is_some(),
         "alternatives.next" | "alternatives.previous" => !doc.alternatives().is_empty() && has_sel,
         "review.next" | "review.previous" | "review.apply" | "review.resolve" => review_count > 0,
         "use" => overflow_focused,
@@ -771,5 +771,32 @@ mod tests {
         assert_eq!(keycap::format_chord("Cmd+Shift+Return"), "⇧⌘↩");
         assert_eq!(byte_runs("Export", &[0, 1, 2]), vec![0..3]);
         assert_eq!(byte_runs("é x", &[0, 2]), vec![0..2, 3..4]);
+    }
+
+    #[test]
+    fn ghost_command_enabled_matches_word_minimum_and_revive() {
+        let mut doc = Editor::new("something else".into());
+        let lab = LabPhase::Closed;
+
+        // Sub-word selection disables 'ghost' in the Command Palette.
+        doc.select(0..3);
+        assert!(!command_enabled("ghost", &doc, 0, &lab, false));
+
+        // Punctuation/whitespace selection disables 'ghost'.
+        doc.select(9..10);
+        assert!(!command_enabled("ghost", &doc, 0, &lab, false));
+
+        // Collapsed caret inside a word enables 'ghost'.
+        doc.select(4..4);
+        assert!(command_enabled("ghost", &doc, 0, &lab, false));
+
+        // Full-word selection enables 'ghost'.
+        doc.select(0..9);
+        assert!(command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(doc.toggle_ghost());
+
+        // Sub-word selection inside an already-ghosted word still enables 'ghost' (to revive).
+        doc.select(2..6);
+        assert!(command_enabled("ghost", &doc, 0, &lab, false));
     }
 }

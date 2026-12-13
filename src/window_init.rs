@@ -710,6 +710,11 @@ pub(crate) fn build_app_window(
             Some("overflow") => ui.right_drawer = RightDrawer::Overflow,
             Some("review") => ui.right_drawer = RightDrawer::Review,
             Some("palette") => {
+                // `orig_baselines.js:91` blurs the editor before `06-palette-empty.png` so no
+                // word is targeted; place the caret at `0..0` (leading blank block of `welcome.md`).
+                editor.update(cx, |view, _| {
+                    view.doc_mut().select(0..0);
+                });
                 let query = initial_palette_query.unwrap_or_default();
                 if !query.is_empty() {
                     palette_field.update(cx, |f, cx| f.set_text_to_end(query.clone(), cx));

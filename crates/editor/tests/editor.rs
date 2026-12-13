@@ -244,6 +244,171 @@ fn ghost_and_revive() {
 }
 
 #[test]
+fn ghost_requires_at_least_one_complete_word_but_always_revives() {
+    let mut e = ed("something else. I see a dog. hello world");
+
+    // Sub-word prefix ('som'), infix ('meth'), suffix ('ing'), single char ('s') -> rejected.
+    for range in [0..3, 2..6, 6..9, 0..1] {
+        e.select(range.clone());
+        assert_eq!(
+            e.ghost_will_revive(),
+            None,
+            "sub-word {range:?} must not be ghostable"
+        );
+        assert!(
+            !e.toggle_ghost(),
+            "sub-word {range:?} must not toggle ghost"
+        );
+        assert!(e.spans().iter().all(|s| !s.ghost));
+    }
+
+    // Punctuation-only ('.'), whitespace-only (' '), and two half-words ('lo wo') -> rejected.
+    let dot = e.text().find('.').unwrap();
+    let space = e.text().find(' ').unwrap();
+    let hello = e.text().find("hello world").unwrap();
+    for range in [dot..dot + 1, space..space + 1, hello + 3..hello + 8] {
+        e.select(range.clone());
+        assert_eq!(e.ghost_will_revive(), None);
+        assert!(!e.toggle_ghost());
+        assert!(e.spans().iter().all(|s| !s.ghost));
+    }
+
+    // Standalone 1-letter words ('I', 'a') -> allowed.
+    let i_pos = e.text().find("I see").unwrap();
+    e.select(i_pos..i_pos + 1);
+    assert_eq!(e.ghost_will_revive(), Some(false));
+    assert!(e.toggle_ghost());
+    assert!(
+        e.spans()
+            .iter()
+            .any(|s| s.ghost && s.range == (i_pos..i_pos + 1))
+    );
+    assert!(e.toggle_ghost()); // revive
+
+    let a_pos = e.text().find(" a ").unwrap() + 1;
+    e.select(a_pos..a_pos + 1);
+    assert_eq!(e.ghost_will_revive(), Some(false));
+    assert!(e.toggle_ghost());
+    assert!(
+        e.spans()
+            .iter()
+            .any(|s| s.ghost && s.range == (a_pos..a_pos + 1))
+    );
+    assert!(e.toggle_ghost()); // revive
+
+    // Full word + trailing punctuation ('dog.') -> allowed.
+    let dog_pos = e.text().find("dog.").unwrap();
+    e.select(dog_pos..dog_pos + 4);
+    assert_eq!(e.ghost_will_revive(), Some(false));
+    assert!(e.toggle_ghost());
+    assert!(
+        e.spans()
+            .iter()
+            .any(|s| s.ghost && s.range == (dog_pos..dog_pos + 4))
+    );
+    assert!(e.toggle_ghost()); // revive
+
+    // Collapsed caret inside 'something' expands to the full word -> allowed.
+    e.select(4..4);
+    assert_eq!(e.ghost_will_revive(), Some(false));
+    assert!(e.toggle_ghost());
+    assert!(e.spans().iter().any(|s| s.ghost && s.range == (0..9)));
+
+    // Reviving from a sub-word selection ('meth') inside the ghosted word -> allowed.
+    e.select(2..6);
+    assert_eq!(e.ghost_will_revive(), Some(true));
+    assert!(e.toggle_ghost());
+    assert!(e.spans().iter().all(|s| !s.ghost));
+}
+
+#[test]
+fn ghost_plan_enforces_complete_word_minimum_and_allows_revive() {
+    use editor::blocks::{ghost_plan, set_ghost, with_runs};
+    use editor::{Block, BlockKind, Pos, Run};
+
+    let p = |text: &str| -> Block { with_runs(BlockKind::P, None, vec![Run::plain(text)]) };
+
+    // Sub-word prefix, infix, suffix, and single letter inside "something".
+    let one = vec![p("something")];
+    for (s, e) in [(0, 3), (2, 6), (6, 9), (0, 1), (4, 5)] {
+        assert_eq!(
+            ghost_plan(&one, Pos::new(0, s), Pos::new(0, e)),
+            None,
+            "sub-word {s}..{e} in 'something' must not ghost"
+        );
+    }
+
+    // Punctuation-only and whitespace-only selections.
+    let punct = vec![p("... , —   hello")];
+    for (s, e) in [
+        (0, 1),
+        (0, 3),
+        (4, 5),
+        (6, 6 + "—".len()),
+        (3, 4),
+        (9, 12),
+        (0, 12),
+    ] {
+        assert_eq!(
+            ghost_plan(&punct, Pos::new(0, s), Pos::new(0, e)),
+            None,
+            "non-word range {s}..{e} must not ghost"
+        );
+    }
+
+    // Two partial half-word fragments with no complete word ("lo wo" across "hello world").
+    let two = vec![p("hello world")];
+    assert_eq!(ghost_plan(&two, Pos::new(0, 3), Pos::new(0, 8)), None);
+
+    // Two partial half-word fragments across blocks ("lo" + "wo").
+    let multi = vec![p("hello"), p("world")];
+    assert_eq!(ghost_plan(&multi, Pos::new(0, 3), Pos::new(1, 2)), None);
+
+    // Contractions and hyphenated words use the same word boundaries as `word_at`.
+    let compound = vec![p("don't half-baked")];
+    assert_eq!(ghost_plan(&compound, Pos::new(0, 0), Pos::new(0, 3)), None);
+    assert_eq!(ghost_plan(&compound, Pos::new(0, 6), Pos::new(0, 10)), None);
+    assert_eq!(
+        ghost_plan(&compound, Pos::new(0, 0), Pos::new(0, 5)),
+        Some((false, vec![(Pos::new(0, 0), Pos::new(0, 5))]))
+    );
+    assert_eq!(
+        ghost_plan(&compound, Pos::new(0, 6), Pos::new(0, 16)),
+        Some((false, vec![(Pos::new(0, 6), Pos::new(0, 16))]))
+    );
+
+    // Standalone 1-letter words ('I', 'a'), full word, word+punctuation ('dog.'), multi-word, paragraph.
+    let sentence = vec![p("I see a dog.")];
+    for (s, e) in [(0, 1), (6, 7), (2, 5), (8, 12), (2, 11), (0, 12)] {
+        assert_eq!(
+            ghost_plan(&sentence, Pos::new(0, s), Pos::new(0, e)),
+            Some((false, vec![(Pos::new(0, s), Pos::new(0, e))])),
+            "range {s}..{e} must be allowed"
+        );
+    }
+    assert_eq!(
+        ghost_plan(&sentence, Pos::new(0, 11), Pos::new(0, 12)),
+        None
+    );
+
+    // Collapsed caret inside a word expands via `word_at` to the full word.
+    assert_eq!(
+        ghost_plan(&one, Pos::new(0, 4), Pos::new(0, 4)),
+        Some((false, vec![(Pos::new(0, 0), Pos::new(0, 9))]))
+    );
+
+    // Reviving existing ghost text still works from any sub-selection inside it.
+    let ghosted = set_ghost(&one, Pos::new(0, 0), Pos::new(0, 9), true);
+    for (s, e) in [(0, 1), (0, 3), (2, 6), (6, 9), (4, 4)] {
+        assert_eq!(
+            ghost_plan(&ghosted, Pos::new(0, s), Pos::new(0, e)),
+            Some((true, vec![(Pos::new(0, 0), Pos::new(0, 9))])),
+            "reviving from {s}..{e} must always work"
+        );
+    }
+}
+
+#[test]
 fn overflow_round_trips() {
     let mut e = ed("Body");
     e.set_overflow("Spare.".into());

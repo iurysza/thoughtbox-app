@@ -64,6 +64,15 @@ pub fn word_at(text: &str, offset: usize) -> Option<TextSpan> {
     None
 }
 
+/// Whether `text[start..end]` contains at least one complete word, using the same word
+/// boundaries as [`word_at`].
+pub fn contains_complete_word(text: &str, start: usize, end: usize) -> bool {
+    start < end
+        && words(text)
+            .into_iter()
+            .any(|w| start <= w.start && w.end <= end)
+}
+
 const ABBREVIATIONS: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "no", "inc", "ltd", "co", "fig",
     "gen", "gov", "sen", "rep", "mt",
