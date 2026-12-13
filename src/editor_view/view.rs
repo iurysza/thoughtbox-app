@@ -376,6 +376,12 @@ impl EditorView {
         f32::from(self.list.estimated_scroll_metrics().0)
     }
 
+    pub fn scroll_to_y(&mut self, y: f32) {
+        self.smooth_scroll = None;
+        self.pending_reveal = false;
+        self.list.scroll_to_estimated_offset(px(y.max(0.0)));
+    }
+
     pub fn caret_offset(&self) -> usize {
         self.caret_byte()
     }

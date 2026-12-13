@@ -116,6 +116,7 @@ pub(super) struct LaunchOptions {
     pub no_caret: bool,
     pub sample_reviews: bool,
     pub sound_on: bool,
+    pub scroll_y: Option<f32>,
 }
 
 impl Default for LaunchOptions {
@@ -148,6 +149,7 @@ impl Default for LaunchOptions {
             no_caret: false,
             sample_reviews: false,
             sound_on: false,
+            scroll_y: None,
         }
     }
 }
@@ -250,6 +252,7 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--no-caret" => opts.no_caret = true,
             "--sample-reviews" => opts.sample_reviews = true,
             "--sound" => opts.sound_on = true,
+            "--scroll" => opts.scroll_y = Some(parse_f32_arg(&mut args, "--scroll")),
             other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
             other => {
                 eprintln!("Unknown option: {other}");

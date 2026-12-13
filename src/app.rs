@@ -816,6 +816,7 @@ pub fn run_cli() {
     let initial_scan = opts.lab_scan;
     let initial_scan_progress = opts.scan_progress;
     let initial_scan_reveal = opts.scan_reveal;
+    let initial_scroll_y = opts.scroll_y;
     let initial_walk = opts.lab_walk;
     let initial_caret = !opts.no_caret;
     let bg_appearance = if loaded_prefs.translucent {
@@ -903,6 +904,29 @@ pub fn run_cli() {
         startup_trace::mark("open_window_returned");
 
         if let Some(out) = smoke_out {
+            if let Some(scroll_y) = initial_scroll_y
+                && let Err(err) = handle.update(cx, |root_view, w, cx| {
+                    if let Err(err) = w.render_offscreen(cx) {
+                        eprintln!("warmup offscreen render failed: {err}");
+                    }
+                    match root_view.downcast::<AppWindow>() {
+                        Ok(app_win) => {
+                            app_win.update(cx, |win, cx| {
+                                win.editor.update(cx, |ed, cx| {
+                                    ed.scroll_to_y(scroll_y);
+                                    cx.notify();
+                                });
+                            });
+                        }
+                        Err(_) => {
+                            eprintln!("scroll skipped: window root is not AppWindow");
+                        }
+                    }
+                    w.refresh();
+                })
+            {
+                eprintln!("seed scroll failed: {err}");
+            }
             if let Some(reveal_progress) = initial_scan_reveal
                 && let Err(err) = handle.update(cx, |root_view, w, cx| {
                     // Warm up one offscreen layout pass so EditorView measures real text bounds.

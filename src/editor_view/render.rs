@@ -26,45 +26,10 @@ use crate::lab_scan::{LabRevealState, ScanChoreography, ScanLookConfig};
 use crate::prefs;
 use crate::startup_trace;
 
-fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
-    let solid_h = metrics::SCROLL_FADE_SOLID_PX;
-    let fade_h = metrics::SCROLL_FADE_END_PX - metrics::SCROLL_FADE_SOLID_PX;
-    let steps = metrics::SCROLL_FADE_STEPS;
-    let x = b.origin.x;
-    let width = b.size.width;
-    let top_y = f32::from(b.origin.y);
-    let bottom_y = f32::from(b.origin.y + b.size.height);
-
-    w.paint_quad(fill(
-        Bounds::new(point(x, px(top_y)), size(width, px(solid_h))),
-        hsla_hex(bg_hex),
-    ));
-    let step_h = fade_h / (steps as f32);
-    for i in 0..steps {
-        let t = (i as f32 + 0.5) / (steps as f32);
-        w.paint_quad(fill(
-            Bounds::new(
-                point(x, px(top_y + solid_h + (i as f32) * step_h)),
-                size(width, px(step_h + 0.5)),
-            ),
-            hsla_hex_alpha(bg_hex, 1.0 - t),
-        ));
-    }
-
-    w.paint_quad(fill(
-        Bounds::new(point(x, px(bottom_y - solid_h)), size(width, px(solid_h))),
-        hsla_hex(bg_hex),
-    ));
-    for i in 0..steps {
-        let t = (i as f32 + 0.5) / (steps as f32);
-        w.paint_quad(fill(
-            Bounds::new(
-                point(x, px(bottom_y - solid_h - fade_h + (i as f32) * step_h)),
-                size(width, px(step_h + 0.5)),
-            ),
-            hsla_hex_alpha(bg_hex, t),
-        ));
-    }
+fn paint_scroll_fade(b: Bounds<Pixels>, bg: Hsla, w: &mut Window) {
+    let solid = px(metrics::SCROLL_FADE_SOLID_PX);
+    let end = px(metrics::SCROLL_FADE_END_PX);
+    w.paint_vertical_fade(b, bg, solid, end, solid, end);
 }
 
 struct BlockRenderCtx<'a> {
@@ -642,6 +607,11 @@ impl Render for EditorView {
         .size_full();
 
         let translucent = self.opts.prefs.translucent;
+        let fade_bg = metrics::scroll_fade_background(
+            &palette,
+            translucent,
+            self.opts.prefs.translucent_strength,
+        );
 
         div()
             .id("editor-view")
@@ -1143,9 +1113,7 @@ impl Render for EditorView {
                                 w.request_animation_frame();
                             }
                         }
-                        if !translucent {
-                            paint_scroll_fade(b, palette.bg, w);
-                        }
+                        paint_scroll_fade(b, fade_bg, w);
                         // Record the scroll the cache was painted at, then settle any pending
                         // keyboard caret reveal against this frame's fresh layout.
                         let rescroll = entity.update(cx, |ed, _| {
