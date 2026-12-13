@@ -693,56 +693,19 @@ fn sound_card(
             ),
         ));
 
-        let mut scan_items = Vec::new();
-        for scan in ScanSound::ALL {
-            if scan == ScanSound::Off {
-                scan_items.push(MenuItem::Separator);
-            }
-            scan_items.push(MenuItem::choice(
-                scan.label(),
-                prefs.scan_sound == scan,
-                move |this, _, cx| {
-                    this.change(cx, |p| p.scan_sound = scan);
-                    let next = snapshot(this);
-                    this.shared
-                        .effects
-                        .sync_sound_enabled(&mut this.general.sound, next.sound);
-                    this.shared
-                        .effects
-                        .preview_scan_bed(&next, &this.general.sound);
-                },
-            ));
-        }
-        let scan_note: SharedString = match prefs.scan_sound {
-            ScanSound::Auto => {
-                let resolved = prefs
-                    .scan_sound
-                    .resolve(prefs.scan_style)
-                    .map_or("Off", |r| r.label());
-                format!("Follows scan style ({resolved}).").into()
-            }
-            ScanSound::Off => "No audio while The Lab scans.".into(),
-            _ => "Ambient loop and reveal chime while The Lab scans.".into(),
-        };
-        rows.push(row(
+        rows.push(scan_sound_row(
             look,
-            "Scan beam sound",
-            scan_note,
-            popup(
-                look,
-                "general-scan-sound",
-                prefs.scan_sound.label().into(),
-                page.menu == GeneralMenu::ScanSound,
-                scan_items,
-                |this, open| {
-                    this.general.menu = if open {
-                        GeneralMenu::ScanSound
-                    } else {
-                        GeneralMenu::Closed
-                    };
-                },
-                cx,
-            ),
+            prefs,
+            "general-scan-sound",
+            page.menu == GeneralMenu::ScanSound,
+            |this, open| {
+                this.general.menu = if open {
+                    GeneralMenu::ScanSound
+                } else {
+                    GeneralMenu::Closed
+                };
+            },
+            cx,
         ));
 
         let mut typing_items = Vec::new();
@@ -786,6 +749,67 @@ fn sound_card(
     }
 
     card(look, "Sound", rows)
+}
+
+/// Shared `Scan beam sound` dropdown used in both General > Sound and Appearance > The Lab.
+pub(super) fn scan_sound_row(
+    look: Look,
+    prefs: &Prefs,
+    id: &'static str,
+    open: bool,
+    set_open: impl Fn(&mut SettingsWindow, bool) + Clone + 'static,
+    cx: &mut Context<SettingsWindow>,
+) -> Div {
+    let mut scan_items = Vec::new();
+    for scan in ScanSound::ALL {
+        if scan == ScanSound::Off {
+            scan_items.push(MenuItem::Separator);
+        }
+        scan_items.push(MenuItem::choice(
+            scan.label(),
+            prefs.scan_sound == scan,
+            move |this, _, cx| {
+                this.change(cx, |p| p.scan_sound = scan);
+                let next = snapshot(this);
+                this.shared
+                    .effects
+                    .sync_sound_enabled(&mut this.general.sound, next.sound);
+                this.shared
+                    .effects
+                    .preview_scan_bed(&next, &this.general.sound);
+            },
+        ));
+    }
+    let scan_note: SharedString = match prefs.scan_sound {
+        ScanSound::Auto => {
+            let resolved = prefs
+                .scan_sound
+                .resolve(prefs.scan_style)
+                .map_or("Off", |r| r.label());
+            if prefs.sound {
+                format!("Follows scan style ({resolved}).").into()
+            } else {
+                format!("Follows scan style ({resolved}). Sounds are off in General.").into()
+            }
+        }
+        ScanSound::Off => "No audio while The Lab scans.".into(),
+        _ if prefs.sound => "Ambient loop and reveal chime while The Lab scans.".into(),
+        _ => "Sounds are turned off in General.".into(),
+    };
+    row(
+        look,
+        "Scan beam sound",
+        scan_note,
+        popup(
+            look,
+            id,
+            prefs.scan_sound.label().into(),
+            open,
+            scan_items,
+            set_open,
+            cx,
+        ),
+    )
 }
 
 fn sharing_card(

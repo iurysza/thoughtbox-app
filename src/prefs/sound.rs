@@ -90,6 +90,7 @@ impl ScanSound {
                 ScanStyle::Beam => ResolvedScanSound::AnalogTape,
                 ScanStyle::Liquid => ResolvedScanSound::LiquidPrism,
                 ScanStyle::Prism => ResolvedScanSound::OpticalGlass,
+                ScanStyle::Comet => ResolvedScanSound::OpticalGlass,
             }),
             Self::OpticalGlass => Some(ResolvedScanSound::OpticalGlass),
             Self::AnalogTape => Some(ResolvedScanSound::AnalogTape),
@@ -178,6 +179,12 @@ mod tests {
             ScanSound::Auto.resolve(ScanStyle::Prism),
             Some(ResolvedScanSound::OpticalGlass)
         );
+        assert_eq!(
+            ScanSound::Auto.resolve(ScanStyle::Comet),
+            Some(ResolvedScanSound::OpticalGlass)
+        );
+        assert_eq!(ScanStyle::parse("comet"), Some(ScanStyle::Comet));
+        assert_eq!(ScanStyle::Comet.shader_index(), 3);
         assert_eq!(ScanSound::Off.resolve(ScanStyle::Beam), None);
         assert_eq!(
             ScanSound::DeepFocus.resolve(ScanStyle::Liquid),

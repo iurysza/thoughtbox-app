@@ -261,6 +261,7 @@ impl SettingsWindow {
         }
         if self.section == Section::Appearance {
             self.appearance.dismiss_transient();
+            self.general.stop_preview(&self.shared);
         }
         if self.section == Section::General {
             self.general.dismiss_transient();

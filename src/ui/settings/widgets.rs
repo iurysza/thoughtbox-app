@@ -241,6 +241,7 @@ pub(super) fn segmented<V: 'static>(
         control = control.child(
             div()
                 .id((id, i))
+                .debug_selector(move || format!("{id}-{i}"))
                 .px(px(10.0))
                 .h(px(22.0))
                 .flex()

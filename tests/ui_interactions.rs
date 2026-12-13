@@ -2735,8 +2735,8 @@ fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut T
         "after ~250ms fade, choreography must enter Revealing, got {during_reveal:?}"
     );
 
-    // Advance into bottom fade-out (~128ms of 240ms), then past fade-out -> cleanly Idle.
-    tick_frames(&mut vcx, 62);
+    // Advance into bottom fade-out (~106ms of 240ms), then past fade-out -> cleanly Idle.
+    tick_frames(&mut vcx, 70);
     let during_fadeout = handle
         .read_with(&vcx, test_support::lab_scan_state)
         .unwrap();

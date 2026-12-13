@@ -127,8 +127,9 @@ pub(super) fn measure_text_bounds(
     })
 }
 
-/// Paints the native Metal Lab scan optical shader (`web/src/fx/scan-shader.ts:152-320`) with
-/// smooth GPU alpha scaling (`Beam` = 0, `Liquid` = 1, `Prism` = 2).
+/// Paints the native Metal Lab scan optical shader (`Beam` = 0, `Liquid` = 1, `Prism` = 2,
+/// `Comet` = 3) with full 100% coverage across `[x, x + width]`, outer feather margins,
+/// directional velocity wake, and Shrink-to-Hairline compression.
 #[allow(clippy::too_many_arguments)] // Keeps geometry, theme palette, and window paint target explicit.
 pub(super) fn paint_scan_shader(
     x: f32,
@@ -143,14 +144,17 @@ pub(super) fn paint_scan_shader(
     if frame.alpha <= 0.001 {
         return;
     }
-    const SCAN_EDGE_MARGIN: f32 = 24.0;
+    const SCAN_EDGE_MARGIN: f32 = 42.0;
     let base_half = frame.look.strength.strip_half();
-    let strip_half = match scoped_band_height {
+    let unclamped_half = match scoped_band_height {
         Some(h) => base_half.min((h * 0.45).max(18.0)),
         None => base_half,
     };
-    let scan_left = (x - SCAN_EDGE_MARGIN).max(0.0);
-    let scan_right = (x + width + SCAN_EDGE_MARGIN).min(viewport_width);
+    let strip_half = (unclamped_half * frame.thickness_scale).max(1.8);
+    let text_left = x.clamp(0.0, viewport_width);
+    let text_right = (x + width).clamp(text_left, viewport_width);
+    let scan_left = (text_left - SCAN_EDGE_MARGIN).max(0.0);
+    let scan_right = (text_right + SCAN_EDGE_MARGIN).min(viewport_width);
     let scan_w = (scan_right - scan_left).max(2.0);
     let bounds = Bounds::new(
         point(px(scan_left), px(frame.y - strip_half)),
@@ -158,12 +162,17 @@ pub(super) fn paint_scan_shader(
     );
     w.paint_scan_shader(
         bounds,
+        px(text_left),
+        px(text_right),
         px(frame.y),
         px(strip_half),
         frame.time,
         frame.look.style.shader_index(),
         frame.look.strength.scale(),
         frame.alpha,
+        frame.dir,
+        frame.vel_norm,
+        frame.bloom_boost,
         chrome::rgb_f32(palette.lab),
         chrome::rgb_f32(palette.accent),
         !palette.dark,

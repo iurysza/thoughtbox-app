@@ -36,6 +36,7 @@ enum Menu {
     Font,
     TextSize,
     TextWidth,
+    ScanSound,
 }
 
 /// Page state that outlives one render: open popup, the Light/Dark list on show, the font
@@ -220,69 +221,88 @@ pub(super) fn render(
             ],
         ))
         .child(text_card(page, prefs, look, cx))
-        .child(card(
-            look,
-            "The Lab",
-            vec![
-                row(
+        .child(lab_card(page, prefs, look, cx))
+}
+
+fn lab_card(
+    page: &AppearancePage,
+    prefs: &Prefs,
+    look: Look,
+    cx: &mut Context<SettingsWindow>,
+) -> Div {
+    let style_labels = [
+        ScanStyle::Beam.label(),
+        ScanStyle::Liquid.label(),
+        ScanStyle::Prism.label(),
+        ScanStyle::Comet.label(),
+    ];
+    let style_idx = ScanStyle::ALL
+        .iter()
+        .position(|&s| s == prefs.scan_style)
+        .unwrap_or(0);
+    card(
+        look,
+        "The Lab",
+        vec![
+            row(
+                look,
+                "Scan style",
+                "Visual effect for the Lab reading beam.",
+                segmented(
                     look,
-                    "Scan style",
-                    "Visual effect for the Lab reading beam.",
-                    segmented(
-                        look,
-                        "appearance-scan-style",
-                        &["Beam", "Liquid", "Prism"],
-                        match prefs.scan_style {
-                            ScanStyle::Beam => 0,
-                            ScanStyle::Liquid => 1,
-                            ScanStyle::Prism => 2,
-                        },
-                        |p, i| {
-                            p.scan_style = [ScanStyle::Beam, ScanStyle::Liquid, ScanStyle::Prism][i]
-                        },
-                        cx,
-                    ),
+                    "appearance-scan-style",
+                    &style_labels,
+                    style_idx,
+                    |p, i| p.scan_style = ScanStyle::ALL[i],
+                    cx,
                 ),
-                row(
+            ),
+            row(
+                look,
+                "Scan glow",
+                "Brightness of the reading beam highlight.",
+                segmented(
                     look,
-                    "Scan glow",
-                    "Brightness of the reading beam highlight.",
-                    segmented(
-                        look,
-                        "appearance-scan-glow",
-                        &["Subtle", "Default", "Vivid"],
-                        match prefs.scan_glow {
-                            ScanGlow::Subtle => 0,
-                            ScanGlow::Default => 1,
-                            ScanGlow::Vivid => 2,
-                        },
-                        |p, i| {
-                            p.scan_glow = [ScanGlow::Subtle, ScanGlow::Default, ScanGlow::Vivid][i]
-                        },
-                        cx,
-                    ),
+                    "appearance-scan-glow",
+                    &["Subtle", "Default", "Vivid"],
+                    match prefs.scan_glow {
+                        ScanGlow::Subtle => 0,
+                        ScanGlow::Default => 1,
+                        ScanGlow::Vivid => 2,
+                    },
+                    |p, i| p.scan_glow = [ScanGlow::Subtle, ScanGlow::Default, ScanGlow::Vivid][i],
+                    cx,
                 ),
-                row(
+            ),
+            row(
+                look,
+                "Scan speed",
+                "How fast the reading beam sweeps across text.",
+                segmented(
                     look,
-                    "Scan speed",
-                    "How fast the reading beam sweeps across text.",
-                    segmented(
-                        look,
-                        "appearance-scan-speed",
-                        &["Slow", "Default", "Fast"],
-                        match prefs.scan_speed {
-                            ScanSpeed::Slow => 0,
-                            ScanSpeed::Default => 1,
-                            ScanSpeed::Fast => 2,
-                        },
-                        |p, i| {
-                            p.scan_speed = [ScanSpeed::Slow, ScanSpeed::Default, ScanSpeed::Fast][i]
-                        },
-                        cx,
-                    ),
+                    "appearance-scan-speed",
+                    &["Slow", "Default", "Fast"],
+                    match prefs.scan_speed {
+                        ScanSpeed::Slow => 0,
+                        ScanSpeed::Default => 1,
+                        ScanSpeed::Fast => 2,
+                    },
+                    |p, i| p.scan_speed = [ScanSpeed::Slow, ScanSpeed::Default, ScanSpeed::Fast][i],
+                    cx,
                 ),
-            ],
-        ))
+            ),
+            super::general::scan_sound_row(
+                look,
+                prefs,
+                "appearance-scan-sound",
+                page.menu == Menu::ScanSound,
+                |this, open| {
+                    this.appearance.menu = if open { Menu::ScanSound } else { Menu::Closed };
+                },
+                cx,
+            ),
+        ],
+    )
 }
 
 fn theme_card(
@@ -652,6 +672,7 @@ fn popup(
         Menu::Font => "font",
         Menu::TextSize => "text-size",
         Menu::TextWidth => "text-width",
+        Menu::ScanSound => "scan-sound",
         Menu::Closed => "closed",
     };
     let trigger = div()

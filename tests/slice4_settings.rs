@@ -460,3 +460,54 @@ fn highlight_current_line_toggle_persists_and_updates_editor_view(cx: &mut TestA
             .unwrap()
     );
 }
+
+#[gpui::test]
+fn appearance_lab_comet_style_and_scan_sound_sync_and_audition(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let sibling = cx
+        .update(|cx| {
+            test_support::open_sibling(
+                editor,
+                "Second draft".to_string(),
+                size(px(1100.), px(720.)),
+                cx,
+            )
+        })
+        .unwrap();
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut ui = VisualTestContext::from_window(settings, cx);
+
+    // Navigate to Appearance and scroll down to The Lab card.
+    ui.simulate_keystrokes("down");
+    assert_eq!(snapshot(cx, settings).section, "Appearance");
+    wheel(&mut ui, point(px(540.), px(310.)), -1200.);
+
+    // Pick Comet as the 4th Scan style (index 3).
+    click_control(&mut ui, "appearance-scan-style-3");
+
+    // Pick Scan beam sound -> Deep Focus (index 4) directly from Appearance -> The Lab.
+    click_control(&mut ui, "appearance-scan-sound");
+    click_control(&mut ui, "appearance-scan-sound-item-4");
+
+    for win in [editor, sibling] {
+        let p = win
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
+            .unwrap();
+        assert_eq!(p.scan_style, thoughtbox::prefs::ScanStyle::Comet);
+        assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::DeepFocus);
+    }
+
+    // Esc dismisses the open Appearance scan-sound menu without closing Settings.
+    click_control(&mut ui, "appearance-scan-sound");
+    ui.simulate_keystrokes("escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+
+    // Verify hermetic preview audition fired without touching OS audio.
+    let effects = editor
+        .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
+        .unwrap();
+    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
+        "scan-preview-deep-focus".to_string()
+    )));
+}

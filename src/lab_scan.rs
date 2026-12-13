@@ -22,18 +22,22 @@ pub const REVEAL_TRAIL_SECS: f32 = 0.22;
 /// Smooth fade-out duration at the bottom of the reveal sweep (~240 ms, >= trail so bottom lines settle).
 pub const FADE_OUT_SECS: f32 = 0.24;
 
-/// Final reveal travel speed matching `web/src/fx/scan-shader.ts` (`revealDuration`).
+/// Final reveal travel speed (~1050–1150 ms across typical paragraphs).
 pub const REVEAL_PX_PER_SEC: f32 = 360.0;
-pub const REVEAL_MIN_SECS: f32 = 0.90;
-pub const REVEAL_MAX_SECS: f32 = 1.60;
+pub const REVEAL_MIN_SECS: f32 = 1.05;
+pub const REVEAL_MAX_SECS: f32 = 1.50;
+/// Minimum vertical thickness fraction at the end of Shrink-to-Hairline dissolve (~1.5–2 px thread).
+pub const SHRINK_HAIRLINE_MIN_SCALE: f32 = 0.06;
 
 /// Minimum vertical sweep span so single-line docs never divide by zero.
 const MIN_SWEEP_SPAN_PX: f32 = 12.0;
-/// Turnaround velocity floor at the top/bottom reversal points (`0.22 + 0.78 * sin(pi * u)`).
-const TURNAROUND_FLOOR: f32 = 0.22;
+/// Elastic-pendulum velocity profile (`0.15 + 0.85 * sin(pi * u)^0.75`): crisp deceleration
+/// right onto the top/bottom text lines with lively spring turnaround back through the middle.
+const TURNAROUND_FLOOR: f32 = 0.15;
 const TURNAROUND_AMPLITUDE: f32 = 1.0 - TURNAROUND_FLOOR;
-/// Analytical average of `TURNAROUND_FLOOR + TURNAROUND_AMPLITUDE * sin(pi * u)` on `[0, 1]`.
-const TURNAROUND_MEAN: f32 = TURNAROUND_FLOOR + TURNAROUND_AMPLITUDE * (2.0 / PI);
+const TURNAROUND_POWER: f32 = 0.75;
+/// Analytical mean of `0.15 + 0.85 * sin(pi * u)^0.75` over `u in [0, 1]`.
+const TURNAROUND_MEAN: f32 = 0.7486;
 /// Fixed integration sub-step so 60 Hz, 120 Hz, and coarse test ticks share identical motion.
 const SUBSTEP_SECS: f32 = 1.0 / 120.0;
 /// Cap any single tick delta to avoid runaway integration after process suspension.
@@ -59,6 +63,13 @@ impl SweepDir {
         match self {
             Self::Down => Self::Up,
             Self::Up => Self::Down,
+        }
+    }
+
+    pub const fn sign(self) -> f32 {
+        match self {
+            Self::Down => 1.0,
+            Self::Up => -1.0,
         }
     }
 }
@@ -261,6 +272,14 @@ pub struct BeamFrame {
     pub alpha: f32,
     pub time: f32,
     pub look: ScanLookConfig,
+    /// Travel direction sign (`+1.0` moving down, `-1.0` moving up) for directional wake shaders.
+    pub dir: f32,
+    /// Normalized instantaneous speed (`0.0..=1.0`) modulating directional wake length.
+    pub vel_norm: f32,
+    /// Vertical strip thickness multiplier (`1.0` full, compressing toward `0.06` during Shrink-to-Hairline).
+    pub thickness_scale: f32,
+    /// Brief optical luminance concentration (`0.0..=0.55`) as the beam narrows into a hairline.
+    pub bloom_boost: f32,
 }
 
 /// Per-frame progressive reveal query passed into text layout & mark painting.
@@ -315,14 +334,30 @@ fn pass_secs_for(speed: ScanSpeed, span: f32) -> f32 {
     (span.max(1.0) / speed.px_per_sec()).clamp(lo, hi)
 }
 
+fn waiting_velocity_norm(band: SweepBand, beam_y: f32) -> f32 {
+    let span = band.height();
+    let u = ((beam_y - band.top) / span).clamp(0.0, 1.0);
+    let sine = (PI * u).sin().max(0.0).powf(TURNAROUND_POWER);
+    (TURNAROUND_FLOOR + TURNAROUND_AMPLITUDE * sine).clamp(0.0, 1.0)
+}
+
 fn waiting_velocity(speed: ScanSpeed, band: SweepBand, beam_y: f32) -> f32 {
     let span = band.height();
     let pass_secs = pass_secs_for(speed, span);
     let avg_speed = span / pass_secs;
     let peak_speed = avg_speed / TURNAROUND_MEAN;
-    let u = ((beam_y - band.top) / span).clamp(0.0, 1.0);
-    let profile = TURNAROUND_FLOOR + TURNAROUND_AMPLITUDE * (PI * u).sin();
-    peak_speed * profile
+    peak_speed * waiting_velocity_norm(band, beam_y)
+}
+
+/// Shrink-to-Hairline dissolve curve: smoothly compresses vertical strip thickness toward a
+/// crisp 1 px thread while concentrating luminance slightly as alpha dissolves to zero.
+fn shrink_to_hairline(progress: f32, start_alpha: f32) -> (f32, f32, f32) {
+    let p = progress.clamp(0.0, 1.0);
+    let alpha = (start_alpha * (1.0 - p.powf(1.6))).clamp(0.0, 1.0);
+    let thickness_scale = (1.0 - (1.0 - SHRINK_HAIRLINE_MIN_SCALE) * Easing::EaseOut.apply(p))
+        .max(SHRINK_HAIRLINE_MIN_SCALE);
+    let bloom_boost = (p * PI).sin() * 0.55;
+    (alpha, thickness_scale, bloom_boost)
 }
 
 /// Advances a waiting ping-pong beam by `dt` seconds with smooth turnaround easing and
@@ -683,7 +718,7 @@ impl ScanChoreography {
             ScanState::Idle => None,
             ScanState::Waiting {
                 look,
-                position: WaitingPosition::Active { beam_y, .. },
+                position: WaitingPosition::Active { beam_y, dir, band },
                 fade_in_secs,
                 shader_time,
                 ..
@@ -694,6 +729,10 @@ impl ScanChoreography {
                     alpha,
                     time: *shader_time,
                     look: *look,
+                    dir: dir.sign(),
+                    vel_norm: waiting_velocity_norm(*band, *beam_y),
+                    thickness_scale: 1.0,
+                    bloom_boost: 0.0,
                 })
             }
             ScanState::Waiting {
@@ -703,18 +742,24 @@ impl ScanChoreography {
             ScanState::FadingBeforeReveal {
                 look,
                 beam_y,
+                dir,
+                band,
                 start_alpha,
                 elapsed_secs,
                 shader_time,
                 ..
             } => {
                 let p = (*elapsed_secs / FADE_BEFORE_REVEAL_SECS).clamp(0.0, 1.0);
-                let alpha = (*start_alpha * (1.0 - Easing::EaseInOut.apply(p))).clamp(0.0, 1.0);
+                let (alpha, thickness_scale, bloom_boost) = shrink_to_hairline(p, *start_alpha);
                 (alpha > 0.001).then_some(BeamFrame {
                     y: *beam_y,
                     alpha,
                     time: *shader_time,
                     look: *look,
+                    dir: dir.sign(),
+                    vel_norm: waiting_velocity_norm(*band, *beam_y) * (1.0 - p),
+                    thickness_scale,
+                    bloom_boost,
                 })
             }
             ScanState::Revealing {
@@ -733,6 +778,10 @@ impl ScanChoreography {
                     alpha: fade_in,
                     time: *shader_time,
                     look: *look,
+                    dir: 1.0,
+                    vel_norm: 0.85,
+                    thickness_scale: 1.0,
+                    bloom_boost: 0.0,
                 })
             }
             ScanState::Revealing {
@@ -747,12 +796,16 @@ impl ScanChoreography {
                 ..
             } => {
                 let p = (*fade_elapsed_secs / FADE_OUT_SECS).clamp(0.0, 1.0);
-                let alpha = (1.0 - Easing::EaseInOut.apply(p)).clamp(0.0, 1.0);
+                let (alpha, thickness_scale, bloom_boost) = shrink_to_hairline(p, 1.0);
                 (alpha > 0.001).then_some(BeamFrame {
                     y: *beam_y,
                     alpha,
                     time: *shader_time,
                     look: *look,
+                    dir: 1.0,
+                    vel_norm: 0.25 * (1.0 - p),
+                    thickness_scale,
+                    bloom_boost,
                 })
             }
         }
@@ -809,6 +862,10 @@ impl ScanChoreography {
             alpha: 1.0,
             time: 0.88,
             look,
+            dir: 1.0,
+            vel_norm: 0.88,
+            thickness_scale: 1.0,
+            bloom_boost: 0.0,
         }
     }
 
@@ -854,316 +911,5 @@ impl ScanChoreography {
                 last_tick: now,
             };
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    fn look(speed: ScanSpeed) -> ScanLookConfig {
-        ScanLookConfig {
-            style: ScanStyle::Beam,
-            strength: ScanStrength::Default,
-            speed,
-        }
-    }
-
-    fn short_doc_bounds() -> ScanTextBounds {
-        ScanTextBounds {
-            text_top: 150.0,
-            text_bottom: 390.0,
-            viewport_top: 0.0,
-            viewport_bottom: 807.0,
-            has_blocks_above: false,
-            has_blocks_below: false,
-        }
-    }
-
-    fn long_doc_middle_bounds() -> ScanTextBounds {
-        ScanTextBounds {
-            text_top: -20.0,
-            text_bottom: 840.0,
-            viewport_top: 0.0,
-            viewport_bottom: 807.0,
-            has_blocks_above: true,
-            has_blocks_below: true,
-        }
-    }
-
-    #[test]
-    fn short_doc_ping_pong_stays_strictly_within_text_bounds() {
-        let t0 = Instant::now();
-        let bounds = short_doc_bounds();
-        let mut scan = ScanChoreography::new();
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Full, t0);
-        scan.tick(t0, Some(bounds));
-
-        let mut now = t0;
-        let mut saw_down = false;
-        let mut saw_up = false;
-        let mut min_y = f32::INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        let mut prev_y = bounds.text_top;
-
-        // Simulate 4 seconds at ~60 Hz (more than a full down + up cycle on a 240px short doc).
-        for _ in 0..240 {
-            now += Duration::from_millis(16);
-            scan.tick(now, Some(bounds));
-            let frame = scan.beam_frame().expect("waiting beam must paint");
-            assert!(
-                frame.y >= bounds.text_top - 0.5 && frame.y <= bounds.text_bottom + 0.5,
-                "beam escaped short-doc text bounds: y={} not in [{}, {}]",
-                frame.y,
-                bounds.text_top,
-                bounds.text_bottom
-            );
-            // Smooth continuous motion — never snaps back to top!
-            assert!(
-                (frame.y - prev_y).abs() < 20.0,
-                "discontinuous beam jump: prev={prev_y} -> cur={}",
-                frame.y
-            );
-            prev_y = frame.y;
-            min_y = min_y.min(frame.y);
-            max_y = max_y.max(frame.y);
-            if let ScanState::Waiting {
-                position: WaitingPosition::Active { dir, .. },
-                ..
-            } = scan.state()
-            {
-                match dir {
-                    SweepDir::Down => saw_down = true,
-                    SweepDir::Up => saw_up = true,
-                }
-            }
-        }
-        assert!(
-            saw_down && saw_up,
-            "waiting beam must ping-pong down and up"
-        );
-        assert!(
-            max_y > bounds.text_bottom - 15.0 && min_y < bounds.text_top + 15.0,
-            "beam must traverse the full text band: min={min_y}, max={max_y}"
-        );
-    }
-
-    #[test]
-    fn waiting_fades_in_smoothly_over_180ms() {
-        let t0 = Instant::now();
-        let bounds = short_doc_bounds();
-        let mut scan = ScanChoreography::new();
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Full, t0);
-        scan.tick(t0, Some(bounds));
-        assert!(scan.beam_frame().is_none(), "alpha starts at 0.0");
-
-        scan.tick(t0 + Duration::from_millis(60), Some(bounds));
-        let mid = scan.beam_frame().expect("beam fading in").alpha;
-        assert!(mid > 0.1 && mid < 0.95, "mid fade-in alpha={mid}");
-
-        scan.tick(t0 + Duration::from_millis(200), Some(bounds));
-        let full = scan.beam_frame().expect("beam settled").alpha;
-        assert!((full - 1.0).abs() < 1e-4, "full fade-in alpha={full}");
-    }
-
-    #[test]
-    fn long_doc_overshoot_never_stays_offscreen_more_than_two_seconds() {
-        let bounds = long_doc_middle_bounds();
-        for speed in [ScanSpeed::Slow, ScanSpeed::Default, ScanSpeed::Fast] {
-            let t0 = Instant::now();
-            let mut scan = ScanChoreography::new();
-            scan.start_waiting(look(speed), Motion::Full, t0);
-            scan.tick(t0, Some(bounds));
-
-            let mut now = t0;
-            let mut cur_offscreen_ms = 0u32;
-            let mut max_offscreen_ms = 0u32;
-            let mut ever_offscreen_bottom = false;
-            let mut ever_offscreen_top = false;
-            // Simulate 16 seconds to cover multiple full cycles even at Slow speed.
-            for _ in 0..1000 {
-                now += Duration::from_millis(16);
-                scan.tick(now, Some(bounds));
-                let y = scan.beam_frame().expect("waiting beam active").y;
-                let off_top = y < bounds.viewport_top;
-                let off_bot = y > bounds.viewport_bottom;
-                if off_top || off_bot {
-                    ever_offscreen_top |= off_top;
-                    ever_offscreen_bottom |= off_bot;
-                    cur_offscreen_ms += 16;
-                    max_offscreen_ms = max_offscreen_ms.max(cur_offscreen_ms);
-                } else {
-                    cur_offscreen_ms = 0;
-                }
-            }
-            assert!(
-                ever_offscreen_bottom && ever_offscreen_top,
-                "{speed:?}: beam should gently overshoot both clipped edges"
-            );
-            assert!(
-                max_offscreen_ms <= 2000,
-                "{speed:?}: beam stayed off-screen for {max_offscreen_ms} ms (> 2000 ms)"
-            );
-        }
-    }
-
-    #[test]
-    fn live_scroll_updates_sweep_bounds_without_jumping_beam() {
-        let t0 = Instant::now();
-        let top_bounds = ScanTextBounds {
-            text_top: 150.0,
-            text_bottom: 900.0,
-            viewport_top: 0.0,
-            viewport_bottom: 807.0,
-            has_blocks_above: false,
-            has_blocks_below: true,
-        };
-        let mut scan = ScanChoreography::new();
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Full, t0);
-        let mut now = t0;
-        scan.tick(now, Some(top_bounds));
-
-        // Let beam glide down into the middle of the screen (~400px).
-        for _ in 0..70 {
-            now += Duration::from_millis(16);
-            scan.tick(now, Some(top_bounds));
-        }
-        let y_before_scroll = scan.beam_frame().unwrap().y;
-
-        // User scrolls way down to the bottom of the doc so text ends at y=350 (short tail).
-        let bottom_bounds = ScanTextBounds {
-            text_top: -40.0,
-            text_bottom: 350.0,
-            viewport_top: 0.0,
-            viewport_bottom: 807.0,
-            has_blocks_above: true,
-            has_blocks_below: false,
-        };
-        now += Duration::from_millis(16);
-        scan.tick(now, Some(bottom_bounds));
-        let y_after_scroll = scan.beam_frame().unwrap().y;
-
-        assert!(
-            (y_after_scroll - y_before_scroll).abs() < 15.0,
-            "scrolling must not jump beam: before={y_before_scroll}, after={y_after_scroll}"
-        );
-
-        // Over subsequent frames, beam smoothly enters and stays within the scrolled band.
-        let expected_band = bottom_bounds.waiting_band(ScanSpeed::Default);
-        for _ in 0..120 {
-            now += Duration::from_millis(16);
-            scan.tick(now, Some(bottom_bounds));
-        }
-        let y_settled = scan.beam_frame().unwrap().y;
-        assert!(
-            y_settled >= expected_band.top - 1.0 && y_settled <= expected_band.bottom + 1.0,
-            "beam must track scrolled text band: y={y_settled}, band={expected_band:?}"
-        );
-    }
-
-    #[test]
-    fn full_lifecycle_waiting_fade_reveal_fadeout_idle() {
-        let t0 = Instant::now();
-        let bounds = short_doc_bounds();
-        let mut scan = ScanChoreography::new();
-
-        // 1. Start waiting and fade in.
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Full, t0);
-        let mut now = t0 + Duration::from_millis(250);
-        scan.tick(t0, Some(bounds));
-        scan.tick(now, Some(bounds));
-        assert!(matches!(scan.state(), ScanState::Waiting { .. }));
-        assert!((scan.beam_frame().unwrap().alpha - 1.0).abs() < 1e-4);
-
-        // 2. Results arrive -> FadingBeforeReveal, marks stay unrevealed while waiting beam fades.
-        scan.on_results_arrived(true, Motion::Full, now);
-        assert!(matches!(scan.state(), ScanState::FadingBeforeReveal { .. }));
-        assert_eq!(scan.reveal_state(), LabRevealState::Unrevealed);
-
-        now += Duration::from_millis(110);
-        scan.tick(now, Some(bounds));
-        let fade_alpha = scan.beam_frame().unwrap().alpha;
-        assert!(
-            fade_alpha > 0.05 && fade_alpha < 0.95,
-            "waiting beam must fade smoothly before reveal, got alpha={fade_alpha}"
-        );
-        assert_eq!(scan.reveal_state(), LabRevealState::Unrevealed);
-
-        // 3. After ~220ms -> transitions into Revealing top-to-bottom.
-        now += Duration::from_millis(130);
-        scan.tick(now, Some(bounds));
-        assert!(matches!(scan.state(), ScanState::Revealing { .. }));
-
-        // Halfway down the reveal pass: lines above beam revealed, lines below untouched!
-        let dur_ms = (reveal_duration_secs(bounds.reveal_band().height()) * 1000.0) as u64;
-        now += Duration::from_millis(dur_ms / 2);
-        scan.tick(now, Some(bounds));
-        assert!(matches!(scan.state(), ScanState::Revealing { .. }));
-        let rev = scan.reveal_state();
-        let beam_y = scan.beam_frame().unwrap().y;
-        assert!(
-            (beam_y - 270.0).abs() < 25.0,
-            "reveal beam should be near midpoint (~270), got {beam_y}"
-        );
-        let top_t = rev.reveal_t_for_row(155.0, 185.0);
-        let bottom_t = rev.reveal_t_for_row(350.0, 385.0);
-        assert!(
-            top_t > 0.9,
-            "lines well above reveal beam must be revealed (t={top_t})"
-        );
-        assert_eq!(
-            bottom_t, 0.0,
-            "lines below reveal beam must remain completely untouched"
-        );
-        // Off-screen marks above/below the visible band settle cleanly to 1.0.
-        assert_eq!(rev.reveal_t_for_row(-100.0, -60.0), 1.0);
-        assert_eq!(rev.reveal_t_for_row(500.0, 540.0), 1.0);
-
-        // 4. Finish reveal pass -> FadingOut at bottom, beam fades 1 -> 0 while bottom marks settle.
-        now += Duration::from_millis(dur_ms / 2 + 80);
-        scan.tick(now, Some(bounds));
-        assert!(matches!(scan.state(), ScanState::FadingOut { .. }));
-        let out_alpha = scan.beam_frame().unwrap().alpha;
-        assert!(
-            out_alpha > 0.05 && out_alpha < 0.95,
-            "reveal beam must fade out smoothly at bottom, got alpha={out_alpha}"
-        );
-
-        // 5. After FadingOut completes -> Idle with zero animation frames and all marks settled.
-        now += Duration::from_millis(220);
-        scan.tick(now, Some(bounds));
-        assert_eq!(*scan.state(), ScanState::Idle);
-        assert!(!scan.is_animating());
-        assert!(scan.beam_frame().is_none());
-        assert_eq!(scan.reveal_state(), LabRevealState::Settled);
-    }
-
-    #[test]
-    fn reduced_motion_bypasses_all_scan_and_reveal_animations() {
-        let t0 = Instant::now();
-        let bounds = short_doc_bounds();
-        let mut scan = ScanChoreography::new();
-
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Reduced, t0);
-        assert_eq!(*scan.state(), ScanState::Idle);
-        assert!(!scan.is_animating());
-
-        // Switching to Reduced Motion mid-scan settles immediately.
-        scan.start_waiting(look(ScanSpeed::Default), Motion::Full, t0);
-        scan.tick(t0 + Duration::from_millis(100), Some(bounds));
-        assert!(scan.is_animating());
-        scan.on_results_arrived(true, Motion::Reduced, t0 + Duration::from_millis(120));
-        assert_eq!(*scan.state(), ScanState::Idle);
-        assert_eq!(scan.reveal_state(), LabRevealState::Settled);
-    }
-
-    #[test]
-    fn trim_opacity_interpolates_smoothly_from_full_to_target() {
-        assert!((trim_opacity_for_reveal(0.0, 0.22) - 1.0).abs() < 1e-6);
-        assert!((trim_opacity_for_reveal(1.0, 0.22) - 0.22).abs() < 1e-6);
-        let mid = trim_opacity_for_reveal(0.5, 0.22);
-        assert!((mid - 0.61).abs() < 1e-5);
     }
 }

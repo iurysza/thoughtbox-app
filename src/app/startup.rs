@@ -251,7 +251,9 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--scan-style" => {
                 let raw = next_arg(&mut args, "--scan-style");
                 let Some(style) = prefs::ScanStyle::parse(&raw) else {
-                    eprintln!("Invalid --scan-style (expected beam, liquid, or prism): {raw:?}");
+                    eprintln!(
+                        "Invalid --scan-style (expected beam, liquid, prism, or comet): {raw:?}"
+                    );
                     std::process::exit(2);
                 };
                 opts.scan_style = Some(style);
