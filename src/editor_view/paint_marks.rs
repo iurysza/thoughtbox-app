@@ -9,8 +9,9 @@ use std::ops::Range;
 use editor::{GroupSpan, Line, Scope, Span};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, WrappedLine, fill, point, px, size};
 
+use super::links::RunColorCursor;
 use super::metrics;
-use super::text::TextLayout;
+use super::text::{StyledRun, TextLayout};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 use crate::control::review::{
     Kind as ReviewKind, ReviewItem, Scope as ReviewScope, Status as ReviewStatus,
@@ -783,23 +784,29 @@ pub(super) fn paint_code_pills(
 }
 
 /// Paints a single-line heading with CSS `letter-spacing` (`web/styles/editor.css:300-314`)
-/// by offsetting each shaped glyph horizontally via [`Window::paint_glyph`].
+/// by offsetting each shaped glyph horizontally via [`Window::paint_glyph`] while respecting
+/// per-run colors/opacity (ghost, Lab trim, panel dimming).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_tracked_line(
     line: &WrappedLine,
+    line_start: usize,
+    styled_runs: &[StyledRun],
     origin: Point<Pixels>,
     line_height: Pixels,
     letter_spacing: f32,
-    color: Hsla,
+    default_color: Hsla,
     w: &mut Window,
 ) {
     let layout = &line.unwrapped_layout;
     let padding_top = ((line_height - (layout.ascent + layout.descent)) * 0.5).max(px(0.0));
     let baseline_y = origin.y + padding_top + layout.ascent;
+    let mut colors = RunColorCursor::new(styled_runs, default_color);
     let mut glyph_ix = 0usize;
     for run in &layout.runs {
         for glyph in &run.glyphs {
             let x = origin.x + glyph.position.x + px(glyph_ix as f32 * letter_spacing);
             let y = baseline_y + glyph.position.y;
+            let color = colors.color_at(line_start + glyph.index);
             let res = if glyph.is_emoji {
                 w.paint_emoji(point(x, y), run.font_id, glyph.id, layout.font_size)
             } else {

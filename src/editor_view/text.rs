@@ -1080,7 +1080,7 @@ impl Element for RichTextElement {
             }
 
             // 6. TEXT: Paint intact shaped lines (with CSS letter-spacing for headings).
-            for (hi, (_, line)) in layout.lines.iter().enumerate() {
+            for (hi, (line_start, line)) in layout.lines.iter().enumerate() {
                 let tops: Vec<Pixels> = layout
                     .rows
                     .iter()
@@ -1088,14 +1088,18 @@ impl Element for RichTextElement {
                     .map(|r| r.y)
                     .collect();
                 if self.spec.letter_spacing.abs() > 0.001
+                    && !self.text.is_empty()
                     && line.wrap_boundaries().is_empty()
                     && !bidi::has_rtl(&line.text)
                     && !self.runs.iter().any(|r| r.underline.is_some())
                     && let Some(&row_y) = tops.first()
                 {
+                    let orig = point(text_origin.x, text_origin.y + row_y);
                     paint_tracked_line(
                         line,
-                        point(text_origin.x, text_origin.y + row_y),
+                        *line_start,
+                        &self.runs,
+                        orig,
                         lh,
                         self.spec.letter_spacing,
                         self.spec.color,

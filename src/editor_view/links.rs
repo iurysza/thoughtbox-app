@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use editor::Span;
-use gpui::{Bounds, Context, Font, FontStyle, FontWeight, Pixels, Point, UnderlineStyle, px};
+use gpui::{Bounds, Context, Font, FontStyle, FontWeight, Hsla, Pixels, Point, UnderlineStyle, px};
 
 use super::metrics;
 use super::text::StyledRun;
@@ -312,6 +312,46 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
     runs
 }
 
+/// Advancing O(1) cursor resolving each glyph's [`Hsla`] from block-local [`StyledRun`]s.
+pub(super) struct RunColorCursor<'a> {
+    runs: &'a [StyledRun],
+    idx: usize,
+    run_start: usize,
+    run_end: usize,
+    color: Hsla,
+    default: Hsla,
+}
+
+impl<'a> RunColorCursor<'a> {
+    pub(super) fn new(runs: &'a [StyledRun], default: Hsla) -> Self {
+        Self {
+            runs,
+            idx: 0,
+            run_start: 0,
+            run_end: 0,
+            color: default,
+            default,
+        }
+    }
+
+    pub(super) fn color_at(&mut self, byte_offset: usize) -> Hsla {
+        if byte_offset < self.run_start {
+            (self.idx, self.run_start, self.run_end, self.color) = (0, 0, 0, self.default);
+        }
+        while byte_offset >= self.run_end {
+            let Some(run) = self.runs.get(self.idx) else {
+                self.color = self.default;
+                return self.color;
+            };
+            self.run_start = self.run_end;
+            self.run_end += run.len;
+            self.color = run.color;
+            self.idx += 1;
+        }
+        self.color
+    }
+}
+
 impl EditorView {
     /// Returns the validated safe URL and exact window-space glyph bounds of the visible inline
     /// link containing `p` (excluding the solid top/bottom scroll-fade chrome bands).
@@ -414,8 +454,8 @@ impl EditorView {
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockRunsInput, DISPLAY_HREF_MAX_LEN, HoveredLink, build_block_runs, display_href,
-        format_link_tooltip, resolve_link_hit,
+        BlockRunsInput, DISPLAY_HREF_MAX_LEN, HoveredLink, RunColorCursor, build_block_runs,
+        display_href, format_link_tooltip, resolve_link_hit,
     };
     use crate::chrome::{self, hsla_hex_alpha};
     use crate::editor_view::metrics;
@@ -733,5 +773,73 @@ mod tests {
                 .opacity(metrics::LAB_TRIM_OPACITY)
                 .opacity(dim)
         );
+    }
+
+    #[test]
+    fn tracked_heading_run_color_cursor_resolves_ghost_trim_and_dim_per_glyph() {
+        use crate::editor_view::view::{LabPaintItem, LabPaintKind};
+
+        // Heading with normal word, ghosted word, Lab trim word, and trailing normal word.
+        let text = "Keep ghost trim end";
+        let spans = vec![Span {
+            range: 5..10, // "ghost"
+            bold: false,
+            italic: false,
+            underline: false,
+            code: false,
+            ghost: true,
+            href: None,
+            group: None,
+        }];
+        let lab = EditorLabView::Marks {
+            items: vec![LabPaintItem {
+                range: 11..15, // "trim"
+                kind: LabPaintKind::Cut,
+            }],
+            current: None,
+            scope: None,
+        };
+        let base_font = font(chrome::MONO_FONT);
+        let palette = chrome::WRITE_ON_DARK;
+        let runs = build_block_runs(BlockRunsInput {
+            text,
+            block_start: 0,
+            level: 1,
+            is_quote: false,
+            is_code: false,
+            base_font: &base_font,
+            palette: &palette,
+            spans: &spans,
+            span_idx: 0,
+            lab_settled: true,
+            lab: &lab,
+            active_panel_range: None,
+            block_has_panel_target: false,
+            panel_t: 0.0,
+        });
+
+        let full = palette.heading_hsla();
+        let ghost = full.opacity(metrics::GHOST_OPACITY);
+        let trim = full.opacity(metrics::LAB_TRIM_OPACITY);
+
+        let mut cursor = RunColorCursor::new(&runs, full);
+        for (byte_ix, ch) in text.char_indices() {
+            let expected = if (5..10).contains(&byte_ix) {
+                ghost
+            } else if (11..15).contains(&byte_ix) {
+                trim
+            } else {
+                full
+            };
+            assert_eq!(
+                cursor.color_at(byte_ix),
+                expected,
+                "tracked heading glyph '{ch}' at byte {byte_ix} must use its run color"
+            );
+        }
+        // Non-monotonic lookup (resetting backward) and past-the-end fallback.
+        assert_eq!(cursor.color_at(6), ghost);
+        assert_eq!(cursor.color_at(0), full);
+        assert_eq!(cursor.color_at(999), full);
     }
 }

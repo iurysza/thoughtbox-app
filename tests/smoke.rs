@@ -159,3 +159,94 @@ fn smoke_translucent_scroll_fade_preserves_ground_alpha_and_dissolves_edges() {
         "expected visible top & bottom gradient fade: top_ramp={top_ramp} bot_ramp={bot_ramp}"
     );
 }
+
+#[test]
+fn smoke_ghosted_heading_visibly_fades_tracked_glyphs() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("smoke-ghosted-heading-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let doc = dir.join("ghosted-heading.md");
+    let png = dir.join("ghosted-heading.png");
+    let _ = std::fs::remove_file(&png);
+
+    let body = concat!(
+        "# Bright Normal Heading\n\n",
+        "# Fully Ghosted Heading\n\n",
+        "## Keep Ghosted Word\n\n",
+        "<!-- write_on {\"version\":1,\"html\":\"<p># Bright Normal Heading</p><p><br></p>",
+        "<p># <span data-ghost>Fully Ghosted Heading</span></p><p><br></p>",
+        "<p>## Keep <span data-ghost>Ghosted</span> Word</p>\",\"groups\":{}} -->\n",
+    );
+    std::fs::write(&doc, body).unwrap();
+
+    let status = Command::new(APP)
+        .arg(&doc)
+        .args(["--edit", "--no-caret", "--size", "960x640", "--smoke"])
+        .arg(&png)
+        .status()
+        .expect("spawn thoughtbox ghosted heading smoke");
+    assert!(
+        status.success(),
+        "ghosted heading smoke exited with {status}"
+    );
+
+    let image = image::open(&png)
+        .expect("ghosted heading PNG decodes")
+        .to_rgba8();
+    let (w, h) = image.dimensions();
+    let scale: u32 = if w >= 1800 { 2 } else { 1 };
+    let bg = image.get_pixel(12 * scale, h / 2).0;
+    let px_diff =
+        |a: [u8; 4], b: [u8; 4]| -> u8 { (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0) };
+
+    // Find contiguous vertical bands of non-background pixels inside the text column (skip chrome).
+    let x0 = 80 * scale;
+    let x1 = 500 * scale;
+    let mut bands: Vec<(u32, u32, u8)> = Vec::new();
+    let mut cur: Option<(u32, u32, u8)> = None;
+    for y in (90 * scale)..(h - 90 * scale) {
+        let mut row_max = 0u8;
+        for x in x0..x1.min(w) {
+            row_max = row_max.max(px_diff(image.get_pixel(x, y).0, bg));
+        }
+        if row_max >= 5 {
+            match &mut cur {
+                Some((_, end, peak)) => {
+                    *end = y;
+                    *peak = (*peak).max(row_max);
+                }
+                None => cur = Some((y, y, row_max)),
+            }
+        } else if let Some(b) = cur.take()
+            && b.1 - b.0 >= 4 * scale
+        {
+            bands.push(b);
+        }
+    }
+    if let Some(b) = cur
+        && b.1 - b.0 >= 4 * scale
+    {
+        bands.push(b);
+    }
+
+    assert!(
+        bands.len() >= 3,
+        "expected 3 rendered heading bands (bright H1, ghosted H1, partial H2), got {bands:?}"
+    );
+    let bright_h1_peak = bands[0].2;
+    let ghosted_h1_peak = bands[1].2;
+    let partial_h2_peak = bands[2].2;
+
+    assert!(
+        bright_h1_peak >= 120,
+        "expected bright normal heading peak >= 120, got {bright_h1_peak}"
+    );
+    assert!(
+        ghosted_h1_peak >= 8 && ghosted_h1_peak * 3 < bright_h1_peak,
+        "expected fully ghosted heading to be visibly faded (~11% opacity), got ghosted={ghosted_h1_peak} vs bright={bright_h1_peak}"
+    );
+    assert!(
+        partial_h2_peak >= 120,
+        "expected partially ghosted H2 to still keep bright unghosted words >= 120, got {partial_h2_peak}"
+    );
+}
