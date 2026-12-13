@@ -373,7 +373,7 @@ impl EditorView {
     }
 
     pub fn scroll_y(&self) -> f32 {
-        -f32::from(self.list.scroll_px_offset_for_scrollbar().y)
+        f32::from(self.list.estimated_scroll_metrics().0)
     }
 
     pub fn caret_offset(&self) -> usize {
@@ -454,17 +454,22 @@ impl EditorView {
             return 1.0;
         }
         if current_block_sel != self.last_block_sel {
+            let was_block_sel = self.last_block_sel.is_some();
             self.last_block_sel = current_block_sel;
-            if current_block_sel.is_some() {
-                self.block_sel_anim.set_settled_at(0.0, now);
-                self.block_sel_anim.animate_to_at(
-                    1.0,
-                    motion::SELECTION_FRAME,
-                    Easing::EaseOut,
-                    now,
-                );
-            } else {
-                self.block_sel_anim.set_settled_at(1.0, now);
+            match (was_block_sel, current_block_sel.is_some()) {
+                (false, true) => {
+                    self.block_sel_anim.set_settled_at(0.0, now);
+                    self.block_sel_anim.animate_to_at(
+                        1.0,
+                        motion::SELECTION_FRAME,
+                        Easing::EaseOut,
+                        now,
+                    );
+                }
+                (true, true) => {}
+                (_, false) => {
+                    self.block_sel_anim.set_settled_at(1.0, now);
+                }
             }
         }
         if self.block_sel_anim.is_active_at(now) {
@@ -639,7 +644,20 @@ impl EditorView {
         if self.apply_caret_margin().is_none() {
             let byte = self.caret_byte();
             if let Some((bi, _)) = self.block_local(byte) {
-                self.list.scroll_to_reveal_item(bi + 1);
+                let vh = f32::from(self.list.viewport_bounds().size.height);
+                if vh > 1.0 {
+                    let top_item = self.list.logical_scroll_top().item_ix;
+                    let lh = self.opts.prefs.line_height();
+                    let margin = caret_scroll_margin(vh, lh);
+                    let target_y = if bi + 1 < top_item {
+                        margin
+                    } else {
+                        (vh - margin).max(margin)
+                    };
+                    self.list.keep_at(bi + 1, 0.5, px(target_y));
+                } else {
+                    self.list.scroll_to_reveal_item(bi + 1);
+                }
             }
         }
     }
@@ -655,7 +673,7 @@ impl EditorView {
         }
         let byte = self.caret_byte();
         let (bi, local) = self.block_local(byte)?;
-        let (caret_y, lh) = {
+        let (caret_y, block_top, block_h, lh) = {
             let map = self.cache.borrow();
             let layout = map.get(&bi)?;
             let p = if self.at_row_end {
@@ -663,7 +681,12 @@ impl EditorView {
             } else {
                 layout.position_for(local)
             };
-            (f32::from(p.y), f32::from(layout.line_height))
+            (
+                f32::from(p.y),
+                f32::from(layout.bounds.top()),
+                f32::from(layout.bounds.size.height).max(1.0),
+                f32::from(layout.line_height),
+            )
         };
         // Content-space caret top, independent of scrolls since the cache was painted.
         let content_y = caret_y - f32::from(vb.top()) + self.painted_scroll_y;
@@ -671,18 +694,26 @@ impl EditorView {
         let cur = self.scroll_y();
         let top_limit = cur + margin;
         let bottom_limit = cur + vh - margin;
-        let delta = if content_y < top_limit {
-            content_y - top_limit
+        let (delta, keep_target) = if content_y < top_limit {
+            let share = ((caret_y - block_top) / block_h).clamp(0.0, 1.0);
+            (content_y - top_limit, Some((share, margin)))
         } else if content_y + lh > bottom_limit {
-            content_y + lh - bottom_limit
+            let share = ((caret_y + lh - block_top) / block_h).clamp(0.0, 1.0);
+            (content_y + lh - bottom_limit, Some((share, vh - margin)))
         } else {
-            0.0
+            (0.0, None)
         };
         let delta = if cur + delta < 0.0 { -cur } else { delta };
         if delta.abs() < 0.5 {
             return Some(false);
         }
-        self.list.scroll_by(px(delta));
+        let measured_y = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+        let has_unmeasured_above = (cur - measured_y).abs() > 0.5;
+        if has_unmeasured_above && let Some((share, target_y)) = keep_target {
+            self.list.keep_at(bi + 1, share, px(target_y));
+        } else {
+            self.list.scroll_by(px(delta));
+        }
         Some(true)
     }
 
@@ -714,11 +745,19 @@ impl EditorView {
     }
 
     pub(super) fn caret_byte(&self) -> usize {
+        if matches!(
+            self.doc.vim_mode(),
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        ) {
+            return self.doc.vim_cursor();
+        }
         let r = self.doc.selection();
         if self.anchor == Some(r.end) && !r.is_empty() {
             r.start
-        } else {
+        } else if self.anchor == Some(r.start) && !r.is_empty() {
             r.end
+        } else {
+            self.doc.caret()
         }
     }
 

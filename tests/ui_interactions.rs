@@ -4133,3 +4133,210 @@ fn vim_pending_badge_visual_line_caret_and_replace_char(cx: &mut TestAppContext)
         Some("VISUAL · 2")
     );
 }
+
+#[gpui::test]
+fn vim_visual_line_upward_selection_scrolls_without_flicker(cx: &mut TestAppContext) {
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), vim_prefs);
+
+    // Jump to the bottom of the long multi-paragraph document.
+    vcx.simulate_keystrokes("escape shift-g");
+    draw_frames(&mut vcx, 3);
+    let at_bottom = snap(&mut vcx, handle);
+    assert!(
+        at_bottom.editor_scroll_y > 200.0,
+        "precondition: G must scroll to the bottom of long_document, got scroll_y={}",
+        at_bottom.editor_scroll_y
+    );
+
+    // Entering VisualLine (None -> Some) starts the 95 ms entrance animation once, then settles.
+    vcx.simulate_keystrokes("shift-v");
+    draw_frames(&mut vcx, 1);
+    let entered_v = snap(&mut vcx, handle);
+    assert_eq!(entered_v.chrome.vim_badge.as_deref(), Some("VISUAL LINE"));
+    assert!(
+        entered_v.block_selection.is_some(),
+        "V must paint a unified block selection frame"
+    );
+    assert!(
+        entered_v.selection_animating,
+        "entering VisualLine (None -> Some) must start the entrance animation"
+    );
+    advance_ms(&mut vcx, 120);
+    draw_frames(&mut vcx, 1);
+    let settled_v = snap(&mut vcx, handle);
+    assert!(
+        !settled_v.selection_animating,
+        "VisualLine entrance animation must settle after > 95ms"
+    );
+
+    // Move upward repeatedly with `k`: viewport must scroll UP smoothly with top margin
+    // AND `selection_animating` must stay false on every `Some -> Some` step (zero flicker).
+    let start_scroll = settled_v.editor_scroll_y;
+    let mut prev_caret = settled_v.caret;
+    let mut scrolled_up = false;
+    for step in 0..35 {
+        vcx.simulate_keystrokes("k");
+        draw_frames(&mut vcx, 2);
+        let s = snap(&mut vcx, handle);
+        assert!(
+            !s.selection_animating,
+            "step {step}: pressing k in VisualLine (Some -> Some) must NOT restart block selection animation"
+        );
+        assert!(
+            s.block_selection.is_some(),
+            "step {step}: VisualLine block selection frame must remain visible while scrolling up"
+        );
+        assert!(
+            s.caret < prev_caret,
+            "step {step}: active VisualLine cursor must move upward ({} -> {})",
+            prev_caret,
+            s.caret
+        );
+        prev_caret = s.caret;
+        if s.editor_scroll_y < start_scroll - 1.0 {
+            scrolled_up = true;
+            assert_caret_inside_margin(&mut vcx, handle, "vim VisualLine k");
+        }
+    }
+    let after_up = snap(&mut vcx, handle);
+    assert!(
+        scrolled_up && after_up.editor_scroll_y < start_scroll - 150.0,
+        "VisualLine upward selection must scroll viewport up (started at {start_scroll}, ended at {})",
+        after_up.editor_scroll_y
+    );
+
+    // Shrinking selection back down with `j` must also stay settled with zero flicker.
+    for step in 0..4 {
+        vcx.simulate_keystrokes("j");
+        draw_frames(&mut vcx, 1);
+        let s = snap(&mut vcx, handle);
+        assert!(
+            !s.selection_animating,
+            "step {step}: pressing j in VisualLine (Some -> Some) must NOT restart block selection animation"
+        );
+    }
+
+    // Pressing `o` swaps anchor & cursor to the bottom end and scrolls down to reveal it.
+    let before_o = snap(&mut vcx, handle);
+    vcx.simulate_keystrokes("o");
+    draw_frames(&mut vcx, 3);
+    let after_o_bottom = snap(&mut vcx, handle);
+    assert!(
+        !after_o_bottom.selection_animating,
+        "pressing o in VisualLine must not restart block selection animation"
+    );
+    assert!(
+        after_o_bottom.caret > before_o.caret,
+        "pressing o must move active cursor to the bottom anchor ({} -> {})",
+        before_o.caret,
+        after_o_bottom.caret
+    );
+    assert!(
+        after_o_bottom.editor_scroll_y > before_o.editor_scroll_y + 100.0,
+        "pressing o must scroll viewport to reveal the newly active bottom end ({} -> {})",
+        before_o.editor_scroll_y,
+        after_o_bottom.editor_scroll_y
+    );
+
+    // Pressing `o` again swaps back to the top cursor and scrolls back up to reveal it.
+    vcx.simulate_keystrokes("o");
+    draw_frames(&mut vcx, 3);
+    let after_o_top = snap(&mut vcx, handle);
+    assert!(
+        after_o_top.caret < after_o_bottom.caret,
+        "second o must return active cursor to the top end"
+    );
+    assert!(
+        after_o_top.editor_scroll_y < after_o_bottom.editor_scroll_y - 100.0,
+        "second o must scroll viewport back up to reveal the top cursor ({} -> {})",
+        after_o_bottom.editor_scroll_y,
+        after_o_top.editor_scroll_y
+    );
+}
+
+#[gpui::test]
+fn vim_visual_char_and_shift_up_upward_selection_scroll_viewport(cx: &mut TestAppContext) {
+    // 1. Vim Visual (`v`) upward selection from bottom scrolls viewport up with margin.
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_document(), vim_prefs);
+    vcx.simulate_keystrokes("escape shift-g");
+    draw_frames(&mut vcx, 3);
+    let bottom = snap(&mut vcx, handle);
+    assert!(
+        bottom.editor_scroll_y > 200.0,
+        "precondition: G must scroll to the bottom, got {}",
+        bottom.editor_scroll_y
+    );
+
+    vcx.simulate_keystrokes("v");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("VISUAL")
+    );
+
+    let mut scrolled_up = false;
+    for _ in 0..35 {
+        vcx.simulate_keystrokes("k");
+        draw_frames(&mut vcx, 2);
+        let s = snap(&mut vcx, handle);
+        if s.editor_scroll_y < bottom.editor_scroll_y - 1.0 {
+            scrolled_up = true;
+            assert_caret_inside_margin(&mut vcx, handle, "vim Visual k");
+        }
+    }
+    let after_visual_up = snap(&mut vcx, handle);
+    assert!(
+        scrolled_up && after_visual_up.editor_scroll_y < bottom.editor_scroll_y - 150.0,
+        "Vim Visual upward selection must scroll viewport up ({} -> {})",
+        bottom.editor_scroll_y,
+        after_visual_up.editor_scroll_y
+    );
+
+    // Pressing `o` in charwise Visual also reveals the bottom anchor.
+    vcx.simulate_keystrokes("o");
+    draw_frames(&mut vcx, 3);
+    let after_o = snap(&mut vcx, handle);
+    assert!(
+        after_o.editor_scroll_y > after_visual_up.editor_scroll_y + 100.0,
+        "Visual o must scroll viewport back to reveal the bottom anchor ({} -> {})",
+        after_visual_up.editor_scroll_y,
+        after_o.editor_scroll_y
+    );
+
+    // 2. Non-Vim Shift+Up upward selection from bottom also scrolls viewport up with margin.
+    let (mut vcx_std, handle_std) = open_test_workspace(cx, &long_document());
+    vcx_std.simulate_keystrokes("cmd-down");
+    draw_frames(&mut vcx_std, 3);
+    let std_bottom = snap(&mut vcx_std, handle_std);
+    assert!(
+        std_bottom.editor_scroll_y > 200.0,
+        "precondition: Cmd+Down must scroll to the bottom, got {}",
+        std_bottom.editor_scroll_y
+    );
+
+    let mut std_scrolled_up = false;
+    for _ in 0..35 {
+        vcx_std.simulate_keystrokes("shift-up");
+        draw_frames(&mut vcx_std, 2);
+        let s = snap(&mut vcx_std, handle_std);
+        if s.editor_scroll_y < std_bottom.editor_scroll_y - 1.0 {
+            std_scrolled_up = true;
+            assert_caret_inside_margin(&mut vcx_std, handle_std, "Shift+Up");
+        }
+    }
+    let after_shift_up = snap(&mut vcx_std, handle_std);
+    assert!(
+        std_scrolled_up && after_shift_up.editor_scroll_y < std_bottom.editor_scroll_y - 150.0,
+        "non-Vim Shift+Up upward selection must scroll viewport up ({} -> {})",
+        std_bottom.editor_scroll_y,
+        after_shift_up.editor_scroll_y
+    );
+}

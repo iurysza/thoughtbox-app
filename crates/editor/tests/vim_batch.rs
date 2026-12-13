@@ -315,3 +315,34 @@ fn visual_o_swap_visual_put_ctrl_w_ctrl_bracket_yank_gd_and_clear_pending() {
     keys(&mut link_ed, &["g", "d"]);
     assert_eq!(link_ed.take_open_link(), None);
 }
+
+#[test]
+fn visual_caret_tracks_active_moving_cursor_upward_and_after_o() {
+    let mut ed = vim_editor("line zero\nline one\nline two\nline three");
+    ed.key("G");
+    let bottom = ed.vim_cursor();
+    assert_eq!(ed.caret(), bottom);
+
+    // VisualLine moving upward: caret() follows the top moving cursor, not bottom anchor.
+    ed.key("V");
+    ed.key("k");
+    ed.key("k");
+    let top_vl = ed.vim_cursor();
+    assert!(top_vl < bottom);
+    assert_eq!(ed.caret(), top_vl);
+    ed.key("o");
+    assert_eq!(ed.vim_cursor(), bottom);
+    assert_eq!(ed.caret(), bottom);
+
+    // Charwise Visual moving upward: caret() also follows the active moving cursor.
+    ed.key("Escape");
+    ed.key("G");
+    ed.key("v");
+    ed.key("k");
+    let top_v = ed.vim_cursor();
+    assert!(top_v < bottom);
+    assert_eq!(ed.caret(), top_v);
+    ed.key("o");
+    assert_eq!(ed.vim_cursor(), bottom);
+    assert_eq!(ed.caret(), bottom);
+}

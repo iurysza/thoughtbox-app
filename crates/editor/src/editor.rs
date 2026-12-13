@@ -412,7 +412,12 @@ impl Editor {
 
     /// The selection's moving end, as a byte offset.
     pub fn caret(&self) -> usize {
-        self.offset_of(self.head)
+        match self.mode {
+            VimMode::Visual | VimMode::VisualLine => {
+                self.offset_of(vim::clamp_normal(&self.blocks, self.vim.cursor))
+            }
+            _ => self.offset_of(self.head),
+        }
     }
 
     /// What could not be read when the file was decoded, if anything.

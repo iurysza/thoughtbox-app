@@ -364,9 +364,15 @@ impl EditorView {
         let cur_y = self.scroll_y();
         if self.opts.prefs.motion == Motion::Reduced || self.opts.render_mode.is_smoke_snapshot() {
             self.smooth_scroll = None;
-            let step = (cur_y + delta).max(0.0) - cur_y;
+            let target_y = (cur_y + delta).max(0.0);
+            let step = target_y - cur_y;
             if step.abs() >= 0.5 {
-                self.list.scroll_by(px(step));
+                let measured_y = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+                if (cur_y - measured_y).abs() > 0.5 {
+                    self.list.scroll_to_estimated_offset(px(target_y));
+                } else {
+                    self.list.scroll_by(px(step));
+                }
             }
             self.reveal_caret();
             return;
@@ -396,9 +402,15 @@ impl EditorView {
             return;
         }
         let (desired_y, still_active) = ss.sample_at(now);
-        let step = desired_y - self.scroll_y();
+        let cur_y = self.scroll_y();
+        let step = desired_y - cur_y;
         if step.abs() >= 0.25 {
-            self.list.scroll_by(px(step));
+            let measured_y = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+            if (cur_y - measured_y).abs() > 0.5 {
+                self.list.scroll_to_estimated_offset(px(desired_y));
+            } else {
+                self.list.scroll_by(px(step));
+            }
         }
         if still_active {
             w.request_animation_frame();
@@ -501,6 +513,8 @@ impl EditorView {
                     // Never swallow unhandled Cmd+* chords (Cmd+C, Cmd+H, etc.).
                     return;
                 }
+                self.anchor = None;
+                self.at_row_end = false;
                 let edited = self.doc.doc_revision() != rev_before;
                 if edited {
                     self.sync_list_len();
