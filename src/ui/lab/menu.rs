@@ -72,11 +72,13 @@ impl LabMenuView {
     }
 
     /// Pushes the current menu (or `None` when closed) and starts the open/close tween.
+    /// `instant` (smoke captures) lands on the end state with no tween.
     pub fn sync(
         &mut self,
         menu: Option<&LabMenu>,
         prefs: &Prefs,
         palette: &ThemePalette,
+        instant: bool,
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
@@ -93,7 +95,11 @@ impl LabMenuView {
                 (true, false) => (1.0, MENU_IN),
                 (false, false) => (0.0, MENU_OUT),
             };
-            self.anim.animate_to_at(target, dur, Easing::EaseOut, now);
+            if instant {
+                self.anim = Tween::settled_at(target, now);
+            } else {
+                self.anim.animate_to_at(target, dur, Easing::EaseOut, now);
+            }
         }
         cx.notify();
     }
@@ -157,10 +163,11 @@ impl LabMenuView {
                 .flex()
                 .items_center()
                 .justify_between()
-                .px(px(16.0))
-                .pb(px(8.0))
+                .mx(px(12.0))
+                .px(px(4.0))
+                .pb(px(2.0))
                 .font_family(MONO_FONT)
-                .text_size(px(11.0 * scale))
+                .text_size(px(12.0 * scale))
                 .child(
                     div()
                         .flex()
@@ -203,51 +210,69 @@ impl Render for LabMenuView {
             rise(t, 8.0)
         };
 
-        let mut rows = div().flex().flex_col().px(px(6.0));
-        for (i, label) in LabMenu::row_labels().into_iter().enumerate() {
+        // `#labmenu .row`: 32.5px mono 14px rows, 6px side margin, 8px radius; the current row
+        // is lit by `--row-lit` only (no edge bar).
+        let row = |i: usize, label: String, cx: &mut Context<Self>| {
             let current = menu.zone == LabMenuZone::Row && menu.index == i;
             let note = (i == 0).then_some(GUIDE_NOTE);
-            rows = rows.child(
-                div()
-                    .id(("lab-row", i))
-                    .h(px(31.0 * scale))
-                    .px(px(10.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .cursor_pointer()
-                    .when(current, |d| {
-                        d.bg(p.row_lit_hsla())
-                            .border_l_2()
-                            .border_color(p.accent_hsla())
-                    })
-                    .text_color(if current {
-                        p.text_hsla()
-                    } else {
-                        p.dim_text_hsla()
-                    })
-                    .child(label)
-                    .when_some(note, |d, n| {
-                        d.child(div().text_color(p.dim_text_hsla()).child(n))
-                    })
-                    .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-                        if *hovered {
-                            cx.emit(LabMenuEvent::HoverRow(i));
-                        }
-                    }))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(LabMenuEvent::RunRow(i));
-                    })),
-            );
+            div()
+                .id(("lab-row", i))
+                .mx(px(6.0))
+                .h(px(32.5 * scale))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .when(current, |d| d.bg(p.row_lit_hsla()))
+                .text_size(px(14.0 * scale))
+                .text_color(p.text_hsla())
+                .whitespace_nowrap()
+                .child(label)
+                .when_some(note, |d, n| {
+                    d.child(
+                        div()
+                            .text_size(px(12.0 * scale))
+                            .text_color(p.dim_text_hsla())
+                            .child(n),
+                    )
+                })
+                .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+                    if *hovered {
+                        cx.emit(LabMenuEvent::HoverRow(i));
+                    }
+                }))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(LabMenuEvent::RunRow(i));
+                }))
+        };
+        // `#labmenu hr`: 1px `--popover-edge`, inset 16px.
+        let rule = |top: f32, bottom: f32| {
+            div()
+                .flex_none()
+                .h(px(1.0))
+                .mx(px(16.0))
+                .mt(px(top))
+                .mb(px(bottom))
+                .bg(p.popover_edge_hsla())
+        };
+        let mut labels = LabMenu::row_labels().into_iter().enumerate();
+        let mut rows = div().flex().flex_col();
+        if let Some((i, guide)) = labels.next() {
+            rows = rows.child(row(i, guide, cx)).child(rule(6.0, 6.5));
         }
+        for (i, label) in labels {
+            rows = rows.child(row(i, label, cx));
+        }
+        rows = rows.child(rule(5.5, 8.0));
 
-        let mut levels = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(12.0))
-            .pt(px(10.0));
+        // `#labmenu .levels` / `.level`: 45.5px outlined buttons, name over a dim `~N%`.
+        let level_lit = hsla_hex_alpha(p.text, 0.12);
+        let level_edge = hsla_hex_alpha(p.text, 0.55);
+        let level_ring = hsla_hex_alpha(p.text, 0.25);
+        let ring_pending = hsla_hex_alpha(p.accent, 0.45);
+        let mut levels = div().flex().items_center().gap(px(4.0)).px(px(12.0));
         for (i, label) in LabMenu::level_labels().into_iter().enumerate() {
             let current = menu.zone == LabMenuZone::Level && menu.index == i;
             let pending = menu.pending_level == i;
@@ -255,41 +280,64 @@ impl Render for LabMenuView {
                 .checked_sub(1)
                 .and_then(|j| TrimLevel::ALL.get(j))
                 .map(|l| format!("~{}%", l.percent()));
+            let edge = if pending {
+                p.accent_hsla()
+            } else if current {
+                level_edge
+            } else {
+                p.popover_edge_hsla()
+            };
+            let ring = current.then(|| {
+                vec![BoxShadow {
+                    color: if pending { ring_pending } else { level_ring },
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(1.0),
+                    inset: false,
+                }]
+            });
             levels = levels.child(
                 div()
                     .id(("lab-level", i))
+                    .relative()
                     .flex_1()
-                    .h(px(44.0 * scale))
-                    .rounded(px(6.0))
+                    .min_w_0()
+                    .h(px(45.5 * scale))
+                    .rounded(px(5.0))
                     .border_1()
-                    .border_color(if current {
-                        p.accent_hsla()
-                    } else if pending {
-                        hsla_hex_alpha(p.text, 0.35)
-                    } else {
-                        hsla_hex_alpha(p.text, 0.12)
-                    })
-                    .when(current, |d| d.bg(hsla_hex_alpha(p.accent, 0.14)))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
+                    .border_color(edge)
+                    .when(current, |d| d.bg(level_lit))
+                    .when_some(ring, |d, r| d.shadow(r))
                     .cursor_pointer()
-                    .text_color(if current || pending {
-                        p.text_hsla()
-                    } else {
-                        p.dim_text_hsla()
-                    })
-                    .child(label)
+                    .text_size(px(13.0 * scale))
+                    .line_height(px(16.0 * scale))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(5.8 * scale))
+                            .flex()
+                            .justify_center()
+                            .whitespace_nowrap()
+                            .text_color(if pending {
+                                p.accent_hsla()
+                            } else {
+                                p.text_hsla()
+                            })
+                            .child(label),
+                    )
                     .when_some(amount, |d, a| {
                         d.child(
                             div()
-                                .text_size(px(10.5 * scale))
-                                .text_color(if current {
-                                    p.accent_hsla()
-                                } else {
-                                    p.dim_text_hsla()
-                                })
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(21.8 * scale))
+                                .flex()
+                                .justify_center()
+                                .text_size(px(11.0 * scale))
+                                .text_color(p.dim_text_hsla())
                                 .child(a),
                         )
                     })
@@ -330,7 +378,17 @@ impl Render for LabMenuView {
                 .opacity(t.clamp(0.0, 1.0))
                 .flex()
                 .flex_col()
-                .when_some(scope, |d, s| d.child(s))
+                .when_some(scope, |d, s| {
+                    d.child(s).child(
+                        div()
+                            .flex_none()
+                            .h(px(1.0))
+                            .mx(px(16.0))
+                            .mt(px(6.0))
+                            .mb(px(6.5))
+                            .bg(p.popover_edge_hsla()),
+                    )
+                })
                 .child(rows)
                 .child(levels),
         );

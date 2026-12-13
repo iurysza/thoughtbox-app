@@ -31,6 +31,29 @@ fn menu_rows_and_levels_match_original() {
 }
 
 #[test]
+fn guide_card_sections_match_original() {
+    let sections = guide_sections();
+    let titles: Vec<_> = sections.iter().map(|(t, _)| *t).collect();
+    assert_eq!(titles, ["Proofread", "Mark", "Trim"]);
+    assert_eq!(sections[0].1[0].0, "Fix punctuation and typos");
+    assert_eq!(
+        sections[0].1[0].1,
+        "Catches misspellings, repeated words, and punctuation slips. Review each fix before applying."
+    );
+    assert_eq!(sections[1].1.len(), 5);
+    assert_eq!(
+        sections[1].1[4].1,
+        "Flags softeners and padding that add no meaning."
+    );
+    assert_eq!(sections[2].1[0].0, "Slight trim to Cut in half");
+    assert_eq!(sections[2].1[0].1, TRIMS_ABOUT);
+    assert_eq!(
+        GUIDE_CALLOUT,
+        "Never rewrites your prose. Marks and trims only; typo fixes ask first."
+    );
+}
+
+#[test]
 fn menu_rows_and_levels_wrap() {
     let mut m = LabMenu::open(0, MenuScope::NoSelection, 0..0);
     m.move_row(-1);

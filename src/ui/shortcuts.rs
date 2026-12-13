@@ -13,7 +13,7 @@ use crate::panels::{PanelAction, PanelCallback, command_group};
 use crate::prefs::{DEFAULT_COMMANDS, Prefs};
 
 /// The system sans the original uses for `--ui` (`-apple-system`).
-const UI_FONT: &str = ".AppleSystemUIFont";
+pub(crate) const UI_FONT: &str = ".AppleSystemUIFont";
 
 /// Commands marked `card: false` in `keys/defaults.ts`; `vim.toggle` is not in `DEFAULTS` at all.
 const CARD_EXCLUDED: &[&str] = &[
@@ -145,64 +145,97 @@ impl Render for Shortcuts {
                 .child(NOTE),
         );
 
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .px(px(18.0))
-            .pt(px(13.0))
-            .pb(px(11.0))
-            .border_b_1()
-            .border_color(pal.card_divider_hsla())
-            .child(
-                div()
-                    .font_family(UI_FONT)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(15.0 * scale))
-                    .line_height(px(15.0 * scale * 1.3))
-                    .text_color(pal.text_hsla())
-                    .child("Keyboard Shortcuts"),
-            )
-            .child(close_button(pal, scale, &p.on_action));
-
-        // Entrance: `scale(0.96)` -> 1 (`popovers.css #card`), zeroed under reduced motion.
-        let grow = self.frame.scale(0.96, cx);
-        let rise = self.frame.offset(4.0, cx);
-        let card = div()
-            .relative()
-            .mt(px(rise))
-            .w(px(width * grow))
-            .max_h(px(max_h))
-            .rounded(px(14.0))
-            .bg(pal.popover_hsla())
-            .border_1()
-            .border_color(pal.popover_edge_hsla())
-            .shadow(card_shadow(pal))
-            .overflow_hidden()
-            .text_color(pal.text_hsla())
-            .child(
-                div()
-                    .id("shortcuts-card")
-                    .max_h(px((max_h - 2.0).max(0.0)))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(head)
-                    .child(body),
-            )
-            .child(crate::design::scroll::bar(
-                "shortcuts-scroll",
-                &self.scroll,
-                14.0,
-            ));
-
-        let layer = backdrop_scrim(&p.on_action)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(stop_clicks(card));
-        self.frame.wrap(layer, w, cx)
+        card_shell(
+            CardShell {
+                frame: &self.frame,
+                scroll: &self.scroll,
+                ids: ["shortcuts-card", "shortcuts-close", "shortcuts-scroll"],
+                title: "Keyboard Shortcuts",
+                width,
+                max_h,
+                scale,
+                palette: pal,
+                on_action: &p.on_action,
+            },
+            body,
+            w,
+            cx,
+        )
     }
+}
+
+/// Everything the shared `#card` shell needs besides its body.
+pub(crate) struct CardShell<'a> {
+    pub frame: &'a Frame,
+    pub scroll: &'a ScrollHandle,
+    /// Element ids: `[card, close, scroll]`.
+    pub ids: [&'static str; 3],
+    pub title: &'static str,
+    pub width: f32,
+    pub max_h: f32,
+    pub scale: f32,
+    pub palette: &'a ThemePalette,
+    pub on_action: &'a PanelCallback,
+}
+
+/// `#card`: scrim, centred card, `.card-head` (title + `Esc` keycap), scrolling body,
+/// scale-in entrance and the overlay focus trap. Shared by Keyboard Shortcuts and The Lab guide.
+pub(crate) fn card_shell(s: CardShell<'_>, body: Div, w: &mut Window, cx: &mut App) -> Div {
+    let pal = s.palette;
+    let scale = s.scale;
+    let head = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .px(px(18.0))
+        .pt(px(13.0))
+        .pb(px(11.0))
+        .border_b_1()
+        .border_color(pal.card_divider_hsla())
+        .child(
+            div()
+                .font_family(UI_FONT)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(15.0 * scale))
+                .line_height(px(15.0 * scale * 1.3))
+                .text_color(pal.text_hsla())
+                .child(s.title),
+        )
+        .child(close_button(pal, scale, s.ids[1], s.on_action));
+
+    // Entrance: `scale(0.96)` -> 1 (`popovers.css #card`), zeroed under reduced motion.
+    let grow = s.frame.scale(0.96, cx);
+    let rise = s.frame.offset(4.0, cx);
+    let card = div()
+        .relative()
+        .mt(px(rise))
+        .w(px(s.width * grow))
+        .max_h(px(s.max_h))
+        .rounded(px(14.0))
+        .bg(pal.popover_hsla())
+        .border_1()
+        .border_color(pal.popover_edge_hsla())
+        .shadow(card_shadow(pal))
+        .overflow_hidden()
+        .text_color(pal.text_hsla())
+        .child(
+            div()
+                .id(s.ids[0])
+                .max_h(px((s.max_h - 2.0).max(0.0)))
+                .overflow_y_scroll()
+                .track_scroll(s.scroll)
+                .child(head)
+                .child(body),
+        )
+        .child(crate::design::scroll::bar(s.ids[2], s.scroll, 14.0));
+
+    let layer = backdrop_scrim(s.on_action)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(stop_clicks(card));
+    s.frame.wrap(layer, w, cx)
 }
 
 fn shortcut_row(pal: &ThemePalette, label: &str, keys: &str, scale: f32, divided: bool) -> Div {
@@ -246,11 +279,16 @@ fn shortcut_row(pal: &ThemePalette, label: &str, keys: &str, scale: f32, divided
 }
 
 /// `#card .card-close .kbd`: `Esc` keycap that lights on hover and closes the card.
-fn close_button(pal: &ThemePalette, scale: f32, cb: &PanelCallback) -> Stateful<Div> {
+fn close_button(
+    pal: &ThemePalette,
+    scale: f32,
+    id: &'static str,
+    cb: &PanelCallback,
+) -> Stateful<Div> {
     let (hover_bg, hover_text) = (pal.row_lit_hsla(), pal.text_hsla());
     let cb = Arc::clone(cb);
     div()
-        .id("shortcuts-close")
+        .id(id)
         .flex_none()
         .px(px(7.0))
         .py(px(2.0))

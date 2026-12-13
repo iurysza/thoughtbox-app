@@ -17,8 +17,8 @@ use crate::ui::{
     AlternativesEvent, AlternativesPanel, OverflowEvent, OverflowPanel, ReviewEvent, ReviewPanel,
 };
 use crate::ui::{
-    context_menu::ContextMenu, export::Export, link::Link, overlay::Motion, palette::Palette,
-    share::Share, shortcuts::Shortcuts,
+    context_menu::ContextMenu, export::Export, lab_guide::LabGuide, link::Link, overlay::Motion,
+    palette::Palette, share::Share, shortcuts::Shortcuts,
 };
 use crate::{AppWindow, SharedApp, chrome, prefs, sound, state, storage};
 
@@ -591,6 +591,7 @@ pub(crate) fn build_app_window(
                 });
             }
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
+            Some("lab-guide") => ui.overlay = ActiveOverlay::LabGuide,
             Some("source") => ui.overlay = ActiveOverlay::Source(SourceOverlayState::default()),
             Some("share") => ui.overlay = ActiveOverlay::Share { selected: 0 },
             // The link fixture opens the actual link once the editor has been laid out.
@@ -660,6 +661,7 @@ pub(crate) fn build_app_window(
             settings_focus: cx.focus_handle(),
             palette_view: cx.new(|cx| Palette::new(cx)),
             shortcuts_view: cx.new(|cx| Shortcuts::new(cx)),
+            lab_guide_view: cx.new(|cx| LabGuide::new(cx)),
             export_view: cx.new(|cx| Export::new(cx)),
             share_view: cx.new(|cx| Share::new(cx)),
             link_view: cx.new(|cx| Link::new(cx)),

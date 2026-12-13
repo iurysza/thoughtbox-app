@@ -388,6 +388,8 @@ pub enum ActiveOverlay {
     None,
     Palette(CommandPaletteState),
     Shortcuts,
+    /// The Lab guide card (`cards.open('lab-guide')`).
+    LabGuide,
     Source(SourceOverlayState),
     Share {
         selected: usize,
@@ -409,6 +411,7 @@ impl ActiveOverlay {
             Self::Palette(_) => OverlayKeyPolicy::SwallowExceptNative,
             Self::None
             | Self::Shortcuts
+            | Self::LabGuide
             | Self::Source(_)
             | Self::Share { .. }
             | Self::Link(_)
@@ -421,6 +424,7 @@ impl ActiveOverlay {
             Self::None => "none",
             Self::Palette(_) => "palette",
             Self::Shortcuts => "shortcuts",
+            Self::LabGuide => "lab-guide",
             Self::Source(_) => "source",
             Self::Share { .. } => "share",
             Self::Link(_) => "link",

@@ -31,6 +31,7 @@ use crate::ui::{AlternativesPanel, OverflowPanel, ReviewPanel};
 use crate::ui::{
     context_menu::{self, ContextMenu},
     export::Export,
+    lab_guide::LabGuide,
     link::Link,
     overlay::{Kind, Motion},
     palette::Palette,
@@ -114,6 +115,7 @@ pub struct AppWindow {
     pub(crate) settings_focus: FocusHandle,
     pub(crate) palette_view: Entity<Palette>,
     pub(crate) shortcuts_view: Entity<Shortcuts>,
+    pub(crate) lab_guide_view: Entity<LabGuide>,
     pub(crate) export_view: Entity<Export>,
     pub(crate) share_view: Entity<Share>,
     pub(crate) link_view: Entity<Link>,
@@ -164,6 +166,9 @@ impl Workspace {
             }
             ActiveOverlay::Shortcuts => {
                 Some(-f32::from(self.shortcuts_view.read(cx).scroll.offset().y))
+            }
+            ActiveOverlay::LabGuide => {
+                Some(-f32::from(self.lab_guide_view.read(cx).scroll.offset().y))
             }
             ActiveOverlay::Source(_) => {
                 Some(-f32::from(self.export_view.read(cx).scroll.offset().y))
@@ -287,7 +292,8 @@ impl Workspace {
             #[cfg(feature = "test-support")]
             overlay_motion: OverlayMotion {
                 palette_animating: self.overlay_motion.animating_kind(Kind::Palette, now),
-                card_animating: self.overlay_motion.animating_kind(Kind::Shortcuts, now),
+                card_animating: self.overlay_motion.animating_kind(Kind::Shortcuts, now)
+                    || self.overlay_motion.animating_kind(Kind::LabGuide, now),
                 source_animating: self.overlay_motion.animating_kind(Kind::Source, now),
                 share_animating: self.overlay_motion.animating_kind(Kind::Share, now),
                 link_animating: self.overlay_motion.animating_kind(Kind::Link, now),

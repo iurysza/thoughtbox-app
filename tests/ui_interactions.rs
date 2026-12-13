@@ -1857,6 +1857,33 @@ fn finding2_cmd_k_opens_passive_lab_without_auto_trim_and_esc_closes(cx: &mut Te
     );
 }
 
+/// `lab.ts:568-570`: Return on 'The Lab guide…' opens the guide card (`cards.open('lab-guide')`),
+/// never a status toast; Esc closes it and focus goes back to the editor.
+#[gpui::test]
+fn lab_guide_row_opens_guide_card_and_esc_closes(cx: &mut TestAppContext) {
+    let body = "# Notes\n\nThe best ideas show up on long runs, not at the desk.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    vcx.simulate_keystrokes("cmd-k");
+    assert!(snap(&mut vcx, handle).lab_menu.is_some());
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.overlay, ActiveOverlay::LabGuide);
+    assert!(opened.lab_menu.is_none(), "the menu closes under the card");
+    assert!(!opened.lab.is_open(), "the guide must not start a pass");
+    assert_eq!(
+        opened.status_message, None,
+        "the guide is a card, not a status toast"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.overlay, ActiveOverlay::None);
+    assert_eq!(closed.focus, FocusTarget::Editor);
+}
+
 /// Finding #5 (`slice1-findings.md` — `s5/01`, `s5/02`): typing `Quick **bold** check `
 /// mid-word leaves `**bold**` as literal asterisks (matching Original Thoughtbox) AND a
 /// single `Cmd+Z` reverts the entire typed burst back to the original document.

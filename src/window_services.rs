@@ -278,6 +278,7 @@ impl AppWindow {
             Some(Kind::Palette) => self.palette_field.read(cx).focus_handle(),
             Some(Kind::Link) => self.link_field.read(cx).focus_handle(),
             Some(Kind::Shortcuts) => self.shortcuts_view.read(cx).frame.focus.clone(),
+            Some(Kind::LabGuide) => self.lab_guide_view.read(cx).frame.focus.clone(),
             Some(Kind::Source) => self.export_view.read(cx).frame.focus.clone(),
             Some(Kind::Share) => self.share_view.read(cx).frame.focus.clone(),
             // Context-menu keys are routed in window capture so the remainder of the

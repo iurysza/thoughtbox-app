@@ -105,12 +105,15 @@ impl AppWindow {
         let scope = menu.scope.chosen_range();
         self.close_lab_menu(w, cx);
         match choice {
+            // `cards.open('lab-guide')`: the guide card, focus returns to the editor on close.
             MenuChoice::Guide => {
-                self.message = format!(
-                    "{}: proofread, mark and trim. {}",
-                    crate::lab::GUIDE_LABEL,
-                    "Never rewrites your prose. Marks and trims only; typo fixes ask first."
-                );
+                self.lab_guide_view.update(cx, |view, _| {
+                    view.scroll.set_offset(point(px(0.0), px(0.0)));
+                });
+                let fx = self
+                    .ui
+                    .open_overlay(crate::state::ActiveOverlay::LabGuide, FocusTarget::Editor);
+                self.apply_effects(fx, w, cx);
             }
             // "Original" puts an active trim away without asking the model again.
             MenuChoice::Original => {
@@ -430,8 +433,10 @@ impl AppWindow {
         let menu = self.ui.lab_menu.clone();
         let model = LabCardModel::from_phase(&self.ui.lab);
         let prefs = self.prefs.clone();
-        self.lab_menu_view
-            .update(cx, |v, cx| v.sync(menu.as_ref(), &prefs, &palette, cx));
+        let instant = self.app.is_smoke;
+        self.lab_menu_view.update(cx, |v, cx| {
+            v.sync(menu.as_ref(), &prefs, &palette, instant, cx)
+        });
         self.lab_card_view
             .update(cx, |v, cx| v.sync(model, &prefs, &palette, cx));
     }

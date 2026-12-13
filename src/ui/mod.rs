@@ -7,6 +7,7 @@ pub mod alternatives;
 pub(crate) mod context_menu;
 pub(crate) mod export;
 pub mod lab;
+pub(crate) mod lab_guide;
 pub(crate) mod link;
 pub mod overflow;
 pub(crate) mod overlay;

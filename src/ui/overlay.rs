@@ -60,6 +60,7 @@ use crate::design::motion;
 pub(crate) enum Kind {
     Palette,
     Shortcuts,
+    LabGuide,
     Source,
     Share,
     Link,
@@ -73,6 +74,7 @@ impl Kind {
             None => return Option::None,
             Palette(_) => Self::Palette,
             Shortcuts => Self::Shortcuts,
+            LabGuide => Self::LabGuide,
             Source(_) => Self::Source,
             Share { .. } => Self::Share,
             Link(_) => Self::Link,
@@ -83,7 +85,9 @@ impl Kind {
     fn timing(self) -> (Duration, Duration) {
         match self {
             Self::Palette => (motion::OVERLAY_PALETTE_IN, Duration::ZERO),
-            Self::Shortcuts | Self::Source => (motion::OVERLAY_CARD_IN, Duration::ZERO),
+            Self::Shortcuts | Self::LabGuide | Self::Source => {
+                (motion::OVERLAY_CARD_IN, Duration::ZERO)
+            }
             Self::Share => (motion::OVERLAY_SHARE_IN, motion::OVERLAY_SHARE_OUT),
             Self::Link => (motion::OVERLAY_LINK_IN, motion::OVERLAY_LINK_OUT),
             Self::Context => (motion::OVERLAY_MENU_IN, Duration::ZERO),
@@ -172,7 +176,7 @@ impl Frame {
         let opacity_ratio = match context {
             "ContextMenu" => 120.0 / 140.0,
             "Palette" => 130.0 / 150.0,
-            "Shortcuts" | "Export" => 150.0 / 180.0,
+            "Shortcuts" | "LabGuide" | "Export" => 150.0 / 180.0,
             "Share" => 130.0 / 160.0,
             "Link" => 120.0 / 150.0,
             _ => 0.85,

@@ -17,6 +17,32 @@ pub const LAB_MIN_WORDS: usize = studio::SCOPED_LAB_MIN_WORDS;
 pub const GUIDE_LABEL: &str = "The Lab guide…";
 /// Note shown beside the guide row.
 pub const GUIDE_NOTE: &str = "Overview";
+/// The guide card's Trim entry (`TRIMS_ABOUT`, `lab.ts:197`).
+pub const TRIMS_ABOUT: &str = "Fades passages to cut roughly 10%, 20%, 30%, or 50%. Click faded text to revive, or Ghost all to apply.";
+/// The guide card's closing callout (`GUIDE_NOTE`, `lab.ts:198`).
+pub const GUIDE_CALLOUT: &str =
+    "Never rewrites your prose. Marks and trims only; typo fixes ask first.";
+
+/// The guide card's sections in order: `(title, [(label, about)])` (`lab.ts:573-615`).
+pub fn guide_sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
+    let ideas = |marks: bool| {
+        LabKind::IDEAS
+            .into_iter()
+            .filter(|k| (k.family() == LabFamily::Marks) == marks)
+            .map(|k| (k.label().to_string(), k.about()))
+            .collect()
+    };
+    let trims = format!(
+        "{} to {}",
+        TrimLevel::Slight.label(),
+        TrimLevel::Half.label()
+    );
+    vec![
+        ("Proofread", ideas(false)),
+        ("Mark", ideas(true)),
+        ("Trim", vec![(trims, TRIMS_ABOUT)]),
+    ]
+}
 
 /// Trim strength (`web/src/ai/prompts.ts` `TRIM_LEVELS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -128,6 +154,21 @@ impl LabKind {
             Self::Weak | Self::Long | Self::Convoluted | Self::Tone | Self::Filler => {
                 LabFamily::Marks
             }
+        }
+    }
+
+    /// The idea's line in The Lab guide card (`IDEAS[].about`, `lab.ts:187-194`).
+    pub const fn about(self) -> &'static str {
+        match self {
+            Self::Typos => {
+                "Catches misspellings, repeated words, and punctuation slips. Review each fix before applying."
+            }
+            Self::Weak => "Flags low-value or repetitive sentences.",
+            Self::Long => "Flags dense sentences where readers may lose the thread.",
+            Self::Convoluted => "Flags tangled phrasing that hides a simple point.",
+            Self::Tone => "Flags words stiffer or more casual than the surrounding text.",
+            Self::Filler => "Flags softeners and padding that add no meaning.",
+            Self::Trim(_) => TRIMS_ABOUT,
         }
     }
 

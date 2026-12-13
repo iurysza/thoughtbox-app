@@ -709,6 +709,7 @@ impl AppWindow {
         use crate::ui::{
             context_menu::ContextMenuProps,
             export::ExportProps,
+            lab_guide::LabGuideProps,
             link::LinkProps,
             overlay::{KeyHandler, Kind},
             palette::PaletteProps,
@@ -792,6 +793,18 @@ impl AppWindow {
                     cx.notify();
                 });
                 self.shortcuts_view.clone().into_any_element()
+            }
+            ActiveOverlay::LabGuide => {
+                self.lab_guide_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(LabGuideProps {
+                        palette,
+                        prefs,
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.lab_guide_view.clone().into_any_element()
             }
             ActiveOverlay::Source(st) => {
                 self.export_view.update(cx, |view, cx| {
