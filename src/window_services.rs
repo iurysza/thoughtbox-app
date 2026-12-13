@@ -413,6 +413,20 @@ impl AppWindow {
         let next_bed = next.scan_sound.resolve(next.scan_style);
         let was_sound = self.prefs.sound;
         self.prefs = next.clone();
+        let now = cx.background_executor().now();
+        let fallback_origin = if self.ui.overlay.is_open() {
+            crate::theme_transition::PALETTE_ORIGIN_UV
+        } else {
+            crate::theme_transition::DEFAULT_ORIGIN_UV
+        };
+        self.theme_transition.sync_prefs(
+            next,
+            true,
+            fallback_origin,
+            cx.reduce_motion(),
+            self.app.is_smoke,
+            now,
+        );
         self.app
             .effects
             .sync_sound_enabled(&mut self.sound, next.sound);
@@ -425,7 +439,6 @@ impl AppWindow {
                 self.app.effects.start_scan_bed(&self.prefs, &self.sound);
             }
         }
-        let now = cx.background_executor().now();
         self.linkedin.sync_enabled(next.linkedin_joke, now);
         if vim_changed || highlight_changed || blink_changed || visual_changed {
             self.editor.update(cx, |ed, cx| {

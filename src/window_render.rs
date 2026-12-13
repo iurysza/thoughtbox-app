@@ -69,6 +69,23 @@ impl AppWindow {
 
 impl Render for AppWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        let fallback_origin = if self.ui.overlay.is_open() {
+            crate::theme_transition::PALETTE_ORIGIN_UV
+        } else {
+            crate::theme_transition::DEFAULT_ORIGIN_UV
+        };
+        self.theme_transition.sync_prefs(
+            &self.prefs,
+            true,
+            fallback_origin,
+            cx.reduce_motion(),
+            self.app.is_smoke,
+            now,
+        );
+        // Capture any previous-frame theme snapshot BEFORE updating translucency appearance,
+        // so opaque <-> translucent switches preserve the prior frame's exact alpha channel.
+        let theme_iris_frame = self.theme_transition.prepare_frame(w, now);
         if self.applied_translucency != self.prefs.translucent {
             self.applied_translucency = self.prefs.translucent;
             w.set_background_appearance(if self.prefs.translucent {
@@ -77,7 +94,6 @@ impl Render for AppWindow {
                 WindowBackgroundAppearance::Opaque
             });
         }
-        let now = cx.background_executor().now();
         self.explosions.prune(now);
         let (reviews, active_review_id) = self.pull_workspace_reviews(cx);
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
@@ -103,6 +119,7 @@ impl Render for AppWindow {
                 || self.tooltip.is_animating(now)
                 || self.linkedin.is_animating(now)
                 || self.explosions.is_active(now)
+                || self.theme_transition.is_animating(now)
                 || self.editor.read(cx).is_lab_scan_animating()
                 || self.editor.read(cx).is_yank_flash_animating(now)
                 || self.editor.read(cx).is_smooth_scroll_animating(now)
@@ -770,6 +787,11 @@ impl Render for AppWindow {
         if self.explosions.is_active(now) {
             let frame = self.explosions.sample_frame(now);
             root = root.child(crate::fx_explosion::overlay_view(frame));
+        }
+
+        // LAYER 5 (post-process): Native Metal Radial Iris Bloom theme transition (0 cost when idle).
+        if let Some(frame) = theme_iris_frame {
+            root = root.child(crate::theme_transition::overlay_view(frame));
         }
 
         root

@@ -250,3 +250,152 @@ fn smoke_ghosted_heading_visibly_fades_tracked_glyphs() {
         "expected partially ghosted H2 to still keep bright unghosted words >= 120, got {partial_h2_peak}"
     );
 }
+
+#[test]
+fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("smoke-theme-iris-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mid_png = dir.join("dark-to-light-mid.png");
+    let settled_png = dir.join("settled.png");
+    let glass_png = dir.join("translucent-mid.png");
+    for p in [&mid_png, &settled_png, &glass_png] {
+        let _ = std::fs::remove_file(p);
+    }
+
+    let luma = |px: [u8; 4]| -> f32 {
+        0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2])
+    };
+
+    // 1. Mid-transition: Write On Dark -> Write On Light at t = 0.42 from picker origin (0.5, 0.30).
+    let status = Command::new(APP)
+        .args([
+            "--edit",
+            "--no-caret",
+            "--size",
+            "960x640",
+            "--theme",
+            "write-on-light",
+            "--theme-transition-from",
+            "write-on",
+            "--theme-transition-preview",
+            "0.42",
+            "--smoke",
+        ])
+        .arg(&mid_png)
+        .status()
+        .expect("spawn theme iris mid smoke");
+    assert!(
+        status.success(),
+        "theme iris mid smoke exited with {status}"
+    );
+
+    let mid_img = image::open(&mid_png).expect("mid PNG decodes").to_rgba8();
+    let (w, h) = mid_img.dimensions();
+    // Sample clear background margins near origin (top-center above prose), mid-band (left margin),
+    // and far bottom-left corner (clear of chrome).
+    let near_origin = mid_img.get_pixel(w / 2, (h as f32 * 0.14) as u32).0;
+    let mid_margin = mid_img
+        .get_pixel((w as f32 * 0.08) as u32, (h as f32 * 0.58) as u32)
+        .0;
+    let far_corner = mid_img
+        .get_pixel((w as f32 * 0.02) as u32, (h as f32 * 0.96) as u32)
+        .0;
+
+    let l_near = luma(near_origin);
+    let l_mid = luma(mid_margin);
+    let l_far = luma(far_corner);
+    assert!(
+        l_near > 200.0,
+        "expected bright Write On Light near iris origin, got {near_origin:?} (luma={l_near:.1})"
+    );
+    assert!(
+        l_far < 70.0,
+        "expected dark Write On near far corner at t=0.42, got {far_corner:?} (luma={l_far:.1})"
+    );
+    assert!(
+        l_mid > l_far + 20.0 && l_mid < l_near - 20.0,
+        "expected soft feathered mid-wave between corner and origin: near={l_near:.1} mid={l_mid:.1} far={l_far:.1}"
+    );
+
+    // 2. Settled (t = 1.0): crisp Write On Light everywhere, zero leftover halo or dark tint.
+    let status = Command::new(APP)
+        .args([
+            "--edit",
+            "--no-caret",
+            "--size",
+            "960x640",
+            "--theme",
+            "write-on-light",
+            "--theme-transition-from",
+            "write-on",
+            "--theme-transition-preview",
+            "1.0",
+            "--smoke",
+        ])
+        .arg(&settled_png)
+        .status()
+        .expect("spawn theme iris settled smoke");
+    assert!(
+        status.success(),
+        "theme iris settled smoke exited with {status}"
+    );
+    let settled_img = image::open(&settled_png)
+        .expect("settled PNG decodes")
+        .to_rgba8();
+    let s_near = settled_img.get_pixel(w / 2, (h as f32 * 0.14) as u32).0;
+    let s_far = settled_img
+        .get_pixel((w as f32 * 0.02) as u32, (h as f32 * 0.96) as u32)
+        .0;
+    let expected_bg = [0xf6u8, 0xf1, 0xea, 0xff];
+    for (label, px) in [("origin", s_near), ("far_corner", s_far)] {
+        let diff = (0..4)
+            .map(|c| px[c].abs_diff(expected_bg[c]))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            diff <= 2,
+            "expected crisp settled Write On Light {expected_bg:?} at {label}, got {px:?}"
+        );
+    }
+
+    // 3. Translucent frosted-glass mid-transition preserves valid premultiplied alpha.
+    let status = Command::new(APP)
+        .args([
+            "--edit",
+            "--no-caret",
+            "--translucent",
+            "--size",
+            "960x640",
+            "--theme",
+            "write-on-light",
+            "--theme-transition-from",
+            "write-on",
+            "--theme-transition-preview",
+            "0.42",
+            "--smoke",
+        ])
+        .arg(&glass_png)
+        .status()
+        .expect("spawn theme iris translucent smoke");
+    assert!(
+        status.success(),
+        "theme iris translucent smoke exited with {status}"
+    );
+    let glass_img = image::open(&glass_png)
+        .expect("translucent mid PNG decodes")
+        .to_rgba8();
+    let g_near = glass_img.get_pixel(w / 2, (h as f32 * 0.14) as u32).0;
+    let g_far = glass_img
+        .get_pixel((w as f32 * 0.02) as u32, (h as f32 * 0.96) as u32)
+        .0;
+    assert!(
+        g_near[3] >= 120 && g_near[3] < 250 && g_far[3] >= 120 && g_far[3] < 250,
+        "expected translucent alpha in 120..250 across iris wave, got near={g_near:?} far={g_far:?}"
+    );
+    assert!(
+        luma(g_near) > luma(g_far) + 80.0,
+        "expected bright translucent light iris near origin vs dark far corner: near={g_near:?} far={g_far:?}"
+    );
+}

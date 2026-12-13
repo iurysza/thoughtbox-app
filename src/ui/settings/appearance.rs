@@ -492,7 +492,10 @@ fn theme_tile(
                 .child(theme.name),
         )
         .when(chosen, |d| d.child(check_icon(look.text)))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        .on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+            let origin =
+                crate::theme_transition::normalize_origin(ev.position(), w.viewport_size());
+            this.set_theme_transition_origin(origin);
             let theme = theme_by_id(id);
             this.change(cx, |p| match theme.kind {
                 ThemeKind::Light => p.light_theme = id.to_string(),

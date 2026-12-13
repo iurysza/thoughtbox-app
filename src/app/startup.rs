@@ -122,6 +122,9 @@ pub(super) struct LaunchOptions {
     pub sound_on: bool,
     pub scroll_y: Option<f32>,
     pub sidebar_scroll_y: Option<f32>,
+    pub theme_transition_preview: Option<f32>,
+    pub theme_transition_from: Option<String>,
+    pub theme_transition_origin: Option<[f32; 2]>,
 }
 
 impl Default for LaunchOptions {
@@ -160,8 +163,18 @@ impl Default for LaunchOptions {
             sound_on: false,
             scroll_y: None,
             sidebar_scroll_y: None,
+            theme_transition_preview: None,
+            theme_transition_from: None,
+            theme_transition_origin: None,
         }
     }
+}
+
+fn parse_uv_origin(raw: &str) -> Option<[f32; 2]> {
+    let (x, y) = raw.split_once(',')?;
+    let x = x.parse::<f32>().ok()?;
+    let y = y.parse::<f32>().ok()?;
+    (x.is_finite() && y.is_finite()).then_some([x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)])
 }
 
 fn parse_size(raw: &str) -> Option<(f32, f32)> {
@@ -278,6 +291,21 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--sidebar-scroll" => {
                 opts.sidebar_scroll_y = Some(parse_f32_arg(&mut args, "--sidebar-scroll").max(0.0));
             }
+            "--theme-transition-preview" => {
+                opts.theme_transition_preview =
+                    Some(parse_f32_arg(&mut args, "--theme-transition-preview").clamp(0.0, 1.0));
+            }
+            "--theme-transition-from" => {
+                opts.theme_transition_from = Some(next_arg(&mut args, "--theme-transition-from"));
+            }
+            "--theme-transition-origin" => {
+                let raw = next_arg(&mut args, "--theme-transition-origin");
+                let Some(parsed) = parse_uv_origin(&raw) else {
+                    eprintln!("Invalid --theme-transition-origin X,Y: {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.theme_transition_origin = Some(parsed);
+            }
             other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
             other => {
                 eprintln!("Unknown option: {other}");
@@ -286,6 +314,70 @@ pub(super) fn parse_args() -> LaunchOptions {
         }
     }
     opts
+}
+
+pub(super) struct ThemePreviewConfig {
+    pub target_theme: String,
+    pub progress: f32,
+    pub origin_uv: Option<[f32; 2]>,
+}
+
+pub(super) fn apply_cli_prefs(
+    opts: &LaunchOptions,
+    loaded_prefs: &mut prefs::Prefs,
+    is_smoke: bool,
+) -> Option<ThemePreviewConfig> {
+    if let Some(theme) = &opts.theme {
+        loaded_prefs.set_theme(theme);
+    }
+    let preview = opts.theme_transition_preview.map(|progress| {
+        let target_theme = loaded_prefs.theme.clone();
+        let from = opts
+            .theme_transition_from
+            .as_deref()
+            .unwrap_or_else(|| crate::theme_transition::default_preview_from_theme(&target_theme));
+        loaded_prefs.set_theme(from);
+        ThemePreviewConfig {
+            target_theme,
+            progress,
+            origin_uv: opts.theme_transition_origin,
+        }
+    });
+    if let Some(font) = &opts.font {
+        loaded_prefs.set_font(font);
+    }
+    if let Some(fs) = opts.font_size {
+        loaded_prefs.font_size = prefs::font_size_from(fs);
+    }
+    if let Some(w) = opts.width {
+        loaded_prefs.width = w;
+        loaded_prefs.sanitize();
+    }
+    if let Some(scale) = opts.ui_scale {
+        loaded_prefs.ui_scale = scale;
+        loaded_prefs.sanitize();
+    }
+    if let Some(sw) = opts.sidebar_width {
+        loaded_prefs.sidebar_width = sw;
+        loaded_prefs.sanitize();
+    }
+    if opts.translucent {
+        loaded_prefs.translucent = true;
+    }
+    if opts.highlight_current_line {
+        loaded_prefs.highlight_current_line = true;
+    }
+    if let Some(style) = opts.scan_style {
+        loaded_prefs.scan_style = style;
+    }
+    if opts.vim.is_some() {
+        loaded_prefs.vim_mode = true;
+    }
+    if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
+        // The original exact-capture fixture forces Sound off unless `--sound` is requested.
+        loaded_prefs.sound = opts.sound_on;
+    }
+    preview
 }
 
 pub(crate) struct MetalPrewarm {

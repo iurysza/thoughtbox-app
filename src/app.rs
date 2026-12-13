@@ -761,44 +761,7 @@ pub fn run_cli() {
     }
     startup_trace::mark("prefs_and_keys_loaded");
 
-    if let Some(theme) = &opts.theme {
-        loaded_prefs.set_theme(theme);
-    }
-    if let Some(font) = &opts.font {
-        loaded_prefs.set_font(font);
-    }
-    if let Some(fs) = opts.font_size {
-        loaded_prefs.font_size = prefs::font_size_from(fs);
-    }
-    if let Some(w) = opts.width {
-        loaded_prefs.width = w;
-        loaded_prefs.sanitize();
-    }
-    if let Some(scale) = opts.ui_scale {
-        loaded_prefs.ui_scale = scale;
-        loaded_prefs.sanitize();
-    }
-    if let Some(sw) = opts.sidebar_width {
-        loaded_prefs.sidebar_width = sw;
-        loaded_prefs.sanitize();
-    }
-    if opts.translucent {
-        loaded_prefs.translucent = true;
-    }
-    if opts.highlight_current_line {
-        loaded_prefs.highlight_current_line = true;
-    }
-    if let Some(style) = opts.scan_style {
-        loaded_prefs.scan_style = style;
-    }
-    if opts.vim.is_some() {
-        loaded_prefs.vim_mode = true;
-    }
-
-    if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
-        // The original exact-capture fixture forces Sound off unless `--sound` is requested.
-        loaded_prefs.sound = opts.sound_on;
-    }
+    let theme_preview_target = startup::apply_cli_prefs(&opts, &mut loaded_prefs, is_smoke);
 
     let (store, recovered) = storage::Storage::open(opts.file.clone(), support_dir.clone())
         .unwrap_or_else(|e| {
@@ -1114,6 +1077,15 @@ pub fn run_cli() {
                 })
             {
                 eprintln!("seed scan reveal failed: {err}");
+            }
+            if let Some(preview) = theme_preview_target {
+                crate::theme_transition::seed_smoke_preview(
+                    handle,
+                    &preview.target_theme,
+                    preview.progress,
+                    preview.origin_uv,
+                    cx,
+                );
             }
             if let Err(err) = handle.update(cx, |_, w, cx| match w.render_offscreen(cx) {
                 Ok(img) => {

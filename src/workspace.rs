@@ -164,6 +164,7 @@ pub struct AppWindow {
     pub(crate) _tooltip_timer: Option<gpui::Task<()>>,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
     pub(crate) explosions: crate::fx_explosion::ExplosionFx,
+    pub(crate) theme_transition: crate::theme_transition::ThemeTransitionState,
     pub(crate) sound: sound::Sound,
     pub(crate) tone: sound::ToneSession<String>,
     pub(crate) caret_enabled: bool,
@@ -270,6 +271,7 @@ impl Workspace {
             || self.tooltip.is_animating(now)
             || self.linkedin.is_animating(now)
             || self.explosions.is_active(now)
+            || self.theme_transition.is_animating(now)
             || ed.is_lab_scan_animating()
             || yank_flash_active
             || smooth_scroll_active
@@ -496,6 +498,11 @@ impl AppWindow {
         }
         match kind {
             crate::state::PickerKind::Theme => {
+                let origin = crate::theme_transition::picker_modal_origin(
+                    self.picker_view.read(cx).scroll.bounds(),
+                    w.viewport_size(),
+                );
+                self.theme_transition.set_next_origin(origin);
                 self.prefs.set_theme(&row.id);
                 self.prefs.appearance = match self.prefs.current_theme().kind {
                     crate::prefs::ThemeKind::Light => crate::prefs::Appearance::Light,

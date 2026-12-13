@@ -247,6 +247,7 @@ pub(crate) struct SettingsWindow {
     section: Section,
     scroll: ScrollHandle,
     fade: Tween,
+    theme_transition: crate::theme_transition::ThemeTransitionState,
     _events: [Subscription; 2],
 }
 
@@ -329,6 +330,7 @@ impl SettingsWindow {
             section,
             scroll: ScrollHandle::new(),
             fade: Tween::settled_at(1., cx.background_executor().now()),
+            theme_transition: crate::theme_transition::ThemeTransitionState::new(&prefs),
             _events: [keys, selection],
         }
     }
@@ -408,24 +410,40 @@ impl SettingsWindow {
         self.shared.sync_all_windows(cx.entity_id(), &next, cx);
         cx.notify();
     }
+
+    pub(super) fn set_theme_transition_origin(&mut self, origin_uv: [f32; 2]) {
+        self.theme_transition.set_next_origin(origin_uv);
+    }
 }
 
 impl Render for SettingsWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
         let prefs = self
             .shared
             .prefs
             .lock()
             .map(|prefs| prefs.clone())
             .unwrap_or_default();
+        let reduce_motion = cx.reduce_motion() || (self.shared.is_live() && host_reduce_motion());
+        self.theme_transition.sync_prefs(
+            &prefs,
+            false,
+            crate::theme_transition::SETTINGS_ORIGIN_UV,
+            reduce_motion,
+            self.shared.is_smoke,
+            now,
+        );
+        let theme_iris_frame = self.theme_transition.prepare_frame(w, now);
         let theme = prefs.current_theme();
         design::set_palette(palette_from_theme(theme));
         let look = Look::new(theme);
         self.general.sync_theme(&prefs, look, cx);
         self.ai.sync_theme(&prefs, look, cx);
         self.appearance.sync_theme(&prefs, look, cx);
-        let now = cx.background_executor().now();
-        if self.fade.is_active_at(now) && !cx.reduce_motion() {
+        if (self.fade.is_active_at(now) && !cx.reduce_motion())
+            || (!self.shared.is_smoke && self.theme_transition.is_animating(now))
+        {
             w.request_animation_frame();
         }
         let page = match self.section {
@@ -497,6 +515,7 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(theme_iris_frame.map(crate::theme_transition::overlay_view))
     }
 }
 

@@ -970,6 +970,7 @@ pub(crate) fn build_app_window(
             _tooltip_timer: None,
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
             explosions: crate::fx_explosion::ExplosionFx::new(),
+            theme_transition: crate::theme_transition::ThemeTransitionState::new(&loaded_prefs),
             sound: app.effects.sound_backend(loaded_prefs.sound),
             tone: sound::ToneSession::new(),
             caret_enabled: initial_caret,

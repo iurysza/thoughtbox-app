@@ -28,6 +28,7 @@ mod startup_trace;
 mod storage;
 mod studio;
 mod text_field;
+mod theme_transition;
 mod ui;
 mod updates;
 mod window_commands;
