@@ -2,6 +2,7 @@
 
 mod ai;
 mod appearance;
+mod font_chooser;
 mod general;
 mod icons;
 pub(crate) mod key_file;
@@ -102,9 +103,17 @@ pub(crate) fn open(shared: SharedApp, cx: &mut App) -> gpui::Result<WindowHandle
 pub(crate) fn smoke(
     shared: SharedApp,
     section: Section,
+    scroll_y: f32,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
-    build(shared, section, None, false, cx).map(Into::into)
+    let handle = build(shared, section, None, false, cx)?;
+    if scroll_y > 0.0 {
+        handle.update(cx, |view, _, cx| {
+            view.scroll.set_offset(point(px(0.), px(-scroll_y)));
+            cx.notify();
+        })?;
+    }
+    Ok(handle.into())
 }
 
 fn build(

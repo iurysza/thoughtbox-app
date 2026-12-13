@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use editor::{GroupSpan, Line, LineKind, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
 
+use super::current_line::paint_current_line_highlight;
 use super::keymap as k;
 use super::links::{BlockRunsInput, build_block_runs};
 use super::metrics;
@@ -426,6 +427,7 @@ impl Render for EditorView {
             self.frame_full_doc_scans = self.pending_doc_scans;
             self.pending_doc_scans = 0;
             self.selection_rects_geom.borrow_mut().clear();
+            self.current_line_geom.set(None);
         }
         self.block_selection_geom.set(None);
 
@@ -561,6 +563,8 @@ impl Render for EditorView {
         let doc_lines_list = doc_lines.clone();
         let doc_spans_list = doc_spans.clone();
         let groups_list = groups.clone();
+        let current_line_paint =
+            self.build_current_line_paint(&selection, col_left, col_w, &palette, doc_lines.clone());
         let selection_paint = EditorSelectionPaint {
             selection: selection.clone(),
             linewise: matches!(self.doc.vim_mode(), VimMode::VisualLine),
@@ -1029,6 +1033,7 @@ impl Render for EditorView {
                 canvas(
                     |_, _, _| (),
                     move |b, _, w, _| {
+                        paint_current_line_highlight(&current_line_paint, b, w);
                         paint_editor_selection(&selection_paint, b, w);
                     },
                 )

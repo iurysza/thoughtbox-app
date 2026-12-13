@@ -2,6 +2,7 @@
 //! driving the pure [`editor::Editor`] document model.
 
 pub mod bidi;
+mod current_line;
 pub mod keymap;
 mod lab_hit;
 mod links;

@@ -350,6 +350,7 @@ impl AppWindow {
 
     pub(crate) fn apply_shared_prefs(&mut self, next: &prefs::Prefs, cx: &mut Context<Self>) {
         let vim_changed = self.prefs.vim_mode != next.vim_mode;
+        let highlight_changed = self.prefs.highlight_current_line != next.highlight_current_line;
         let prev_bed = self.prefs.scan_sound.resolve(self.prefs.scan_style);
         let next_bed = next.scan_sound.resolve(next.scan_style);
         let was_sound = self.prefs.sound;
@@ -373,6 +374,8 @@ impl AppWindow {
                 ed.doc_mut().set_vim(next.vim_mode);
                 cx.notify();
             });
+        } else if highlight_changed {
+            self.editor.update(cx, |_, cx| cx.notify());
         }
         self.style_fields(cx);
         self.sync_sidebar_props(cx);

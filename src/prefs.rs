@@ -428,6 +428,8 @@ pub struct Prefs {
     pub translucent: bool,
     /// 0..=100, how much shows through when `translucent`.
     pub translucent_strength: f32,
+    #[serde(default)]
+    pub highlight_current_line: bool,
     pub spell_check: bool,
     pub autocorrect: bool,
     pub smart_quotes: bool,
@@ -471,6 +473,7 @@ impl Default for Prefs {
             vim_wrapped_lines: false,
             translucent: false,
             translucent_strength: DEFAULT_TRANSLUCENCY,
+            highlight_current_line: false,
             spell_check: false,
             autocorrect: false,
             smart_quotes: false,
@@ -1342,7 +1345,22 @@ mod tests {
         assert_eq!(p.theme, "write-on");
         assert_eq!(p.colors(), (0x050a1c, 0xf5d1c0, 0x817cd4));
         assert_eq!(p.line_height(), 36.0);
-        assert!(!p.vim_mode && !p.translucent && !p.spell_check);
+        assert!(!p.vim_mode && !p.translucent && !p.highlight_current_line && !p.spell_check);
+    }
+
+    #[test]
+    fn highlight_current_line_defaults_false_and_round_trips() {
+        assert!(!Prefs::default().highlight_current_line);
+        // Existing prefs.json without the key stays backwards-compatible (defaults to false).
+        assert!(!Prefs::from_json("{}").unwrap().highlight_current_line);
+
+        let p = Prefs {
+            highlight_current_line: true,
+            ..Default::default()
+        };
+        let back = Prefs::from_json(&p.to_json()).unwrap();
+        assert!(back.highlight_current_line);
+        assert_eq!(back, p);
     }
 
     #[test]

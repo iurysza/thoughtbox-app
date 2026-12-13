@@ -251,6 +251,14 @@ pub mod test_support {
         ws.editor.read(cx).cursor_style()
     }
 
+    /// Returns window-space bounds of the active-line highlight band painted in the last frame.
+    pub fn editor_current_line_highlight(
+        ws: &Workspace,
+        cx: &App,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        ws.editor.read(cx).current_line_highlight()
+    }
+
     /// Returns window-space bounds covering document byte `range` in the editor layout cache.
     pub fn editor_text_bounds(
         ws: &Workspace,
@@ -672,6 +680,9 @@ pub fn run_cli() {
     if opts.translucent {
         loaded_prefs.translucent = true;
     }
+    if opts.highlight_current_line {
+        loaded_prefs.highlight_current_line = true;
+    }
     if let Some(style) = opts.scan_style {
         loaded_prefs.scan_style = style;
     }
@@ -807,6 +818,7 @@ pub fn run_cli() {
     let initial_panel = opts.panel;
     let initial_palette_query = opts.palette_query;
     let section = opts.settings_tab.unwrap_or_default();
+    let settings_scroll = opts.settings_scroll;
     let settings_smoke = is_smoke
         && matches!(
             initial_panel.as_deref(),
@@ -851,7 +863,7 @@ pub fn run_cli() {
         metal_prewarm.wait_ready();
         startup_trace::mark("open_window_enter");
         let result = if settings_smoke {
-            settings::smoke(shared_app, section, cx)
+            settings::smoke(shared_app, section, settings_scroll, cx)
         } else {
             cx.open_window(
                 WindowOptions {

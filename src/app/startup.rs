@@ -102,10 +102,12 @@ pub(super) struct LaunchOptions {
     pub ui_scale: Option<f32>,
     pub sidebar_width: Option<f32>,
     pub translucent: bool,
+    pub highlight_current_line: bool,
     pub panel: Option<String>,
     pub palette_query: Option<String>,
     pub select: Option<SmokeSelection>,
     pub settings_tab: Option<Section>,
+    pub settings_scroll: f32,
     pub vim: Option<String>,
     pub lab_mode: Option<String>,
     pub lab_scan: bool,
@@ -135,10 +137,12 @@ impl Default for LaunchOptions {
             ui_scale: None,
             sidebar_width: None,
             translucent: false,
+            highlight_current_line: false,
             panel: None,
             palette_query: None,
             select: None,
             settings_tab: None,
+            settings_scroll: 0.0,
             vim: None,
             lab_mode: None,
             lab_scan: false,
@@ -215,6 +219,7 @@ pub(super) fn parse_args() -> LaunchOptions {
                 opts.sidebar_width = Some(parse_f32_arg(&mut args, "--sidebar-width"));
             }
             "--translucent" => opts.translucent = true,
+            "--highlight-current-line" => opts.highlight_current_line = true,
             "--panel" => opts.panel = Some(next_arg(&mut args, "--panel")),
             "--palette-query" => {
                 opts.palette_query = Some(next_arg(&mut args, "--palette-query"));
@@ -230,6 +235,9 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--settings-tab" => {
                 let raw = next_arg(&mut args, "--settings-tab");
                 opts.settings_tab = Some(Section::from_cli(&raw));
+            }
+            "--settings-scroll" => {
+                opts.settings_scroll = parse_f32_arg(&mut args, "--settings-scroll").max(0.0);
             }
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),

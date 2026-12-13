@@ -285,3 +285,137 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
         "key-topre".to_string()
     )));
 }
+
+#[gpui::test]
+fn highlight_current_line_toggle_persists_and_updates_editor_view(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let sibling = cx
+        .update(|cx| {
+            test_support::open_sibling(
+                editor,
+                "Second draft".to_string(),
+                size(px(1100.), px(720.)),
+                cx,
+            )
+        })
+        .unwrap();
+    let mut editor_ui = VisualTestContext::from_window(editor.into(), cx);
+    // `Editor::decode` places the caret at EOF (off-screen in the 140-paragraph fixture);
+    // move to DocStart so block 0 is visible in the viewport.
+    editor_ui.simulate_keystrokes("cmd-up");
+    editor_ui.run_until_parked();
+
+    // Off by default: neither prefs nor the painted underlay has an active-line band.
+    assert!(
+        !editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .highlight_current_line)
+            .unwrap()
+    );
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_none()
+    );
+
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut settings_ui = VisualTestContext::from_window(settings, cx);
+
+    // Navigate to Appearance and scroll down to the Text card.
+    settings_ui.simulate_keystrokes("down");
+    assert_eq!(snapshot(cx, settings).section, "Appearance");
+    wheel(&mut settings_ui, point(px(540.), px(310.)), -600.);
+
+    // Toggle "Highlight current line" ON.
+    click_control(&mut settings_ui, "appearance-highlight-current-line");
+    editor_ui.run_until_parked();
+
+    for win in [editor, sibling] {
+        assert!(
+            win.update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .highlight_current_line)
+                .unwrap()
+        );
+    }
+    let effects = editor
+        .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
+        .unwrap();
+    assert!(effects.contains(&test_support::OutsideEffect::WritePrefs));
+
+    let band = editor
+        .update(cx, |ws, _, cx| {
+            test_support::editor_current_line_highlight(ws, cx)
+        })
+        .unwrap()
+        .expect("enabling highlight_current_line paints the active-line band in EditorView");
+    assert!(f32::from(band.size.width) > 400.0);
+    assert!(f32::from(band.size.height) >= 12.0);
+
+    // Non-empty selection hides the active-line highlight cleanly.
+    editor_ui.simulate_keystrokes("shift-right");
+    editor_ui.run_until_parked();
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_none()
+    );
+
+    // Collapsing selection restores it.
+    editor_ui.simulate_keystrokes("right");
+    editor_ui.run_until_parked();
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_some()
+    );
+
+    // Entering Read Mode hides it; leaving Read Mode restores it.
+    editor_ui.simulate_keystrokes("ctrl-shift-r");
+    editor_ui.run_until_parked();
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_none()
+    );
+    editor_ui.simulate_keystrokes("ctrl-shift-r");
+    editor_ui.run_until_parked();
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_some()
+    );
+
+    // Toggle "Highlight current line" OFF again.
+    click_control(&mut settings_ui, "appearance-highlight-current-line");
+    editor_ui.run_until_parked();
+    assert!(
+        !editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .highlight_current_line)
+            .unwrap()
+    );
+    assert!(
+        editor
+            .update(cx, |ws, _, cx| test_support::editor_current_line_highlight(
+                ws, cx
+            ))
+            .unwrap()
+            .is_none()
+    );
+}

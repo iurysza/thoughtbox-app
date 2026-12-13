@@ -233,6 +233,8 @@ pub struct EditorView {
     pub(super) render_count: usize,
     #[cfg(feature = "test-support")]
     pub(super) selection_rects_geom: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    #[cfg(feature = "test-support")]
+    pub(super) current_line_geom: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
 }
 
@@ -294,6 +296,8 @@ impl EditorView {
             render_count: 0,
             #[cfg(feature = "test-support")]
             selection_rects_geom: Rc::new(RefCell::new(Vec::new())),
+            #[cfg(feature = "test-support")]
+            current_line_geom: Rc::new(Cell::new(None)),
             block_selection_geom: Rc::new(Cell::new(None)),
         }
     }
@@ -421,6 +425,12 @@ impl EditorView {
     /// blockwise selection, or `None` for word/character pill selections.
     pub fn block_selection(&self) -> Option<BlockSelection> {
         self.block_selection_geom.get()
+    }
+
+    /// Returns the painted active-line highlight band bounds from the most recent frame, if any.
+    #[cfg(feature = "test-support")]
+    pub fn current_line_highlight(&self) -> Option<Bounds<Pixels>> {
+        self.current_line_geom.get()
     }
 
     /// Returns the painted inline selection rectangles from the most recent frame, top to bottom.
