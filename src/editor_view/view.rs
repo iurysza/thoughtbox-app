@@ -10,6 +10,7 @@ use std::time::Instant;
 use editor::{Editor, GroupSpan, Line, Span, VimLayout, VimMode, VisualItem, VisualLine};
 use gpui::{prelude::*, *};
 
+use super::links::HoveredLink;
 use super::text::{LayoutCache, LineBox, hit_test};
 use crate::anim::{CaretBlink, Easing, Tween};
 use crate::control::review::ReviewItem;
@@ -49,6 +50,8 @@ pub enum EditorViewEvent {
     CycleTone { from: String, to: String },
     ClickedWhilePanelOpen,
     ClickedLabPassage { offset: usize },
+    HoveredLinkChanged,
+    OpenLink(String),
 }
 
 /// Edit vs Read-only mode for [`EditorView`].
@@ -249,7 +252,7 @@ pub struct EditorView {
     /// converted to content coordinates even after `scroll_by` calls between frames.
     pub(super) painted_scroll_y: f32,
     pub(super) hover: Option<usize>,
-    pub(super) hover_link: bool,
+    pub(super) hovered_link: Option<HoveredLink>,
     pub(super) marked: Option<Range<usize>>,
     pub(super) blink: CaretBlink,
     pub(super) blink_task: Option<Task<()>>,
@@ -350,7 +353,7 @@ impl EditorView {
             pending_reveal: false,
             painted_scroll_y: 0.0,
             hover: None,
-            hover_link: false,
+            hovered_link: None,
             marked: None,
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
@@ -756,7 +759,7 @@ impl EditorView {
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
-        self.hover_link = false;
+        self.hovered_link = None;
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
         self.reveal_caret();
@@ -962,7 +965,7 @@ impl EditorView {
                 ))
         {
             self.hover = None;
-            self.hover_link = false;
+            self.hovered_link = None;
             cx.emit(EditorViewEvent::InvokeCommand(command));
             w.prevent_default();
             cx.stop_propagation();
@@ -998,7 +1001,7 @@ impl EditorView {
                 self.blink.reset_at(cx.background_executor().now());
                 self.reveal_caret();
                 self.hover = None;
-                self.hover_link = false;
+                self.hovered_link = None;
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -1072,7 +1075,7 @@ impl EntityInputHandler for EditorView {
             self.anchor = None;
             self.at_row_end = false;
             self.hover = None;
-            self.hover_link = false;
+            self.hovered_link = None;
             self.blink.reset_at(cx.background_executor().now());
             self.sync_list_len();
             self.reveal_caret();
@@ -1104,7 +1107,7 @@ impl EntityInputHandler for EditorView {
         self.anchor = None;
         self.at_row_end = false;
         self.hover = None;
-        self.hover_link = false;
+        self.clear_hovered_link(cx);
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
         self.reveal_caret();

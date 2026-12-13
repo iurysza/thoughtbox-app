@@ -6,7 +6,7 @@
 
 pub use crate::chrome_fx::{
     ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, count_document_and_selection,
-    tooltip_view,
+    link_tooltip_view, tooltip_view,
 };
 use crate::state::{LabPhase, RightDrawer};
 use gpui::{

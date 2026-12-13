@@ -4,7 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Div, Pixels, Point, Size, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, Bounds, BoxShadow, Div, FontWeight, Pixels, Point, Size, Styled, div, point,
+    prelude::*, px,
+};
 
 use crate::anim::{Easing, TOOLTIP_FADE, Tween};
 use crate::chrome::{
@@ -12,7 +15,7 @@ use crate::chrome::{
     ICON_SQUARE_SIZE, ICON_WIDE_HEIGHT, ICON_WIDE_WIDTH, LAB_BOTTOM, LAB_CENTER_OFFSET_X,
     LAB_HEIGHT, LAB_WIDTH, LINKEDIN_DEFAULT_CENTER_X, LINKEDIN_DEFAULT_UP, MONO_FONT, OPEN_LEFT,
     OVERFLOW_RIGHT, REVIEW_RIGHT, SAVE_LEFT, SHARE_LEFT, SHORTCUTS_RIGHT, SHORTCUTS_TOP,
-    ThemePalette, WORDCOUNT_LEFT, WORDCOUNT_TOP, hsla_hex,
+    TITLEBAR_HEIGHT, ThemePalette, WORDCOUNT_LEFT, WORDCOUNT_TOP, hsla_hex, hsla_hex_alpha,
 };
 use crate::prefs::Keybindings;
 
@@ -626,6 +629,117 @@ pub fn tooltip_view(
             .text_color(color.opacity(tip.alpha))
             .child(tip.text.clone())
     }
+}
+
+/// Floating inline-link URL tooltip (`web/src/features/links.ts:329`), anchored cleanly above
+/// (or below if near the top edge) the hovered link's glyph rectangle.
+///
+/// Renders the formatted URL in `MONO_FONT` paired with a crisp SF Pro (`UI_FONT`) `· ⌘Click`
+/// affordance. Uses no `.occlude()` or cursor override so it never steals hover or clicks.
+pub fn link_tooltip_view(
+    href: &str,
+    anchor: Bounds<Pixels>,
+    viewport: Size<Pixels>,
+    palette: &ThemePalette,
+    ui_scale: f32,
+) -> Option<AnyElement> {
+    let scale = if ui_scale.is_finite() && ui_scale > 0.0 {
+        ui_scale
+    } else {
+        1.0
+    };
+    let vw = f32::from(viewport.width);
+    let vh = f32::from(viewport.height);
+    let top_limit = TITLEBAR_HEIGHT + 8.0;
+    let bottom_limit = vh - 16.0;
+    let a_top = f32::from(anchor.origin.y);
+    let a_bottom = f32::from(anchor.bottom());
+    if a_bottom < top_limit || a_top > bottom_limit {
+        return None;
+    }
+
+    let display = crate::editor_view::display_href(href, crate::editor_view::DISPLAY_HREF_MAX_LEN);
+    let font_size = 11.5 * scale;
+    let line_height = (15.5 * scale).ceil();
+    let pad_x = 9.5 * scale;
+    let pad_y = 4.5 * scale;
+    let gap = 7.0;
+
+    let max_w = (vw - 16.0).max(120.0);
+    let url_w = display.chars().count() as f32 * (font_size * 0.62);
+    let hint_w = 56.0 * scale;
+    let est_w = (url_w + hint_w + pad_x * 2.0 + 12.0).min(max_w);
+    let est_h = line_height + pad_y * 2.0 + 2.0;
+
+    let center_x = f32::from(anchor.origin.x + anchor.size.width * 0.5);
+    let left = (center_x - est_w * 0.5).clamp(8.0, (vw - 8.0 - est_w).max(8.0));
+    let place_above = a_top - gap - est_h >= top_limit;
+
+    let url_fg = hsla_hex_alpha(palette.text, 0.88);
+    let dot_fg = hsla_hex_alpha(palette.text, 0.34);
+    let hint_fg = hsla_hex_alpha(palette.text, 0.56);
+
+    let mut pill = div()
+        .debug_selector(|| "link-hover-tip".into())
+        .absolute()
+        .left(px(left))
+        .max_w(px(max_w))
+        .px(px(pad_x))
+        .py(px(pad_y))
+        .rounded(px(6.5))
+        .border_1()
+        .border_color(palette.popover_edge_hsla())
+        .bg(palette.popover_hsla())
+        .shadow(vec![BoxShadow {
+            color: palette.shadow_hsla(),
+            offset: point(px(0.0), px(5.0)),
+            blur_radius: px(14.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .flex()
+        .items_center()
+        .gap(px(5.5))
+        .whitespace_nowrap()
+        .child(
+            div()
+                .font_family(MONO_FONT)
+                .text_size(px(font_size))
+                .line_height(px(line_height))
+                .text_color(url_fg)
+                .whitespace_nowrap()
+                .child(display),
+        )
+        .child(
+            div()
+                .font_family(crate::design::keycap::UI_FONT)
+                .text_size(px(font_size))
+                .line_height(px(line_height))
+                .text_color(dot_fg)
+                .child("\u{00b7}"),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(1.5))
+                .font_family(crate::design::keycap::UI_FONT)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(font_size))
+                .line_height(px(line_height))
+                .text_color(hint_fg)
+                .whitespace_nowrap()
+                .child("\u{2318}")
+                .child("Click"),
+        );
+
+    if place_above {
+        pill = pill.bottom(px((vh - a_top + gap).max(8.0)));
+    } else {
+        let top = (a_bottom + gap).min((bottom_limit - est_h).max(top_limit));
+        pill = pill.top(px(top));
+    }
+    Some(pill.into_any_element())
 }
 
 #[cfg(test)]

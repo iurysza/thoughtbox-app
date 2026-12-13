@@ -185,6 +185,10 @@ pub(crate) fn build_app_window(
                 EditorViewEvent::ContextMenu { position } => {
                     win.open_context_menu_at(*position, w, cx);
                 }
+                EditorViewEvent::HoveredLinkChanged => {}
+                EditorViewEvent::OpenLink(href) => {
+                    win.app.effects.open_url(href, cx);
+                }
             }
             cx.notify();
         });
@@ -677,6 +681,21 @@ pub(crate) fn build_app_window(
                 if let Some(window) = win.upgrade() {
                     window.update(cx, |this, cx| {
                         this.run_command("link", w, cx);
+                    });
+                }
+            });
+        }
+        if initial_panel.as_deref() == Some("link-hover") {
+            let win = cx.entity().downgrade();
+            w.on_next_frame(move |_, cx| {
+                if let Some(window) = win.upgrade() {
+                    window.update(cx, |this, cx| {
+                        this.editor.update(cx, |ed, cx| {
+                            if ed.hover_first_link() {
+                                cx.notify();
+                            }
+                        });
+                        cx.notify();
                     });
                 }
             });

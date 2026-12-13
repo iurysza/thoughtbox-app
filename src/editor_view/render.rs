@@ -461,6 +461,9 @@ impl Render for EditorView {
         let cached_doc = self.ensure_doc_cache();
         let (doc_lines, doc_spans, groups) =
             (cached_doc.lines, cached_doc.spans, cached_doc.groups);
+        if self.is_scroll_stale() {
+            self.hovered_link = None;
+        }
         self.cache.borrow_mut().clear();
         #[cfg(feature = "test-support")]
         {
@@ -635,10 +638,19 @@ impl Render for EditorView {
         let translucent = self.opts.prefs.translucent;
 
         div()
+            .id("editor-view")
             .relative()
             .size_full()
             .track_focus(&self.focus)
             .key_context(key_ctx)
+            .on_hover(cx.listener(|this, &hovered: &bool, _, cx| {
+                if !hovered {
+                    this.clear_hovered_link(cx);
+                }
+            }))
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                this.clear_hovered_link(cx);
+            }))
             .on_key_down(cx.listener(Self::handle_key_down))
             // Focus-scoped GPUI actions (ONLY fire when EditorView has focus!).
             .on_action(cx.listener(|this, _: &k::MoveLeft, _, cx| {
@@ -756,11 +768,13 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &k::PageUp, w, cx| {
                 let h = w.viewport_size().height * 0.75;
                 this.list.scroll_by(h);
+                this.clear_hovered_link(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &k::PageDown, w, cx| {
                 let h = w.viewport_size().height * 0.75;
                 this.list.scroll_by(-h);
+                this.clear_hovered_link(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &k::Backspace, _, cx| {
@@ -899,6 +913,7 @@ impl Render for EditorView {
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     // macOS Control+Click is a secondary click: open the context menu.
                     if e.modifiers.control && !e.modifiers.platform {
+                        this.clear_hovered_link(cx);
                         if this.prepare_context_menu_at(e.position, w, cx) {
                             cx.emit(EditorViewEvent::ContextMenu {
                                 position: e.position,
@@ -907,6 +922,18 @@ impl Render for EditorView {
                         }
                         return;
                     }
+                    // macOS Cmd+Click on an inline link opens it in the default browser
+                    // without starting a drag or clobbering the caret/selection.
+                    if e.modifiers.platform
+                        && !e.modifiers.control
+                        && let Some(link) = this.hit_link_at(e.position)
+                    {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        cx.emit(EditorViewEvent::OpenLink(link.href));
+                        return;
+                    }
+                    this.clear_hovered_link(cx);
                     this.focus.focus(w, cx);
                     this.drag_moved = false;
                     this.blink.reset_at(cx.background_executor().now());
@@ -969,6 +996,7 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    this.clear_hovered_link(cx);
                     if this.prepare_context_menu_at(e.position, w, cx) {
                         cx.emit(EditorViewEvent::ContextMenu {
                             position: e.position,
@@ -980,17 +1008,22 @@ impl Render for EditorView {
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 if e.dragging() {
                     this.drag_moved = true;
-                    this.hover_link = false;
+                    this.clear_hovered_link(cx);
                     this.block_sel_anim
                         .set_settled_at(1.0, cx.background_executor().now());
                     this.update_drag_autoscroll(e.position, w, cx);
                     this.apply_drag_at(e.position, cx);
                 } else {
                     let (i, _) = this.hit_doc(e.position);
-                    let on_link = this.is_point_on_link(e.position);
-                    if this.hover != Some(i) || this.hover_link != on_link {
+                    let hit_link = this.hit_link_at(e.position);
+                    let hover_changed = this.hover != Some(i);
+                    let link_changed = this.hovered_link != hit_link;
+                    if hover_changed || link_changed {
                         this.hover = Some(i);
-                        this.hover_link = on_link;
+                        this.hovered_link = hit_link;
+                        if link_changed {
+                            cx.emit(EditorViewEvent::HoveredLinkChanged);
+                        }
                         cx.notify();
                     }
                 }

@@ -119,8 +119,12 @@ impl Render for AppWindow {
             },
         };
         let is_smoke = self.app.is_smoke;
+        let suppress_link_hover = self.ui.overlay.is_open() || self.ui.lab_menu.is_some();
         self.editor.update(cx, |ed, cx| {
             ed.set_options_silent(opts);
+            if suppress_link_hover {
+                ed.clear_hovered_link_silent();
+            }
             if !is_smoke && ed.is_lab_scan_animating() {
                 cx.notify();
             }
@@ -671,6 +675,20 @@ impl Render for AppWindow {
             ));
         }
 
+        // Floating inline link URL tooltip (visible in Edit Mode and Read Mode, suppressed
+        // whenever an overlay/menu is open or the editor is dragging/scrolling).
+        if let Some(link) = self.active_link_tip(cx)
+            && let Some(tip) = chrome::link_tooltip_view(
+                &link.href,
+                link.bounds,
+                viewport,
+                &palette,
+                self.prefs.ui_scale,
+            )
+        {
+            root = root.child(tip);
+        }
+
         // LAYER 3 (z-30): Lab reason tooltip, Lab pass card and passive Lab menu (`Cmd+K`).
         if let Some((reason, anchor)) = self.active_lab_tip(cx)
             && let Some(tip) = crate::ui::lab::lab_tip_view(
@@ -743,6 +761,18 @@ const LAB_CARD_FALLBACK_CLEARANCE: f32 = 190.0;
 const LAB_CARD_GAP: f32 = 24.0;
 
 impl AppWindow {
+    /// Active inline-link hover target when no overlay or menu suppresses it.
+    pub(crate) fn active_link_tip(&self, cx: &App) -> Option<crate::editor_view::HoveredLink> {
+        if self.ui.overlay.is_open() || self.ui.lab_menu.is_some() {
+            return None;
+        }
+        let ed = self.editor.read(cx);
+        if ed.is_scroll_stale() {
+            return None;
+        }
+        ed.hovered_link().cloned()
+    }
+
     /// Stamps a new status message and clears it once `MESSAGE_TTL` has passed.
     fn expire_message(&mut self, now: std::time::Instant, cx: &mut Context<Self>) {
         if self.message.is_empty() {

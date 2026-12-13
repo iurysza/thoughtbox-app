@@ -3144,3 +3144,273 @@ fn partial_cross_paragraph_selection_uses_consistent_inline_pills_without_overla
         );
     }
 }
+
+#[gpui::test]
+fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut TestAppContext) {
+    let md = "Read [Thought Box](https://thoughtbox.app/docs/) in calm prose.";
+    let (mut vcx, handle) = open_test_workspace(cx, md);
+    draw_frames(&mut vcx, 2);
+
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip,
+        None,
+        "link tooltip must be hidden before hovering a link"
+    );
+
+    // "Read " = 0..5, "Thought Box" = 5..16, " in calm prose." = 16..31
+    let (link_b, prose_pt) = handle
+        .read_with(&vcx, |ws, app_cx| {
+            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+                .expect("link span must be laid out");
+            let prose_b = test_support::editor_text_bounds(ws, 18..26, app_cx)
+                .expect("prose span must be laid out");
+            (link_b, prose_b.center())
+        })
+        .unwrap();
+    let link_pt = link_b.center();
+
+    // Hover over link in Edit Mode -> floating tooltip appears above link.
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip.as_deref(),
+        Some("thoughtbox.app/docs \u{00b7} \u{2318}Click"),
+        "hovering an inline link must show formatted URL + Cmd+Click hint"
+    );
+    let tip_bounds = vcx
+        .debug_bounds("link-hover-tip")
+        .expect("floating link tooltip element must paint");
+    assert!(
+        tip_bounds.bottom() <= link_b.top(),
+        "link tooltip ({tip_bounds:?}) must float cleanly above link bounds ({link_b:?})"
+    );
+
+    // Holding Cmd while hovering keeps tooltip visible and PointingHand active.
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::command(),
+    });
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip.as_deref(),
+        Some("thoughtbox.app/docs \u{00b7} \u{2318}Click")
+    );
+    let cmd_cursor = handle
+        .update(&mut vcx, |_ws, w, _| w.cursor_style_at(link_pt))
+        .unwrap();
+    assert_eq!(cmd_cursor, Some(gpui::CursorStyle::PointingHand));
+
+    // Move off link onto normal prose -> tooltip hides.
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: prose_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip,
+        None,
+        "moving pointer off link onto prose must hide link tooltip"
+    );
+    assert!(vcx.debug_bounds("link-hover-tip").is_none());
+
+    // Enter Read Mode (Ctrl+Shift+R): link hover tooltip still works.
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 2);
+    assert!(snap(&mut vcx, handle).chrome.read_mode);
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip.as_deref(),
+        Some("thoughtbox.app/docs \u{00b7} \u{2318}Click"),
+        "hovering an inline link in Read Mode must still show the URL tooltip"
+    );
+
+    // Exit Read Mode, then open Command Palette -> overlay suppresses link tooltip.
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 2);
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).link_tooltip.is_some());
+
+    vcx.simulate_keystrokes("cmd-p");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip,
+        None,
+        "opening an overlay must suppress the link tooltip"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
+
+    // Starting a plain click / drag clears the link tooltip.
+    vcx.simulate_event(gpui::MouseMoveEvent {
+        position: link_pt,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).link_tooltip.is_some());
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).link_tooltip,
+        None,
+        "mouse down / drag start on link must hide the link tooltip"
+    );
+}
+
+#[gpui::test]
+fn cmd_click_on_link_opens_url_in_edit_and_read_mode_plain_click_does_not(cx: &mut TestAppContext) {
+    let md = "Read [Thought Box](https://thoughtbox.app/guide) in calm prose.";
+    let (mut vcx, handle) = open_test_workspace(cx, md);
+    draw_frames(&mut vcx, 2);
+
+    let (link_pt, read_word_pt) = handle
+        .read_with(&vcx, |ws, app_cx| {
+            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+                .expect("link span must be laid out");
+            let read_b = test_support::editor_text_bounds(ws, 0..4, app_cx)
+                .expect("word span must be laid out");
+            (link_b.center(), read_b.center())
+        })
+        .unwrap();
+
+    // Plain click on inline link places caret normally and does NOT open the URL.
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    draw_frames(&mut vcx, 1);
+    let plain_opens: Vec<_> = recorded_effects(&mut vcx, handle)
+        .into_iter()
+        .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+        .collect();
+    assert!(
+        plain_opens.is_empty(),
+        "plain click on a link must NOT open URL, got {plain_opens:?}"
+    );
+    let caret_after_plain = snap(&mut vcx, handle).caret;
+    assert!(
+        (5..=16).contains(&caret_after_plain),
+        "plain click on link must place caret inside the link text, got {caret_after_plain}"
+    );
+
+    // Double-click "Read" so we have an active selection (0..4) before Cmd+Click.
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: read_word_pt,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: read_word_pt,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    draw_frames(&mut vcx, 1);
+    let sel_before = snap(&mut vcx, handle).selection;
+    assert_eq!(sel_before, 0..4, "precondition: 'Read' should be selected");
+
+    // Cmd+Click on inline link in Edit Mode opens URL without clobbering selection or text.
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::command(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::command(),
+        click_count: 1,
+    });
+    draw_frames(&mut vcx, 1);
+    let opens_after_edit: Vec<_> = recorded_effects(&mut vcx, handle)
+        .into_iter()
+        .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+        .collect();
+    assert_eq!(
+        opens_after_edit,
+        vec![OutsideEffect::OpenUrl(
+            "https://thoughtbox.app/guide".to_string()
+        )],
+        "Cmd+Click on inline link in Edit Mode must open exact href via effects port"
+    );
+    let after_edit = snap(&mut vcx, handle);
+    assert_eq!(after_edit.markdown, md, "Cmd+Click must not edit document");
+    assert_eq!(
+        after_edit.selection, sel_before,
+        "Cmd+Click must not clobber existing selection"
+    );
+
+    // Switch to Read Mode (Ctrl+Shift+R) and Cmd+Click again -> opens URL again.
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 2);
+    assert!(snap(&mut vcx, handle).chrome.read_mode);
+    vcx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::command(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: link_pt,
+        modifiers: Modifiers::command(),
+        click_count: 1,
+    });
+    draw_frames(&mut vcx, 1);
+    let opens_after_read: Vec<_> = recorded_effects(&mut vcx, handle)
+        .into_iter()
+        .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+        .collect();
+    assert_eq!(
+        opens_after_read.len(),
+        2,
+        "Cmd+Click on inline link in Read Mode must also open exact href, got {opens_after_read:?}"
+    );
+    assert_eq!(
+        opens_after_read[1],
+        OutsideEffect::OpenUrl("https://thoughtbox.app/guide".to_string())
+    );
+    assert_eq!(snap(&mut vcx, handle).markdown, md);
+}

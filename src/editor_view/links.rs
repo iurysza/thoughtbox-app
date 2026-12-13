@@ -3,12 +3,93 @@
 use std::ops::Range;
 
 use editor::Span;
-use gpui::{Font, FontStyle, FontWeight, Pixels, Point, UnderlineStyle, px};
+use gpui::{Bounds, Context, Font, FontStyle, FontWeight, Pixels, Point, UnderlineStyle, px};
 
 use super::metrics;
 use super::text::StyledRun;
-use super::view::{EditorLabView, EditorView, LabPaintKind};
+use super::view::{EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex_alpha};
+
+/// Default maximum character count for formatted inline-link hover labels (`web/src/doc/links.ts`).
+pub const DISPLAY_HREF_MAX_LEN: usize = 48;
+
+/// Window-space geometry and validated target URL of the inline link under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoveredLink {
+    pub href: String,
+    pub bounds: Bounds<Pixels>,
+}
+
+/// Compact, readable label for hover previews matching `web/src/doc/links.ts:displayHref`.
+/// Strips leading `https://`, `http://`, and `mailto:` (case-insensitive), removes a single
+/// trailing `/`, and truncates with `…` at `max_len` Unicode scalar values.
+pub fn display_href(href: &str, max_len: usize) -> String {
+    let mut clean = href;
+    if clean.len() >= 8 && clean[..8].eq_ignore_ascii_case("https://") {
+        clean = &clean[8..];
+    } else if clean.len() >= 7 && clean[..7].eq_ignore_ascii_case("http://") {
+        clean = &clean[7..];
+    }
+    if clean.len() >= 7 && clean[..7].eq_ignore_ascii_case("mailto:") {
+        clean = &clean[7..];
+    }
+    if let Some(stripped) = clean.strip_suffix('/') {
+        clean = stripped;
+    }
+    if max_len == 0 {
+        return String::new();
+    }
+    let count = clean.chars().count();
+    if count <= max_len {
+        return clean.to_string();
+    }
+    let mut out: String = clean.chars().take(max_len - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// Full tooltip copy matching `web/src/features/links.ts:329`: `"{displayHref} · ⌘Click"`.
+pub fn format_link_tooltip(href: &str) -> String {
+    format!(
+        "{} \u{00b7} \u{2318}Click",
+        display_href(href, DISPLAY_HREF_MAX_LEN)
+    )
+}
+
+/// Pure hit-tester for inline links within one laid-out block: returns the validated safe `href`
+/// and exact glyph rectangle containing `p`, or `None` if no safe link contains `p`.
+pub(super) fn resolve_link_hit<F>(
+    spans: &[Span],
+    block_start: usize,
+    block_end: usize,
+    p: Point<Pixels>,
+    mut rects_for: F,
+) -> Option<HoveredLink>
+where
+    F: FnMut(Range<usize>) -> Vec<Bounds<Pixels>>,
+{
+    let block_len = block_end.saturating_sub(block_start);
+    for s in spans {
+        if s.range.start >= block_end {
+            break;
+        }
+        let Some(raw_href) = s.href.as_deref() else {
+            continue;
+        };
+        if s.range.end <= block_start {
+            continue;
+        }
+        let lo = s.range.start.saturating_sub(block_start).min(block_len);
+        let hi = s.range.end.saturating_sub(block_start).min(block_len);
+        if lo < hi
+            && let Some(bounds) = rects_for(lo..hi).into_iter().find(|r| r.contains(&p))
+            && let Some(href) = editor::links::safe_href(raw_href)
+        {
+            return Some(HoveredLink { href, bounds });
+        }
+    }
+    None
+}
 
 pub(super) struct BlockRunsInput<'a> {
     pub(super) text: &'a str,
@@ -143,37 +224,87 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
 }
 
 impl EditorView {
-    /// Returns whether window-space point `p` lies inside a visible inline link's
-    /// laid-out glyph rectangle (excluding the solid top/bottom scroll-fade chrome bands).
-    pub fn is_point_on_link(&self, p: Point<Pixels>) -> bool {
+    /// Returns the validated safe URL and exact window-space glyph bounds of the visible inline
+    /// link containing `p` (excluding the solid top/bottom scroll-fade chrome bands).
+    pub fn hit_link_at(&self, p: Point<Pixels>) -> Option<HoveredLink> {
         let vb = self.list.viewport_bounds();
         let fade = px(metrics::SCROLL_FADE_SOLID_PX);
         if vb.size.height > fade * 2.0 && (p.y < vb.top() + fade || p.y > vb.bottom() - fade) {
-            return false;
+            return None;
         }
         let spans = match &self.cached_doc {
             Some(c) if c.rev == self.doc_rev => c.spans.as_slice(),
+            _ => return None,
+        };
+        let map = self.cache.borrow();
+        let (&bi, layout) = map.iter().find(|(_, l)| l.bounds.contains(&p))?;
+        let block = self.block_spans.get(bi)?;
+        resolve_link_hit(spans, block.start, block.end, p, |r| layout.rects_for(r))
+    }
+
+    /// Currently hovered inline link (safe href + glyph rect), if any.
+    pub fn hovered_link(&self) -> Option<&HoveredLink> {
+        self.hovered_link.as_ref()
+    }
+
+    /// True if the list scrolled since the layout cache was last painted.
+    pub fn is_scroll_stale(&self) -> bool {
+        (self.scroll_y() - self.painted_scroll_y).abs() > 0.5
+    }
+
+    /// Clears the active hovered link silently (used while syncing options in render).
+    pub fn clear_hovered_link_silent(&mut self) {
+        self.hovered_link = None;
+    }
+
+    /// Clears the active hovered link and notifies parent listeners when state changes.
+    pub fn clear_hovered_link(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.hovered_link.take().is_some() {
+            cx.emit(EditorViewEvent::HoveredLinkChanged);
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Seeds hover state on the first visible safe inline link in the painted layout
+    /// (used for deterministic `--smoke --panel link-hover` captures).
+    pub fn hover_first_link(&mut self) -> bool {
+        let spans = match &self.cached_doc {
+            Some(c) if c.rev == self.doc_rev => c.spans.clone(),
             _ => return false,
         };
         let map = self.cache.borrow();
-        let Some((&bi, layout)) = map.iter().find(|(_, l)| l.bounds.contains(&p)) else {
-            return false;
-        };
-        let Some(block) = self.block_spans.get(bi) else {
-            return false;
-        };
-        let block_len = block.end.saturating_sub(block.start);
-        for s in spans {
-            if s.range.start >= block.end {
-                break;
-            }
-            if s.href.is_none() || s.range.end <= block.start {
+        let mut keys: Vec<usize> = map.keys().copied().collect();
+        keys.sort_unstable();
+        for bi in keys {
+            let Some(layout) = map.get(&bi) else {
                 continue;
-            }
-            let lo = s.range.start.saturating_sub(block.start).min(block_len);
-            let hi = s.range.end.saturating_sub(block.start).min(block_len);
-            if lo < hi && layout.rects_for(lo..hi).iter().any(|r| r.contains(&p)) {
-                return true;
+            };
+            let Some(block) = self.block_spans.get(bi) else {
+                continue;
+            };
+            let block_len = block.end.saturating_sub(block.start);
+            for s in spans.iter() {
+                if s.range.start >= block.end {
+                    break;
+                }
+                let Some(raw_href) = s.href.as_deref() else {
+                    continue;
+                };
+                if s.range.end <= block.start {
+                    continue;
+                }
+                let lo = s.range.start.saturating_sub(block.start).min(block_len);
+                let hi = s.range.end.saturating_sub(block.start).min(block_len);
+                if lo < hi
+                    && let Some(bounds) = layout.rects_for(lo..hi).into_iter().next()
+                    && let Some(href) = editor::links::safe_href(raw_href)
+                {
+                    self.hovered_link = Some(HoveredLink { href, bounds });
+                    return true;
+                }
             }
         }
         false
@@ -183,7 +314,7 @@ impl EditorView {
     /// else `IBeam`).
     #[cfg(feature = "test-support")]
     pub fn cursor_style(&self) -> gpui::CursorStyle {
-        if self.hover_link {
+        if self.hovered_link.is_some() {
             gpui::CursorStyle::PointingHand
         } else {
             gpui::CursorStyle::IBeam
@@ -193,13 +324,16 @@ impl EditorView {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockRunsInput, build_block_runs};
+    use super::{
+        BlockRunsInput, DISPLAY_HREF_MAX_LEN, HoveredLink, build_block_runs, display_href,
+        format_link_tooltip, resolve_link_hit,
+    };
     use crate::chrome::{self, hsla_hex_alpha};
     use crate::editor_view::metrics;
     use crate::editor_view::view::EditorLabView;
     use crate::prefs::{THEMES, ThemeKind};
     use editor::Span;
-    use gpui::{UnderlineStyle, font, px};
+    use gpui::{Bounds, UnderlineStyle, font, point, px, size};
     use std::ops::Range;
 
     fn link_span(range: Range<usize>) -> Span {
@@ -321,5 +455,104 @@ mod tests {
             quote_runs[1].underline.and_then(|u| u.color),
             Some(palette.accent_hsla())
         );
+    }
+
+    #[test]
+    fn display_href_strips_scheme_trailing_slash_and_truncates_with_ellipsis() {
+        assert_eq!(display_href("https://example.com/", 48), "example.com");
+        assert_eq!(
+            display_href("HTTP://Example.com/docs/intro/", 48),
+            "Example.com/docs/intro"
+        );
+        assert_eq!(
+            display_href("mailto:hi@thoughtbox.app", 48),
+            "hi@thoughtbox.app"
+        );
+        assert_eq!(
+            display_href("MAILTO:writer@example.com/", 48),
+            "writer@example.com"
+        );
+
+        // Exact 48 characters: never truncated.
+        let exact = format!("https://{}", "a".repeat(DISPLAY_HREF_MAX_LEN));
+        assert_eq!(
+            display_href(&exact, DISPLAY_HREF_MAX_LEN).chars().count(),
+            48
+        );
+        assert!(!display_href(&exact, DISPLAY_HREF_MAX_LEN).ends_with('…'));
+
+        // 49+ characters: 47 chars + ellipsis.
+        let long = "https://youtube.com/shorts/abcdefghijklmnopqrstuvwxyz0123456789";
+        let formatted = display_href(long, DISPLAY_HREF_MAX_LEN);
+        assert_eq!(formatted.chars().count(), DISPLAY_HREF_MAX_LEN);
+        assert!(formatted.ends_with('\u{2026}'));
+        assert!(formatted.starts_with("youtube.com/shorts/"));
+
+        // Multi-byte UTF-8 path truncates cleanly on char boundaries.
+        let utf8 = format!("https://example.com/{}", "é".repeat(50));
+        let utf8_fmt = display_href(&utf8, 20);
+        assert_eq!(utf8_fmt.chars().count(), 20);
+        assert!(utf8_fmt.ends_with('\u{2026}'));
+
+        assert_eq!(
+            format_link_tooltip("https://thoughtbox.app/"),
+            "thoughtbox.app \u{00b7} \u{2318}Click"
+        );
+    }
+
+    #[test]
+    fn resolve_link_hit_returns_safe_href_and_exact_bounds_and_rejects_unsafe_hrefs() {
+        let safe_rect = Bounds::new(point(px(120.0), px(200.0)), size(px(90.0), px(28.0)));
+        let unsafe_rect = Bounds::new(point(px(260.0), px(200.0)), size(px(70.0), px(28.0)));
+        let spans = vec![
+            Span {
+                range: 10..21,
+                bold: false,
+                italic: false,
+                underline: false,
+                code: false,
+                ghost: false,
+                href: Some("https://thoughtbox.app/guide".to_string()),
+                group: None,
+            },
+            Span {
+                range: 25..32,
+                bold: false,
+                italic: false,
+                underline: false,
+                code: false,
+                ghost: false,
+                href: Some("javascript:alert(1)".to_string()),
+                group: None,
+            },
+        ];
+
+        let rects_for = |r: Range<usize>| {
+            if r == (5..16) {
+                vec![safe_rect]
+            } else if r == (20..27) {
+                vec![unsafe_rect]
+            } else {
+                vec![]
+            }
+        };
+
+        // Inside safe link -> returns exact validated href + glyph bounds.
+        let hit = resolve_link_hit(&spans, 5, 40, point(px(150.0), px(214.0)), rects_for);
+        assert_eq!(
+            hit,
+            Some(HoveredLink {
+                href: "https://thoughtbox.app/guide".to_string(),
+                bounds: safe_rect,
+            })
+        );
+
+        // Outside any link -> None.
+        let miss = resolve_link_hit(&spans, 5, 40, point(px(80.0), px(214.0)), rects_for);
+        assert_eq!(miss, None);
+
+        // Inside unsafe javascript: link -> rejected (None).
+        let unsafe_hit = resolve_link_hit(&spans, 5, 40, point(px(280.0), px(214.0)), rects_for);
+        assert_eq!(unsafe_hit, None);
     }
 }

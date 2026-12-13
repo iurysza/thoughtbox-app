@@ -75,6 +75,9 @@ pub struct UiSnapshot {
     pub lab_card_hint: Option<String>,
     /// Floating Lab reason tooltip text currently shown (`None` when hidden).
     pub lab_tooltip: Option<String>,
+    /// Floating inline link hover tooltip text currently shown (`None` when hidden),
+    /// formatted as `"{display_href} · ⌘Click"`.
+    pub link_tooltip: Option<String>,
     pub markdown: String,
     pub selection: Range<usize>,
     pub caret: usize,
@@ -335,6 +338,9 @@ impl Workspace {
             lab_card_top: self.lab_card_view.read(cx).painted_top().map(f32::from),
             lab_card_hint: self.lab_card_view.read(cx).hint_text(),
             lab_tooltip: self.active_lab_tip(cx).map(|(text, _)| text),
+            link_tooltip: self
+                .active_link_tip(cx)
+                .map(|link| crate::editor_view::format_link_tooltip(&link.href)),
             markdown: editor::format::blocks_to_markdown(ed.doc().blocks(), true),
             selection: ed.doc().selection(),
             caret: ed.caret_offset(),

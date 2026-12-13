@@ -14,6 +14,7 @@ pub mod text;
 pub mod view;
 mod wrap;
 
+pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};
 #[cfg(feature = "test-support")]
 pub use view::FrameStats;
 pub use view::{
