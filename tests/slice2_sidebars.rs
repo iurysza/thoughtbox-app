@@ -1,0 +1,1293 @@
+//! Headless GPUI E2E tests for Slice 2 (Sidebars: Alternatives, Overflow, Review).
+//!
+//! Test oracle: `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` §§1, 2, 5, 6 and
+//! `ai-artifacts/rewrite/OPEN-QUESTIONS-ANSWERED.md` §§4–5.
+//!
+//! Drives real GPUI input events through `VisualTestContext` and asserts against
+//! the split drawer model (`UiSnapshot.left_drawer: Option<AltPanelState>`,
+//! `UiSnapshot.right_drawer: RightDrawer`), per-drawer `DrawerMotion` flags,
+//! `sidebar_controls`, `alternatives_scope`, and hermetic `OutsideEffect` records.
+
+use std::time::Duration;
+
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, point, px, size,
+};
+use thoughtbox::app::test_support::{self, OutsideEffect, SeedReview};
+use thoughtbox::app::{self, Launch};
+use thoughtbox::prefs::Prefs;
+use thoughtbox::state::{
+    ActiveOverlay, AltPanelPhase, AltScope, FocusTarget, LabPhase, RightDrawer,
+};
+use thoughtbox::{UiSnapshot, Workspace};
+
+fn open_test_workspace_with_prefs(
+    cx: &mut TestAppContext,
+    markdown: &str,
+    mut prefs: Prefs,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    cx.update(app::init);
+    prefs.sound = false;
+    let handle = cx
+        .update(|app_cx| {
+            app::open_window(
+                app_cx,
+                Launch {
+                    markdown: markdown.to_string(),
+                    prefs,
+                    size: size(px(1280.0), px(807.0)),
+                },
+            )
+        })
+        .expect("hermetic test workspace window should open");
+    let vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+fn open_test_workspace(
+    cx: &mut TestAppContext,
+    markdown: &str,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    open_test_workspace_with_prefs(cx, markdown, Prefs::default())
+}
+
+fn recorded_effects(
+    vcx: &mut VisualTestContext,
+    handle: gpui::WindowHandle<Workspace>,
+) -> Vec<OutsideEffect> {
+    handle
+        .update(vcx, |ws, _window, app_cx| {
+            test_support::recorded_effects(ws, app_cx)
+        })
+        .expect("workspace window should remain open")
+}
+
+// Split drawer query helpers using final `left_drawer` / `right_drawer` seam fields.
+fn has_alternatives(s: &UiSnapshot) -> bool {
+    s.left_drawer.is_some()
+}
+
+fn alternatives_vid(s: &UiSnapshot) -> Option<&str> {
+    s.left_drawer.as_ref().map(|st| st.vid.as_str())
+}
+
+fn is_overflow_open(s: &UiSnapshot) -> bool {
+    s.right_drawer == RightDrawer::Overflow
+}
+
+fn is_review_open(s: &UiSnapshot) -> bool {
+    s.right_drawer == RightDrawer::Review
+}
+
+fn snap(vcx: &mut VisualTestContext, handle: gpui::WindowHandle<Workspace>) -> UiSnapshot {
+    handle
+        .update(vcx, |view, window, app_cx| view.snapshot(window, app_cx))
+        .expect("workspace window should remain open")
+}
+
+fn click_at(
+    vcx: &mut VisualTestContext,
+    pos: Point<Pixels>,
+    click_count: usize,
+    modifiers: Modifiers,
+) {
+    vcx.simulate_event(MouseDownEvent {
+        position: pos,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position: pos,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+    });
+    vcx.run_until_parked();
+}
+
+fn advance_ms(vcx: &mut VisualTestContext, ms: u64) {
+    vcx.executor().advance_clock(Duration::from_millis(ms));
+    vcx.run_until_parked();
+}
+
+// ============================================================================
+// 1. Drawer motion (ORIGINAL-BEHAVIOUR.md §5)
+// ============================================================================
+
+/// §5: Alternatives drawer (`#panel`) animates in over 220 ms and out over 160 ms.
+#[gpui::test]
+fn slice2_drawer_motion_alternatives_220ms_in_160ms_out(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert!(has_alternatives(&opened));
+    assert!(
+        opened.drawer_motion.alternatives_animating,
+        "Alternatives drawer open must start 220 ms alternatives_animating tween immediately"
+    );
+    assert!(
+        !opened.drawer_motion.overflow_animating && !opened.drawer_motion.review_animating,
+        "opening Alternatives must not animate Overflow or Review"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.alternatives_animating,
+        "Alternatives drawer open must still animate at 110 ms (< 220 ms)"
+    );
+    advance_ms(&mut vcx, 140);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.alternatives_animating,
+        "Alternatives drawer open must settle after 250 ms (> 220 ms)"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(!has_alternatives(&closed));
+    assert!(
+        closed.drawer_motion.alternatives_animating,
+        "Alternatives drawer close must start 160 ms alternatives_animating tween immediately"
+    );
+    advance_ms(&mut vcx, 80);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.alternatives_animating,
+        "Alternatives drawer close must still animate at 80 ms (< 160 ms)"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.alternatives_animating,
+        "Alternatives drawer close must settle after 190 ms (> 160 ms)"
+    );
+}
+
+/// §5: Review drawer (`#review`) animates in over 220 ms and out over 160 ms (and ignores Esc).
+#[gpui::test]
+fn slice2_drawer_motion_review_220ms_in_160ms_out(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Review drawer motion timing.");
+
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let opened = snap(&mut vcx, handle);
+    assert!(is_review_open(&opened));
+    assert!(opened.drawer_motion.review_animating);
+    assert!(
+        !opened.drawer_motion.overflow_animating && !opened.drawer_motion.alternatives_animating,
+        "opening Review must not animate Overflow or Alternatives"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(snap(&mut vcx, handle).drawer_motion.review_animating);
+    advance_ms(&mut vcx, 140);
+    assert!(!snap(&mut vcx, handle).drawer_motion.review_animating);
+
+    // Settled oq4: Esc must NOT close Review.
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        is_review_open(&snap(&mut vcx, handle)),
+        "oq4 regression: Esc must not close Review drawer"
+    );
+
+    // Toggle Review closed via Ctrl+Shift+C (160 ms out).
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.right_drawer, RightDrawer::None);
+    assert!(closed.drawer_motion.review_animating);
+    advance_ms(&mut vcx, 80);
+    assert!(snap(&mut vcx, handle).drawer_motion.review_animating);
+    advance_ms(&mut vcx, 110);
+    assert!(!snap(&mut vcx, handle).drawer_motion.review_animating);
+}
+
+/// §5: Changing sidebar width (`Default` <-> `Wide`) animates over 180 ms drawer easing.
+#[gpui::test]
+fn slice2_drawer_width_change_animates_180ms(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Sidebar width change timing.");
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    advance_ms(&mut vcx, 260);
+    let settled = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&settled));
+    assert!(!settled.drawer_motion.overflow_animating);
+    assert!(!settled.drawer_motion.width_animating);
+
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::set_sidebar_width(ws, true, w, app_cx);
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.width_animating,
+        "width_animating must start immediately when sidebar width toggles"
+    );
+    advance_ms(&mut vcx, 90);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.width_animating,
+        "width_animating must still be active at 90 ms (< 180 ms)"
+    );
+    advance_ms(&mut vcx, 120);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.width_animating,
+        "width_animating must settle after 210 ms (> 180 ms)"
+    );
+}
+
+// ============================================================================
+// 2. Alternatives panel (ORIGINAL-BEHAVIOUR.md §§1, 2, 5 & oq5)
+// ============================================================================
+
+/// §2 (`web/src/features/panel.ts:472-475`): Backspace on an empty draft row moves focus up
+/// to the previous row, while Backspace on a non-empty row edits text normally.
+#[gpui::test]
+fn slice2_alternatives_backspace_on_empty_draft_row_moves_up(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_input("Dawn");
+    vcx.simulate_keystrokes("enter");
+    let at_empty_draft = snap(&mut vcx, handle);
+    assert_eq!(at_empty_draft.focus, FocusTarget::AlternativesRow(2));
+    assert_eq!(at_empty_draft.sidebar_input_text.as_deref(), Some(""));
+
+    // Backspace on empty draft row 2 must move focus up to row 1 ("Dawn").
+    vcx.simulate_keystrokes("backspace");
+    let moved_up = snap(&mut vcx, handle);
+    assert_eq!(
+        moved_up.focus,
+        FocusTarget::AlternativesRow(1),
+        "Backspace on empty draft row must move focus up to row 1, got {:?}",
+        moved_up.focus
+    );
+    assert_eq!(
+        moved_up.sidebar_input_text.as_deref(),
+        Some("Dawn"),
+        "focusing row 1 via empty-draft Backspace should expose 'Dawn', got {:?}",
+        moved_up.sidebar_input_text
+    );
+
+    // Backspace on non-empty row 1 must delete one char ("Daw"), not jump to row 0.
+    vcx.simulate_keystrokes("backspace");
+    let edited = snap(&mut vcx, handle);
+    assert_eq!(edited.focus, FocusTarget::AlternativesRow(1));
+    assert_eq!(edited.sidebar_input_text.as_deref(), Some("Daw"));
+}
+
+/// §2 & §6 (`web/src/features/panel.ts:182,294-297`): Typing `??` into the empty Alternatives
+/// draft row starts the asking state (`AltPanelPhase::AskingAi`) without hitting the network.
+#[gpui::test]
+fn slice2_alternatives_double_question_starts_asking_state(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    assert!(has_alternatives(&snap(&mut vcx, handle)));
+
+    // Typing `??` directly into the empty draft row triggers AI asking immediately (no `?? AI` button).
+    vcx.simulate_input("??");
+    let asking = snap(&mut vcx, handle);
+    match &asking.left_drawer {
+        Some(st) => {
+            assert_eq!(
+                st.phase,
+                AltPanelPhase::AskingAi,
+                "typing '??' in empty draft row must enter AltPanelPhase::AskingAi, got {:?}",
+                st.phase
+            );
+        }
+        None => panic!("expected Alternatives left_drawer in AskingAi phase, got None"),
+    }
+}
+
+/// §5: Typing `??` records an `OutsideEffect::AiRequest` in hermetic mode (never hits network),
+/// and arriving AI suggestions animate in over 160 ms (`drawer_motion.ai_row_arriving`).
+#[gpui::test]
+fn slice2_alternatives_ai_outside_effect_and_row_arrive_160ms(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_input("??");
+
+    let effects = recorded_effects(&mut vcx, handle);
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, OutsideEffect::AiRequest(_))),
+        "typing '??' in hermetic mode must record OutsideEffect::AiRequest, got {effects:?}"
+    );
+
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::deliver_ai_suggestion(ws, "Daybreak", w, app_cx);
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+
+    let arrived = snap(&mut vcx, handle);
+    assert!(
+        arrived
+            .sidebar_rows
+            .iter()
+            .any(|r| r.text.contains("Daybreak")),
+        "delivered AI suggestion 'Daybreak' must appear in sidebar_rows, got {:?}",
+        arrived.sidebar_rows
+    );
+    assert!(
+        arrived.drawer_motion.ai_row_arriving,
+        "ai_row_arriving must start 160 ms tween immediately on suggestion delivery"
+    );
+    advance_ms(&mut vcx, 80);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.ai_row_arriving,
+        "ai_row_arriving must still animate at 80 ms (< 160 ms)"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.ai_row_arriving,
+        "ai_row_arriving must settle after 190 ms (> 160 ms)"
+    );
+}
+
+/// §5 (`web/src/features/panel.ts:347-350`): Retargeting Alternatives to another word fades
+/// the panel rows in over 130 ms (`drawer_motion.rows_fading`).
+#[gpui::test]
+fn slice2_alternatives_retarget_fades_rows_130ms(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning waits.\n\nCoffee cools.");
+    let initial = snap(&mut vcx, handle);
+    let first = initial.visible_lines.first().expect("line 0").clone();
+    let last = initial.visible_lines.last().expect("last line").clone();
+
+    click_at(
+        &mut vcx,
+        point(
+            first.origin.x + px(16.0),
+            first.origin.y + first.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    advance_ms(&mut vcx, 260);
+    let before_vid = alternatives_vid(&snap(&mut vcx, handle))
+        .expect("Alternatives must be open")
+        .to_string();
+
+    click_at(
+        &mut vcx,
+        point(
+            last.origin.x + px(16.0),
+            last.origin.y + last.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    let retargeted = snap(&mut vcx, handle);
+    assert_ne!(
+        alternatives_vid(&retargeted),
+        Some(before_vid.as_str()),
+        "clicking another word must retarget Alternatives to a different group"
+    );
+    assert!(
+        retargeted.drawer_motion.rows_fading,
+        "retargeting Alternatives must start 130 ms rows_fading tween immediately"
+    );
+    advance_ms(&mut vcx, 65);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.rows_fading,
+        "rows_fading must still animate at 65 ms (< 130 ms)"
+    );
+    advance_ms(&mut vcx, 95);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.rows_fading,
+        "rows_fading must settle after 160 ms (> 130 ms)"
+    );
+}
+
+/// §5 (`web/styles/panels.css:239-252`): Submitting a duplicate/rejected row in Alternatives
+/// rejects the duplicate and triggers the 280 ms horizontal shake (`drawer_motion.row_shaking`).
+#[gpui::test]
+fn slice2_alternatives_duplicate_row_rejected_and_shakes_280ms(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let rows_before = snap(&mut vcx, handle).sidebar_rows.len();
+    vcx.simulate_input("Morning");
+    vcx.simulate_keystrokes("enter");
+
+    let rejected = snap(&mut vcx, handle);
+    assert_eq!(
+        rejected.sidebar_rows.len(),
+        rows_before,
+        "duplicate variant 'Morning' must not add a new row"
+    );
+    assert!(
+        rejected.drawer_motion.row_shaking,
+        "duplicate submission must start 280 ms row_shaking tween immediately"
+    );
+    advance_ms(&mut vcx, 140);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.row_shaking,
+        "row_shaking must still animate at 140 ms (< 280 ms)"
+    );
+    advance_ms(&mut vcx, 170);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.row_shaking,
+        "row_shaking must settle after 310 ms (> 280 ms)"
+    );
+}
+
+/// §2 (`web/src/features/panel.ts:416-476`): `Tab` / `Shift+Tab` inside an Alternatives row
+/// cycles scope `Word` -> `Sentence` -> `Paragraph` -> `Word` (wrapping in both directions).
+#[gpui::test]
+fn slice2_alternatives_tab_shift_tab_cycles_scope_with_wrap(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-a");
+
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Word)
+    );
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Sentence)
+    );
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Paragraph)
+    );
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Word)
+    );
+    vcx.simulate_keystrokes("shift-tab");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Paragraph)
+    );
+}
+
+// ============================================================================
+// 3. Overflow sidebar (ORIGINAL-BEHAVIOUR.md §§1, 2)
+// ============================================================================
+
+/// §2: `Ctrl+Shift+X` stashes the current editor selection into Overflow (removing it from
+/// the page and opening Overflow); focusing Overflow and pressing `Ctrl+Return` moves the
+/// selected Overflow text back into the page.
+#[gpui::test]
+fn slice2_overflow_stash_selection_and_ctrl_return_moves_into_page(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+
+    // Double-click "Morning" and stash it with Ctrl+Shift+X.
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    let selected = snap(&mut vcx, handle);
+    assert_eq!(&selected.markdown[selected.selection.clone()], "Morning");
+
+    vcx.simulate_keystrokes("ctrl-shift-x");
+    let stashed = snap(&mut vcx, handle);
+    assert!(
+        is_overflow_open(&stashed),
+        "Ctrl+Shift+X must open Overflow drawer, got {:?}",
+        stashed.right_drawer
+    );
+    let body_line = stashed.markdown.lines().next().unwrap_or("");
+    assert!(
+        !body_line.contains("Morning"),
+        "Ctrl+Shift+X must remove stashed word from the editor body, got {body_line:?}"
+    );
+
+    // Click into Overflow textarea, verify "Morning" is there, select all, and Ctrl+Return to use it.
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    let in_overflow = snap(&mut vcx, handle);
+    assert_eq!(in_overflow.focus, FocusTarget::OverflowField);
+    assert!(
+        in_overflow
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("Morning"),
+        "stashed text 'Morning' must appear in Overflow textarea, got {:?}",
+        in_overflow.sidebar_input_text
+    );
+
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_keystrokes("ctrl-enter");
+    let used = snap(&mut vcx, handle);
+    let restored_body = used.markdown.lines().next().unwrap_or("");
+    assert!(
+        restored_body.contains("Morning"),
+        "Ctrl+Return in Overflow must move selected text back into the page, got {restored_body:?}"
+    );
+}
+
+/// §2: Undo (`Cmd+Z`) after editing/stashing in Overflow uses the shared document history.
+#[gpui::test]
+fn slice2_overflow_undo_uses_document_history(cx: &mut TestAppContext) {
+    let original = "Morning sunlight hits the desk.";
+    let (mut vcx, handle) = open_test_workspace(cx, original);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+
+    // Stash "Morning" via Ctrl+Shift+X, then focus Overflow and press Cmd+Z.
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("ctrl-shift-x");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
+
+    vcx.simulate_keystrokes("cmd-z");
+    let undone = snap(&mut vcx, handle);
+    assert_eq!(
+        undone.markdown.lines().next(),
+        Some(original),
+        "Cmd+Z while Overflow is focused must undo through shared document history, got {:?}",
+        undone.markdown
+    );
+    assert_eq!(
+        undone.sidebar_input_text.as_deref().unwrap_or("").trim(),
+        "",
+        "undoing stash via document history must also remove the stashed text from Overflow"
+    );
+}
+
+// ============================================================================
+// 4. Review sidebar (ORIGINAL-BEHAVIOUR.md §§2, 5, 6)
+// ============================================================================
+
+/// §2 & §5: Review cards arrive over 160 ms (`review_card_arriving`); global review chords
+/// `Ctrl+Shift+]` (next), `Ctrl+Shift+[` (previous), `Ctrl+Shift+Return` (apply), and
+/// `Ctrl+Shift+E` (resolve) operate while editor focus stays intact.
+#[gpui::test]
+fn slice2_review_chords_next_prev_apply_resolve_and_card_arrive_160ms(cx: &mut TestAppContext) {
+    let (mut vcx, handle) =
+        open_test_workspace(cx, "Morning sunlight keeps the workbench warm and steady.");
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    advance_ms(&mut vcx, 260);
+    assert!(is_review_open(&snap(&mut vcx, handle)));
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
+
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![
+                    SeedReview {
+                        quote: Some("keeps".to_string()),
+                        replace: Some("holds onto".to_string()),
+                        body: "Tighter verb choice.".to_string(),
+                        author: Some("Reviewer".to_string()),
+                    },
+                    SeedReview {
+                        quote: Some("workbench".to_string()),
+                        replace: None,
+                        body: "Strong metaphor; keep concrete.".to_string(),
+                        author: Some("Reviewer".to_string()),
+                    },
+                ],
+                w,
+                app_cx,
+            );
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+
+    let seeded = snap(&mut vcx, handle);
+    assert_eq!(seeded.review_open_count, 2);
+    assert!(
+        seeded.drawer_motion.review_card_arriving,
+        "seeding review cards must start 160 ms review_card_arriving tween"
+    );
+    advance_ms(&mut vcx, 80);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.review_card_arriving,
+        "review_card_arriving must still animate at 80 ms (< 160 ms)"
+    );
+    advance_ms(&mut vcx, 110);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.review_card_arriving,
+        "review_card_arriving must settle after 190 ms (> 160 ms)"
+    );
+
+    // Step through review cards with Ctrl+Shift+] and Ctrl+Shift+[ while editor stays focused.
+    vcx.simulate_keystrokes("ctrl-shift-]");
+    let first_active = snap(&mut vcx, handle);
+    assert_eq!(first_active.focus, FocusTarget::Editor);
+    let id1 = first_active
+        .active_review_id
+        .clone()
+        .expect("Ctrl+Shift+] must activate a review card");
+    vcx.simulate_keystrokes("ctrl-shift-]");
+    let id2 = snap(&mut vcx, handle)
+        .active_review_id
+        .expect("second Ctrl+Shift+] must advance to second review card");
+    assert_ne!(id1, id2, "Ctrl+Shift+] must advance active_review_id");
+    vcx.simulate_keystrokes("ctrl-shift-[");
+    assert_eq!(
+        snap(&mut vcx, handle).active_review_id.as_deref(),
+        Some(id1.as_str()),
+        "Ctrl+Shift+[ must step back to previous review card"
+    );
+
+    // Apply suggestion (`Ctrl+Shift+Return`) -> replaces "keeps" with "holds onto" and decrements open count.
+    vcx.simulate_keystrokes("ctrl-shift-enter");
+    let applied = snap(&mut vcx, handle);
+    assert!(
+        applied.markdown.contains("holds onto"),
+        "Ctrl+Shift+Return must apply active suggestion, got {:?}",
+        applied.markdown
+    );
+    assert_eq!(applied.review_open_count, 1);
+
+    // Resolve remaining comment (`Ctrl+Shift+E`) -> open count reaches 0.
+    vcx.simulate_keystrokes("ctrl-shift-e");
+    let resolved = snap(&mut vcx, handle);
+    assert_eq!(resolved.review_open_count, 0);
+}
+
+// ============================================================================
+// 5. Controls inventory (ORIGINAL-BEHAVIOUR.md §6 — zero invented controls)
+// ============================================================================
+
+/// §6: Assert the exact visible control labels in each sidebar and explicitly ban all
+/// invented controls (`×`, `✕`, `Close`, `+ Add`, `Add`, `?? AI`).
+#[gpui::test]
+fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut TestAppContext) {
+    const FORBIDDEN: &[&str] = &["×", "✕", "Close", "+ Add", "Add", "?? AI"];
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    // 1. Alternatives: exact tabs `Word`, `Sentence`, `Paragraph` (no close, no Add, no `?? AI`).
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let alt = snap(&mut vcx, handle);
+    assert_eq!(alt.sidebar_controls, vec!["Word", "Sentence", "Paragraph"]);
+    for bad in FORBIDDEN {
+        assert!(
+            !alt.sidebar_controls.iter().any(|c| c.contains(bad)),
+            "Alternatives exposed forbidden control {bad:?} in {:?}",
+            alt.sidebar_controls
+        );
+    }
+    vcx.simulate_keystrokes("escape");
+
+    // 2. Overflow: zero buttons (only title + textarea + hint).
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    let ovf = snap(&mut vcx, handle);
+    assert!(
+        ovf.sidebar_controls.is_empty(),
+        "Overflow must expose zero buttons, got {:?}",
+        ovf.sidebar_controls
+    );
+
+    // 3. Review (empty): only `Skill` copy button (filter `Open`/`All` and `Clear` hidden when empty).
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let rev = snap(&mut vcx, handle);
+    assert_eq!(rev.sidebar_controls, vec!["Skill"]);
+    for bad in FORBIDDEN {
+        assert!(
+            !rev.sidebar_controls.iter().any(|c| c.contains(bad)),
+            "Review exposed forbidden control {bad:?} in {:?}",
+            rev.sidebar_controls
+        );
+    }
+}
+
+// ============================================================================
+// 6. Opus Slice 2 Review: coexistence, focus return, full global keymap, row edits
+// ============================================================================
+
+/// Opus blocking finding #2 (`review.ts:913-914`): Alternatives sits on the left and MUST
+/// stay open alongside the right drawer (Overflow or Review); only Overflow and Review are
+/// mutually exclusive on the right.
+#[gpui::test]
+fn slice2_alternatives_stays_open_alongside_overflow_and_review(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let alt_only = snap(&mut vcx, handle);
+    assert!(
+        has_alternatives(&alt_only),
+        "Ctrl+Shift+A must open Alternatives on the left"
+    );
+
+    // Open Overflow on the right -> Alternatives MUST remain open simultaneously.
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    let alt_and_overflow = snap(&mut vcx, handle);
+    assert!(
+        has_alternatives(&alt_and_overflow),
+        "opening Overflow must NOT close Alternatives on the left"
+    );
+    assert!(
+        is_overflow_open(&alt_and_overflow),
+        "Overflow must be open on the right alongside Alternatives"
+    );
+
+    // Switch right side to Review -> Overflow closes, Review opens, Alternatives STILL stays open.
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let alt_and_review = snap(&mut vcx, handle);
+    assert!(
+        has_alternatives(&alt_and_review),
+        "opening Review must NOT close Alternatives on the left"
+    );
+    assert!(
+        is_review_open(&alt_and_review) && !is_overflow_open(&alt_and_review),
+        "Review must replace Overflow on the right while Alternatives stays open"
+    );
+}
+
+/// Opus blocking finding #1 (`overflow.ts:112`): Closing a drawer that holds keyboard focus
+/// (either toggling Overflow closed with `Ctrl+Shift+D`, or switching Overflow -> Review via
+/// `Ctrl+Shift+C`) MUST return focus to `FocusTarget::Editor` so subsequent typing lands in
+/// the editor instead of being dropped by an unmounted field.
+#[gpui::test]
+fn slice2_closing_focused_overflow_returns_focus_to_editor(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Base line.");
+
+    // Open Overflow, focus its textarea, type text into it, then close with Ctrl+Shift+D.
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
+    vcx.simulate_input("spare");
+    assert!(
+        snap(&mut vcx, handle)
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("spare"),
+        "precondition: typing in focused Overflow must land in Overflow field"
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    let after_close = snap(&mut vcx, handle);
+    assert!(!is_overflow_open(&after_close));
+    assert_eq!(
+        after_close.focus,
+        FocusTarget::Editor,
+        "closing focused Overflow with Ctrl+Shift+D must return focus to Editor"
+    );
+
+    vcx.simulate_input("Typed ");
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .lines()
+            .next()
+            .unwrap_or("")
+            .contains("Typed "),
+        "typing immediately after closing focused Overflow must land in the editor"
+    );
+
+    // Also verify switching directly from focused Overflow -> Review returns focus to Editor.
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
+
+    vcx.simulate_keystrokes("ctrl-shift-c");
+    let switched = snap(&mut vcx, handle);
+    assert!(is_review_open(&switched) && !is_overflow_open(&switched));
+    assert_eq!(
+        switched.focus,
+        FocusTarget::Editor,
+        "switching focused Overflow to Review must return focus to Editor"
+    );
+    vcx.simulate_input("More ");
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .lines()
+            .next()
+            .unwrap_or("")
+            .contains("More "),
+        "typing after switching focused Overflow to Review must land in the editor"
+    );
+}
+
+/// Opus blocking finding #3 (`ORIGINAL-BEHAVIOUR.md §2` lines 61-70): With focus inside a
+/// sidebar field (`OverflowField`) and Vim mode ON, EVERY default global binding must dispatch
+/// through the real global keymap (never dropped by an incomplete allowlist and never leaking
+/// characters into the field), while Vim Normal-mode letters type literally into the sidebar.
+#[gpui::test]
+fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy)]
+    enum Expect {
+        Palette,
+        Source,
+        Lab,
+        Link,
+        Review,
+        Alternatives,
+        PostUrl,
+        NoLeak,
+    }
+
+    // Complete default global binding table from ORIGINAL-BEHAVIOUR.md §2 (lines 61-70),
+    // excluding destructive/toggle-self bindings tested separately (`ctrl-shift-d`, `ctrl-shift-r`).
+    const GLOBAL_TABLE: &[(&str, Expect)] = &[
+        ("cmd-p", Expect::Palette),
+        ("ctrl-u", Expect::Source),
+        ("cmd-k", Expect::Lab),
+        ("cmd-l", Expect::Link),
+        ("ctrl-shift-c", Expect::Review),
+        ("ctrl-shift-a", Expect::Alternatives),
+        ("ctrl-shift-p", Expect::PostUrl),
+        ("ctrl-n", Expect::NoLeak),
+        ("ctrl-p", Expect::NoLeak),
+        ("ctrl-/", Expect::NoLeak),
+        ("cmd-b", Expect::NoLeak),
+        ("ctrl-b", Expect::NoLeak),
+        ("cmd-i", Expect::NoLeak),
+        ("ctrl-i", Expect::NoLeak),
+        ("cmd-u", Expect::NoLeak),
+        ("cmd-e", Expect::NoLeak),
+        ("cmd-alt-1", Expect::NoLeak),
+        ("cmd-alt-2", Expect::NoLeak),
+        ("cmd-alt-3", Expect::NoLeak),
+        ("cmd-alt-c", Expect::NoLeak),
+        ("cmd-alt-b", Expect::NoLeak),
+        ("cmd-alt-u", Expect::NoLeak),
+        ("cmd-alt-o", Expect::NoLeak),
+        ("ctrl-shift-x", Expect::NoLeak),
+        ("ctrl-shift-]", Expect::NoLeak),
+        ("ctrl-shift-[", Expect::NoLeak),
+        ("ctrl-shift-enter", Expect::NoLeak),
+        ("ctrl-shift-e", Expect::NoLeak),
+        ("cmd-s", Expect::NoLeak),
+        ("ctrl-s", Expect::NoLeak),
+        ("cmd-o", Expect::NoLeak),
+        ("ctrl-o", Expect::NoLeak),
+        ("ctrl-shift-o", Expect::NoLeak),
+        ("ctrl-shift-m", Expect::NoLeak),
+        ("cmd-=", Expect::NoLeak),
+        ("cmd--", Expect::NoLeak),
+        ("cmd-0", Expect::NoLeak),
+    ];
+
+    let mut prefs = Prefs::default();
+    prefs.vim_mode = true;
+    let (mut vcx, handle) = open_test_workspace_with_prefs(
+        cx,
+        "Morning sunlight hits the desk.\n\nSecond paragraph stays intact.",
+        prefs,
+    );
+
+    // Ensure Overflow is open and focused.
+    let focus_overflow = |vcx: &mut VisualTestContext| {
+        if !is_overflow_open(&snap(vcx, handle)) {
+            vcx.simulate_keystrokes("ctrl-shift-d");
+        }
+        click_at(vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+        assert_eq!(
+            snap(vcx, handle).focus,
+            FocusTarget::OverflowField,
+            "failed to focus OverflowField"
+        );
+    };
+
+    // First prove Vim Normal-mode letters type literally into OverflowField without mutating editor.
+    focus_overflow(&mut vcx);
+    vcx.simulate_input("ddxjk");
+    let after_vim_letters = snap(&mut vcx, handle);
+    assert_eq!(
+        after_vim_letters.sidebar_input_text.as_deref(),
+        Some("ddxjk"),
+        "Vim Normal-mode letters must type literally into focused sidebar field"
+    );
+    assert!(
+        after_vim_letters
+            .markdown
+            .contains("Second paragraph stays intact."),
+        "Vim letters in sidebar field must not mutate editor"
+    );
+
+    // Now exercise EVERY default global binding from the table while OverflowField has focus.
+    for &(chord, expected) in GLOBAL_TABLE {
+        focus_overflow(&mut vcx);
+        let text_before = snap(&mut vcx, handle)
+            .sidebar_input_text
+            .unwrap_or_default();
+        let urls_before = recorded_effects(&mut vcx, handle)
+            .into_iter()
+            .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+            .count();
+
+        vcx.simulate_keystrokes(chord);
+        let after = snap(&mut vcx, handle);
+
+        match expected {
+            Expect::Palette => {
+                assert!(
+                    matches!(after.overlay, ActiveOverlay::Palette(_)),
+                    "global chord '{chord}' dropped while sidebar field focused (overlay={:?})",
+                    after.overlay
+                );
+                vcx.simulate_keystrokes("escape");
+            }
+            Expect::Source => {
+                assert!(
+                    matches!(after.overlay, ActiveOverlay::Source(_)),
+                    "global chord '{chord}' dropped while sidebar field focused (overlay={:?})",
+                    after.overlay
+                );
+                vcx.simulate_keystrokes("escape");
+            }
+            Expect::Lab => {
+                assert_ne!(
+                    after.lab,
+                    LabPhase::Closed,
+                    "global chord '{chord}' dropped while sidebar field focused"
+                );
+                vcx.simulate_keystrokes("escape");
+            }
+            Expect::Link => {
+                assert!(
+                    matches!(after.overlay, ActiveOverlay::Link(_)),
+                    "global chord '{chord}' dropped while sidebar field focused (overlay={:?})",
+                    after.overlay
+                );
+                vcx.simulate_keystrokes("escape");
+            }
+            Expect::Review => {
+                assert!(
+                    is_review_open(&after),
+                    "global chord '{chord}' dropped while sidebar field focused"
+                );
+            }
+            Expect::Alternatives => {
+                assert!(
+                    has_alternatives(&after),
+                    "global chord '{chord}' dropped while sidebar field focused"
+                );
+                vcx.simulate_keystrokes("escape");
+            }
+            Expect::PostUrl => {
+                let urls_after = recorded_effects(&mut vcx, handle)
+                    .into_iter()
+                    .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
+                    .count();
+                assert!(
+                    urls_after > urls_before,
+                    "global chord '{chord}' dropped while sidebar field focused (no OpenUrl recorded)"
+                );
+            }
+            Expect::NoLeak => {
+                if after.focus == FocusTarget::OverflowField {
+                    assert_eq!(
+                        after.sidebar_input_text.as_deref().unwrap_or(""),
+                        text_before,
+                        "global chord '{chord}' leaked text into sidebar field"
+                    );
+                }
+            }
+        }
+    }
+
+    // Finally verify Ctrl+Shift+R (Read mode) works from a focused sidebar field and closes Alternatives.
+    focus_overflow(&mut vcx);
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    let in_read = snap(&mut vcx, handle);
+    assert!(
+        !has_alternatives(&in_read),
+        "Ctrl+Shift+R from sidebar field must enter Read mode cleanly"
+    );
+}
+
+/// Opus divergence (`web/src/features/panel.ts:480-484`): Window-bubble `Esc` MUST close
+/// Alternatives even after focus has moved back to `FocusTarget::Editor`.
+#[gpui::test]
+fn slice2_esc_with_editor_focus_closes_alternatives(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    assert!(has_alternatives(&snap(&mut vcx, handle)));
+
+    // Open Palette (Cmd+P) and close it (Esc) — restores focus to Editor while Alternatives stays open.
+    // (Alternatively, opening Overflow, focusing it, and closing it also returns focus to Editor.)
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    vcx.simulate_keystrokes("ctrl-shift-d");
+    let editor_focused_with_alts = snap(&mut vcx, handle);
+    assert_eq!(
+        editor_focused_with_alts.focus,
+        FocusTarget::Editor,
+        "precondition: focus must be back in Editor"
+    );
+    assert!(
+        has_alternatives(&editor_focused_with_alts),
+        "precondition: Alternatives must still be open on the left"
+    );
+
+    // Pressing Esc while focus is in Editor must close Alternatives (window bubble phase).
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(
+        !has_alternatives(&closed),
+        "Esc with focus in Editor must close Alternatives (panel.ts:480-484)"
+    );
+    assert_eq!(closed.focus, FocusTarget::Editor);
+}
+
+/// Opus non-blocking finding #3 (`web/src/features/panel.ts:310-322`): Clearing an existing
+/// Alternatives row to empty text removes that variant from the group rather than silently
+/// keeping stale document state.
+#[gpui::test]
+fn slice2_clearing_alternatives_row_removes_variant(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_input("Dawn");
+    vcx.simulate_keystrokes("enter");
+    // Now 2 variants: ["Morning", "Dawn"], focus on empty draft row 2.
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(2)
+    );
+
+    // Move up to row 1 ("Dawn"), clear it completely, then move up to row 0 / down to draft.
+    vcx.simulate_keystrokes("up");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("Dawn")
+    );
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_keystrokes("backspace");
+    vcx.simulate_keystrokes("down");
+
+    let after_clear = snap(&mut vcx, handle);
+    assert!(
+        !after_clear.markdown.contains("Dawn"),
+        "clearing variant row 'Dawn' must remove 'Dawn' from document, got {:?}",
+        after_clear.markdown
+    );
+    // Only 1 variant ("Morning") remains, so bottom draft row is index 1 (not index 2).
+    assert_eq!(
+        after_clear.focus,
+        FocusTarget::AlternativesRow(1),
+        "after removing 'Dawn', empty draft row must shift back to index 1, got {:?}",
+        after_clear.focus
+    );
+    assert_eq!(after_clear.sidebar_input_text.as_deref(), Some(""));
+}
+
+/// Opus non-blocking finding #2: Uncommitted text typed into the Alternatives draft row must
+/// survive navigating `Up` to an existing row and `Down` back to the draft row.
+#[gpui::test]
+fn slice2_alternatives_draft_text_survives_up_down(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_input("Dawn");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::AlternativesRow(2)
+    );
+
+    // Type uncommitted draft "twilight", navigate Up to "Dawn", then Down back to draft row.
+    vcx.simulate_input("twilight");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("twilight")
+    );
+    vcx.simulate_keystrokes("up");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("Dawn")
+    );
+    vcx.simulate_keystrokes("down");
+    let back_to_draft = snap(&mut vcx, handle);
+    assert_eq!(back_to_draft.focus, FocusTarget::AlternativesRow(2));
+    assert_eq!(
+        back_to_draft.sidebar_input_text.as_deref(),
+        Some("twilight"),
+        "uncommitted draft text must survive Up/Down navigation, got {:?}",
+        back_to_draft.sidebar_input_text
+    );
+}
+
+/// Opus non-blocking finding #5 (`web/src/features/panel.ts:493`): Clicking inside the SAME
+/// already-open Alternatives group must return early without releasing/recreating the group
+/// (same `vid`, in-progress draft text preserved).
+#[gpui::test]
+fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial
+        .visible_lines
+        .first()
+        .expect("visible line 0")
+        .clone();
+    let morning_pos = point(
+        line0.origin.x + px(16.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+
+    click_at(&mut vcx, morning_pos, 1, Modifiers::none());
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    let vid_before = alternatives_vid(&opened)
+        .expect("Alternatives drawer must be open")
+        .to_string();
+
+    vcx.simulate_input("Dawn");
+    assert_eq!(
+        snap(&mut vcx, handle).sidebar_input_text.as_deref(),
+        Some("Dawn")
+    );
+
+    // Click inside "Morning" again (slightly different x inside the same word).
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(28.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    let after_same_click = snap(&mut vcx, handle);
+    assert_eq!(
+        alternatives_vid(&after_same_click),
+        Some(vid_before.as_str()),
+        "clicking the same Alternatives group must not release/recreate it with a new vid"
+    );
+    assert_eq!(
+        after_same_click.sidebar_input_text.as_deref(),
+        Some("Dawn"),
+        "clicking the same Alternatives group must preserve draft input instead of resetting"
+    );
+}

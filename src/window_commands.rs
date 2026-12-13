@@ -10,7 +10,7 @@ use crate::control::review::Status as ReviewStatus;
 use crate::panels::{
     CommandPaletteState, LinkPopoverState, PanelAction, SettingsState, SourceOverlayState,
 };
-use crate::state::{ActiveDrawer, ActiveOverlay, LabPhase, OverlayKeyPolicy};
+use crate::state::{ActiveOverlay, LabPhase, OverlayKeyPolicy};
 use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, studio, updates};
 
 impl AppWindow {
@@ -143,33 +143,6 @@ impl AppWindow {
                     st.recording_command = None;
                 }
             }
-            PanelAction::SelectVariant(group_id, idx) => {
-                let swapped = self.editor.update(cx, |ed, cx| {
-                    let prev = ed
-                        .doc()
-                        .groups()
-                        .get(&group_id)
-                        .map(|g| g.shown().to_string())
-                        .unwrap_or_default();
-                    if ed.doc_mut().activate(&group_id, idx) {
-                        let next = ed
-                            .doc()
-                            .groups()
-                            .get(&group_id)
-                            .map(|g| g.shown().to_string())
-                            .unwrap_or_default();
-                        ed.sync_list_len();
-                        cx.notify();
-                        Some((prev, next))
-                    } else {
-                        None
-                    }
-                });
-                if let Some((prev, next)) = swapped {
-                    self.play_cycle_tick(prev, &next);
-                    self.after_edit(cx);
-                }
-            }
             PanelAction::TriggerAiAlternatives => self.add_ai_alternatives(w, cx),
             PanelAction::AddVariantText(text) => {
                 let trimmed = text.trim();
@@ -188,20 +161,6 @@ impl AppWindow {
                     }
                 }
             }
-            PanelAction::RemoveVariant(group_id, idx) => {
-                let removed = self.editor.update(cx, |ed, cx| {
-                    let r = ed.doc_mut().remove_variant(&group_id, idx).is_some();
-                    if r {
-                        ed.sync_list_len();
-                        cx.notify();
-                    }
-                    r
-                });
-                if removed {
-                    self.after_edit(cx);
-                }
-            }
-            PanelAction::UseOverflowChunk(idx) => self.use_overflow_chunk(idx, cx),
             PanelAction::SelectLabMode(mode) => {
                 let trim_percent = self.ui.lab.trim_percent();
                 self.ui.lab = LabPhase::Active {
@@ -231,7 +190,6 @@ impl AppWindow {
             PanelAction::FocusReview(id) => self.focus_review_by_id(&id, cx),
             PanelAction::ApplyReview(id) => self.apply_review_by_id(&id, cx),
             PanelAction::ResolveReview(id) => self.resolve_review_by_id(&id, cx),
-            PanelAction::DeleteReview(id) => self.delete_review_by_id(&id, cx),
             PanelAction::RunCommand(cmd) => {
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
@@ -364,8 +322,8 @@ impl AppWindow {
                 self.apply_effects(fx, w, cx);
             }
             "alternatives" => {
-                if matches!(self.ui.drawer, ActiveDrawer::Alternatives(_)) {
-                    let fx = self.ui.close_drawer();
+                if self.ui.left_drawer.is_some() {
+                    let fx = self.ui.close_alternatives();
                     self.apply_effects(fx, w, cx);
                 } else {
                     let created = self.editor.update(cx, |ed, _| {
@@ -596,12 +554,15 @@ impl AppWindow {
             }
             "stash" => self.stash_selection(w, cx),
             "overflow" => {
-                let fx = self.ui.toggle_overflow();
+                let fx = self.ui.toggle_overflow(cur_focus);
                 self.apply_effects(fx, w, cx);
             }
-            "use" => self.use_overflow_chunk(self.selected_overflow.unwrap_or(0), cx),
+            "use" => {
+                let range = self.overflow_panel.read(cx).selection(cx);
+                self.use_overflow_selection(range, w, cx);
+            }
             "review" => {
-                let fx = self.ui.toggle_review();
+                let fx = self.ui.toggle_review(cur_focus);
                 self.apply_effects(fx, w, cx);
             }
             "review.next" | "review.previous" => {
@@ -638,13 +599,27 @@ impl AppWindow {
                 }
             }
             "review.resolve" => {
-                if let Some(id) = self.cached_active_review.clone() {
+                let target = self.cached_active_review.clone().or_else(|| {
+                    self.cached_reviews
+                        .iter()
+                        .find(|r| r.status == ReviewStatus::Open)
+                        .map(|r| r.id.clone())
+                });
+                if let Some(id) = target {
                     self.resolve_review_by_id(&id, cx);
+                    self.sync_sidebar_props(cx);
                 }
             }
             "review.apply" => {
-                if let Some(id) = self.cached_active_review.clone() {
+                let target = self.cached_active_review.clone().or_else(|| {
+                    self.cached_reviews
+                        .iter()
+                        .find(|r| r.status == ReviewStatus::Open)
+                        .map(|r| r.id.clone())
+                });
+                if let Some(id) = target {
                     self.apply_review_by_id(&id, cx);
+                    self.sync_sidebar_props(cx);
                 }
             }
             "source" => {
@@ -690,6 +665,7 @@ impl AppWindow {
                 } else {
                     self.ui.read = false;
                     self.lab_scan_started = cx.background_executor().now();
+                    // Passive Lab menu on `Cmd+K`: never auto-run trim cuts on open.
                     self.ui.lab = LabPhase::Active {
                         mode: "trim".into(),
                         trim_percent: studio::DEFAULT_TRIM_PERCENT,
@@ -698,7 +674,6 @@ impl AppWindow {
                         scope_words: None,
                         total_words: 0,
                     };
-                    self.refresh_lab(cx);
                 }
             }
             "lab.apply" => self.apply_lab_all(cx),
@@ -766,6 +741,7 @@ impl AppWindow {
                     }
                     r
                 }) {
+                    self.sync_sidebar_props(cx);
                     self.after_edit(cx);
                 }
             }
@@ -778,6 +754,7 @@ impl AppWindow {
                     }
                     r
                 }) {
+                    self.sync_sidebar_props(cx);
                     self.after_edit(cx);
                 }
             }
@@ -842,6 +819,77 @@ impl AppWindow {
             cx.stop_propagation();
             cx.notify();
             return;
+        }
+
+        // ContextMenu keyboard navigation (`web/src/features/contextmenu.ts:157-182`).
+        if let ActiveOverlay::ContextMenu { menu, selected } = &mut self.ui.overlay {
+            let enabled = [
+                menu.has_target,
+                menu.has_target,
+                menu.can_ghost,
+                menu.can_stash,
+            ];
+            let live: Vec<usize> = enabled
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &ok)| ok.then_some(i))
+                .collect();
+            if !m.platform && !m.control && !m.alt && matches!(k, "down" | "up") {
+                if !live.is_empty() {
+                    let cur_pos = live.iter().position(|&i| i == *selected);
+                    let next_pos = match (cur_pos, k == "down") {
+                        (Some(p), true) => (p + 1) % live.len(),
+                        (Some(p), false) => (p + live.len() - 1) % live.len(),
+                        (None, true) => 0,
+                        (None, false) => live.len() - 1,
+                    };
+                    *selected = live[next_pos];
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !m.platform && !m.control && !m.alt && matches!(k, "enter" | "return") {
+                let chosen = *selected;
+                let is_live = enabled.get(chosen).copied().unwrap_or(false);
+                if is_live {
+                    let fx = self.ui.close_overlay();
+                    self.overlay_focus.sync_tag(None, w, cx);
+                    self.apply_effects(fx, w, cx);
+                    self.ui.read = false;
+                    match chosen {
+                        0 => {
+                            self.run_command("alternatives", w, cx);
+                        }
+                        1 => {
+                            self.handle_panel_action(
+                                crate::panels::PanelAction::TriggerAiAlternatives,
+                                w,
+                                cx,
+                            );
+                        }
+                        2 => {
+                            self.run_command("ghost", w, cx);
+                        }
+                        3 => {
+                            self.run_command("stash", w, cx);
+                        }
+                        _ => {}
+                    }
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            // Any other unmodified key dismisses the menu (`contextmenu.ts:172-175`).
+            if !m.platform && !m.control && !m.alt {
+                let fx = self.ui.close_overlay();
+                self.apply_effects(fx, w, cx);
+                cx.notify();
+                return;
+            }
         }
 
         match self.ui.overlay.key_policy() {

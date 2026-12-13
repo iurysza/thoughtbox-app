@@ -4,9 +4,10 @@
 use gpui::{prelude::*, *};
 
 pub use crate::anim::{
-    CARET_WIDTH_PT, DRAG_AUTOSCROLL_TICK, DRAWER_IN, DRAWER_OUT, Easing, OVERLAY_IN, OVERLAY_OUT,
-    PALETTE_IN, PALETTE_OUT, POPOVER_IN, POPOVER_OUT, SELECTION_FRAME, TOOLTIP_DELAY, TOOLTIP_FADE,
-    Tween,
+    AI_ROW_ARRIVE, ASKING_Q1_CYCLE_SECS, ASKING_Q2_CYCLE_SECS, CARET_WIDTH_PT,
+    DRAG_AUTOSCROLL_TICK, DRAWER_IN, DRAWER_OUT, DRAWER_WIDTH, Easing, OVERLAY_IN, OVERLAY_OUT,
+    PALETTE_IN, PALETTE_OUT, PANEL_RETARGET_FADE, POPOVER_IN, POPOVER_OUT, REVIEW_CARD_ARRIVE,
+    ROW_SHAKE, SELECTION_FRAME, TOOLTIP_DELAY, TOOLTIP_FADE, Tween,
 };
 
 struct FadeTooltip {
@@ -37,13 +38,14 @@ impl Render for FadeTooltip {
 }
 
 /// Attaches a zero-delay, 140 ms ease-out fading tooltip matching original Thought Box timing.
-pub fn with_tooltip<E: StatefulInteractiveElement>(el: E, label: &'static str) -> E {
+pub fn with_tooltip<E: StatefulInteractiveElement>(el: E, label: impl Into<SharedString>) -> E {
+    let label: SharedString = label.into();
     el.tooltip_show_delay(TOOLTIP_DELAY).tooltip(move |_, cx| {
         let now = cx.background_executor().now();
         let mut fade = Tween::settled_at(0.0, now);
         fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
         cx.new(|_| FadeTooltip {
-            label: SharedString::from(label),
+            label: label.clone(),
             fade,
         })
         .into()

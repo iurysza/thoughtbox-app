@@ -9,11 +9,14 @@ use crate::editor_view::{
     CaretVisibility, EditorMode, EditorView, EditorViewEvent, EditorViewOptions, RenderMode,
 };
 use crate::panels::{
-    AlternativesPanelState, CommandPaletteState, ContextMenuState, LinkPopoverState, PanelAction,
-    SettingsState, SettingsTab, SourceOverlayState,
+    CommandPaletteState, ContextMenuState, LinkPopoverState, PanelAction, SettingsState,
+    SettingsTab, SourceOverlayState,
 };
-use crate::state::{ActiveDrawer, ActiveOverlay, LabPhase, UiState};
+use crate::state::{ActiveOverlay, AltPanelState, LabPhase, RightDrawer, UiState};
 use crate::text_field::{TextField, TextFieldEvent};
+use crate::ui::{
+    AlternativesEvent, AlternativesPanel, OverflowEvent, OverflowPanel, ReviewEvent, ReviewPanel,
+};
 use crate::{AppWindow, SharedApp, chrome, panels, prefs, sound, state, storage, studio};
 
 pub(crate) struct WindowInit {
@@ -24,6 +27,7 @@ pub(crate) struct WindowInit {
     pub window_id: String,
     pub initial_read: bool,
     pub initial_panel: Option<String>,
+    pub initial_palette_query: Option<String>,
     pub initial_settings_tab: SettingsTab,
     pub initial_lab: Option<String>,
     pub initial_scan: bool,
@@ -44,6 +48,7 @@ pub(crate) fn build_app_window(
         window_id,
         initial_read,
         initial_panel,
+        initial_palette_query,
         initial_settings_tab,
         initial_lab,
         initial_scan,
@@ -92,6 +97,23 @@ pub(crate) fn build_app_window(
                 }
                 EditorViewEvent::ClickedWhilePanelOpen => {
                     if let Some(old_vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
+                        // `web/src/features/panel.ts:493` — clicking inside the SAME already-open
+                        // Alternatives group (including a singleton group) returns early without
+                        // releasing/recreating it or resetting draft input.
+                        let still_same_group = win.editor.read_with(cx, |ed, _| {
+                            let caret = ed.doc().selection().start;
+                            ed.doc().spans().into_iter().any(|s| {
+                                s.group.as_deref() == Some(old_vid.as_str())
+                                    && s.range.start <= caret
+                                    && caret <= s.range.end
+                            })
+                        });
+                        if still_same_group {
+                            win.alternatives_panel
+                                .update(cx, |p, cx| p.focus_field(w, cx));
+                            cx.notify();
+                            return;
+                        }
                         win.editor.update(cx, |ed, _| {
                             ed.doc_mut().release_singleton_group(&old_vid);
                         });
@@ -112,23 +134,40 @@ pub(crate) fn build_app_window(
                 }
                 EditorViewEvent::ContextMenu { position } => {
                     let cur_focus = win.current_focus_target(w, cx);
+                    // `web/src/features/contextmenu.ts:47-60`, `doc/ghost.ts:32-66`, `doc/overflow.ts:27-47`.
                     let (target_label, has_target, is_ghosted, can_ghost, can_stash) =
                         win.editor.read_with(cx, |ed, _| {
-                            let sel = ed.doc().selection();
+                            let doc = ed.doc();
+                            let sel = doc.selection();
                             let has_sel = !sel.is_empty();
                             let i = sel.start;
-                            let ghosted = ed
-                                .doc()
+                            let ghosted = doc
                                 .spans()
                                 .into_iter()
                                 .any(|s| s.ghost && s.range.start <= i && i < s.range.end);
-                            let target = ed.doc().target();
+                            let target = doc.target();
+                            let word_here = !doc.word_range_at(i).is_empty();
+                            let non_blank_block = doc.lines().into_iter().any(|l| {
+                                l.range.start <= i
+                                    && i <= l.range.end
+                                    && doc.text()[l.range.clone()]
+                                        .chars()
+                                        .any(|c| !c.is_whitespace())
+                            });
+                            let sel_non_ws = has_sel
+                                && doc.text()[sel.clone()].chars().any(|c| !c.is_whitespace());
+                            // Multi-word/ranged selections use generic " for selection" (`target_label: None`).
+                            let label = if has_sel {
+                                None
+                            } else {
+                                target.as_ref().map(|t| t.text.clone())
+                            };
                             (
-                                target.as_ref().map(|t| t.text.clone()),
+                                label,
                                 target.is_some(),
                                 ghosted,
-                                has_sel || ghosted,
-                                has_sel,
+                                ghosted || sel_non_ws || (!has_sel && word_here),
+                                sel_non_ws || (!has_sel && non_blank_block),
                             )
                         });
                     let vw = f32::from(w.viewport_size().width);
@@ -142,9 +181,11 @@ pub(crate) fn build_app_window(
                         can_ghost,
                         can_stash,
                     };
+                    let enabled = [has_target, has_target, can_ghost, can_stash];
+                    let selected = enabled.iter().position(|&e| e).unwrap_or(0);
                     let fx = win
                         .ui
-                        .open_overlay(ActiveOverlay::ContextMenu { menu, selected: 0 }, cur_focus);
+                        .open_overlay(ActiveOverlay::ContextMenu { menu, selected }, cur_focus);
                     win.apply_effects(fx, w, cx);
                 }
             }
@@ -168,14 +209,36 @@ pub(crate) fn build_app_window(
                         st.selected_index = 0;
                     }
                     TextFieldEvent::Down => {
-                        let count = panels::filtered_commands(&st.query).len();
-                        if count > 0 {
+                        let q = st.query.clone();
+                        let count = panels::build_palette_rows(
+                            &q,
+                            &win.prefs,
+                            win.editor.read(cx).doc(),
+                            win.cached_reviews.len(),
+                            &win.ui.lab,
+                            false,
+                        )
+                        .len();
+                        if count > 0
+                            && let ActiveOverlay::Palette(st) = &mut win.ui.overlay
+                        {
                             st.selected_index = (st.selected_index + 1) % count;
                         }
                     }
                     TextFieldEvent::Up => {
-                        let count = panels::filtered_commands(&st.query).len();
-                        if count > 0 {
+                        let q = st.query.clone();
+                        let count = panels::build_palette_rows(
+                            &q,
+                            &win.prefs,
+                            win.editor.read(cx).doc(),
+                            win.cached_reviews.len(),
+                            &win.ui.lab,
+                            false,
+                        )
+                        .len();
+                        if count > 0
+                            && let ActiveOverlay::Palette(st) = &mut win.ui.overlay
+                        {
                             st.selected_index = if st.selected_index == 0 {
                                 count - 1
                             } else {
@@ -184,10 +247,20 @@ pub(crate) fn build_app_window(
                         }
                     }
                     TextFieldEvent::Submit => {
-                        let cmds = panels::filtered_commands(&st.query);
-                        if let Some(def) = cmds.get(st.selected_index) {
-                            let cmd = def.command.to_string();
+                        let q = st.query.clone();
+                        let idx = st.selected_index;
+                        let rows = panels::build_palette_rows(
+                            &q,
+                            &win.prefs,
+                            win.editor.read(cx).doc(),
+                            win.cached_reviews.len(),
+                            &win.ui.lab,
+                            false,
+                        );
+                        if let Some(row) = rows.get(idx).filter(|r| r.enabled) {
+                            let cmd = row.command.clone();
                             let fx = win.ui.close_overlay();
+                            win.overlay_focus.sync_tag(None, w, cx);
                             win.apply_effects(fx, w, cx);
                             win.run_command(&cmd, w, cx);
                         }
@@ -229,78 +302,97 @@ pub(crate) fn build_app_window(
             cx.notify();
         });
 
-        let alt_field = cx.new(|cx| {
-            let mut f = TextField::new(&palette, cx);
-            f.set_placeholder("new or ??");
-            f.set_wrap(false);
-            f
-        });
-        let alt_sub = cx.subscribe_in(&alt_field, w, |win: &mut AppWindow, _, ev, w, cx| {
-            let Some(vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) else {
-                return;
-            };
-            let variant_count = win
-                .editor
-                .read(cx)
-                .doc()
-                .groups()
-                .get(&vid)
-                .map_or(0, |g| g.variants.len());
-            // Total rows = existing variants + 1 empty draft row (ORIGINAL-BEHAVIOUR.md §1–2).
-            let row_count = variant_count + 1;
-            match ev {
-                TextFieldEvent::Changed(text) => {
-                    let row = win.ui.active_alternatives().map_or(0, |a| a.focused_row);
-                    if row < variant_count {
+        let alternatives_panel = cx.new(|cx| AlternativesPanel::new(&loaded_prefs, &palette, cx));
+        let alternatives_sub = cx.subscribe_in(
+            &alternatives_panel,
+            w,
+            |win: &mut AppWindow, _, ev: &AlternativesEvent, w, cx| {
+                match ev {
+                    AlternativesEvent::EditVariant { vid, row, text } => {
                         win.editor.update(cx, |ed, cx| {
-                            if ed.doc_mut().edit_variant(&vid, row, text) {
+                            if ed.doc_mut().edit_variant(vid, *row, text) {
                                 ed.sync_list_len();
                                 cx.notify();
                             }
                         });
                     }
-                }
-                TextFieldEvent::Up => {
-                    if let Some(alt) = win.ui.active_alternatives_mut() {
-                        let next = alt.step_row(-1, row_count);
-                        if next < variant_count {
-                            win.editor.update(cx, |ed, cx| {
-                                ed.doc_mut().activate(&vid, next);
+                    AlternativesEvent::RemoveVariant {
+                        vid,
+                        row,
+                        step_after,
+                    } => {
+                        let removed = win.editor.update(cx, |ed, cx| {
+                            let ok = ed.doc_mut().remove_variant(vid, *row).is_some();
+                            if ok {
+                                ed.sync_list_len();
                                 cx.notify();
-                            });
+                            }
+                            ok
+                        });
+                        if removed {
+                            let variant_count = win
+                                .editor
+                                .read(cx)
+                                .doc()
+                                .groups()
+                                .get(vid)
+                                .map_or(0, |g| g.variants.len());
+                            let row_count = variant_count + 1;
+                            if let Some(alt) = win.ui.active_alternatives_mut() {
+                                let base = (*row).min(row_count.saturating_sub(1));
+                                alt.focused_row = if *step_after < 0 {
+                                    base.saturating_sub(step_after.unsigned_abs())
+                                } else {
+                                    base.saturating_add(*step_after as usize)
+                                        .min(row_count.saturating_sub(1))
+                                };
+                                if alt.focused_row < variant_count {
+                                    let idx = alt.focused_row;
+                                    win.editor.update(cx, |ed, cx| {
+                                        ed.doc_mut().activate(vid, idx);
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                            win.sync_alt_field_text(cx);
+                            win.sync_sidebar_props(cx);
+                            win.after_edit(cx);
                         }
                     }
-                    win.sync_alt_field_text(cx);
-                }
-                TextFieldEvent::Down => {
-                    if let Some(alt) = win.ui.active_alternatives_mut() {
-                        let next = alt.step_row(1, row_count);
-                        if next < variant_count {
-                            win.editor.update(cx, |ed, cx| {
-                                ed.doc_mut().activate(&vid, next);
-                                cx.notify();
-                            });
-                        }
-                    }
-                    win.sync_alt_field_text(cx);
-                }
-                TextFieldEvent::Submit => {
-                    let row = win.ui.active_alternatives().map_or(0, |a| a.focused_row);
-                    if row < variant_count {
-                        // Return on an existing variant row moves to the empty draft row
-                        // without adding stale text (web/src/features/panel.ts:456-466).
+                    AlternativesEvent::AddVariant { vid, text } => {
+                        win.handle_panel_action(PanelAction::AddVariantText(text.clone()), w, cx);
+                        let next_draft_row = win
+                            .editor
+                            .read(cx)
+                            .doc()
+                            .groups()
+                            .get(vid)
+                            .map_or(0, |g| g.variants.len());
                         if let Some(alt) = win.ui.active_alternatives_mut() {
-                            alt.focused_row = variant_count;
+                            alt.focused_row = next_draft_row;
                         }
-                        win.alt_field.update(cx, |f, cx| f.set_text_to_end("", cx));
-                    } else {
-                        // Single source of truth: read directly from the TextField buffer.
-                        let txt = win.alt_field.read(cx).text().trim().to_string();
-                        if txt == "??" {
-                            win.add_ai_alternatives(w, cx);
-                        } else if !txt.is_empty() {
-                            win.handle_panel_action(PanelAction::AddVariantText(txt), w, cx);
-                            let next_draft_row = win
+                        win.alternatives_panel.update(cx, |p, cx| {
+                            p.clear_draft_buffer();
+                            p.set_field_text("", cx);
+                        });
+                        win.sync_sidebar_props(cx);
+                    }
+                    AlternativesEvent::ActivateRow { vid, row } => {
+                        win.editor.update(cx, |ed, cx| {
+                            ed.doc_mut().activate(vid, *row);
+                            cx.notify();
+                        });
+                        if let Some(alt) = win.ui.active_alternatives_mut() {
+                            alt.focused_row = *row;
+                        }
+                        win.sync_alt_field_text(cx);
+                        win.alternatives_panel
+                            .update(cx, |p, cx| p.focus_field(w, cx));
+                        win.sync_sidebar_props(cx);
+                    }
+                    AlternativesEvent::FocusDraftRow => {
+                        if let Some(vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
+                            let variant_count = win
                                 .editor
                                 .read(cx)
                                 .doc()
@@ -308,40 +400,147 @@ pub(crate) fn build_app_window(
                                 .get(&vid)
                                 .map_or(0, |g| g.variants.len());
                             if let Some(alt) = win.ui.active_alternatives_mut() {
-                                alt.focused_row = next_draft_row;
+                                alt.focused_row = variant_count;
                             }
-                            win.alt_field.update(cx, |f, cx| f.set_text_to_end("", cx));
+                            win.alternatives_panel.update(cx, |p, cx| {
+                                p.clear_draft_buffer();
+                                p.set_field_text("", cx);
+                                p.focus_field(w, cx);
+                            });
+                            win.sync_sidebar_props(cx);
                         }
                     }
+                    AlternativesEvent::StepRow(delta) => {
+                        if let Some(vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
+                            let variant_count = win
+                                .editor
+                                .read(cx)
+                                .doc()
+                                .groups()
+                                .get(&vid)
+                                .map_or(0, |g| g.variants.len());
+                            let row_count = variant_count + 1;
+                            if let Some(alt) = win.ui.active_alternatives_mut() {
+                                let next = alt.step_row(*delta, row_count);
+                                if next < variant_count {
+                                    win.editor.update(cx, |ed, cx| {
+                                        ed.doc_mut().activate(&vid, next);
+                                        cx.notify();
+                                    });
+                                }
+                            }
+                            win.sync_alt_field_text(cx);
+                            win.sync_sidebar_props(cx);
+                        }
+                    }
+                    AlternativesEvent::AskAi => {
+                        if let Some(alt) = win.ui.active_alternatives_mut() {
+                            alt.set_asking();
+                        }
+                        win.add_ai_alternatives(w, cx);
+                    }
+                    AlternativesEvent::Rescope(scope) => {
+                        let cmd = match scope {
+                            editor::Scope::Word => "alternatives.scope.word",
+                            editor::Scope::Sentence => "alternatives.scope.sentence",
+                            editor::Scope::Paragraph => "alternatives.scope.paragraph",
+                        };
+                        win.run_command(cmd, w, cx);
+                    }
+                    AlternativesEvent::StepScope(delta) => {
+                        if let Some(vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
+                            let cur = win
+                                .editor
+                                .read(cx)
+                                .doc()
+                                .groups()
+                                .get(&vid)
+                                .map_or(editor::Scope::Word, |g| g.scope);
+                            let next = AltPanelState::next_scope(cur, *delta);
+                            let cmd = match next {
+                                editor::Scope::Word => "alternatives.scope.word",
+                                editor::Scope::Sentence => "alternatives.scope.sentence",
+                                editor::Scope::Paragraph => "alternatives.scope.paragraph",
+                            };
+                            win.run_command(cmd, w, cx);
+                        }
+                    }
+                    AlternativesEvent::Close => {
+                        let fx = win.ui.close_alternatives();
+                        win.apply_effects(fx, w, cx);
+                    }
+                    AlternativesEvent::GlobalCommand(cmd) => {
+                        win.run_command(cmd, w, cx);
+                    }
                 }
-                TextFieldEvent::Cancel => {
-                    let fx = win.ui.close_drawer();
-                    win.apply_effects(fx, w, cx);
-                }
-                _ => {}
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
 
         let initial_overflow_text = editor.read(cx).doc().overflow().to_string();
-        let overflow_field = cx.new(|cx| {
-            let mut f = TextField::new(&palette, cx);
-            f.set_placeholder("Drop lines here…");
-            f.set_multiline(true);
-            f.set_wrap(true);
-            f.set_text_to_end(initial_overflow_text, cx);
-            f
-        });
-        let overflow_sub =
-            cx.subscribe_in(&overflow_field, w, |win: &mut AppWindow, _, ev, _w, cx| {
-                if let TextFieldEvent::Changed(text) = ev {
-                    win.editor.update(cx, |ed, _| {
-                        ed.doc_mut().set_overflow(text.clone());
-                    });
-                    win.after_edit(cx);
-                    cx.notify();
+        let overflow_panel =
+            cx.new(|cx| OverflowPanel::new(&loaded_prefs, &palette, initial_overflow_text, cx));
+        let overflow_sub = cx.subscribe_in(
+            &overflow_panel,
+            w,
+            |win: &mut AppWindow, _, ev: &OverflowEvent, w, cx| {
+                match ev {
+                    OverflowEvent::Changed(text) => {
+                        win.editor.update(cx, |ed, _| {
+                            ed.doc_mut().set_overflow(text.clone());
+                        });
+                        win.after_edit(cx);
+                    }
+                    OverflowEvent::UseSelection(range) => {
+                        win.use_overflow_selection(range.clone(), w, cx);
+                    }
+                    OverflowEvent::GlobalCommand(cmd) => {
+                        win.run_command(cmd, w, cx);
+                    }
                 }
-            });
+                cx.notify();
+            },
+        );
+
+        let review_panel = cx.new(|cx| ReviewPanel::new(&loaded_prefs, &palette, cx));
+        let review_sub = cx.subscribe_in(
+            &review_panel,
+            w,
+            |win: &mut AppWindow, _, ev: &ReviewEvent, w, cx| {
+                match ev {
+                    ReviewEvent::Select(id) => {
+                        win.handle_panel_action(PanelAction::FocusReview(id.clone()), w, cx);
+                    }
+                    ReviewEvent::Apply(id) => {
+                        win.handle_panel_action(PanelAction::ApplyReview(id.clone()), w, cx);
+                    }
+                    ReviewEvent::Dismiss(id) | ReviewEvent::Resolve(id) => {
+                        win.handle_panel_action(PanelAction::ResolveReview(id.clone()), w, cx);
+                    }
+                    ReviewEvent::ClearResolved => {
+                        let all_ids: Vec<String> =
+                            win.cached_reviews.iter().map(|r| r.id.clone()).collect();
+                        for id in all_ids {
+                            win.delete_review_by_id(&id, cx);
+                        }
+                        win.sync_sidebar_props(cx);
+                    }
+                    ReviewEvent::CopySkill => {
+                        // `web/src/doc/review-skill.ts:1-12` + `web/src/features/review.ts:793`.
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            state::AGENT_SKILL_PROMPT.to_string(),
+                        ));
+                        let ok = cx
+                            .read_from_clipboard()
+                            .and_then(|item| item.text())
+                            .is_some_and(|t| t == state::AGENT_SKILL_PROMPT);
+                        win.review_panel
+                            .update(cx, |p, cx| p.set_skill_copy_result(ok, cx));
+                    }
+                }
+                cx.notify();
+            },
+        );
 
         let mut ui = UiState {
             read: initial_read,
@@ -350,19 +549,28 @@ pub(crate) fn build_app_window(
         };
         match initial_panel.as_deref() {
             Some("alternatives") => {
-                let vid = editor
-                    .read(cx)
-                    .doc()
-                    .alternatives()
-                    .first()
+                // `scripts/orig_baselines.js:50` targets the word group `"keeps"` (Word scope,
+                // 3 variants + empty draft row) when capturing `03-alternatives-3rows.png`.
+                let alts = editor.read(cx).doc().alternatives();
+                let vid = alts
+                    .iter()
+                    .find(|g| g.scope == editor::Scope::Word)
+                    .or_else(|| alts.first())
                     .map(|g| g.id.clone())
                     .unwrap_or_default();
-                ui.drawer = ActiveDrawer::Alternatives(state::AltPanelState::open(vid, false));
+                ui.left_drawer = Some(state::AltPanelState::open(vid, false));
             }
-            Some("overflow") => ui.drawer = ActiveDrawer::Overflow,
-            Some("review") => ui.drawer = ActiveDrawer::Review,
+            Some("overflow") => ui.right_drawer = RightDrawer::Overflow,
+            Some("review") => ui.right_drawer = RightDrawer::Review,
             Some("palette") => {
-                ui.overlay = ActiveOverlay::Palette(CommandPaletteState::default());
+                let query = initial_palette_query.unwrap_or_default();
+                if !query.is_empty() {
+                    palette_field.update(cx, |f, cx| f.set_text_to_end(query.clone(), cx));
+                }
+                ui.overlay = ActiveOverlay::Palette(CommandPaletteState {
+                    query,
+                    selected_index: 0,
+                });
             }
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
             Some("settings") => {
@@ -425,22 +633,6 @@ pub(crate) fn build_app_window(
             };
         }
 
-        let panel_init = if matches!(ui.drawer, ActiveDrawer::Alternatives(_)) {
-            1.0
-        } else {
-            0.0
-        };
-        let overflow_init = if matches!(ui.drawer, ActiveDrawer::Overflow) {
-            1.0
-        } else {
-            0.0
-        };
-        let review_init = if matches!(ui.drawer, ActiveDrawer::Review) {
-            1.0
-        } else {
-            0.0
-        };
-
         let init_now = cx.background_executor().now();
         let initial_overlay_kind = ui.overlay.kind_name();
         let overlay_init = if ui.overlay.is_open() { 1.0 } else { 0.0 };
@@ -453,24 +645,20 @@ pub(crate) fn build_app_window(
             editor,
             _editor_sub: editor_sub,
             overlay_focus: DialogFocus::new(cx),
-            drawer_focus: cx.focus_handle(),
             palette_scroll: ScrollHandle::new(),
             palette_field,
             _palette_sub: palette_sub,
             link_field,
             _link_sub: link_sub,
-            alt_field,
-            _alt_sub: alt_sub,
-            overflow_field,
+            alternatives_panel,
+            _alternatives_sub: alternatives_sub,
+            overflow_panel,
             _overflow_sub: overflow_sub,
+            review_panel,
+            _review_sub: review_sub,
             cached_reviews: Vec::new(),
             cached_active_review: None,
-            selected_overflow: None,
-            alts_state: AlternativesPanelState::default(),
             lab_scan_started: init_now,
-            panel_anim: Tween::settled_at(panel_init, init_now),
-            overflow_anim: Tween::settled_at(overflow_init, init_now),
-            review_anim: Tween::settled_at(review_init, init_now),
             overlay_anim: Tween::settled_at(overlay_init, init_now),
             last_overlay_kind: initial_overlay_kind,
             sound: app.effects.sound_backend(loaded_prefs.sound),
@@ -479,6 +667,8 @@ pub(crate) fn build_app_window(
             message: String::new(),
         };
         win.style_fields(cx);
+        drop(win.pull_workspace_reviews(cx));
+        win.sync_sidebar_props(cx);
         if win.ui.lab.is_open() && !win.ui.lab.is_scanning() {
             win.refresh_lab(cx);
             if initial_walk

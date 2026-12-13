@@ -15,6 +15,20 @@ use std::time::{Duration, Instant};
 pub const DRAWER_IN: Duration = Duration::from_millis(220);
 /// Drawer slide-out duration (`160 ms`, `--ease-drawer`).
 pub const DRAWER_OUT: Duration = Duration::from_millis(160);
+/// Drawer width transition (`180 ms`, `--ease-drawer`).
+pub const DRAWER_WIDTH: Duration = Duration::from_millis(180);
+/// Alternatives panel rows fade-in on retarget (`130 ms`, `--ease-out`).
+pub const PANEL_RETARGET_FADE: Duration = Duration::from_millis(130);
+/// AI suggestion row arrival (`160 ms`, `--ease-out`).
+pub const AI_ROW_ARRIVE: Duration = Duration::from_millis(160);
+/// Duplicate/rejected alternatives row shake (`280 ms`, `--ease-in-out`).
+pub const ROW_SHAKE: Duration = Duration::from_millis(280);
+/// Review card arrival (`160 ms`, `--ease-out`).
+pub const REVIEW_CARD_ARRIVE: Duration = Duration::from_millis(160);
+/// Animated `??` asking first glyph cycle (`0.9 s`).
+pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
+/// Animated `??` asking second glyph cycle (`1.15 s`).
+pub const ASKING_Q2_CYCLE_SECS: f32 = 1.15;
 /// Command Palette entrance (`150 ms`, `--ease-out`).
 pub const PALETTE_IN: Duration = Duration::from_millis(150);
 /// Command Palette exit (instant per §5).
@@ -120,6 +134,22 @@ impl Tween {
         self.to = value;
         self.started = now;
         self.duration = Duration::ZERO;
+    }
+
+    /// Transitions to `target`, snapping immediately when `instant` is true (frozen smoke render).
+    pub fn transition(
+        &mut self,
+        target: f32,
+        duration: Duration,
+        easing: Easing,
+        instant: bool,
+        now: Instant,
+    ) {
+        if instant {
+            self.set_settled_at(target, now);
+        } else {
+            self.animate_to_at(target, duration, easing, now);
+        }
     }
 
     pub fn animate_to_at(&mut self, target: f32, duration: Duration, easing: Easing, now: Instant) {

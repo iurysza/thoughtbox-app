@@ -23,9 +23,33 @@ fn type_keys(e: &mut Editor, text: &str) {
 
 // --- typed Markdown -----------------------------------------------------------------------
 
+fn ed_autoformat(text: &str) -> Editor {
+    let mut e = ed(text);
+    e.set_autoformat(true);
+    e
+}
+
+#[test]
+fn default_typing_keeps_mid_word_asterisks_literal_and_single_undo_reverts_burst() {
+    let body = "Morning sunlight hits the desk while the coffee cools.";
+    let mut e = ed(body);
+    assert!(!e.autoformat_enabled());
+    // Caret mid-word inside "sunlight": "Morning sun|light..."
+    e.select(11..11);
+    type_keys(&mut e, "Quick **bold** check ");
+    assert_eq!(
+        e.text(),
+        "Morning sunQuick **bold** check light hits the desk while the coffee cools."
+    );
+    assert!(e.markdown().contains(r"\*\*bold\*\*"));
+    assert!(e.spans().iter().all(|s| !s.bold));
+    assert!(e.undo());
+    assert_eq!(e.text(), body);
+}
+
 #[test]
 fn typing_closing_markers_formats_and_one_undo_restores_them() {
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     type_keys(&mut e, "make **it bold**");
     assert_eq!(e.text(), "make it bold");
     assert_eq!(e.selection(), 12..12);
@@ -41,7 +65,7 @@ fn typing_closing_markers_formats_and_one_undo_restores_them() {
 
 #[test]
 fn italic_and_code_and_literal_asterisks() {
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     type_keys(&mut e, "an *aside* and `code` and 5 * 3 * 2");
     assert_eq!(e.text(), "an aside and code and 5 * 3 * 2");
     let spans = e.spans();
@@ -60,7 +84,7 @@ fn line_start_markers_change_the_line_kind() {
         ("1. first", LineKind::Numbered(1), "first"),
         ("```let x", LineKind::Code, "let x"),
     ] {
-        let mut e = ed("");
+        let mut e = ed_autoformat("");
         type_keys(&mut e, typed);
         assert_eq!(e.text(), text, "{typed}");
         assert_eq!(e.lines()[0].kind, kind, "{typed}");
@@ -69,7 +93,7 @@ fn line_start_markers_change_the_line_kind() {
 
 #[test]
 fn heading_marker_undo_brings_the_hash_back() {
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     type_keys(&mut e, "# ");
     assert_eq!(e.lines()[0].kind, LineKind::Heading(1));
     assert_eq!(e.text(), "");
@@ -86,13 +110,13 @@ fn heading_marker_undo_brings_the_hash_back() {
 
 #[test]
 fn markers_mid_line_pastes_and_the_switch_stay_literal() {
-    let mut e = ed("a");
+    let mut e = ed_autoformat("a");
     type_keys(&mut e, " # b");
     assert_eq!(e.lines()[0].kind, LineKind::Paragraph);
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     e.paste("**not bold**");
     assert_eq!(e.text(), "**not bold**");
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     e.set_autoformat(false);
     assert!(!e.autoformat_enabled());
     type_keys(&mut e, "# **x**");
@@ -102,7 +126,7 @@ fn markers_mid_line_pastes_and_the_switch_stay_literal() {
 
 #[test]
 fn typing_in_vim_insert_mode_formats_too() {
-    let mut e = ed("");
+    let mut e = ed_autoformat("");
     e.set_vim(true);
     e.key("i");
     type_keys(&mut e, "- *x*");

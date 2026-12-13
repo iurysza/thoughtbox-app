@@ -1,23 +1,88 @@
 {
   "tolerance": 16,
   "screens": {
-    "01-read-mode--chrome.png": { "max_unmasked_pct": 5.5 },
-    "01-read-mode--read.png": { "max_unmasked_pct": 5.0 },
-    "04-alternatives-panel.png": { "max_unmasked_pct": 7.0 },
-    "08-overflow.png": { "max_unmasked_pct": 8.0 },
-    "09-rich-formatting.png": { "max_unmasked_pct": 4.0 },
-    "10-links.png": { "max_unmasked_pct": 5.0 },
-    "11-command-palette.png": { "max_unmasked_pct": 5.0 },
-    "12-shortcuts-card.png": { "max_unmasked_pct": 7.5 },
-    "13-vim-mode.png": { "max_unmasked_pct": 6.0 },
-    "15-export.png": { "max_unmasked_pct": 5.0 },
-    "20-lab-trim.png": { "max_unmasked_pct": 8.5 },
-    "21-lab-walk-through.png": { "max_unmasked_pct": 10.5 },
-    "22-lab-typos.png": { "max_unmasked_pct": 7.5 },
-    "25a-scan-beam.png": { "max_unmasked_pct": 10.5 },
-    "26-themes--write-on-light.png": { "max_unmasked_pct": 5.0 },
-    "28-text-width.png": { "max_unmasked_pct": 6.5 },
-    "30-sidebar-width.png": { "max_unmasked_pct": 7.0 },
-    "31-font.png": { "max_unmasked_pct": 4.5 }
+    "01-read-mode--chrome.png": {
+      "max_unmasked_pct": 3.39,
+      "mask": "600,1070,720,100",
+      "exact_twin": "02-edit-chrome.png"
+    },
+    "01-read-mode--read.png": {
+      "max_unmasked_pct": 3.05,
+      "mask": "600,1070,720,100",
+      "exact_twin": "01-read-mode.png"
+    },
+    "04-alternatives-panel.png": {
+      "max_unmasked_pct": 5.39,
+      "mask": "600,1070,720,100",
+      "exact_twin": "03-alternatives-3rows.png"
+    },
+    "08-overflow.png": {
+      "max_unmasked_pct": 6.68,
+      "mask": "600,1070,720,100",
+      "exact_twin": "04-overflow-2chunks.png"
+    },
+    "09-rich-formatting.png": {
+      "max_unmasked_pct": 2.61,
+      "mask": "600,1070,720,100",
+      "exact_twin": "12-rich-formatting.png"
+    },
+    "10-links.png": {
+      "max_unmasked_pct": 3.58,
+      "mask": "600,1070,720,100",
+      "exact_twin": "13-link-popover.png"
+    },
+    "11-command-palette.png": {
+      "max_unmasked_pct": 3.94,
+      "mask": "600,1070,720,100",
+      "exact_twin": "06-palette-empty.png"
+    },
+    "12-shortcuts-card.png": {
+      "max_unmasked_pct": 6.16,
+      "mask": "600,1070,720,100",
+      "exact_twin": "08-shortcuts-card.png"
+    },
+    "13-vim-mode.png": {
+      "max_unmasked_pct": 4.7,
+      "mask": "600,1070,720,100",
+      "exact_twin": "11-vim-normal.png"
+    },
+    "15-export.png": {
+      "max_unmasked_pct": 3.86,
+      "mask": "600,1070,720,100",
+      "exact_twin": "09-export.png"
+    },
+    "20-lab-trim.png": {
+      "max_unmasked_pct": 6.99,
+      "mask": "600,1070,720,100"
+    },
+    "21-lab-walk-through.png": {
+      "max_unmasked_pct": 7.5,
+      "mask": "600,1070,720,100"
+    },
+    "22-lab-typos.png": {
+      "max_unmasked_pct": 4.7,
+      "mask": "600,1070,720,100"
+    },
+    "25a-scan-beam.png": {
+      "max_unmasked_pct": 7.92,
+      "mask": "760,20,400,80"
+    },
+    "26-themes--write-on-light.png": {
+      "max_unmasked_pct": 3.8,
+      "mask": "700,1070,520,100",
+      "exact_twin": "14-light-theme.png"
+    },
+    "28-text-width.png": {
+      "max_unmasked_pct": 5.08,
+      "mask": "600,1070,720,100"
+    },
+    "30-sidebar-width.png": {
+      "max_unmasked_pct": 4.83,
+      "mask": "600,1070,720,100"
+    },
+    "31-font.png": {
+      "max_unmasked_pct": 3.49,
+      "mask": "600,1070,720,100"
+    }
   }
 }

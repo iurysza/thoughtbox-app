@@ -15,8 +15,8 @@ use gpui::{
 };
 use thoughtbox::app::test_support::{self, OutsideEffect};
 use thoughtbox::app::{self, Launch};
-use thoughtbox::prefs::Prefs;
-use thoughtbox::state::{ActiveDrawer, ActiveOverlay, FocusTarget};
+use thoughtbox::prefs::{DEFAULT_COMMANDS, Prefs};
+use thoughtbox::state::{ActiveOverlay, FocusTarget, LabPhase, RightDrawer};
 use thoughtbox::{UiSnapshot, Workspace};
 
 fn open_test_workspace_with_prefs(
@@ -102,6 +102,23 @@ fn click_at(
         modifiers,
         button: MouseButton::Left,
         click_count,
+    });
+    vcx.run_until_parked();
+}
+
+fn right_click_at(vcx: &mut VisualTestContext, pos: Point<Pixels>) {
+    vcx.simulate_event(MouseDownEvent {
+        position: pos,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position: pos,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
     });
     vcx.run_until_parked();
 }
@@ -587,10 +604,11 @@ fn palette_swallows_editor_keys_and_globals_except_native(cx: &mut TestAppContex
         }
         other => panic!("global shortcut escaped Palette and changed overlay to {other:?}"),
     }
-    assert_eq!(
-        while_open.drawer,
-        ActiveDrawer::None,
-        "global drawer shortcut fired while Palette was open"
+    assert!(
+        while_open.left_drawer.is_none() && while_open.right_drawer == RightDrawer::None,
+        "global drawer shortcut fired while Palette was open (left={:?}, right={:?})",
+        while_open.left_drawer,
+        while_open.right_drawer
     );
     assert_eq!(
         while_open.markdown, before.markdown,
@@ -688,7 +706,7 @@ fn overflow_open_does_not_move_focus_and_typing_goes_to_editor(cx: &mut TestAppC
 
     vcx.simulate_keystrokes("ctrl-shift-d");
     let opened = snap(&mut vcx, handle);
-    assert_eq!(opened.drawer, ActiveDrawer::Overflow);
+    assert_eq!(opened.right_drawer, RightDrawer::Overflow);
     assert_eq!(
         opened.focus,
         FocusTarget::Editor,
@@ -720,7 +738,7 @@ fn review_open_does_not_move_focus(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("ctrl-shift-c");
     let opened = snap(&mut vcx, handle);
-    assert_eq!(opened.drawer, ActiveDrawer::Review);
+    assert_eq!(opened.right_drawer, RightDrawer::Review);
     assert_eq!(
         opened.focus,
         FocusTarget::Editor,
@@ -745,7 +763,7 @@ fn clicking_overflow_sidebar_moves_focus_out_of_editor(cx: &mut TestAppContext) 
     let (mut vcx, handle) = open_test_workspace(cx, body);
 
     vcx.simulate_keystrokes("ctrl-shift-d");
-    assert_eq!(snap(&mut vcx, handle).drawer, ActiveDrawer::Overflow);
+    assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::Overflow);
     assert_eq!(
         snap(&mut vcx, handle).focus,
         FocusTarget::Editor,
@@ -793,19 +811,19 @@ fn overflow_and_review_are_mutually_exclusive(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Right drawer mutual exclusion.");
 
     vcx.simulate_keystrokes("ctrl-shift-d");
-    assert_eq!(snap(&mut vcx, handle).drawer, ActiveDrawer::Overflow);
+    assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::Overflow);
 
     vcx.simulate_keystrokes("ctrl-shift-c");
     assert_eq!(
-        snap(&mut vcx, handle).drawer,
-        ActiveDrawer::Review,
+        snap(&mut vcx, handle).right_drawer,
+        RightDrawer::Review,
         "opening Review must close Overflow"
     );
 
     vcx.simulate_keystrokes("ctrl-shift-d");
     assert_eq!(
-        snap(&mut vcx, handle).drawer,
-        ActiveDrawer::Overflow,
+        snap(&mut vcx, handle).right_drawer,
+        RightDrawer::Overflow,
         "opening Overflow must close Review"
     );
 }
@@ -856,7 +874,7 @@ fn alternatives_up_down_do_not_wrap(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("ctrl-shift-a");
     let opened = snap(&mut vcx, handle);
-    assert!(matches!(opened.drawer, ActiveDrawer::Alternatives(_)));
+    assert!(opened.left_drawer.is_some());
     assert!(
         matches!(opened.focus, FocusTarget::AlternativesRow(_)),
         "opening Alternatives must focus a row, got {:?}",
@@ -895,7 +913,7 @@ fn alternatives_up_down_do_not_wrap(cx: &mut TestAppContext) {
 
     vcx.simulate_keystrokes("escape");
     let closed = snap(&mut vcx, handle);
-    assert_eq!(closed.drawer, ActiveDrawer::None);
+    assert!(closed.left_drawer.is_none());
     assert_eq!(closed.focus, FocusTarget::Editor);
 }
 
@@ -936,10 +954,12 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
     );
     vcx.simulate_keystrokes("ctrl-shift-a");
     let opened = snap(&mut vcx, handle);
-    let opened_vid = match &opened.drawer {
-        ActiveDrawer::Alternatives(st) => st.vid.clone(),
-        other => panic!("expected Alternatives drawer on open, got {other:?}"),
-    };
+    let opened_vid = opened
+        .left_drawer
+        .as_ref()
+        .expect("expected Alternatives left_drawer on open")
+        .vid
+        .clone();
     let FocusTarget::AlternativesRow(opened_row) = opened.focus else {
         panic!(
             "opening Alternatives must focus a row immediately, got {:?}",
@@ -1002,8 +1022,8 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
         Modifiers::none(),
     );
     let retargeted = snap(&mut vcx, handle);
-    match &retargeted.drawer {
-        ActiveDrawer::Alternatives(st) => {
+    match &retargeted.left_drawer {
+        Some(st) => {
             assert_ne!(
                 st.vid, opened_vid,
                 "clicking 'Coffee' must retarget Alternatives to a new group (vid stayed {opened_vid:?})"
@@ -1028,7 +1048,7 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
     // 4. Esc closes the panel and returns focus + live caret to the editor.
     vcx.simulate_keystrokes("escape");
     let closed = snap(&mut vcx, handle);
-    assert_eq!(closed.drawer, ActiveDrawer::None);
+    assert!(closed.left_drawer.is_none());
     assert_eq!(
         closed.focus,
         FocusTarget::Editor,
@@ -1068,10 +1088,7 @@ fn alternatives_stale_draft_up_return_does_not_add_stale_variant(cx: &mut TestAp
         Modifiers::none(),
     );
     vcx.simulate_keystrokes("ctrl-shift-a");
-    assert!(matches!(
-        snap(&mut vcx, handle).drawer,
-        ActiveDrawer::Alternatives(_)
-    ));
+    assert!(snap(&mut vcx, handle).left_drawer.is_some());
 
     // Commit first variant "one" -> variants = ["Morning", "one"], focus on empty draft row 2.
     vcx.simulate_input("one");
@@ -1178,7 +1195,7 @@ fn sidebar_field_keys_bypass_vim(cx: &mut TestAppContext) {
     // Open Alternatives panel on "Morning" (focuses the draft row TextField).
     vcx.simulate_keystrokes("ctrl-shift-a");
     let opened = snap(&mut vcx, handle);
-    assert!(matches!(opened.drawer, ActiveDrawer::Alternatives(_)));
+    assert!(opened.left_drawer.is_some());
     assert!(matches!(opened.focus, FocusTarget::AlternativesRow(_)));
 
     // Type Vim destructive Normal-mode letters into the sidebar row; they must land in
@@ -1650,4 +1667,439 @@ fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) 
         body,
         "Share action must not mutate editor markdown"
     );
+}
+
+// ============================================================================
+// Slice 1 live side-by-side parity findings (`slice1-findings.md`)
+// ============================================================================
+
+/// Finding #1 (`slice1-findings.md` — `s2/01`, `s6/01`): right-clicking a word opens the
+/// context menu with item 0 highlighted (`selected == 0`), `Ghost` and `Stash in Overflow`
+/// enabled (`can_ghost && can_stash`), and pressing `Return` activates item 0 to open
+/// Alternatives with focus in the draft row.
+#[gpui::test]
+fn finding1_context_menu_word_right_click_enables_actions_and_return_opens_alternatives(
+    cx: &mut TestAppContext,
+) {
+    let body = "Morning sunlight hits the desk while the coffee cools.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial
+        .visible_lines
+        .first()
+        .expect("at least one line must be visible");
+    // Click over "sunlight" (starts at column 8; ~115px into the line at default mono metrics).
+    let word_pos = point(
+        line0.origin.x + px(115.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    right_click_at(&mut vcx, word_pos);
+
+    let opened = snap(&mut vcx, handle);
+    match &opened.overlay {
+        ActiveOverlay::ContextMenu { menu, selected } => {
+            assert_eq!(
+                *selected, 0,
+                "Finding #1: context menu must pre-highlight item 0 on open"
+            );
+            assert!(
+                menu.has_target,
+                "Finding #1: right-clicking 'sunlight' must resolve a target"
+            );
+            assert_eq!(
+                menu.target_label.as_deref(),
+                Some("sunlight"),
+                "Finding #1: single-word right-click must label target 'sunlight', got {:?}",
+                menu.target_label
+            );
+            assert!(
+                menu.can_ghost,
+                "Finding #1: Ghost must be enabled when right-clicking a word"
+            );
+            assert!(
+                menu.can_stash,
+                "Finding #1: Stash in Overflow must be enabled when right-clicking a word"
+            );
+        }
+        other => panic!("Finding #1: right-click must open ContextMenu, got {other:?}"),
+    }
+
+    vcx.simulate_keystrokes("enter");
+    let after_return = snap(&mut vcx, handle);
+    assert_eq!(
+        after_return.overlay,
+        ActiveOverlay::None,
+        "Finding #1: Return in ContextMenu must dismiss the menu"
+    );
+    assert!(
+        after_return.left_drawer.is_some(),
+        "Finding #1: Return on item 0 of ContextMenu must open the Alternatives panel"
+    );
+    assert!(
+        matches!(after_return.focus, FocusTarget::AlternativesRow(_)),
+        "Finding #1: opening Alternatives via ContextMenu Return must focus a row, got {:?}",
+        after_return.focus
+    );
+}
+
+/// Finding #1 (`slice1-findings.md` — `s3/06`): right-clicking a multi-word selection uses
+/// the generic `"Alternatives for selection"` label (`target_label: None` with `has_target: true`)
+/// instead of quoting a long snippet that overflows the shortcut text outside the menu border.
+#[gpui::test]
+fn finding1_context_menu_multi_word_selection_uses_generic_selection_label(
+    cx: &mut TestAppContext,
+) {
+    let body = "Morning sunlight hits the desk while the coffee cools. This paragraph wraps across multiple lines.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial
+        .visible_lines
+        .first()
+        .expect("at least one line must be visible");
+    let start_pos = point(
+        line0.origin.x + px(95.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    let end_pos = point(
+        line0.origin.x + px(420.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, start_pos, 1, Modifiers::none());
+    click_at(&mut vcx, end_pos, 1, Modifiers::shift());
+
+    let selected = snap(&mut vcx, handle);
+    let slice = &selected.markdown[selected.selection.clone()];
+    assert!(
+        slice.contains(' ') && slice.len() > 15,
+        "test setup must select a multi-word phrase, got {slice:?}"
+    );
+
+    let mid_pos = point(
+        line0.origin.x + px(220.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    right_click_at(&mut vcx, mid_pos);
+
+    let opened = snap(&mut vcx, handle);
+    match &opened.overlay {
+        ActiveOverlay::ContextMenu { menu, selected } => {
+            assert_eq!(
+                *selected, 0,
+                "Finding #1: context menu must pre-highlight item 0 on open"
+            );
+            assert!(
+                menu.has_target,
+                "Finding #1: multi-word selection right-click must have a target"
+            );
+            assert!(
+                menu.target_label.is_none(),
+                "Finding #1: multi-word selection must use generic 'Alternatives for selection' (target_label: None), got {:?}",
+                menu.target_label
+            );
+            assert!(
+                menu.can_ghost,
+                "Finding #1: Ghost must be enabled on selection"
+            );
+            assert!(
+                menu.can_stash,
+                "Finding #1: Stash in Overflow must be enabled on selection"
+            );
+        }
+        other => {
+            panic!("Finding #1: right-click on selection must open ContextMenu, got {other:?}")
+        }
+    }
+}
+
+/// Finding #2 (`slice1-findings.md` — `s2/02`, `s2/03`): `Cmd+K` opens the passive Lab menu
+/// without immediately auto-running trim cuts across the document, and `Esc` closes Lab.
+#[gpui::test]
+#[ignore = "Slice 5: Lab menu"]
+fn finding2_cmd_k_opens_passive_lab_without_auto_trim_and_esc_closes(cx: &mut TestAppContext) {
+    let body = "# Notes from a long run\n\nThe best ideas show up on long runs, not at the desk. I come home with one sentence and the rough shape of a post.\n\nThen I sit down and try it three ways before I pick one.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    vcx.simulate_keystrokes("cmd-k");
+    let opened = snap(&mut vcx, handle);
+    assert!(
+        opened.lab.is_open(),
+        "Finding #2: Cmd+K must open Lab, got {:?}",
+        opened.lab
+    );
+    if let LabPhase::Active { suggestions, .. } = &opened.lab {
+        assert!(
+            suggestions.is_empty(),
+            "Finding #2: Cmd+K must open passive Lab menu (Original) without immediately auto-running trim suggestions, got {} suggestions",
+            suggestions.len()
+        );
+    }
+
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(
+        closed.lab,
+        LabPhase::Closed,
+        "Finding #2: Esc must close Lab, got {:?}",
+        closed.lab
+    );
+}
+
+/// Finding #5 (`slice1-findings.md` — `s5/01`, `s5/02`): typing `Quick **bold** check `
+/// mid-word leaves `**bold**` as literal asterisks (matching Original Thoughtbox) AND a
+/// single `Cmd+Z` reverts the entire typed burst back to the original document.
+#[gpui::test]
+fn finding5_typing_bold_mid_word_stays_literal_and_single_undo_reverts_burst(
+    cx: &mut TestAppContext,
+) {
+    let body = "Morning sunlight hits the desk while the coffee cools.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial
+        .visible_lines
+        .first()
+        .expect("at least one line must be visible");
+    // Place caret mid-word inside "sunlight" (~105px into line 0).
+    let mid_word = point(
+        line0.origin.x + px(105.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, mid_word, 1, Modifiers::none());
+
+    let before_type = snap(&mut vcx, handle);
+    assert!(
+        before_type.caret > 8 && before_type.caret < 16,
+        "test setup must place caret mid-word inside 'sunlight', got caret {}",
+        before_type.caret
+    );
+
+    // Type one burst character-by-character just as a user does.
+    for ch in "Quick **bold** check ".chars() {
+        let s = ch.to_string();
+        vcx.simulate_input(&s);
+    }
+    let after_type = snap(&mut vcx, handle);
+    assert!(
+        after_type.markdown.contains("Quick") && after_type.markdown.contains("check"),
+        "typing burst must land in document, got {:?}",
+        after_type.markdown
+    );
+    assert!(
+        after_type.markdown.contains(r"\*\*bold\*\*"),
+        "Finding #5: typing '**bold**' mid-word must stay literal (escaped in markdown), not auto-format to bold: got {:?}",
+        after_type.markdown
+    );
+
+    vcx.simulate_keystrokes("cmd-z");
+    let after_undo = snap(&mut vcx, handle);
+    assert_eq!(
+        after_undo.markdown, body,
+        "Finding #5: a single Cmd+Z must revert the entire typed burst back to the original document"
+    );
+}
+
+/// Finding #6 (`slice1-findings.md` — `s4/03`, `s5/03`; `visual/baselines-exact/06-palette-empty.png`;
+/// `web/src/keys/palette.ts:32,341-355`): `text.tab` and `text.tabBack` stay in `DEFAULT_COMMANDS`
+/// for the keymap, while the open Command Palette (`Cmd+P`) exposes `UiSnapshot.palette_rows`
+/// (empty when closed), excludes Tab/Palette rows, sorts enabled rows before disabled rows,
+/// shows the original's top rows starting `Undo`, `Redo`, `Alternatives`, `AI Alternatives`,
+/// `Show Alternative Marks`, `Review Sidebar`, `Review: Copy Agent Skill`, `Overflow`, `The Lab`,
+/// `Read Mode`, `Export`, and narrows on `"exp"` with `"Export"` first.
+#[gpui::test]
+fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut TestAppContext) {
+    // Keymap command table still keeps text.tab / text.tabBack (matching original DEFAULTS).
+    assert!(
+        DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tab")
+            && DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tabBack"),
+        "text.tab and text.tabBack must remain in DEFAULT_COMMANDS for the keymap"
+    );
+
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.palette_rows.is_empty(),
+        "Finding #6: UiSnapshot.palette_rows must be empty while Palette is closed, got {} rows",
+        initial.palette_rows.len()
+    );
+
+    vcx.simulate_keystrokes("cmd-p");
+    let opened = snap(&mut vcx, handle);
+    match &opened.overlay {
+        ActiveOverlay::Palette(st) => {
+            assert_eq!(st.query, "", "freshly opened Palette must have empty query");
+            assert_eq!(
+                st.selected_index, 0,
+                "freshly opened Palette must highlight row 0"
+            );
+        }
+        other => panic!("Finding #6: Cmd+P must open Palette overlay, got {other:?}"),
+    }
+
+    assert!(
+        !opened.palette_rows.is_empty(),
+        "Finding #6: open Palette must populate UiSnapshot.palette_rows"
+    );
+    let excluded: Vec<&str> = opened
+        .palette_rows
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.label.as_str(),
+                "Insert Tab" | "Keep Focus on Shift+Tab" | "Command Palette"
+            )
+        })
+        .map(|r| r.label.as_str())
+        .collect();
+    assert!(
+        excluded.is_empty(),
+        "Finding #6: Command Palette must exclude Tab/Palette rows, found {excluded:?}"
+    );
+
+    // `web/src/keys/palette.ts:344`: enabled rows always sort before disabled rows.
+    assert!(
+        !opened
+            .palette_rows
+            .windows(2)
+            .any(|pair| !pair[0].enabled && pair[1].enabled),
+        "Finding #6: enabled palette rows must sort strictly before disabled rows, got {:?}",
+        opened
+            .palette_rows
+            .iter()
+            .map(|r| (r.label.as_str(), r.enabled))
+            .collect::<Vec<_>>()
+    );
+
+    let labels: Vec<&str> = opened
+        .palette_rows
+        .iter()
+        .map(|r| r.label.as_str())
+        .collect();
+    let expected_top = [
+        "Undo",
+        "Redo",
+        "Alternatives",
+        "AI Alternatives",
+        "Show Alternative Marks",
+        "Review Sidebar",
+        "Review: Copy Agent Skill",
+        "Overflow",
+        "The Lab",
+        "Read Mode",
+        "Export",
+    ];
+    assert!(
+        labels.len() >= expected_top.len(),
+        "Finding #6: expected at least {} palette rows, got {}",
+        expected_top.len(),
+        labels.len()
+    );
+    assert_eq!(
+        &labels[..expected_top.len()],
+        &expected_top,
+        "Finding #6: empty Command Palette top rows must match visual/baselines-exact/06-palette-empty.png"
+    );
+
+    // Typing "exp" narrows palette_rows to matching commands with "Export" first.
+    vcx.simulate_input("exp");
+    let filtered = snap(&mut vcx, handle);
+    assert!(
+        !filtered.palette_rows.is_empty()
+            && filtered.palette_rows.len() < opened.palette_rows.len(),
+        "Finding #6: typing 'exp' must narrow palette_rows (opened={}, filtered={})",
+        opened.palette_rows.len(),
+        filtered.palette_rows.len()
+    );
+    assert_eq!(
+        filtered.palette_rows[0].label, "Export",
+        "Finding #6: typing 'exp' must rank 'Export' first, got {:?}",
+        filtered.palette_rows
+    );
+    assert!(
+        filtered.palette_rows.iter().all(|r| {
+            r.label.to_ascii_lowercase().contains("exp")
+                || r.group.to_ascii_lowercase().contains("exp")
+                || r.keys.to_ascii_lowercase().contains("exp")
+        }),
+        "Finding #6: every filtered row for 'exp' must match query, got {:?}",
+        filtered.palette_rows
+    );
+
+    // Closing Palette clears palette_rows back to empty.
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert_eq!(closed.overlay, ActiveOverlay::None);
+    assert!(
+        closed.palette_rows.is_empty(),
+        "Finding #6: closing Palette must clear UiSnapshot.palette_rows"
+    );
+}
+
+/// Finding #7 (`slice1-findings.md` — `s3/01`, `s4/01`): opening a document immediately
+/// focuses the editor and paints a visible caret (`caret_alpha > 0.5`) before any click.
+#[gpui::test]
+fn finding7_startup_caret_visible_with_editor_focus(cx: &mut TestAppContext) {
+    let body = "# Notes from a long run\n\nMorning sunlight hits the desk.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    let initial = snap(&mut vcx, handle);
+    assert_eq!(
+        initial.focus,
+        FocusTarget::Editor,
+        "Finding #7: fresh window must start with FocusTarget::Editor, got {:?}",
+        initial.focus
+    );
+    assert!(
+        initial.caret_alpha > 0.5,
+        "Finding #7: startup caret must be visible immediately on open before any click, got caret_alpha={}",
+        initial.caret_alpha
+    );
+}
+
+/// Finding #8 (`slice1-findings.md` — `s3/04`, `s3/05`): multi-line wrapped selections paint
+/// contiguous vertical bands with no dark gaps between consecutive wrapped lines.
+#[gpui::test]
+fn finding8_multiline_selection_rects_are_contiguous_without_vertical_gaps(
+    cx: &mut TestAppContext,
+) {
+    let body = "Morning sunlight hits the desk while the coffee cools. This paragraph wraps across multiple visual lines so shift-click selection spans three consecutive visual lines cleanly without any vertical gaps between painted highlight bands.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.visible_lines.len() >= 3,
+        "test fixture must wrap across at least 3 visual lines, got {}",
+        initial.visible_lines.len()
+    );
+    let line0 = initial.visible_lines[0].clone();
+    let line2 = initial.visible_lines[2].clone();
+
+    let start_pos = point(
+        line0.origin.x + px(95.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    let end_pos = point(
+        line2.origin.x + px(260.0),
+        line2.origin.y + line2.size.height * 0.5,
+    );
+    click_at(&mut vcx, start_pos, 1, Modifiers::none());
+    click_at(&mut vcx, end_pos, 1, Modifiers::shift());
+
+    let selected = snap(&mut vcx, handle);
+    assert!(
+        selected.selection_rects.len() >= 3,
+        "Finding #8: 3-line wrapped selection must paint at least 3 selection_rects, got {:?}",
+        selected.selection_rects
+    );
+    for pair in selected.selection_rects.windows(2) {
+        let gap = f32::from(pair[1].origin.y) - f32::from(pair[0].bottom());
+        assert!(
+            gap <= 1.0,
+            "Finding #8: consecutive wrapped selection rects have a {:.2}px vertical gap ({:?} -> {:?})",
+            gap,
+            pair[0],
+            pair[1]
+        );
+    }
 }

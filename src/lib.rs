@@ -21,6 +21,7 @@ mod sound;
 mod storage;
 mod studio;
 mod text_field;
+mod ui;
 mod updates;
 mod window_commands;
 mod window_init;

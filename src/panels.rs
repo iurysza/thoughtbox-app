@@ -7,18 +7,14 @@
 
 use std::sync::Arc;
 
-use crate::chrome::{
-    HAND_FONT, MONO_FONT, TITLEBAR_HEIGHT, ThemePalette, hsla_hex, hsla_hex_alpha,
-};
-use crate::control::review::{Kind, ReviewItem, Status};
+use crate::chrome::{HAND_FONT, MONO_FONT, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::prefs::{
     Appearance, CommandDef, DEFAULT_COMMANDS, FONTS, Prefs, SIDEBAR_WIDTHS, THEMES, Theme,
     ThemeKind, UI_SCALE_LABELS, UI_SCALES, WIDTH_LABELS, WIDTHS,
 };
-use editor::{BlockKind, Editor, Scope};
+use editor::{BlockKind, Editor};
 use gpui::{
-    App, Bounds, BoxShadow, Div, FontWeight, Hsla, LineCap, LineJoin, MouseButton, PathBuilder,
-    PathStyle, Pixels, Point, StrokeOptions, Styled, Window, canvas, div, point, prelude::*, px,
+    App, BoxShadow, Div, FontWeight, MouseButton, Styled, Window, div, point, prelude::*, px,
     relative,
 };
 
@@ -27,8 +23,8 @@ use gpui::{
 // ---------------------------------------------------------------------------
 
 pub use crate::state::{
-    AlternativesPanelState, CommandPaletteState, ContextMenuState, ExportFormat, LabState,
-    LinkPopoverState, SettingsState, SettingsTab, SourceOverlayState,
+    CommandPaletteState, ContextMenuState, ExportFormat, LabState, LinkPopoverState, PaletteRow,
+    SettingsState, SettingsTab, SourceOverlayState,
 };
 
 /// Shared callback invoked when a user interacts with any panel or overlay control.
@@ -55,11 +51,8 @@ pub enum PanelAction {
     ToggleCheckUpdates,
     CheckUpdatesNow,
     SelectSettingsTab(SettingsTab),
-    SelectVariant(String, usize),
     TriggerAiAlternatives,
     AddVariantText(String),
-    RemoveVariant(String, usize),
-    UseOverflowChunk(usize),
     SelectLabMode(String),
     SelectTrimPercent(u32),
     ApplyLabAll,
@@ -69,7 +62,6 @@ pub enum PanelAction {
     FocusReview(String),
     ApplyReview(String),
     ResolveReview(String),
-    DeleteReview(String),
     RunCommand(String),
     ShareTo(String),
     ExportCopy,
@@ -86,8 +78,6 @@ pub enum PanelAction {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
-
-const KAPPA: f32 = 0.552_284_8;
 
 const COMMAND_GROUPS: &[&str] = &[
     "Writing",
@@ -248,26 +238,8 @@ pub fn command_group(command: &str) -> &'static str {
     }
 }
 
-/// Filters `DEFAULT_COMMANDS` by query (matching label, command id, or group), ordered by group.
-pub fn filtered_commands(query: &str) -> Vec<&'static CommandDef> {
-    let q = query.trim().to_ascii_lowercase();
-    let mut ordered: Vec<&'static CommandDef> = Vec::new();
-    for group in COMMAND_GROUPS {
-        for def in DEFAULT_COMMANDS {
-            if command_group(def.command) != *group {
-                continue;
-            }
-            if q.is_empty()
-                || def.label.to_ascii_lowercase().contains(&q)
-                || def.command.to_ascii_lowercase().contains(&q)
-                || group.to_ascii_lowercase().contains(&q)
-            {
-                ordered.push(def);
-            }
-        }
-    }
-    ordered
-}
+/// Commands excluded from the Command Palette (`web/src/keys/palette.ts:32`).
+const PALETTE_EXCLUDED_COMMANDS: &[&str] = &["palette", "text.tab", "text.tabBack"];
 
 fn highlighted_label(palette: &ThemePalette, label: &str, query: &str) -> Div {
     let q = query.trim();
@@ -299,1132 +271,6 @@ fn highlighted_label(palette: &ThemePalette, label: &str, query: &str) -> Div {
         return row;
     }
     div().child(label.to_string())
-}
-
-// ---------------------------------------------------------------------------
-// Vector painters (AI robot icon, Lab scan beam)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy)]
-struct RobotViewBox {
-    origin: Point<Pixels>,
-    min_x: f32,
-    min_y: f32,
-    sx: f32,
-    sy: f32,
-}
-
-impl RobotViewBox {
-    fn pt(self, x: f32, y: f32) -> Point<Pixels> {
-        point(
-            self.origin.x + px((x - self.min_x) * self.sx),
-            self.origin.y + px((y - self.min_y) * self.sy),
-        )
-    }
-
-    fn add_circle(self, pb: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
-        let k = r * KAPPA;
-        pb.move_to(self.pt(cx + r, cy));
-        pb.cubic_bezier_to(
-            self.pt(cx, cy + r),
-            self.pt(cx + r, cy + k),
-            self.pt(cx + k, cy + r),
-        );
-        pb.cubic_bezier_to(
-            self.pt(cx - r, cy),
-            self.pt(cx - k, cy + r),
-            self.pt(cx - r, cy + k),
-        );
-        pb.cubic_bezier_to(
-            self.pt(cx, cy - r),
-            self.pt(cx - r, cy - k),
-            self.pt(cx - k, cy - r),
-        );
-        pb.cubic_bezier_to(
-            self.pt(cx + r, cy),
-            self.pt(cx + k, cy - r),
-            self.pt(cx + r, cy - k),
-        );
-        pb.close();
-    }
-}
-
-/// Paints the exact 13x12 AI robot marker from `web/src/features/panel.ts:ROBOT`.
-fn paint_robot_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let vb = RobotViewBox {
-        origin: bounds.origin,
-        min_x: 20.0,
-        min_y: -11.0,
-        sx: f32::from(bounds.size.width) / 13.0,
-        sy: f32::from(bounds.size.height) / 12.0,
-    };
-    let sw = 1.25 * 0.5 * (vb.sx + vb.sy);
-
-    let mut stroke = PathBuilder::stroke(px(sw)).with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: sw,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Default::default()
-    }));
-    // Head rounded rect: x=22.4, y=-6, w=8.2, h=6, rx=1.6
-    let (x, y, w, h, r) = (22.4_f32, -6.0_f32, 8.2_f32, 6.0_f32, 1.6_f32);
-    let k = r * KAPPA;
-    stroke.move_to(vb.pt(x + r, y));
-    stroke.line_to(vb.pt(x + w - r, y));
-    stroke.cubic_bezier_to(
-        vb.pt(x + w, y + r),
-        vb.pt(x + w - r + k, y),
-        vb.pt(x + w, y + r - k),
-    );
-    stroke.line_to(vb.pt(x + w, y + h - r));
-    stroke.cubic_bezier_to(
-        vb.pt(x + w - r, y + h),
-        vb.pt(x + w, y + h - r + k),
-        vb.pt(x + w - r + k, y + h),
-    );
-    stroke.line_to(vb.pt(x + r, y + h));
-    stroke.cubic_bezier_to(
-        vb.pt(x, y + h - r),
-        vb.pt(x + r - k, y + h),
-        vb.pt(x, y + h - r + k),
-    );
-    stroke.line_to(vb.pt(x, y + r));
-    stroke.cubic_bezier_to(vb.pt(x + r, y), vb.pt(x, y + r - k), vb.pt(x + r - k, y));
-    stroke.close();
-
-    // Antenna: M26.4 -8.5 V-6
-    stroke.move_to(vb.pt(26.4, -8.5));
-    stroke.line_to(vb.pt(26.4, -6.0));
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, color);
-    }
-
-    // Antenna tip & eyes
-    let mut fill = PathBuilder::fill();
-    vb.add_circle(&mut fill, 26.4, -8.5, 0.8);
-    vb.add_circle(&mut fill, 24.9, -3.1, 0.75);
-    vb.add_circle(&mut fill, 27.9, -3.1, 0.75);
-    if let Ok(path) = fill.build() {
-        window.paint_path(path, color);
-    }
-}
-
-fn robot_icon_el(color: Hsla) -> Div {
-    div().w(px(13.0)).h(px(12.0)).flex_shrink_0().child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| paint_robot_icon(bounds, color, window),
-        )
-        .size_full(),
-    )
-}
-
-// ---------------------------------------------------------------------------
-// 1. Alternatives Panel (left drawer, 04-alternatives-panel & 05-ai-alternatives)
-// ---------------------------------------------------------------------------
-
-/// Full interactive Alternatives sidebar matching `04-alternatives-panel.png`,
-/// `05-ai-alternatives.png`, `30-sidebar-width.png`, and `panels.css`.
-pub fn alternatives_view(
-    palette: &ThemePalette,
-    prefs: &Prefs,
-    doc: &Editor,
-    state: &AlternativesPanelState,
-    draft_text: &str,
-    on_action: PanelCallback,
-) -> Div {
-    let scale = ui_scale(prefs);
-    let groups = doc.alternatives();
-    let sel = doc.selection();
-    let active_group = groups
-        .iter()
-        .find(|g| g.range.start <= sel.start && sel.start <= g.range.end)
-        .or_else(|| groups.first());
-
-    let active_scope = active_group.map(|g| g.scope).unwrap_or(Scope::Word);
-    let hover_accent = palette.accent_hsla();
-
-    let mut tabs = div()
-        .flex()
-        .items_baseline()
-        .gap(px(13.7))
-        .pl(px(22.0))
-        .pr(px(16.0));
-    for (scope, label, cmd) in [
-        (Scope::Word, "Word", "alternatives.scope.word"),
-        (Scope::Sentence, "Sentence", "alternatives.scope.sentence"),
-        (
-            Scope::Paragraph,
-            "Paragraph",
-            "alternatives.scope.paragraph",
-        ),
-    ] {
-        let is_on = scope == active_scope;
-        tabs = tabs.child(on_click(
-            div()
-                .font_family(HAND_FONT)
-                .text_size(px(20.2 * scale))
-                .line_height(px(28.0 * scale))
-                .text_color(if is_on {
-                    palette.accent_hsla()
-                } else {
-                    palette.dim_text_hsla()
-                })
-                .hover(move |s| s.text_color(hover_accent))
-                .child(label),
-            PanelAction::RunCommand(cmd.to_string()),
-            &on_action,
-        ));
-    }
-
-    let mut rows = div()
-        .id("alternatives-rows")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .pt(px(14.0))
-        .pb(px(24.0))
-        .flex()
-        .flex_col()
-        .gap(px(2.0));
-
-    let row_hover = palette.row_lit_hsla();
-    if let Some(span) = active_group
-        && let Some(group) = doc.groups().get(&span.id)
-    {
-        let can_remove = group.variants.len() > 1;
-        for (idx, variant) in group.variants.iter().enumerate() {
-            let is_active = idx == group.active;
-            let is_ai = group.is_ai(idx);
-            let marker: Div = if is_ai {
-                div()
-                    .w(px(16.0))
-                    .h(px(22.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(robot_icon_el(if is_active {
-                        palette.accent_hsla()
-                    } else {
-                        palette.dim_icon_hsla()
-                    }))
-            } else if is_active {
-                div()
-                    .w(px(16.0))
-                    .h(px(22.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .rounded(px(3.0))
-                            .bg(palette.accent_hsla()),
-                    )
-            } else {
-                div()
-                    .w(px(16.0))
-                    .h(px(22.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().w(px(3.0)).h(px(3.0)).bg(palette.dim_icon_hsla()))
-            };
-
-            let mut row = on_click(
-                div()
-                    .w_full()
-                    .pl(px(20.0))
-                    .pr(px(14.0))
-                    .py(px(4.9))
-                    .flex()
-                    .items_start()
-                    .gap(px(6.0))
-                    .hover(move |s| s.bg(row_hover))
-                    .child(marker)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_family(prefs.font.clone())
-                            .text_size(px(15.0 * scale))
-                            .line_height(px(22.0 * scale))
-                            .text_color(if is_active {
-                                palette.text_hsla()
-                            } else {
-                                palette.dim_text_hsla()
-                            })
-                            .child(variant.clone()),
-                    ),
-                PanelAction::SelectVariant(span.id.clone(), idx),
-                &on_action,
-            );
-
-            if is_ai {
-                row = row.child(
-                    div()
-                        .mt(px(3.0))
-                        .px(px(4.0))
-                        .py(px(1.0))
-                        .rounded(px(3.0))
-                        .bg(hsla_hex_alpha(palette.accent, 0.14))
-                        .font_family(MONO_FONT)
-                        .text_size(px(9.0 * scale))
-                        .text_color(palette.accent_hsla())
-                        .child("AI"),
-                );
-            }
-
-            if can_remove {
-                let lab_color = palette.lab_hsla();
-                row = row.child(on_click(
-                    div()
-                        .mt(px(2.0))
-                        .px(px(4.0))
-                        .rounded(px(4.0))
-                        .font_family(MONO_FONT)
-                        .text_size(px(11.0 * scale))
-                        .text_color(palette.dim_icon_hsla())
-                        .hover(move |s| s.text_color(lab_color))
-                        .child("×"),
-                    PanelAction::RemoveVariant(span.id.clone(), idx),
-                    &on_action,
-                ));
-            }
-            rows = rows.child(row);
-        }
-
-        // Inline new-variant / `??` AI input row (reads directly from live TextField buffer).
-        let is_ask_ai = draft_text.trim() == "??";
-        let draft_el = if state.ai_loading {
-            div()
-                .flex_1()
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(14.0 * scale))
-                .line_height(px(22.0 * scale))
-                .text_color(palette.accent_hsla())
-                .child("?? thinking…")
-        } else if draft_text.is_empty() {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .w(px(1.5))
-                        .h(px(17.0 * scale))
-                        .bg(palette.accent_hsla()),
-                )
-                .child(
-                    div()
-                        .font_family(prefs.font.clone())
-                        .text_size(px(14.0 * scale))
-                        .line_height(px(22.0 * scale))
-                        .text_color(palette.tip_hsla())
-                        .child("new or ??"),
-                )
-        } else {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .font_family(prefs.font.clone())
-                .font_weight(if is_ask_ai {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_size(px(15.0 * scale))
-                .line_height(px(22.0 * scale))
-                .text_color(if is_ask_ai {
-                    palette.accent_hsla()
-                } else {
-                    palette.text_hsla()
-                })
-                .child(draft_text.to_string())
-                .child(
-                    div()
-                        .w(px(1.5))
-                        .h(px(17.0 * scale))
-                        .bg(palette.accent_hsla()),
-                )
-        };
-
-        rows = rows.child(
-            div()
-                .w_full()
-                .pl(px(20.0))
-                .pr(px(14.0))
-                .py(px(5.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .w(px(16.0))
-                        .h(px(22.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(div().w(px(3.0)).h(px(3.0)).bg(palette.dim_icon_hsla())),
-                )
-                .child(draft_el),
-        );
-
-        // Quick action pills below draft row (+ Add / ?? AI)
-        let mut quick = div()
-            .pl(px(40.0))
-            .pr(px(14.0))
-            .pt(px(6.0))
-            .flex()
-            .gap(px(6.0));
-        if !draft_text.trim().is_empty() && !is_ask_ai {
-            let add_hover = hsla_hex_alpha(palette.accent, 0.30);
-            quick = quick.child(on_click(
-                div()
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(5.0))
-                    .bg(hsla_hex_alpha(palette.accent, 0.18))
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.5 * scale))
-                    .text_color(palette.text_hsla())
-                    .hover(move |s| s.bg(add_hover))
-                    .child("+ Add"),
-                PanelAction::AddVariantText(draft_text.trim().to_string()),
-                &on_action,
-            ));
-        }
-        let ai_hover = hsla_hex_alpha(palette.accent, 0.24);
-        quick = quick.child(on_click(
-            div()
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(5.0))
-                .bg(palette.keycap_bg_hsla())
-                .border_1()
-                .border_color(palette.keycap_edge_hsla())
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .font_family(MONO_FONT)
-                .text_size(px(10.5 * scale))
-                .text_color(palette.accent_hsla())
-                .hover(move |s| s.bg(ai_hover))
-                .child(robot_icon_el(palette.accent_hsla()))
-                .child(if state.ai_loading {
-                    "Asking…"
-                } else {
-                    "?? AI"
-                }),
-            PanelAction::TriggerAiAlternatives,
-            &on_action,
-        ));
-        rows = rows.child(quick);
-    } else {
-        rows = rows.child(
-            div()
-                .px(px(22.0))
-                .pt(px(8.0))
-                .font_family(MONO_FONT)
-                .text_size(px(11.5 * scale))
-                .line_height(px(18.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child("Select a word or sentence and press Ctrl+Shift+A or Ctrl+Shift+G."),
-        );
-    }
-
-    let hint_text = state
-        .status_message
-        .as_deref()
-        .unwrap_or("return adds · esc closes");
-
-    stop_clicks(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .bottom_0()
-            .w(px(prefs.sidebar_width))
-            .bg(palette.panel_glass_hsla())
-            .border_r_1()
-            .border_color(palette.edge_hsla())
-            .pt(px(176.0))
-            .pb(px(92.0))
-            .flex()
-            .flex_col()
-            .child(tabs)
-            .child(rows)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(20.0))
-                    .right(px(16.0))
-                    .bottom(px(70.5))
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.0 * scale))
-                    .line_height(px(14.0 * scale))
-                    .text_color(if state.status_message.is_some() {
-                        palette.text_hsla()
-                    } else {
-                        palette.dim_text_hsla()
-                    })
-                    .child(hint_text.to_string()),
-            ),
-    )
-}
-
-// ---------------------------------------------------------------------------
-// 2. Overflow Panel (right drawer, 08-overflow.png)
-// ---------------------------------------------------------------------------
-
-/// Full interactive Overflow sidebar matching `08-overflow.png` and `panels.css`.
-pub fn overflow_view(
-    palette: &ThemePalette,
-    prefs: &Prefs,
-    doc: &Editor,
-    selected_chunk: Option<usize>,
-    on_action: PanelCallback,
-) -> Div {
-    let scale = ui_scale(prefs);
-    let overflow = doc.overflow().trim();
-    let chunks: Vec<&str> = overflow
-        .split("\n\n")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let mut body = div()
-        .id("overflow-clips")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .pt(px(14.0))
-        .px(px(16.0))
-        .pb(px(24.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0));
-
-    if chunks.is_empty() {
-        body = body.child(
-            div()
-                .px(px(6.0))
-                .font_family(MONO_FONT)
-                .text_size(px(11.5 * scale))
-                .line_height(px(18.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child("Spare lines wait here. Select text and press Ctrl+Shift+X to stash."),
-        );
-    } else {
-        let hover_bg = hsla_hex_alpha(palette.accent, 0.14);
-        let btn_hover = palette.row_lit_hsla();
-        let lab_color = palette.lab_hsla();
-        for (idx, chunk) in chunks.iter().enumerate() {
-            let is_selected = selected_chunk == Some(idx);
-            let card_bg = if is_selected {
-                palette.selection_hsla()
-            } else {
-                hsla_hex_alpha(palette.accent, 0.08)
-            };
-            body = body.child(on_click(
-                div()
-                    .rounded(px(5.0))
-                    .bg(card_bg)
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .hover(move |s| s.bg(hover_bg))
-                    .child(
-                        div()
-                            .font_family(prefs.font.clone())
-                            .text_size(px(15.0 * scale))
-                            .line_height(px(22.0 * scale))
-                            .text_color(palette.text_hsla())
-                            .child((*chunk).to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .pt(px(2.0))
-                            .child(on_click(
-                                div()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(palette.keycap_bg_hsla())
-                                    .font_family(MONO_FONT)
-                                    .text_size(px(10.0 * scale))
-                                    .text_color(palette.accent_hsla())
-                                    .hover(move |s| s.bg(btn_hover))
-                                    .child("Use ⌃↵"),
-                                PanelAction::UseOverflowChunk(idx),
-                                &on_action,
-                            ))
-                            .child(on_click(
-                                div()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .font_family(MONO_FONT)
-                                    .text_size(px(10.0 * scale))
-                                    .text_color(palette.dim_text_hsla())
-                                    .hover(move |s| s.text_color(lab_color))
-                                    .child("Remove"),
-                                PanelAction::RunCommand(format!("overflow.remove:{idx}")),
-                                &on_action,
-                            )),
-                    ),
-                PanelAction::UseOverflowChunk(idx),
-                &on_action,
-            ));
-        }
-    }
-
-    stop_clicks(
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .bottom_0()
-            .w(px(prefs.sidebar_width))
-            .bg(palette.panel_glass_hsla())
-            .border_l_1()
-            .border_color(palette.edge_hsla())
-            .pt(px(176.0))
-            .pb(px(92.0))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .pl(px(22.0))
-                    .pr(px(18.0))
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_family(HAND_FONT)
-                            .text_size(px(20.2 * scale))
-                            .line_height(px(28.0 * scale))
-                            .text_color(palette.accent_hsla())
-                            .child("Overflow"),
-                    )
-                    .when(!chunks.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .font_family(MONO_FONT)
-                                .text_size(px(10.0 * scale))
-                                .text_color(palette.dim_text_hsla())
-                                .child(format!(
-                                    "{} {}",
-                                    chunks.len(),
-                                    if chunks.len() == 1 { "clip" } else { "clips" }
-                                )),
-                        )
-                    }),
-            )
-            .child(body)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(22.0))
-                    .right(px(16.0))
-                    .bottom(px(70.5))
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.0 * scale))
-                    .line_height(px(14.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child("ctrl+↵ or click a clip to use"),
-            ),
-    )
-}
-
-// ---------------------------------------------------------------------------
-// 3. Review Sidebar (right drawer, 18-review-sidebar.png)
-// ---------------------------------------------------------------------------
-
-/// Full interactive Review sidebar matching `18-review-sidebar.png` and `review.css`.
-pub fn review_view(
-    palette: &ThemePalette,
-    prefs: &Prefs,
-    reviews: &[ReviewItem],
-    active_id: Option<&str>,
-    on_action: PanelCallback,
-) -> Div {
-    let scale = ui_scale(prefs);
-    let width = prefs.review_width() * scale.max(1.0);
-    let open_count = reviews.iter().filter(|r| r.status == Status::Open).count();
-
-    let card_bg = hsla_hex_alpha(palette.text, 0.03);
-    let card_edge = hsla_hex_alpha(palette.text, 0.09);
-    let btn_hover = hsla_hex_alpha(palette.text, 0.12);
-    let text_color = palette.text_hsla();
-
-    let mut head_right = div().flex().items_center().gap(px(6.0));
-    if !reviews.is_empty() {
-        head_right = head_right.child(on_click(
-            div()
-                .px(px(7.0))
-                .py(px(3.0))
-                .rounded(px(4.0))
-                .font_family(MONO_FONT)
-                .text_size(px(10.0 * scale))
-                .line_height(px(14.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .hover(move |s| s.text_color(text_color))
-                .child("Clear"),
-            PanelAction::RunCommand("review.clear".to_string()),
-            &on_action,
-        ));
-    }
-    head_right = head_right.child(on_click(
-        div()
-            .px(px(7.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
-            .bg(card_bg)
-            .border_1()
-            .border_color(card_edge)
-            .font_family(MONO_FONT)
-            .text_size(px(10.0 * scale))
-            .line_height(px(14.0 * scale))
-            .text_color(palette.dim_text_hsla())
-            .hover(move |s| s.bg(btn_hover).text_color(text_color))
-            .child("Skill"),
-        PanelAction::RunCommand("review.copySkill".to_string()),
-        &on_action,
-    ));
-
-    let mut heading = div().flex().items_center().gap(px(8.0)).child(
-        div()
-            .font_family(HAND_FONT)
-            .text_size(px(20.2 * scale))
-            .line_height(px(28.0 * scale))
-            .text_color(palette.review_hsla())
-            .child("Review"),
-    );
-    if open_count > 0 {
-        heading = heading.child(
-            div()
-                .min_w(px(18.0 * scale))
-                .h(px(18.0 * scale))
-                .px(px(5.0))
-                .rounded(px(9.0 * scale))
-                .bg(hsla_hex_alpha(palette.review, 0.16))
-                .flex()
-                .items_center()
-                .justify_center()
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(10.0 * scale))
-                .text_color(palette.review_hsla())
-                .child(open_count.to_string()),
-        );
-    }
-
-    let head = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .pl(px(22.0))
-        .pr(px(20.0))
-        .pb(px(12.0))
-        .border_b_1()
-        .border_color(palette.edge_hsla())
-        .child(heading)
-        .child(head_right);
-
-    let general_items: Vec<&ReviewItem> = reviews
-        .iter()
-        .filter(|r| r.kind == Kind::General || r.anchor.is_none())
-        .collect();
-    let note_items: Vec<&ReviewItem> = reviews
-        .iter()
-        .filter(|r| r.kind != Kind::General && r.anchor.is_some())
-        .collect();
-
-    let mut body = div()
-        .id("review-body")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .px(px(16.0))
-        .py(px(18.0))
-        .flex()
-        .flex_col()
-        .gap(px(16.0));
-
-    if reviews.is_empty() {
-        body = body.child(
-            div()
-                .pt(px(40.0))
-                .flex()
-                .justify_center()
-                .font_family(MONO_FONT)
-                .text_size(px(12.0 * scale))
-                .line_height(px(18.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child("No review notes"),
-        );
-    } else {
-        if !general_items.is_empty() {
-            let mut section = div().flex().flex_col().gap(px(8.0)).child(
-                div()
-                    .pl(px(4.0))
-                    .font_family(MONO_FONT)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(10.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child("GENERAL"),
-            );
-            for item in general_items {
-                section = section.child(review_card(
-                    palette,
-                    prefs,
-                    item,
-                    active_id == Some(item.id.as_str()),
-                    scale,
-                    &on_action,
-                ));
-            }
-            body = body.child(section);
-        }
-        if !note_items.is_empty() {
-            let mut section = div().flex().flex_col().gap(px(8.0)).child(
-                div()
-                    .pl(px(4.0))
-                    .font_family(MONO_FONT)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(10.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child("NOTES"),
-            );
-            for item in note_items {
-                section = section.child(review_card(
-                    palette,
-                    prefs,
-                    item,
-                    active_id == Some(item.id.as_str()),
-                    scale,
-                    &on_action,
-                ));
-            }
-            body = body.child(section);
-        }
-    }
-
-    stop_clicks(
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .bottom_0()
-            .w(px(width))
-            .bg(palette.panel_glass_hsla())
-            .border_l_1()
-            .border_color(palette.edge_hsla())
-            .pt(px(TITLEBAR_HEIGHT + 40.0))
-            .pb(px(68.0))
-            .flex()
-            .flex_col()
-            .child(head)
-            .child(body)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(20.0))
-                    .right(px(20.0))
-                    .bottom(px(52.0))
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.0 * scale))
-                    .line_height(px(14.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .whitespace_nowrap()
-                    .child("⌃⇧] next · ⌃⇧↵ apply · ⌃⇧E resolve"),
-            ),
-    )
-}
-
-fn review_card(
-    palette: &ThemePalette,
-    prefs: &Prefs,
-    item: &ReviewItem,
-    is_active: bool,
-    scale: f32,
-    on_action: &PanelCallback,
-) -> Div {
-    let is_open = item.status == Status::Open;
-    let card_bg = if is_active {
-        hsla_hex_alpha(palette.review, 0.10)
-    } else {
-        hsla_hex_alpha(palette.text, 0.03)
-    };
-    let card_hover = if is_active {
-        hsla_hex_alpha(palette.review, 0.12)
-    } else {
-        hsla_hex_alpha(palette.text, 0.06)
-    };
-    let card_border = if is_active {
-        hsla_hex_alpha(palette.review, 0.42)
-    } else {
-        hsla_hex_alpha(palette.text, 0.09)
-    };
-
-    let mut meta_left = div().flex().items_center().gap(px(5.0)).min_w_0();
-    if let Some(anchor) = &item.anchor {
-        meta_left = meta_left.child(
-            div()
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(10.5 * scale))
-                .text_color(palette.review_hsla())
-                .child(format!("¶{}", anchor.block + 1)),
-        );
-        if !anchor.quote.is_empty() {
-            meta_left = meta_left.child(
-                div()
-                    .font_family(MONO_FONT)
-                    .text_size(px(10.5 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child(format!("· \"{}\"", truncate_chars(&anchor.quote, 22))),
-            );
-        }
-    } else {
-        meta_left = meta_left.child(
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(10.5 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child("Document"),
-        );
-    }
-
-    let mut meta_right = div().flex().items_center().gap(px(5.0)).flex_shrink_0();
-    if let Some(author) = &item.author
-        && !author.is_empty()
-    {
-        meta_right = meta_right.child(
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(10.0 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child(truncate_chars(author, 14)),
-        );
-    }
-    if item.kind != Kind::General {
-        let is_suggestion = item.kind == Kind::Suggestion;
-        meta_right = meta_right.child(
-            div()
-                .px(px(5.0))
-                .py(px(1.0))
-                .rounded(px(4.0))
-                .bg(if is_suggestion {
-                    hsla_hex_alpha(palette.review, 0.16)
-                } else {
-                    hsla_hex_alpha(palette.text, 0.06)
-                })
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(9.5 * scale))
-                .text_color(if is_suggestion {
-                    palette.review_hsla()
-                } else {
-                    palette.dim_text_hsla()
-                })
-                .child(if is_suggestion {
-                    "Suggestion"
-                } else {
-                    "Comment"
-                }),
-        );
-    }
-
-    let mut card = on_click(
-        div()
-            .rounded(px(7.0))
-            .bg(card_bg)
-            .border_1()
-            .border_color(card_border)
-            .px(px(12.0))
-            .py(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .hover(move |s| s.bg(card_hover))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(meta_left)
-                    .child(meta_right),
-            ),
-        PanelAction::FocusReview(item.id.clone()),
-        on_action,
-    );
-
-    // Quote bar for anchored comments (suggestions show full quote inside the diff box below)
-    if item.suggestion.is_none()
-        && let Some(anchor) = &item.anchor
-        && !anchor.quote.is_empty()
-    {
-        card = card.child(
-            div()
-                .pl(px(8.0))
-                .border_l_2()
-                .border_color(hsla_hex_alpha(palette.review, 0.58))
-                .font_family(prefs.font.clone())
-                .text_size(px(11.5 * scale))
-                .line_height(px(16.5 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child(format!("\"{}\"", anchor.quote)),
-        );
-    }
-
-    if !item.body.is_empty() {
-        card = card.child(
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(12.5 * scale))
-                .line_height(px(18.5 * scale))
-                .text_color(if is_open {
-                    palette.text_hsla()
-                } else {
-                    hsla_hex_alpha(palette.text, 0.44)
-                })
-                .child(item.body.clone()),
-        );
-    }
-
-    // Green/red inline suggestion diff box matching 18-review-sidebar.png
-    if let Some(sug) = &item.suggestion {
-        let mut diff_row = div()
-            .mt(px(2.0))
-            .px(px(9.0))
-            .py(px(7.0))
-            .rounded(px(5.0))
-            .bg(palette.bg_hsla())
-            .border_1()
-            .border_color(palette.edge_hsla())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.0))
-            .font_family(prefs.font.clone())
-            .text_size(px(12.0 * scale))
-            .line_height(px(18.0 * scale));
-
-        if let Some(anchor) = &item.anchor
-            && !anchor.quote.is_empty()
-        {
-            diff_row = diff_row.child(
-                div()
-                    .px(px(3.0))
-                    .rounded(px(2.0))
-                    .bg(hsla_hex_alpha(palette.lab, 0.16))
-                    .text_color(hsla_hex_alpha(palette.text, 0.56))
-                    .line_through()
-                    .child(anchor.quote.clone()),
-            );
-        }
-        diff_row = diff_row.child(
-            div()
-                .px(px(3.0))
-                .rounded(px(2.0))
-                .bg(hsla_hex_alpha(palette.review_ins, 0.16))
-                .text_color(palette.review_ins_hsla())
-                .child(sug.clone()),
-        );
-        card = card.child(diff_row);
-    }
-
-    // Action buttons: Apply / Resolve / Delete
-    let mut actions = div().mt(px(3.0)).flex().items_center().gap(px(6.0));
-    let btn_bg = hsla_hex_alpha(palette.text, 0.06);
-    let btn_hover = hsla_hex_alpha(palette.text, 0.12);
-    let apply_bg = hsla_hex_alpha(palette.review, 0.18);
-    let apply_hover = hsla_hex_alpha(palette.review, 0.30);
-    let del_hover = palette.lab_hsla();
-
-    if is_open {
-        if item.suggestion.is_some() {
-            actions = actions.child(on_click(
-                div()
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(5.0))
-                    .bg(apply_bg)
-                    .font_family(MONO_FONT)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(11.0 * scale))
-                    .line_height(px(15.0 * scale))
-                    .text_color(palette.review_hsla())
-                    .hover(move |s| s.bg(apply_hover))
-                    .child("Apply"),
-                PanelAction::ApplyReview(item.id.clone()),
-                on_action,
-            ));
-        }
-        actions = actions.child(on_click(
-            div()
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(5.0))
-                .bg(btn_bg)
-                .font_family(MONO_FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_size(px(11.0 * scale))
-                .line_height(px(15.0 * scale))
-                .text_color(palette.text_hsla())
-                .hover(move |s| s.bg(btn_hover))
-                .child("Resolve"),
-            PanelAction::ResolveReview(item.id.clone()),
-            on_action,
-        ));
-    } else {
-        actions = actions.child(
-            div()
-                .font_family(MONO_FONT)
-                .text_size(px(10.5 * scale))
-                .text_color(if item.status == Status::Applied {
-                    palette.review_ins_hsla()
-                } else {
-                    palette.dim_text_hsla()
-                })
-                .child(match item.status {
-                    Status::Applied => "Applied",
-                    Status::Resolved => "Resolved",
-                    Status::Open => "Open",
-                }),
-        );
-    }
-
-    actions = actions.child(on_click(
-        div()
-            .px(px(8.0))
-            .py(px(4.0))
-            .rounded(px(5.0))
-            .font_family(MONO_FONT)
-            .text_size(px(11.0 * scale))
-            .line_height(px(15.0 * scale))
-            .text_color(palette.dim_text_hsla())
-            .hover(move |s| s.text_color(del_hover))
-            .child("Delete"),
-        PanelAction::DeleteReview(item.id.clone()),
-        on_action,
-    ));
-
-    card.child(actions)
 }
 
 // ---------------------------------------------------------------------------
@@ -1548,6 +394,7 @@ pub fn lab_bar_view(
         ));
     }
 
+    let show_picker = !state.scanning && state.suggestions.is_empty();
     let mut root = stop_clicks(
         div()
             .absolute()
@@ -1565,11 +412,11 @@ pub fn lab_bar_view(
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(mode_chips),
+            .when(show_picker, |d| d.child(mode_chips)),
     );
 
-    // 4 trim level cards when in trim mode (`lab.css .levels`)
-    if state.mode == "trim" {
+    // 4 trim level cards when choosing a trim pass (`lab.css .levels`)
+    if show_picker && state.mode == "trim" {
         let levels = [
             (10_u32, "Slight trim", "~10%"),
             (20_u32, "Tighten more", "~20%"),
@@ -1931,21 +778,118 @@ pub fn lab_walk_card_view(
 // 5. Command Palette (11-command-palette.png)
 // ---------------------------------------------------------------------------
 
+/// Evaluates whether a command is currently enabled in the Command Palette, matching
+/// `web/src/features/*.ts` + `web/src/keys/palette.ts:64-88`.
+pub fn palette_command_enabled(
+    command: &str,
+    doc: &Editor,
+    review_count: usize,
+    lab: &crate::state::LabPhase,
+    overflow_focused: bool,
+) -> bool {
+    let has_sel = !doc.selection().is_empty();
+    match command {
+        "bold" | "italic" | "underline" | "code" | "link" | "heading.1" | "heading.2"
+        | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number" | "ghost"
+        | "stash" => has_sel,
+        "alternatives.next" | "alternatives.previous" => !doc.alternatives().is_empty() && has_sel,
+        "review.next" | "review.previous" | "review.apply" | "review.resolve" => review_count > 0,
+        "use" => overflow_focused,
+        "lab.apply" | "lab.walk" => lab.is_open(),
+        _ => true,
+    }
+}
+
+/// Builds the ordered, filtered Command Palette rows matching `web/src/keys/palette.ts:32,64-88,341-355`:
+/// excludes `palette`/`text.tab`/`text.tabBack`, hides inactive `lab.*` commands, sorts enabled
+/// rows strictly before disabled rows, and uses the single primary chord per command.
+pub fn build_palette_rows(
+    query: &str,
+    prefs: &Prefs,
+    doc: &Editor,
+    review_count: usize,
+    lab: &crate::state::LabPhase,
+    overflow_focused: bool,
+) -> Vec<PaletteRow> {
+    let q = query.trim().to_ascii_lowercase();
+    let mut rows: Vec<(u8, usize, PaletteRow)> = Vec::new();
+    let mut order = 0usize;
+    for group in COMMAND_GROUPS {
+        for def in DEFAULT_COMMANDS {
+            if PALETTE_EXCLUDED_COMMANDS.contains(&def.command) {
+                continue;
+            }
+            if command_group(def.command) != *group {
+                continue;
+            }
+            let enabled =
+                palette_command_enabled(def.command, doc, review_count, lab, overflow_focused);
+            if def.command.starts_with("lab.") && !enabled {
+                continue;
+            }
+            let primary_key = prefs
+                .keybindings
+                .keys_for(def.command)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let rank = if q.is_empty() {
+                0
+            } else {
+                let label_l = def.label.to_ascii_lowercase();
+                let cmd_l = def.command.to_ascii_lowercase();
+                let group_l = group.to_ascii_lowercase();
+                let keys_l = primary_key.to_ascii_lowercase();
+                if label_l == q {
+                    0
+                } else if label_l.starts_with(&q) {
+                    1
+                } else if label_l.contains(&q) {
+                    2
+                } else if cmd_l.contains(&q) || group_l.contains(&q) || keys_l.contains(&q) {
+                    3
+                } else {
+                    continue;
+                }
+            };
+            rows.push((
+                rank,
+                order,
+                PaletteRow {
+                    command: def.command.to_string(),
+                    label: def.label.to_string(),
+                    group: (*group).to_string(),
+                    keys: primary_key,
+                    enabled,
+                },
+            ));
+            order += 1;
+        }
+    }
+    rows.sort_by(|a, b| {
+        b.2.enabled
+            .cmp(&a.2.enabled)
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    rows.into_iter().map(|(_, _, r)| r).collect()
+}
+
 /// Interactive Command Palette with optional persistent [`gpui::ScrollHandle`] tracking.
 pub fn command_palette_view_scrolled(
     palette: &ThemePalette,
     prefs: &Prefs,
     state: &CommandPaletteState,
+    rows: &[PaletteRow],
     scroll: Option<&gpui::ScrollHandle>,
     on_action: PanelCallback,
 ) -> Div {
     let scale = ui_scale(prefs);
     let width = 560.0_f32;
-    let matches = filtered_commands(&state.query);
-    let selected = if matches.is_empty() {
+    let selected = if rows.is_empty() {
         0
     } else {
-        state.selected_index.min(matches.len() - 1)
+        state.selected_index.min(rows.len() - 1)
     };
 
     let query_display = if state.query.is_empty() {
@@ -2008,7 +952,7 @@ pub fn command_palette_view_scrolled(
         .flex_col()
         .gap(px(1.0));
 
-    if matches.is_empty() {
+    if rows.is_empty() {
         list = list.child(
             div()
                 .py(px(26.0))
@@ -2021,61 +965,65 @@ pub fn command_palette_view_scrolled(
                 .child("No matching commands"),
         );
     } else {
-        for (idx, def) in matches.iter().enumerate() {
+        for (idx, item) in rows.iter().enumerate() {
             let is_current = idx == selected;
-            let keys = prefs.keybindings.keys_for(def.command).join(" / ");
-            let group = command_group(def.command);
-
-            list = list.child(on_click(
-                div()
-                    .min_h(px(34.0 * scale))
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(8.0))
-                    .when(is_current, |d| d.bg(row_lit))
-                    .hover(move |s| s.bg(row_lit))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        highlighted_label(palette, def.label, &state.query)
-                            .flex_1()
-                            .min_w_0()
-                            .font_family(MONO_FONT)
-                            .text_size(px(13.0 * scale))
-                            .line_height(px(20.0 * scale))
-                            .text_color(palette.text_hsla()),
-                    )
-                    .child(
+            let row = div()
+                .min_h(px(34.0 * scale))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(8.0))
+                .when(is_current, |d| d.bg(row_lit))
+                .when(!item.enabled, |d| d.opacity(0.42))
+                .hover(move |s| s.bg(row_lit))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    highlighted_label(palette, &item.label, &state.query)
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO_FONT)
+                        .text_size(px(13.0 * scale))
+                        .line_height(px(20.0 * scale))
+                        .text_color(palette.text_hsla()),
+                )
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(palette.keycap_bg_hsla())
+                        .font_family(MONO_FONT)
+                        .text_size(px(11.0 * scale))
+                        .line_height(px(17.0 * scale))
+                        .text_color(palette.dim_text_hsla())
+                        .whitespace_nowrap()
+                        .child(item.group.clone()),
+                )
+                .when(!item.keys.is_empty(), |d| {
+                    d.child(
                         div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(palette.keycap_bg_hsla())
+                            .min_w(px(64.0))
+                            .flex()
+                            .justify_end()
                             .font_family(MONO_FONT)
-                            .text_size(px(11.0 * scale))
-                            .line_height(px(17.0 * scale))
+                            .text_size(px(12.0 * scale))
+                            .line_height(px(18.0 * scale))
                             .text_color(palette.dim_text_hsla())
                             .whitespace_nowrap()
-                            .child(group),
+                            .child(item.keys.clone()),
                     )
-                    .when(!keys.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .min_w(px(64.0))
-                                .flex()
-                                .justify_end()
-                                .font_family(MONO_FONT)
-                                .text_size(px(12.0 * scale))
-                                .line_height(px(18.0 * scale))
-                                .text_color(palette.dim_text_hsla())
-                                .whitespace_nowrap()
-                                .child(keys),
-                        )
-                    }),
-                PanelAction::RunCommand(def.command.to_string()),
-                &on_action,
-            ));
+                });
+
+            list = list.child(if item.enabled {
+                on_click(
+                    row,
+                    PanelAction::RunCommand(item.command.clone()),
+                    &on_action,
+                )
+            } else {
+                row
+            });
         }
     }
 
@@ -2226,8 +1174,8 @@ pub fn shortcuts_card_view(palette: &ThemePalette, prefs: &Prefs, on_action: Pan
             .absolute()
             .left(relative(0.5))
             .ml(px(-width * 0.5))
-            .top(px(56.0))
-            .bottom(px(56.0))
+            .top(px(44.0))
+            .bottom(px(44.0))
             .w(px(width))
             .rounded(px(14.0))
             .bg(palette.popover_hsla())
@@ -3518,13 +2466,9 @@ pub fn source_overlay_view(
                 .flex_col()
                 .justify_center()
                 .relative()
-                .font_family(MONO_FONT)
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_size(px(12.5 * scale))
+                .font_family(".AppleSystemUIFont")
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(13.0 * scale))
                 .text_color(if active {
                     palette.text_hsla()
                 } else {
@@ -3539,7 +2483,7 @@ pub fn source_overlay_view(
                             .left_0()
                             .right_0()
                             .bottom_0()
-                            .h(px(2.0))
+                            .h(px(1.5))
                             .rounded(px(1.0))
                             .bg(palette.accent_hsla()),
                     )
@@ -3553,9 +2497,9 @@ pub fn source_overlay_view(
     if state.trimmed {
         head_right = head_right.child(
             div()
-                .font_family(MONO_FONT)
+                .font_family(".AppleSystemUIFont")
                 .font_weight(FontWeight::MEDIUM)
-                .text_size(px(11.0 * scale))
+                .text_size(px(11.5 * scale))
                 .text_color(palette.lab_hsla())
                 .child("Trimmed"),
         );
@@ -3564,7 +2508,8 @@ pub fn source_overlay_view(
 
     let head = div()
         .h(px(48.0 * scale))
-        .px(px(24.0))
+        .pl(px(28.0))
+        .pr(px(20.0))
         .border_b_1()
         .border_color(palette.card_divider_hsla())
         .flex()
@@ -3574,7 +2519,7 @@ pub fn source_overlay_view(
         .child(head_right);
 
     let md = doc.markdown();
-    let plain = doc.text().to_string();
+    let plain = editor::format::plain_text(doc.blocks(), true, false, false);
     let word_count = plain.split_whitespace().count();
     let byte_count = match state.format {
         ExportFormat::Markdown => md.len(),
@@ -3682,7 +2627,8 @@ pub fn source_overlay_view(
 
     let foot = div()
         .h(px(50.0 * scale))
-        .px(px(24.0))
+        .pl(px(28.0))
+        .pr(px(20.0))
         .border_t_1()
         .border_color(palette.card_divider_hsla())
         .flex()
@@ -3690,11 +2636,11 @@ pub fn source_overlay_view(
         .justify_between()
         .child(
             div()
-                .font_family(MONO_FONT)
-                .text_size(px(11.5 * scale))
+                .font_family(".AppleSystemUIFont")
+                .text_size(px(12.0 * scale))
                 .text_color(palette.dim_text_hsla())
                 .child(format!(
-                    "{word_count} {} · {byte_count} bytes",
+                    "{word_count} {}, {byte_count} bytes",
                     if word_count == 1 { "word" } else { "words" }
                 )),
         )
@@ -3702,15 +2648,15 @@ pub fn source_overlay_view(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .child(on_click(
                     div()
                         .px(px(12.0))
                         .py(px(7.0))
                         .rounded(px(7.0))
-                        .font_family(MONO_FONT)
+                        .font_family(".AppleSystemUIFont")
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(12.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(if state.copied {
                             palette.accent_hsla()
                         } else {
@@ -3729,9 +2675,9 @@ pub fn source_overlay_view(
                         .bg(palette.keycap_bg_hsla())
                         .border_1()
                         .border_color(palette.keycap_edge_hsla())
-                        .font_family(MONO_FONT)
+                        .font_family(".AppleSystemUIFont")
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(12.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(palette.text_hsla())
                         .hover(move |s| s.bg(row_hover))
                         .child("Export…"),
@@ -3763,8 +2709,9 @@ pub fn source_overlay_view(
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(36.0))
-                    .py(px(26.0))
+                    .px(px(40.0))
+                    .pt(px(28.0))
+                    .pb(px(34.0))
                     .child(preview),
             )
             .child(foot),
@@ -4061,6 +3008,7 @@ pub fn context_menu_view(
     palette: &ThemePalette,
     prefs: &Prefs,
     state: &ContextMenuState,
+    selected: usize,
     on_action: PanelCallback,
 ) -> Div {
     let scale = ui_scale(prefs);
@@ -4072,16 +3020,25 @@ pub fn context_menu_view(
         _ => String::new(),
     };
 
+    let primary_key = |cmd: &str| {
+        prefs
+            .keybindings
+            .keys_for(cmd)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    };
+
     let entries = [
         (
             format!("Alternatives{suffix}"),
-            prefs.keybindings.keys_for("alternatives").join(" / "),
+            primary_key("alternatives"),
             state.has_target,
             PanelAction::RunCommand("alternatives".to_string()),
         ),
         (
             format!("AI Alternatives{suffix}"),
-            prefs.keybindings.keys_for("ai-alternatives").join(" / "),
+            primary_key("ai-alternatives"),
             state.has_target,
             PanelAction::TriggerAiAlternatives,
         ),
@@ -4091,13 +3048,13 @@ pub fn context_menu_view(
             } else {
                 "Ghost".to_string()
             },
-            prefs.keybindings.keys_for("ghost").join(" / "),
+            primary_key("ghost"),
             state.can_ghost,
             PanelAction::RunCommand("ghost".to_string()),
         ),
         (
             "Stash in Overflow".to_string(),
-            prefs.keybindings.keys_for("stash").join(" / "),
+            primary_key("stash"),
             state.can_stash,
             PanelAction::RunCommand("stash".to_string()),
         ),
@@ -4120,11 +3077,13 @@ pub fn context_menu_view(
             .gap(px(1.0)),
     );
 
-    for (label, keys, enabled, action) in entries {
+    for (idx, (label, keys, enabled, action)) in entries.into_iter().enumerate() {
+        let is_selected = enabled && idx == selected;
         let row = div()
             .h(px(31.0 * scale))
             .px(px(10.0))
             .rounded(px(8.0))
+            .when(is_selected, |d| d.bg(hover_bg))
             .flex()
             .items_center()
             .justify_between()
@@ -4136,9 +3095,10 @@ pub fn context_menu_view(
             } else {
                 hsla_hex_alpha(palette.text, 0.30)
             })
-            .child(label)
+            .child(div().flex_1().min_w_0().overflow_hidden().child(label))
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_color(if enabled {
                         palette.dim_text_hsla()
                     } else {
@@ -4162,18 +3122,36 @@ pub fn context_menu_view(
 mod tests {
     use super::*;
     use crate::chrome::palette_from_theme;
-    use crate::control::review::{Anchor, Scope as ReviewScope};
     use crate::studio::Suggestion;
 
     #[test]
     fn command_filtering_matches_label_id_and_group() {
-        let all = filtered_commands("");
-        assert_eq!(all.len(), DEFAULT_COMMANDS.len());
+        let prefs = Prefs::default();
+        let doc = Editor::new("Hello world.".to_string());
+        let all = build_palette_rows("", &prefs, &doc, 0, &crate::state::LabPhase::Closed, false);
+        assert!(
+            all.iter()
+                .all(|c| !PALETTE_EXCLUDED_COMMANDS.contains(&c.command.as_str()))
+        );
 
-        let lab = filtered_commands("lab");
+        let lab = build_palette_rows(
+            "lab",
+            &prefs,
+            &doc,
+            0,
+            &crate::state::LabPhase::Closed,
+            false,
+        );
         assert!(lab.iter().any(|c| c.command == "lab"));
 
-        let writing = filtered_commands("Writing");
+        let writing = build_palette_rows(
+            "Writing",
+            &prefs,
+            &doc,
+            0,
+            &crate::state::LabPhase::Closed,
+            false,
+        );
         assert!(writing.iter().any(|c| c.command == "bold"));
     }
 
@@ -4186,40 +3164,6 @@ mod tests {
         doc.add_variant(&id, "thoughts");
         doc.set_overflow("One spare line.\n\nSecond spare line.".to_string());
 
-        let reviews = vec![
-            ReviewItem {
-                id: "r1".into(),
-                kind: Kind::General,
-                scope: ReviewScope::Document,
-                body: "Good opening.".into(),
-                status: Status::Open,
-                created_at: 1,
-                author: Some("Claude".into()),
-                suggestion: None,
-                anchor: None,
-            },
-            ReviewItem {
-                id: "r2".into(),
-                kind: Kind::Suggestion,
-                scope: ReviewScope::Inline,
-                body: "Tighten verb.".into(),
-                status: Status::Open,
-                created_at: 2,
-                author: Some("Claude".into()),
-                suggestion: Some("thoughts".into()),
-                anchor: Some(Anchor {
-                    block: 0,
-                    start: 9,
-                    end: 14,
-                    quote: "ideas".into(),
-                    content_hash: String::new(),
-                    context_before: "The best ".into(),
-                    context_after: " show up".into(),
-                    detached: false,
-                }),
-            },
-        ];
-
         let suggestions = vec![Suggestion {
             range: 0..3,
             replacement: "A".into(),
@@ -4229,16 +3173,6 @@ mod tests {
         let cb: PanelCallback = Arc::new(|_, _, _| {});
         for theme_id in ["write-on", "write-on-light"] {
             let p = &palette_from_theme(crate::prefs::theme_by_id(theme_id));
-            let _ = alternatives_view(
-                p,
-                &prefs,
-                &doc,
-                &AlternativesPanelState::default(),
-                "",
-                Arc::clone(&cb),
-            );
-            let _ = overflow_view(p, &prefs, &doc, Some(0), Arc::clone(&cb));
-            let _ = review_view(p, &prefs, &reviews, Some("r2"), Arc::clone(&cb));
             let _ = lab_bar_view(
                 p,
                 &prefs,
@@ -4249,10 +3183,13 @@ mod tests {
                 },
                 Arc::clone(&cb),
             );
+            let rows =
+                build_palette_rows("", &prefs, &doc, 0, &crate::state::LabPhase::Closed, false);
             let _ = command_palette_view_scrolled(
                 p,
                 &prefs,
                 &CommandPaletteState::default(),
+                &rows,
                 None,
                 Arc::clone(&cb),
             );
@@ -4304,6 +3241,7 @@ mod tests {
                     can_stash: true,
                     ..ContextMenuState::default()
                 },
+                0,
                 Arc::clone(&cb),
             );
         }

@@ -9,8 +9,8 @@ cd "$ROOT"
 OUT="$ROOT/build/results/parity"
 mkdir -p "$OUT"
 
-APP="$ROOT/target/debug/thoughtbox"
-DIFF="$ROOT/target/debug/pixel_diff"
+APP="${THOUGHTBOX_BIN:-$ROOT/target/debug/thoughtbox}"
+DIFF="${PIXEL_DIFF_BIN:-$ROOT/target/debug/pixel_diff}"
 
 cat > "$OUT/light-sample.md" << 'EOF'
 

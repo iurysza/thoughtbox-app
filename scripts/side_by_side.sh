@@ -1,34 +1,40 @@
 #!/usr/bin/env bash
 # side_by_side.sh — Isolated live side-by-side comparison harness (Original Thoughtbox vs Thought Box RS).
 #
+# Pure native macOS AX-free implementation (zero Accessibility API / zero Peekaboo):
+#   - Window bounds:  CGWindowListCopyWindowInfo (via scripts/win_ctl.swift)
+#   - Focus by PID:   NSRunningApplication(processIdentifier:).activate
+#   - Input events:   CoreGraphics CGEvent (click, double/triple, right, shift, drag, scroll, hotkey, press, type)
+#   - Screenshots:    screencapture -x -R <x,y,w,h>
+#   - Video:          screencapture -x -v -V <sec> -R <x,y,w,h>
+#   - Frontmost PID:  lsappinfo front / info -only pid
+#
 # Hard safety invariants (PLAN.md / COORDINATION.md):
-#   1. Full OS-level home & prefs isolation:
+#   1. Full OS-level home, prefs & binary isolation:
 #      - Original Thoughtbox.app runs from an ephemeral copy with a throwaway CFBundleIdentifier,
 #        BOTH CFFIXED_USER_HOME and HOME set to the temp dir, SHELL=/usr/bin/false, temp --socket,
-#        temp .md file, and all AI API env vars unset.
-#      - Thought Box RS runs with BOTH HOME and CFFIXED_USER_HOME set to its own temp dir,
-#        THOUGHTBOX_KEYCHAIN=off, temp WRITEON_SOCKET / --socket, temp .md file, and all AI env vars unset.
+#        temp .md file, temp session.json, and all AI API env vars unset.
+#      - Thought Box RS binary is copied into the workflow's temp dir first and launched with
+#        BOTH HOME and CFFIXED_USER_HOME set to its own temp dir, THOUGHTBOX_KEYCHAIN=off,
+#        SHELL=/usr/bin/false, temp --socket, --size 720x820, temp .md file, and AI env vars unset.
 #      - No workflow may trigger AI (`??`, `ctrl,shift,g`).
-#   2. Real Library snapshot guard:
+#   2. Screen-lock guard: refuses to launch if CGSSessionScreenIsLocked == 1 (loginwindow).
+#   3. Real Library snapshot guard:
 #      - Snapshots (path, size, mtime_ns, sha256) of ~/Library/Application Support/Write_On,
 #        ~/Library/Application Support/Thoughtbox RS, and real prefs plists before launch,
 #        after each workflow, and at exit. On any diff: kills spawned apps, prints exact diff, exits non-zero.
-#   3. Target PID + window bounds guard:
-#      - Before EVERY keyboard or mouse step, asserts frontmost app PID == target PID (via lsappinfo)
-#        and window bounds match expected geometry (via peekaboo window list). Aborts on mismatch.
-#   4. Strict cleanup on EXIT / INT / TERM / ERR:
+#   4. Target PID + real window bounds guard:
+#      - Before EVERY CGEvent step, asserts frontmost PID == target PID (via lsappinfo)
+#        and real CGWindowList bounds still match the observed window. Aborts workflow on mismatch.
+#   5. Strict cleanup on EXIT / INT / TERM / ERR:
 #      - Stops recorder, terminates ONLY spawned PIDs, unregisters temp .app via lsregister -u,
 #        deletes ONLY this run's throwaway defaults domain (`defaults delete <id>`) and plist,
 #        and removes temp directories.
-#   5. `--preflight` mode:
-#      - Launches isolated original for 5 s with ZERO input, inspects `lsof -p <pid>` and the
-#        before/after Library snapshot guard to prove nothing under real Library paths was opened or modified.
 #
 # Usage:
 #   ./scripts/side_by_side.sh --dry-run [--phase open-questions|parity|all] [--orig-only]
 #   ./scripts/side_by_side.sh --preflight
-#   ./scripts/side_by_side.sh --allow-live --phase open-questions --orig-only
-#   ./scripts/side_by_side.sh --allow-live --workflow s4-scrolling-and-isolation
+#   ./scripts/side_by_side.sh --allow-live --phase parity --rs-bin build/results/side-by-side/thoughtbox-slice1-bin
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -95,33 +101,11 @@ if [ "$MODE" = "live" ] || [ "$MODE" = "preflight" ]; then
   [ -d "$ORIG_APP_SRC" ] || { echo "error: original app not found at $ORIG_APP_SRC" >&2; exit 2; }
 fi
 
-if [ "$MODE" = "live" ]; then
-  command -v peekaboo >/dev/null 2>&1 || { echo "error: peekaboo CLI required" >&2; exit 2; }
-  if [ "$ORIG_ONLY" = 0 ]; then
-    [ -x "$RS_BIN" ] || { echo "error: Thought Box RS binary not executable at $RS_BIN (run ./pilot build)" >&2; exit 2; }
-  fi
-  # Read-only permission preflight (--no-remote avoids wedged daemon) so we never trigger OS prompts.
-  PERM_JSON="$(peekaboo permissions status --no-remote --json 2>/dev/null || true)"
-  if ! python3 -c '
-import json, sys
-try:
-    d = json.loads(sys.argv[1])
-except Exception:
-    sys.exit(1)
-perms = d.get("data", {}).get("permissions", [])
-if not perms:
-    sys.exit(1)
-for p in perms:
-    if p.get("isRequired") and not p.get("isGranted"):
-        sys.exit(1)
-' "$PERM_JSON"; then
-    echo "error: Peekaboo screen_recording/accessibility permissions not granted; refusing to trigger OS prompt" >&2
-    exit 2
-  fi
+if [ "$MODE" = "live" ] && [ "$ORIG_ONLY" = 0 ]; then
+  [ -x "$RS_BIN" ] || { echo "error: Thought Box RS binary not executable at $RS_BIN (run ./pilot build)" >&2; exit 2; }
 fi
 
 exec python3 -u - "$ROOT" "$WORKFLOWS_FILE" "$OUT_ROOT" "$ORIG_APP_SRC" "$RS_BIN" "$WORKFLOW" "$PHASE" "$ORIG_ONLY" "$MODE" <<'PY'
-import ctypes
 import hashlib
 import json
 import os
@@ -158,6 +142,8 @@ REAL_PREFS_PLISTS = [
     REAL_HOME / "Library" / "Preferences" / "thoughtbox.plist",
 ]
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+WIN_CTL_SRC = root / "scripts" / "win_ctl.swift"
+WIN_CTL_BIN = out_root / "win_ctl"
 
 UNSET_AI_ENV = [
     "WRITEON_API_KEY",
@@ -198,11 +184,7 @@ def file_record(path: pathlib.Path) -> dict:
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
         digest = h.hexdigest()
-    return {
-        "size": st.st_size,
-        "mtime_ns": st.st_mtime_ns,
-        "sha256": digest,
-    }
+    return {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": digest}
 
 
 def snapshot_real_library() -> dict[str, dict]:
@@ -226,10 +208,8 @@ def snapshot_real_library() -> dict[str, dict]:
 
 def diff_snapshots(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
     diffs: list[str] = []
-    all_keys = sorted(set(before) | set(after))
-    for k in all_keys:
-        b = before.get(k)
-        a = after.get(k)
+    for k in sorted(set(before) | set(after)):
+        b, a = before.get(k), after.get(k)
         if b is None:
             diffs.append(f"ADDED   {k}: {a}")
         elif a is None:
@@ -252,9 +232,16 @@ def build_isolated_env(target_home: pathlib.Path, socket_path: pathlib.Path, *, 
     return env
 
 
-def run_cmd(cmd: list[str], *, env: dict | None = None, check: bool = True) -> None:
-    if cmd and cmd[0] == "peekaboo" and "--no-remote" not in cmd:
-        cmd = [*cmd, "--no-remote"]
+def ensure_win_ctl() -> pathlib.Path:
+    if dry_run:
+        return WIN_CTL_BIN
+    out_root.mkdir(parents=True, exist_ok=True)
+    if not WIN_CTL_BIN.exists() or WIN_CTL_BIN.stat().st_mtime < WIN_CTL_SRC.stat().st_mtime:
+        subprocess.run(["swiftc", "-O", str(WIN_CTL_SRC), "-o", str(WIN_CTL_BIN)], check=True, timeout=30)
+    return WIN_CTL_BIN
+
+
+def run_cmd(cmd: list[str], *, env: dict | None = None, check: bool = True, timeout: float = 15.0) -> None:
     if dry_run:
         prefix = ""
         if env:
@@ -263,7 +250,17 @@ def run_cmd(cmd: list[str], *, env: dict | None = None, check: bool = True) -> N
                 prefix = " ".join(tags) + " "
         print(f"[dry-run] {prefix}{' '.join(cmd)}")
         return
-    subprocess.run(cmd, env=env, check=check)
+    subprocess.run(cmd, env=env, check=check, timeout=timeout)
+
+
+def assert_screen_unlocked() -> None:
+    if dry_run:
+        print("[dry-run] win_ctl screen-unlocked")
+        return
+    ctl = ensure_win_ctl()
+    proc = subprocess.run([str(ctl), "screen-unlocked"], capture_output=True, text=True, timeout=5)
+    if proc.returncode != 0:
+        raise SystemExit(proc.stderr.strip() or "error: macOS screen is locked")
 
 
 def prepare_isolated_orig(tmp_dir: pathlib.Path, run_id: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, str]:
@@ -277,7 +274,7 @@ def prepare_isolated_orig(tmp_dir: pathlib.Path, run_id: str) -> tuple[pathlib.P
         print(f"[dry-run] codesign --force --sign - {iso_app}")
         return iso_app / "Contents" / "MacOS" / "WriteOn", orig_home, iso_app, bundle_id
 
-    subprocess.run(["ditto", str(orig_app_src), str(iso_app)], check=True)
+    subprocess.run(["ditto", str(orig_app_src), str(iso_app)], check=True, timeout=30)
     orig_home.mkdir(parents=True, exist_ok=True)
     with plist_path.open("rb") as f:
         plist = plistlib.load(f)
@@ -286,7 +283,13 @@ def prepare_isolated_orig(tmp_dir: pathlib.Path, run_id: str) -> tuple[pathlib.P
     plist["CFBundleName"] = "Thoughtbox Isolated"
     with plist_path.open("wb") as f:
         plistlib.dump(plist, f)
-    subprocess.run(["codesign", "--force", "--sign", "-", str(iso_app)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        ["codesign", "--force", "--sign", "-", str(iso_app)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+    )
     return iso_app / "Contents" / "MacOS" / exec_name, orig_home, iso_app, bundle_id
 
 
@@ -313,10 +316,9 @@ def cleanup_isolated_run(
                 p.kill()
                 p.wait(timeout=2)
     if iso_app is not None and iso_app.exists():
-        subprocess.run([LSREGISTER, "-u", str(iso_app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([LSREGISTER, "-u", str(iso_app)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     if bundle_id:
-        subprocess.run(["defaults", "delete", bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # Remove ONLY the throwaway plist created by this exact run_id.
+        subprocess.run(["defaults", "delete", bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         throwaway_plist = REAL_HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
         if throwaway_plist.exists():
             try:
@@ -328,109 +330,92 @@ def cleanup_isolated_run(
 
 
 def get_frontmost_pid() -> int:
-    front = subprocess.check_output(["lsappinfo", "front"], text=True).strip()
-    out = subprocess.check_output(["lsappinfo", "info", "-only", "pid", front], text=True)
+    front = subprocess.check_output(["lsappinfo", "front"], text=True, timeout=5).strip()
+    out = subprocess.check_output(["lsappinfo", "info", "-only", "pid", front], text=True, timeout=5)
     m = re.search(r'"pid"\s*=\s*(\d+)', out)
     if not m:
         raise RuntimeError(f"unable to parse frontmost PID from lsappinfo output: {out!r}")
     return int(m.group(1))
 
 
-def wait_for_window(pid: int, timeout: float = 12.0) -> None:
+def read_main_window_bounds(pid: int) -> dict | None:
+    ctl = ensure_win_ctl()
+    proc = subprocess.run([str(ctl), "list", str(pid)], capture_output=True, text=True, timeout=5)
+    if proc.returncode != 0:
+        return None
+    try:
+        windows = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    candidates = [w for w in windows if w.get("width", 0) >= 300 and w.get("height", 0) >= 300]
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda w: w["width"] * w["height"])
+    return {
+        "x": int(round(best["x"])),
+        "y": int(round(best["y"])),
+        "width": int(round(best["width"])),
+        "height": int(round(best["height"])),
+    }
+
+
+def wait_for_window(pid: int, timeout: float = 12.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        proc = subprocess.run(
-            ["peekaboo", "window", "list", "--no-remote", "--pid", str(pid), "--json"],
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode == 0:
-            try:
-                data = json.loads(proc.stdout)
-                for w in data.get("data", {}).get("windows", []):
-                    b = w.get("bounds")
-                    if isinstance(b, dict):
-                        ww, wh = b.get("width", 0), b.get("height", 0)
-                    elif isinstance(b, list) and len(b) == 2:
-                        ww, wh = b[1][0], b[1][1]
-                    else:
-                        ww, wh = 0, 0
-                    if ww >= 300 and wh >= 300:
-                        return
-            except (json.JSONDecodeError, TypeError, IndexError):
-                pass
-        time.sleep(0.25)
+        box = read_main_window_bounds(pid)
+        if box is not None:
+            return box
+        time.sleep(0.2)
     raise RuntimeError(f"timed out waiting {timeout}s for renderable window (>=300x300) on PID {pid}")
 
 
-def set_window_bounds_retry(pid: int, box: dict) -> None:
-    cmd = [
-        "peekaboo", "window", "set-bounds", "--pid", str(pid),
-        "--x", str(box["x"]), "--y", str(box["y"]),
-        "--width", str(box["width"]), "--height", str(box["height"]),
-        "--no-remote",
-    ]
-    last_err = None
-    for _ in range(5):
-        subprocess.run(
-            ["peekaboo", "window", "focus", "--pid", str(pid), "--no-remote"],
-            capture_output=True,
-            text=True,
-        )
-        time.sleep(0.15)
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode == 0:
+def focus_pid(pid: int) -> None:
+    ctl = ensure_win_ctl()
+    if dry_run:
+        print(f"[dry-run] focus_pid({pid})")
+        return
+    subprocess.run([str(ctl), "focus", str(pid)], capture_output=True, text=True, timeout=5)
+    for attempt in range(5):
+        if get_frontmost_pid() == pid:
             return
-        last_err = proc.stderr.strip() or proc.stdout.strip()
-        time.sleep(0.4)
-    raise RuntimeError(f"set-bounds failed for PID {pid} ({box}): {last_err}")
+        if attempt == 1:
+            subprocess.run(
+                [
+                    "osascript", "-e",
+                    f'tell application "System Events" to set frontmost of (first process whose unix id is {pid}) to true',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        time.sleep(0.15)
 
 
-def assert_target_frontmost_and_bounds(target_pid: int, expected_box: dict, tol: int = 12) -> None:
+def assert_target_frontmost_and_bounds(target_pid: int, expected_box: dict, tol: int = 16) -> dict:
     front_pid = get_frontmost_pid()
     if front_pid != target_pid:
         raise RuntimeError(
             f"SAFETY ABORT: frontmost PID is {front_pid}, expected target PID {target_pid}; "
-            "refusing to send keyboard/mouse input to the wrong app"
+            "refusing to send CGEvent input to the wrong app"
         )
-    raw = subprocess.check_output(
-        ["peekaboo", "window", "list", "--no-remote", "--pid", str(target_pid), "--json"],
-        text=True,
-    )
-    data = json.loads(raw)
-    windows = data.get("data", {}).get("windows", [])
-    if not windows:
+    cur = read_main_window_bounds(target_pid)
+    if cur is None:
         raise RuntimeError(f"SAFETY ABORT: no renderable windows found for PID {target_pid}")
-    matched = False
-    observed = []
-    for w in windows:
-        b = w.get("bounds")
-        if isinstance(b, dict) and all(k in b for k in ("x", "y", "width", "height")):
-            x, y, ww, wh = b["x"], b["y"], b["width"], b["height"]
-        elif isinstance(b, list) and len(b) == 2:
-            x, y = b[0]
-            ww, wh = b[1]
-        else:
-            continue
-        observed.append((x, y, ww, wh))
-        if (
-            abs(x - expected_box["x"]) <= tol
-            and abs(y - expected_box["y"]) <= tol
-            and abs(ww - expected_box["width"]) <= tol
-            and abs(wh - expected_box["height"]) <= tol
-        ):
-            matched = True
-            break
-    if not matched:
+    if (
+        abs(cur["x"] - expected_box["x"]) > tol
+        or abs(cur["y"] - expected_box["y"]) > tol
+        or abs(cur["width"] - expected_box["width"]) > tol
+        or abs(cur["height"] - expected_box["height"]) > tol
+    ):
         raise RuntimeError(
-            f"SAFETY ABORT: window bounds mismatch for PID {target_pid}: "
-            f"expected {expected_box} (±{tol}px), observed {observed}"
+            f"SAFETY ABORT: window bounds drifted for PID {target_pid}: "
+            f"expected {expected_box} (±{tol}px), observed {cur}"
         )
+    return cur
 
 
 def inspect_lsof_real_library(pid: int) -> tuple[list[str], list[str]]:
-    """Return (all_paths_under_real_library, forbidden_real_writeon_or_thoughtbox_paths)."""
-    proc = subprocess.run(["lsof", "-n", "-P", "-F", "n", "-p", str(pid)], capture_output=True, text=True)
+    proc = subprocess.run(["lsof", "-n", "-P", "-F", "n", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     lib_prefix = str(REAL_HOME / "Library") + "/"
     forbidden_prefixes = [str(d) for d in REAL_APP_SUPPORT_DIRS]
     forbidden_exact = {str(p) for p in REAL_PREFS_PLISTS}
@@ -452,18 +437,14 @@ def run_preflight() -> int:
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix=f"thoughtbox-sbs-{run_id}-"))
     orig_doc = tmp_dir / "doc-preflight.md"
     orig_doc.write_text(fixtures["prose"])
-
     before_snap = snapshot_real_library()
     orig_proc = None
     iso_app = None
     bundle_id = None
     lsof_real_lib: list[str] = []
     lsof_forbidden: list[str] = []
-    interrupted = False
 
     def handle_sig(signum, _frame):
-        nonlocal interrupted
-        interrupted = True
         cleanup_isolated_run([orig_proc], None, iso_app, bundle_id, tmp_dir)
         sys.exit(128 + signum)
 
@@ -474,17 +455,8 @@ def run_preflight() -> int:
         orig_exec, orig_home, iso_app, bundle_id = prepare_isolated_orig(tmp_dir, run_id)
         sock = orig_home / "control.sock"
         orig_env = build_isolated_env(orig_home, sock, is_rs=False)
-        orig_cmd = [
-            str(orig_exec),
-            "-ApplePersistenceIgnoreState", "YES",
-            "--socket", str(sock),
-            str(orig_doc),
-        ]
+        orig_cmd = [str(orig_exec), "-ApplePersistenceIgnoreState", "YES", "--socket", str(sock), str(orig_doc)]
         print(f"PREFLIGHT: launching isolated original ({bundle_id}) for 5 s with ZERO input...")
-        print(f"  HOME={orig_env['HOME']}")
-        print(f"  CFFIXED_USER_HOME={orig_env['CFFIXED_USER_HOME']}")
-        print(f"  SHELL={orig_env['SHELL']}")
-        print(f"  SOCKET={sock}")
         orig_proc = subprocess.Popen(orig_cmd, env=orig_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(4.0)
         if orig_proc.poll() is not None:
@@ -495,41 +467,16 @@ def run_preflight() -> int:
     finally:
         cleanup_isolated_run([orig_proc], None, iso_app, bundle_id, tmp_dir)
 
-    if interrupted:
-        return 130
-
-    # Wait briefly for cfprefsd / filesystem to settle after cleanup, then verify snapshot guard.
     time.sleep(0.5)
     after_snap = snapshot_real_library()
     snap_diffs = diff_snapshots(before_snap, after_snap)
     throwaway_plist = REAL_HOME / "Library" / "Preferences" / f"{bundle_id}.plist"
     throwaway_cleaned = not throwaway_plist.exists()
 
-    print("\n--- PREFLIGHT LSOF (paths under real ~/Library) ---")
-    if lsof_real_lib:
-        for p in lsof_real_lib:
-            print(f"  {p}")
-    else:
-        print("  (none)")
-
     print("\n--- PREFLIGHT FORBIDDEN REAL WRITEON/THOUGHTBOX LSOF HITS ---")
-    if lsof_forbidden:
-        for p in lsof_forbidden:
-            print(f"  FORBIDDEN: {p}")
-    else:
-        print("  (none — PASS)")
-
+    print("  (none — PASS)" if not lsof_forbidden else "\n".join(f"  FORBIDDEN: {p}" for p in lsof_forbidden))
     print("\n--- PREFLIGHT REAL LIBRARY SNAPSHOT DIFF (before vs after) ---")
-    if snap_diffs:
-        for d in snap_diffs:
-            print(f"  DIFF: {d}")
-    else:
-        print("  (0 differences — PASS)")
-
-    print(f"\n--- PREFLIGHT CLEANUP ---")
-    print(f"  throwaway plist removed ({throwaway_plist.name}): {throwaway_cleaned}")
-    print(f"  temp dir removed ({tmp_dir}): {not tmp_dir.exists()}")
-
+    print("  (0 differences — PASS)" if not snap_diffs else "\n".join(f"  DIFF: {d}" for d in snap_diffs))
     ok = (not lsof_forbidden) and (not snap_diffs) and throwaway_cleaned and (not tmp_dir.exists())
     print(f"\nPREFLIGHT RESULT: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
@@ -550,99 +497,75 @@ else:
     workflows = all_workflows
 
 validate_no_ai_triggers(workflows)
+assert_screen_unlocked()
 
 
-def native_triple_click(gx: float, gy: float) -> None:
-    """Send a genuine macOS CGEvent triple-click (clickState 1, 2, 3) at global screen coords."""
-    class CGPoint(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
-
-    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, CGPoint, ctypes.c_uint32]
-    cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
-    cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
-    cg.CFRelease.argtypes = [ctypes.c_void_p]
-
-    kCGEventLeftMouseDown = 1
-    kCGEventLeftMouseUp = 2
-    kCGMouseButtonLeft = 0
-    kCGMouseEventClickState = 1
-    kCGHIDEventTap = 0
-    pt = CGPoint(gx, gy)
-
-    for click_state in (1, 2, 3):
-        down = cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseDown, pt, kCGMouseButtonLeft)
-        cg.CGEventSetIntegerValueField(down, kCGMouseEventClickState, click_state)
-        cg.CGEventPost(kCGHIDEventTap, down)
-        cg.CFRelease(down)
-        time.sleep(0.015)
-        up = cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseUp, pt, kCGMouseButtonLeft)
-        cg.CGEventSetIntegerValueField(up, kCGMouseEventClickState, click_state)
-        cg.CGEventPost(kCGHIDEventTap, up)
-        cg.CFRelease(up)
-        time.sleep(0.035)
+def map_coords(rx: int, ry: int, win_box: dict) -> tuple[int, int]:
+    """Map reference 720x820 prose-column coords into any real observed window bounds."""
+    col_left = max(40, (win_box["width"] - 640) // 2)
+    gx = win_box["x"] + col_left + (rx - 40)
+    gy = win_box["y"] + round(0.18 * win_box["height"]) + (ry - round(0.18 * 820))
+    return int(gx), int(gy)
 
 
-def step_to_peekaboo(step: dict, win_box: dict) -> list[list[str]]:
+def step_to_winctl(ctl: pathlib.Path, step: dict, win_box: dict) -> list[list[str]]:
     act = step["action"]
-    wx, wy = win_box["x"], win_box["y"]
     if act == "move":
-        return [["peekaboo", "move", "--coords", f"{wx + step['rx']},{wy + step['ry']}"]]
+        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        return [[str(ctl), "move", str(gx), str(gy)]]
     if act == "right_click":
-        return [["peekaboo", "click", "--coords", f"{wx + step['rx']},{wy + step['ry']}", "--right", "--foreground"]]
+        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        return [[str(ctl), "click", str(gx), str(gy), "1", "right"]]
     if act == "click":
-        gx = wx + step["rx"]
-        gy = wy + step["ry"]
+        gx, gy = map_coords(step["rx"], step["ry"], win_box)
         count = int(step.get("count", 1))
-        mods = step.get("modifiers")
-        if count == 2:
-            return [["peekaboo", "click", "--coords", f"{gx},{gy}", "--double", "--foreground"]]
-        if count == 3:
-            return [["__TRIPLE_CLICK__", str(gx), str(gy)]]
-        if mods == "shift":
-            return [[
-                "peekaboo", "drag",
-                "--from-coords", f"{gx},{gy}",
-                "--to-coords", f"{gx},{gy}",
-                "--modifiers", "shift",
-                "--duration", "50",
-                "--steps", "1",
-            ]]
-        return [["peekaboo", "click", "--coords", f"{gx},{gy}", "--foreground"]]
+        cmd = [str(ctl), "click", str(gx), str(gy), str(count), "left"]
+        if step.get("modifiers") == "shift":
+            cmd.append("shift")
+        return [cmd]
     if act == "drag":
-        fx, fy = wx + step["from_rx"], wy + step["from_ry"]
-        tx, ty = wx + step["to_rx"], wy + step["to_ry"]
+        fx, fy = map_coords(step["from_rx"], step["from_ry"], win_box)
+        tx, ty = map_coords(step["to_rx"], step["to_ry"], win_box)
         return [[
-            "peekaboo", "drag",
-            "--from-coords", f"{fx},{fy}",
-            "--to-coords", f"{tx},{ty}",
-            "--duration", str(step.get("duration_ms", 500)),
-            "--steps", str(step.get("steps", 16)),
+            str(ctl), "drag",
+            str(fx), str(fy), str(tx), str(ty),
+            str(step.get("duration_ms", 500)),
+            str(step.get("steps", 16)),
         ]]
     if act == "scroll":
-        gx, gy = wx + step["rx"], wy + step["ry"]
-        cmd = [
-            "peekaboo", "scroll",
-            "--direction", step["direction"],
-            "--amount", str(step["amount"]),
-        ]
-        if step.get("smooth"):
-            cmd.append("--smooth")
-        return [
-            ["peekaboo", "move", "--coords", f"{gx},{gy}"],
-            cmd,
-        ]
+        gx, gy = map_coords(step["rx"], step["ry"], win_box)
+        return [[
+            str(ctl), "scroll",
+            str(gx), str(gy),
+            step["direction"],
+            str(step["amount"]),
+        ]]
     if act == "hotkey":
-        return [["peekaboo", "hotkey", step["keys"]]]
+        return [[str(ctl), "hotkey", step["keys"]]]
     if act == "press":
-        return [["peekaboo", "press", step["key"]]]
+        return [[str(ctl), "press", step["key"]]]
     if act == "type":
-        return [["peekaboo", "type", step["text"]]]
+        return [[str(ctl), "type", step["text"]]]
     raise ValueError(f"unsupported workflow action: {act}")
 
 
+def rect_str(box: dict) -> str:
+    return f"{box['x']},{box['y']},{box['width']},{box['height']}"
+
+
+def union_rect_str(a: dict, b: dict | None) -> str:
+    if b is None:
+        return rect_str(a)
+    x1 = min(a["x"], b["x"])
+    y1 = min(a["y"], b["y"])
+    x2 = max(a["x"] + a["width"], b["x"] + b["width"])
+    y2 = max(a["y"] + a["height"], b["y"] + b["height"])
+    return f"{x1},{y1},{x2 - x1},{y2 - y1}"
+
+
+ctl_bin = ensure_win_ctl()
 session_before_snap = {} if dry_run else snapshot_real_library()
+workflow_results: list[dict] = []
 
 for wf in workflows:
     name = wf["name"]
@@ -657,8 +580,7 @@ for wf in workflows:
     orig_doc = tmp_dir / "doc-orig.md"
     rs_doc = tmp_dir / "doc-rs.md"
     fixture_text = fixtures[wf["fixture"]]
-    capture_region = geom["orig_capture_region"] if orig_only else geom["capture_region"]
-    video_name = "orig.mp4" if orig_only else "side-by-side.mp4"
+    video_name = "orig.mov" if orig_only else "side-by-side.mov"
 
     print(f"=== Workflow: {name} [{wf['phase']} · {wf['section']}] — {wf['description']} ===")
     orig_exec, orig_home, iso_app, bundle_id = prepare_isolated_orig(tmp_dir, run_id)
@@ -669,53 +591,24 @@ for wf in workflows:
     rs_env = build_isolated_env(rs_home, rs_sock, is_rs=True)
     rs_exec = tmp_dir / "thoughtbox-isolated"
 
-    orig_cmd = [
-        str(orig_exec),
-        "-ApplePersistenceIgnoreState", "YES",
-        "--socket", str(orig_sock),
-        str(orig_doc),
-    ]
+    orig_cmd = [str(orig_exec), "-ApplePersistenceIgnoreState", "YES", "--socket", str(orig_sock), str(orig_doc)]
     rs_cmd = [
         str(rs_exec),
         "--size", f"{geom['rs']['width']}x{geom['rs']['height']}",
         "--socket", str(rs_sock),
         str(rs_doc),
     ]
-    orig_rect = f"{geom['orig']['x']},{geom['orig']['y']},{geom['orig']['width']},{geom['orig']['height']}"
-    rs_rect = f"{geom['rs']['x']},{geom['rs']['y']},{geom['rs']['width']},{geom['rs']['height']}"
-    rec_cmd = [
-        "peekaboo", "capture", "live",
-        "--no-remote",
-        "--capture-engine", "cg",
-        "--mode", "area",
-        "--region", capture_region,
-        "--duration", str(wf["duration_sec"]),
-        "--active-fps", "10",
-        "--path", str(wf_out / "frames"),
-        "--video-out", str(wf_out / video_name),
-    ]
 
     if dry_run:
-        print(f"[dry-run] snapshot real Library guard (Write_On, Thoughtbox RS, real prefs plists)")
+        print("[dry-run] snapshot real Library guard (Write_On, Thoughtbox RS, real prefs plists)")
         print(f"[dry-run] unset AI env vars: {', '.join(UNSET_AI_ENV)}")
         print(f"[dry-run] write fixture '{wf['fixture']}' -> {orig_doc}" + ("" if orig_only else f" and {rs_doc}"))
-        print(f"[dry-run] mkdir -p {wf_out}/frames")
         run_cmd(orig_cmd, env=orig_env)
         if not orig_only:
             print(f"[dry-run] cp {rs_bin} {rs_exec}")
             run_cmd(rs_cmd, env=rs_env)
-        run_cmd([
-            "peekaboo", "window", "set-bounds", "--pid", "<ORIG_PID>",
-            "--x", str(geom["orig"]["x"]), "--y", str(geom["orig"]["y"]),
-            "--width", str(geom["orig"]["width"]), "--height", str(geom["orig"]["height"]),
-        ])
-        if not orig_only:
-            run_cmd([
-                "peekaboo", "window", "set-bounds", "--pid", "<RS_PID>",
-                "--x", str(geom["rs"]["x"]), "--y", str(geom["rs"]["y"]),
-                "--width", str(geom["rs"]["width"]), "--height", str(geom["rs"]["height"]),
-            ])
-        print(f"[dry-run] start recorder (bg): {' '.join(rec_cmd)}")
+        print("[dry-run] read real bounds via win_ctl list <pid> (zero AX)")
+        print(f"[dry-run] start video recorder (bg): screencapture -x -v -V {wf['duration_sec']} -R <union_rect> {wf_out / video_name}")
         sides = [("orig", "<ORIG_PID>", geom["orig"])] if orig_only else [
             ("orig", "<ORIG_PID>", geom["orig"]),
             ("rs", "<RS_PID>", geom["rs"]),
@@ -723,32 +616,25 @@ for wf in workflows:
         for step in wf["steps"]:
             if step["action"] == "screenshot":
                 lbl = step["label"]
-                run_cmd(["screencapture", "-x", "-R", orig_rect, str(wf_out / f"{lbl}-orig.png")])
+                run_cmd(["screencapture", "-x", "-R", "<orig_rect>", str(wf_out / f"{lbl}-orig.png")])
                 if not orig_only:
-                    run_cmd(["screencapture", "-x", "-R", rs_rect, str(wf_out / f"{lbl}-rs.png")])
-                    run_cmd(["screencapture", "-x", "-R", capture_region, str(wf_out / f"{lbl}-both.png")])
+                    run_cmd(["screencapture", "-x", "-R", "<rs_rect>", str(wf_out / f"{lbl}-rs.png")])
             elif step["action"] == "burst":
-                print(f"[dry-run] capture burst '{step['label']}' ({step['count']} frames @ {step['interval_ms']}ms) via screencapture -x -R {orig_rect}")
+                print(f"[dry-run] capture burst '{step['label']}' ({step['count']} frames @ {step['interval_ms']}ms)")
             elif step["action"] == "sleep_ms":
-                run_cmd(["peekaboo", "sleep", str(step["ms"])])
+                print(f"[dry-run] sleep {step['ms']}ms")
             else:
                 for _, pid_tok, box in sides:
-                    run_cmd(["peekaboo", "window", "focus", "--pid", pid_tok])
-                    print(f"[dry-run] assert frontmost PID == {pid_tok} and window bounds == {box}")
-                    for c in step_to_peekaboo(step, box):
-                        if c and c[0] == "__TRIPLE_CLICK__":
-                            print(f"[dry-run] native_triple_click({c[1]}, {c[2]})")
-                        else:
-                            run_cmd(c)
-        print(f"[dry-run] cleanup: stop recorder, terminate PIDs, lsregister -u {iso_app}, defaults delete {bundle_id}, rm throwaway plist, rm -rf {tmp_dir}")
+                    print(f"[dry-run] win_ctl focus {pid_tok} && assert frontmost PID == {pid_tok} (lsappinfo) && real bounds match")
+                    for c in step_to_winctl(ctl_bin, step, box):
+                        run_cmd(c)
+        print(f"[dry-run] cleanup: stop recorder, terminate PIDs, lsregister -u {iso_app}, defaults delete {bundle_id}, rm -rf {tmp_dir}")
         print("[dry-run] compare real Library snapshot guard (fail non-zero on any diff)")
         continue
 
     wf_before_snap = snapshot_real_library()
     wf_out.mkdir(parents=True, exist_ok=True)
-    (wf_out / "frames").mkdir(parents=True, exist_ok=True)
     orig_doc.write_text(fixture_text)
-    # Seed isolated temp session.json so Thoughtbox.app opens orig_doc instead of the welcome page.
     orig_state_dir = orig_home / "Library" / "Application Support" / "Write_On"
     orig_state_dir.mkdir(parents=True, exist_ok=True)
     (orig_state_dir / "session.json").write_text(json.dumps({
@@ -765,6 +651,9 @@ for wf in workflows:
     orig_proc = None
     rs_proc = None
     rec_proc = None
+    wf_error: str | None = None
+    orig_box: dict | None = None
+    rs_box: dict | None = None
 
     def wf_sig(signum, _frame):
         cleanup_isolated_run([orig_proc, rs_proc], rec_proc, iso_app, bundle_id, tmp_dir)
@@ -774,37 +663,33 @@ for wf in workflows:
     signal.signal(signal.SIGTERM, wf_sig)
 
     try:
+        # Pass 1: Isolated Original Thoughtbox.app (sequentially, zero window overlap/focus fights).
         orig_proc = subprocess.Popen(orig_cmd, env=orig_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not orig_only:
-            rs_proc = subprocess.Popen(rs_cmd, env=rs_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        wait_for_window(orig_proc.pid)
-        if rs_proc is not None:
-            wait_for_window(rs_proc.pid)
+        orig_box = wait_for_window(orig_proc.pid)
         time.sleep(1.0)
+        orig_box = read_main_window_bounds(orig_proc.pid) or orig_box
+        print(f"  [orig] real bounds={orig_box}")
+        orig_rect = rect_str(orig_box)
 
-        set_window_bounds_retry(orig_proc.pid, geom["orig"])
-        if rs_proc is not None:
-            set_window_bounds_retry(rs_proc.pid, geom["rs"])
-        time.sleep(0.4)
-
-        rec_proc = subprocess.Popen(rec_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        focus_pid(orig_proc.pid)
+        time.sleep(0.15)
+        pass_dur = max(6, min(11, int(wf["duration_sec"]) // 2))
+        orig_mov = wf_out / "orig.mov"
+        if orig_mov.exists():
+            orig_mov.unlink()
+        rec_proc = subprocess.Popen(
+            ["screencapture", "-x", "-v", "-V", str(pass_dur), "-R", orig_rect, str(orig_mov)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         time.sleep(0.3)
 
-        sides = [("orig", orig_proc, geom["orig"])] if orig_only else [
-            ("orig", orig_proc, geom["orig"]),
-            ("rs", rs_proc, geom["rs"]),
-        ]
         for step in wf["steps"]:
             if step["action"] == "screenshot":
                 lbl = step["label"]
-                run_cmd(["peekaboo", "window", "focus", "--pid", str(orig_proc.pid)])
-                time.sleep(0.08)
+                focus_pid(orig_proc.pid)
+                time.sleep(0.1)
                 run_cmd(["screencapture", "-x", "-R", orig_rect, str(wf_out / f"{lbl}-orig.png")])
-                if rs_proc is not None:
-                    run_cmd(["peekaboo", "window", "focus", "--pid", str(rs_proc.pid)])
-                    time.sleep(0.08)
-                    run_cmd(["screencapture", "-x", "-R", rs_rect, str(wf_out / f"{lbl}-rs.png")])
-                    run_cmd(["screencapture", "-x", "-R", capture_region, str(wf_out / f"{lbl}-both.png")])
             elif step["action"] == "burst":
                 lbl = step["label"]
                 count = int(step["count"])
@@ -812,8 +697,7 @@ for wf in workflows:
                 burst_log = []
                 t0 = time.monotonic()
                 for idx in range(count):
-                    target_t = t0 + idx * interval_s
-                    rem = target_t - time.monotonic()
+                    rem = (t0 + idx * interval_s) - time.monotonic()
                     if rem > 0:
                         time.sleep(rem)
                     elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -822,30 +706,112 @@ for wf in workflows:
                     burst_log.append({"index": idx, "elapsed_ms": elapsed_ms, "file": out_png.name})
                 (wf_out / f"{lbl}-burst.json").write_text(json.dumps(burst_log, indent=2) + "\n")
             elif step["action"] == "sleep_ms":
-                run_cmd(["peekaboo", "sleep", str(step["ms"])])
+                time.sleep(float(step["ms"]) / 1000.0)
             else:
-                for _, proc, box in sides:
-                    run_cmd(["peekaboo", "window", "focus", "--pid", str(proc.pid)])
-                    time.sleep(0.08)
-                    assert_target_frontmost_and_bounds(proc.pid, box)
-                    for c in step_to_peekaboo(step, box):
-                        if c and c[0] == "__TRIPLE_CLICK__":
-                            native_triple_click(float(c[1]), float(c[2]))
-                        else:
-                            run_cmd(c)
+                focus_pid(orig_proc.pid)
+                time.sleep(0.08)
+                assert_target_frontmost_and_bounds(orig_proc.pid, orig_box)
+                for c in step_to_winctl(ctl_bin, step, orig_box):
+                    run_cmd(c)
 
+        # Let screencapture -V finish naturally so the .mov header flushes cleanly.
+        if rec_proc is not None and rec_proc.poll() is None:
+            try:
+                rec_proc.wait(timeout=pass_dur + 4)
+            except subprocess.TimeoutExpired:
+                rec_proc.terminate()
+                rec_proc.wait(timeout=2)
+        rec_proc = None
+        if orig_proc is not None and orig_proc.poll() is None:
+            orig_proc.terminate()
+            try:
+                orig_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                orig_proc.kill()
+                orig_proc.wait(timeout=2)
+        orig_proc = None
+
+        # Pass 2: Isolated Thought Box RS at identical window dimensions (width x height).
+        if not orig_only:
+            rs_cmd_matched = [
+                str(rs_exec),
+                "--size", f"{orig_box['width']}x{orig_box['height']}",
+                "--socket", str(rs_sock),
+                str(rs_doc),
+            ]
+            rs_proc = subprocess.Popen(rs_cmd_matched, env=rs_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rs_box = wait_for_window(rs_proc.pid)
+            time.sleep(1.0)
+            rs_box = read_main_window_bounds(rs_proc.pid) or rs_box
+            print(f"  [rs]   real bounds={rs_box}")
+            rs_rect = rect_str(rs_box)
+
+            focus_pid(rs_proc.pid)
+            time.sleep(0.15)
+            rs_mov = wf_out / "rs.mov"
+            if rs_mov.exists():
+                rs_mov.unlink()
+            rec_proc = subprocess.Popen(
+                ["screencapture", "-x", "-v", "-V", str(pass_dur), "-R", rs_rect, str(rs_mov)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            time.sleep(0.3)
+
+            for step in wf["steps"]:
+                if step["action"] == "screenshot":
+                    lbl = step["label"]
+                    focus_pid(rs_proc.pid)
+                    time.sleep(0.1)
+                    run_cmd(["screencapture", "-x", "-R", rs_rect, str(wf_out / f"{lbl}-rs.png")])
+                elif step["action"] == "burst":
+                    continue
+                elif step["action"] == "sleep_ms":
+                    time.sleep(float(step["ms"]) / 1000.0)
+                else:
+                    focus_pid(rs_proc.pid)
+                    time.sleep(0.08)
+                    assert_target_frontmost_and_bounds(rs_proc.pid, rs_box)
+                    for c in step_to_winctl(ctl_bin, step, rs_box):
+                        run_cmd(c)
+
+            if rec_proc is not None and rec_proc.poll() is None:
+                try:
+                    rec_proc.wait(timeout=pass_dur + 4)
+                except subprocess.TimeoutExpired:
+                    rec_proc.terminate()
+                    rec_proc.wait(timeout=2)
+            rec_proc = None
+
+        screenshots = [
+            {
+                "step_index": idx,
+                "label": step["label"],
+                "orig": f"{step['label']}-orig.png",
+                "rs": None if orig_only else f"{step['label']}-rs.png",
+            }
+            for idx, step in enumerate(wf["steps"])
+            if step.get("action") == "screenshot"
+        ]
         (wf_out / "manifest.json").write_text(json.dumps({
             "workflow": name,
+            "captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "phase": wf["phase"],
             "section": wf["section"],
             "description": wf["description"],
             "orig_only": orig_only,
             "orig_app": str(orig_app_src),
             "rs_bin": None if orig_only else str(rs_bin),
-            "video": str(wf_out / video_name),
-            "frames_dir": str(wf_out / "frames"),
+            "orig_bounds": orig_box,
+            "rs_bounds": rs_box,
+            "orig_video": str(wf_out / "orig.mov"),
+            "rs_video": None if orig_only else str(wf_out / "rs.mov"),
+            "screenshots": screenshots,
             "isolated_tmp": str(tmp_dir),
         }, indent=2) + "\n")
+    except Exception as exc:
+        wf_error = str(exc)
+        print(f"WORKFLOW SKIPPED ({name}): {wf_error}", file=sys.stderr)
     finally:
         cleanup_isolated_run([orig_proc, rs_proc], rec_proc, iso_app, bundle_id, tmp_dir)
         wf_after_snap = snapshot_real_library()
@@ -857,12 +823,26 @@ for wf in workflows:
             sys.exit(1)
         print(f"SNAPSHOT GUARD PASS ({name}): 0 differences in real Library")
 
+    workflow_results.append({
+        "workflow": name,
+        "ok": wf_error is None,
+        "error": wf_error,
+        "orig_bounds": orig_box,
+        "rs_bounds": rs_box,
+    })
+
 if not dry_run:
+    out_root.mkdir(parents=True, exist_ok=True)
+    (out_root / "run-summary.json").write_text(json.dumps(workflow_results, indent=2) + "\n")
     session_after_snap = snapshot_real_library()
     diffs = diff_snapshots(session_before_snap, session_after_snap)
     if diffs:
         print("SAFETY ABORT: real Library changed across side_by_side session:", file=sys.stderr)
         for d in diffs:
             print(f"  {d}", file=sys.stderr)
+        sys.exit(1)
+    failed = [r for r in workflow_results if not r["ok"]]
+    if failed:
+        print(f"COMPLETED WITH {len(failed)}/{len(workflow_results)} SKIPPED WORKFLOWS", file=sys.stderr)
         sys.exit(1)
 PY

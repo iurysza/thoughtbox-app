@@ -4,7 +4,7 @@
 //! follow `web/styles/base.css`, `web/styles/chrome.css`, `web/index.html`,
 //! `web/themes/write-on.json`, `web/themes/write-on-light.json`, and `web/src/theme.ts`.
 
-use crate::state::{ActiveDrawer, LabPhase};
+use crate::state::{LabPhase, RightDrawer};
 use gpui::{
     Bounds, Div, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point,
     StrokeOptions, Styled, Window, canvas, div, point, prelude::*, px, relative, rgb, rgba,
@@ -351,11 +351,6 @@ impl ThemePalette {
     pub fn heading_hsla(&self) -> Hsla {
         hsla_hex(mix_hex(self.text, self.accent, 0.18))
     }
-
-    /// `--selection`: `rgba(var(--accent-rgb), 0.28)`.
-    pub fn selection_hsla(&self) -> Hsla {
-        hsla_hex_alpha(self.accent, 0.28)
-    }
 }
 
 fn rgb_channels(hex: u32) -> [f32; 3] {
@@ -446,7 +441,7 @@ pub struct ChromeState {
     pub chars: Option<usize>,
     pub selection_active: bool,
     pub alternates_on: bool,
-    pub drawer: ActiveDrawer,
+    pub right_drawer: RightDrawer,
     pub lab: LabPhase,
     pub review_open_count: usize,
     pub vim_mode: Option<VimModeLabel>,
@@ -494,8 +489,8 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let accent = palette.accent_hsla();
 
     let lab_active = state.lab.is_open();
-    let review_active = matches!(state.drawer, ActiveDrawer::Review);
-    let overflow_active = matches!(state.drawer, ActiveDrawer::Overflow);
+    let review_active = state.right_drawer == RightDrawer::Review;
+    let overflow_active = state.right_drawer == RightDrawer::Overflow;
 
     let alternates_color = if state.alternates_on {
         accent
@@ -1086,7 +1081,7 @@ mod tests {
                 chars: Some(901),
                 selection_active: false,
                 alternates_on: true,
-                drawer: ActiveDrawer::None,
+                right_drawer: RightDrawer::None,
                 lab: LabPhase::Closed,
                 review_open_count: 0,
                 vim_mode: None,

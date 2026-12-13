@@ -75,6 +75,7 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
                     window_id,
                     initial_read: false,
                     initial_panel: None,
+                    initial_palette_query: None,
                     initial_settings_tab: SettingsTab::General,
                     initial_lab: None,
                     initial_scan: false,
@@ -107,6 +108,16 @@ pub mod test_support {
         CheckUpdates,
         PromptSave,
         PromptOpen,
+        AiRequest(String),
+    }
+
+    /// Plain-data review item seed for headless GPUI E2E tests.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct SeedReview {
+        pub quote: Option<String>,
+        pub replace: Option<String>,
+        pub body: String,
+        pub author: Option<String>,
     }
 
     /// Returns all outside effects recorded by a hermetic window without touching the host OS.
@@ -114,8 +125,46 @@ pub mod test_support {
         ws.app.effects.recorded_effects()
     }
 
+    /// Delivers a synthetic AI alternative suggestion into the active Alternatives group,
+    /// finishing `AltPanelPhase::AskingAi` and starting the 160 ms AI row-arrive tween.
+    pub fn deliver_ai_suggestion(
+        ws: &mut Workspace,
+        text: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        ws.deliver_ai_suggestion_text(text, cx);
+        window.refresh();
+    }
+
+    /// Seeds review items into the workspace control store and syncs the Review sidebar
+    /// (triggering the 160 ms review-card-arrive tween when Review is already open).
+    pub fn seed_reviews(
+        ws: &mut Workspace,
+        items: Vec<SeedReview>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        ws.seed_review_items(items, cx);
+        window.refresh();
+    }
+
+    /// Sets sidebar width (`Default` 280 px vs `Wide` 364 px), triggering the 180 ms width tween.
+    pub fn set_sidebar_width(ws: &mut Workspace, wide: bool, window: &mut Window, cx: &mut App) {
+        let next_w = if wide {
+            crate::prefs::SIDEBAR_WIDTHS[1]
+        } else {
+            crate::prefs::SIDEBAR_WIDTHS[0]
+        };
+        ws.prefs.sidebar_width = next_w;
+        ws.sync_sidebar_props(cx);
+        window.refresh();
+    }
+
     /// Drives real IME preedit (`replace_and_mark_text_in_range`) on the focused input handler.
     pub fn ime_mark(ws: &Workspace, preedit: &str, window: &mut Window, cx: &mut App) {
+        let alt_field = ws.alternatives_panel.read(cx).field();
+        let overflow_field = ws.overflow_panel.read(cx).field();
         if ws.palette_field.read(cx).focus_handle().is_focused(window) {
             ws.palette_field.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
@@ -124,12 +173,12 @@ pub mod test_support {
             ws.link_field.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
             });
-        } else if ws.alt_field.read(cx).focus_handle().is_focused(window) {
-            ws.alt_field.update(cx, |f, cx| {
+        } else if alt_field.read(cx).focus_handle().is_focused(window) {
+            alt_field.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
             });
-        } else if ws.overflow_field.read(cx).focus_handle().is_focused(window) {
-            ws.overflow_field.update(cx, |f, cx| {
+        } else if overflow_field.read(cx).focus_handle().is_focused(window) {
+            overflow_field.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
             });
         } else {
@@ -140,18 +189,18 @@ pub mod test_support {
 
     /// Drives real IME commit (`replace_text_in_range`) on the focused input handler.
     pub fn ime_commit(ws: &Workspace, text: &str, window: &mut Window, cx: &mut App) {
+        let alt_field = ws.alternatives_panel.read(cx).field();
+        let overflow_field = ws.overflow_panel.read(cx).field();
         if ws.palette_field.read(cx).focus_handle().is_focused(window) {
             ws.palette_field
                 .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
         } else if ws.link_field.read(cx).focus_handle().is_focused(window) {
             ws.link_field
                 .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
-        } else if ws.alt_field.read(cx).focus_handle().is_focused(window) {
-            ws.alt_field
-                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
-        } else if ws.overflow_field.read(cx).focus_handle().is_focused(window) {
-            ws.overflow_field
-                .update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if alt_field.read(cx).focus_handle().is_focused(window) {
+            alt_field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if overflow_field.read(cx).focus_handle().is_focused(window) {
+            overflow_field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
         } else {
             ws.editor
                 .update(cx, |ed, cx| ed.simulate_ime_commit(text, window, cx));
@@ -204,6 +253,21 @@ impl EffectsPort {
             log.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(effect);
+        }
+    }
+
+    /// Records an AI alternatives request in hermetic mode (returning `true` so callers never
+    /// hit the network or overwrite the asking state); returns `false` in live mode.
+    pub(crate) fn intercept_ai_request(&self, prompt: &str) -> bool {
+        match self {
+            Self::Live { .. } => false,
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::AiRequest(prompt.to_string()));
+                #[cfg(not(feature = "test-support"))]
+                let _unused = prompt;
+                true
+            }
         }
     }
 
@@ -488,6 +552,7 @@ pub(crate) fn open_document_window(
                     window_id,
                     initial_read: false,
                     initial_panel: None,
+                    initial_palette_query: None,
                     initial_settings_tab: SettingsTab::General,
                     initial_lab: None,
                     initial_scan: false,
@@ -505,6 +570,73 @@ pub(crate) fn open_document_window(
     );
 }
 
+/// Typed CLI selection target for deterministic `--smoke` captures (`--select`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SmokeSelection {
+    /// `--select <block>:<start>..<end_block>:<end>` (character offsets in 0-based non-blank blocks).
+    Range {
+        start_block: usize,
+        start_char: usize,
+        end_block: usize,
+        end_char: usize,
+    },
+    /// `--select block:<index>` (whole-paragraph selection with block frame + rail).
+    WholeBlock(usize),
+}
+
+fn parse_smoke_selection(raw: &str) -> Option<SmokeSelection> {
+    if let Some(rest) = raw.strip_prefix("block:") {
+        return rest.parse::<usize>().ok().map(SmokeSelection::WholeBlock);
+    }
+    let (lhs, rhs) = raw.split_once("..")?;
+    let (sb, sc) = lhs.split_once(':')?;
+    let (eb, ec) = rhs.split_once(':')?;
+    Some(SmokeSelection::Range {
+        start_block: sb.parse().ok()?,
+        start_char: sc.parse().ok()?,
+        end_block: eb.parse().ok()?,
+        end_char: ec.parse().ok()?,
+    })
+}
+
+fn apply_smoke_selection(doc: &mut Editor, sel: &SmokeSelection) {
+    let content_lines: Vec<_> = doc
+        .lines()
+        .into_iter()
+        .filter(|l| l.kind != editor::LineKind::Blank)
+        .collect();
+    let text = doc.text().to_string();
+    let char_to_byte = |block_range: &std::ops::Range<usize>, ch: usize| -> usize {
+        let slice = &text[block_range.clone()];
+        slice
+            .char_indices()
+            .nth(ch)
+            .map_or(block_range.end, |(rel, _)| block_range.start + rel)
+    };
+    match sel {
+        SmokeSelection::WholeBlock(idx) => {
+            if let Some(line) = content_lines.get(*idx) {
+                doc.select(line.range.clone());
+            }
+        }
+        SmokeSelection::Range {
+            start_block,
+            start_char,
+            end_block,
+            end_char,
+        } => {
+            if let (Some(s_line), Some(e_line)) = (
+                content_lines.get(*start_block),
+                content_lines.get(*end_block),
+            ) {
+                let start = char_to_byte(&s_line.range, *start_char);
+                let end = char_to_byte(&e_line.range, *end_char);
+                doc.select(start..end);
+            }
+        }
+    }
+}
+
 struct LaunchOptions {
     smoke: Option<PathBuf>,
     file: Option<PathBuf>,
@@ -520,6 +652,8 @@ struct LaunchOptions {
     sidebar_width: Option<f32>,
     translucent: bool,
     panel: Option<String>,
+    palette_query: Option<String>,
+    select: Option<SmokeSelection>,
     settings_tab: Option<SettingsTab>,
     vim: Option<String>,
     lab_mode: Option<String>,
@@ -546,6 +680,8 @@ impl Default for LaunchOptions {
             sidebar_width: None,
             translucent: false,
             panel: None,
+            palette_query: None,
+            select: None,
             settings_tab: None,
             vim: None,
             lab_mode: None,
@@ -619,6 +755,17 @@ fn parse_args() -> LaunchOptions {
             }
             "--translucent" => opts.translucent = true,
             "--panel" => opts.panel = Some(next_arg(&mut args, "--panel")),
+            "--palette-query" => {
+                opts.palette_query = Some(next_arg(&mut args, "--palette-query"));
+            }
+            "--select" => {
+                let raw = next_arg(&mut args, "--select");
+                let Some(parsed) = parse_smoke_selection(&raw) else {
+                    eprintln!("Invalid --select spec (expected block:N or B:S..B:E): {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.select = Some(parsed);
+            }
             "--settings-tab" => {
                 let raw = next_arg(&mut args, "--settings-tab");
                 opts.settings_tab = Some(match raw.to_ascii_lowercase().as_str() {
@@ -726,9 +873,18 @@ pub fn run_cli() {
                     let _ = doc.key("v");
                     let _ = doc.key("w");
                 }
+                "normal" if is_smoke => {
+                    // `scripts/orig_baselines.js:140`: click midpoint of `"Most"` in Vim Normal.
+                    if let Some(pos) = doc.text().find("Most") {
+                        doc.select((pos + 2)..(pos + 2));
+                    }
+                }
                 _ => {}
             }
         }
+    }
+    if let Some(sel) = &opts.select {
+        apply_smoke_selection(&mut doc, sel);
     }
 
     let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
@@ -744,11 +900,13 @@ pub fn run_cli() {
                     "body".into(),
                     serde_json::json!("Strong metaphor; keep this concrete."),
                 );
+                params.insert("author".into(), serde_json::json!("Reviewer"));
                 let _ = ws.handle("review.comment", &params);
                 let mut sug = serde_json::Map::new();
                 sug.insert("quote".into(), serde_json::json!("keeps"));
                 sug.insert("replace".into(), serde_json::json!("holds onto"));
                 sug.insert("body".into(), serde_json::json!("Tighter verb choice."));
+                sug.insert("author".into(), serde_json::json!("Reviewer"));
                 let _ = ws.handle("review.suggest", &sug);
             }
             id
@@ -796,6 +954,7 @@ pub fn run_cli() {
     let initial_read =
         !opts.edit && opts.panel.is_none() && opts.lab_mode.is_none() && !opts.lab_scan;
     let initial_panel = opts.panel;
+    let initial_palette_query = opts.palette_query;
     let initial_settings_tab = opts.settings_tab.unwrap_or(SettingsTab::General);
     let initial_lab = opts.lab_mode;
     let initial_scan = opts.lab_scan;
@@ -812,7 +971,16 @@ pub fn run_cli() {
         if smoke_out.is_none() {
             menubar::install(cx);
         }
-        let bounds = Bounds::centered(None, size(px(win_w), px(win_h)), cx);
+        let bounds = if smoke_out.is_some() {
+            // Place offscreen capture windows far outside the desktop so the host mouse pointer
+            // can never trigger accidental `.hover()` highlights during deterministic snapshots.
+            Bounds::new(
+                point(px(-20000.0), px(-20000.0)),
+                size(px(win_w), px(win_h)),
+            )
+        } else {
+            Bounds::centered(None, size(px(win_w), px(win_h)), cx)
+        };
         let handle = match cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -834,6 +1002,7 @@ pub fn run_cli() {
                         window_id,
                         initial_read,
                         initial_panel,
+                        initial_palette_query,
                         initial_settings_tab,
                         initial_lab,
                         initial_scan,
@@ -902,6 +1071,11 @@ pub fn run_cli() {
             })
             .detach();
             cx.activate(true);
+            if let Err(err) = handle.update(cx, |ws, w, cx| {
+                ws.editor.update(cx, |ed, cx| ed.focus(w, cx));
+            }) {
+                eprintln!("thoughtbox: failed to focus initial editor: {err}");
+            }
         }
     });
 }

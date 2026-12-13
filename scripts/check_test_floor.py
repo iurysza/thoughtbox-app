@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Ratchet gate for ./pilot verify passing test counts.
+"""Ratchet gate for ./pilot verify passing AND ignored test counts.
 
 Prevents silent test loss (for example, moving code from a bin target into lib and
-forgetting `--lib` in `cargo test`). Fails non-zero if any non-skipped step or the
-overall passing test total drops below `scripts/test_floor.json`.
+forgetting `--lib` in `cargo test`) and prevents hiding failures behind `#[ignore]`.
+Fails non-zero if:
+  - any non-skipped step's passing count or overall total drops below `scripts/test_floor.json`, OR
+  - any non-skipped step's ignored count or overall ignored total rises above `scripts/test_floor.json`.
 """
 
 from __future__ import annotations
@@ -22,12 +24,20 @@ def evaluate_floor(
     observed_total: int,
     observed_steps: dict[str, int],
     skipped: set[str],
+    observed_ignored_total: int = 0,
+    observed_ignored_steps: dict[str, int] | None = None,
 ) -> tuple[bool, list[str], str]:
     errors: list[str] = []
+    ignored_steps = observed_ignored_steps or {}
     step_floors: dict[str, int] = {
         k: int(v) for k, v in floor.get("steps", {}).items()
     }
+    max_ignored_steps: dict[str, int] = {
+        k: int(v) for k, v in floor.get("max_ignored", {}).items()
+    }
     min_total = int(floor.get("min_total_passed", 0))
+    max_total_ignored = floor.get("max_total_ignored")
+
     skipped_deduction = sum(step_floors.get(name, 0) for name in skipped)
     required_total = max(0, min_total - skipped_deduction)
 
@@ -43,12 +53,29 @@ def evaluate_floor(
             parts.append(f"{name}=MISSING/{min_count}")
             continue
         actual = observed_steps[name]
-        parts.append(f"{name}={actual}/{min_count}")
+        ign = ignored_steps.get(name, 0)
+        ign_tag = f" [ign {ign}]" if ign or name in max_ignored_steps else ""
+        parts.append(f"{name}={actual}/{min_count}{ign_tag}")
         if actual < min_count:
             errors.append(
                 f"step '{name}' passed {actual} tests < floor {min_count} "
                 f"(lost {min_count - actual} tests)"
             )
+        if name in max_ignored_steps and ign > max_ignored_steps[name]:
+            errors.append(
+                f"step '{name}' ignored {ign} tests > ceiling {max_ignored_steps[name]} "
+                f"(ignored count went UP by {ign - max_ignored_steps[name]})"
+            )
+
+    # Also fail if any unconfigured step unexpectedly introduces ignored tests when ceiling is tracked.
+    if max_total_ignored is not None:
+        for name, ign in sorted(ignored_steps.items()):
+            if name in skipped or name in max_ignored_steps:
+                continue
+            if ign > 0:
+                errors.append(
+                    f"step '{name}' ignored {ign} tests > default ceiling 0"
+                )
 
     if observed_total < required_total:
         errors.append(
@@ -56,8 +83,21 @@ def evaluate_floor(
             f"(lost {required_total - observed_total} tests)"
         )
 
+    if max_total_ignored is not None:
+        max_ign_int = int(max_total_ignored)
+        if observed_ignored_total > max_ign_int:
+            errors.append(
+                f"total ignored {observed_ignored_total} > ceiling {max_ign_int} "
+                f"(ignored count went UP by {observed_ignored_total - max_ign_int})"
+            )
+        ign_summary = f", ignored {observed_ignored_total}/{max_ign_int}"
+    else:
+        ign_summary = f", ignored {observed_ignored_total}"
+
     summary = (
-        f"total {observed_total}/{required_total} (" + ", ".join(parts) + ")"
+        f"passed {observed_total}/{required_total}{ign_summary} ("
+        + ", ".join(parts)
+        + ")"
     )
     return (len(errors) == 0), errors, summary
 
@@ -92,11 +132,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Total passing tests reported by pilot verify",
     )
     parser.add_argument(
+        "--ignored-total",
+        type=int,
+        default=0,
+        help="Total ignored tests reported by pilot verify",
+    )
+    parser.add_argument(
         "--step",
         action="append",
         default=[],
         type=parse_step_arg,
-        help="Observed step count as NAME=COUNT (repeatable)",
+        help="Observed passing step count as NAME=COUNT (repeatable)",
+    )
+    parser.add_argument(
+        "--ignored-step",
+        action="append",
+        default=[],
+        type=parse_step_arg,
+        help="Observed ignored step count as NAME=COUNT (repeatable)",
     )
     parser.add_argument(
         "--skip",
@@ -111,12 +164,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     floor = json.loads(args.floor.read_text(encoding="utf-8"))
-    observed_steps = dict(args.step)
     ok, errors, summary = evaluate_floor(
         floor=floor,
         observed_total=args.total,
-        observed_steps=observed_steps,
+        observed_steps=dict(args.step),
         skipped=set(args.skip),
+        observed_ignored_total=args.ignored_total,
+        observed_ignored_steps=dict(args.ignored_step),
     )
     if ok:
         print(f"test-floor PASS: {summary}")
@@ -126,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     for err in errors:
         print(f"  - {err}", file=sys.stderr)
     print(
-        f"  Floor file: {args.floor} (ratchet: counts may only grow unless lead approves)",
+        f"  Floor file: {args.floor} (ratchet: passed may only grow, ignored may only shrink)",
         file=sys.stderr,
     )
     return 1

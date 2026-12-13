@@ -22,9 +22,10 @@ COMMANDS
   test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
   test ui                  Headless GPUI interactive E2E tests (tests/ui_interactions.rs)
+  test slice2              Headless GPUI Slice 2 sidebar tests (tests/slice2_sidebars.rs)
   test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
-  verify                   Full gate: check + build + unit + editor + cli + ui + smoke, evidence in
-                           build/results/verify/ (--evidence <dir>, --no-smoke, --parity, --strict)
+  verify                   Full gate: check + build + unit + editor + cli + ui + smoke + parity + parity-exact,
+                           evidence in build/results/verify/ (--evidence <dir>, --no-smoke, --no-parity, --strict)
   doctor                   Check toolchain, sources, build freshness, running hosts
 
 GLOBAL FLAGS
@@ -76,6 +77,7 @@ FAILED=0
 LOG_DIR="${PILOT_LOG_DIR:-$ROOT/build/results/pilot}"
 TESTS_PASSED=0 TESTS_IGNORED=0
 STEP_COUNTS=()
+STEP_IGNORED=()
 
 # step <name> <cmd...>: runs a command, records name/ok/duration/detail, logs output.
 step() {
@@ -106,6 +108,7 @@ step() {
     failed=$(grep '^test result:' "$log" | sed -E 's/.* ([0-9]+) failed.*/\1/' | awk '{s+=$1} END {print s+0}')
     TESTS_PASSED=$((TESTS_PASSED + passed)); TESTS_IGNORED=$((TESTS_IGNORED + ignored))
     STEP_COUNTS+=("$name=$passed")
+    STEP_IGNORED+=("$name=$ignored")
     detail="$passed passed, $failed failed, $ignored ignored"
     # No false green: a test step that ran nothing is a failure, not a pass.
     if [ "$ok" = true ] && [ "$passed" -eq 0 ]; then ok=false; detail="$detail (no tests ran)"; fi
@@ -138,7 +141,13 @@ emit() {
     printf '%s\n' "$payload"
   elif [ "$QUIET" = 0 ] || [ "$ok" = false ]; then
     local test_note=""
-    if [ "$TESTS_PASSED" -gt 0 ]; then test_note=" ($TESTS_PASSED tests passed)"; fi
+    if [ "$TESTS_PASSED" -gt 0 ] || [ "$TESTS_IGNORED" -gt 0 ]; then
+      if [ "$TESTS_IGNORED" -gt 0 ]; then
+        test_note=" ($TESTS_PASSED tests passed, $TESTS_IGNORED ignored)"
+      else
+        test_note=" ($TESTS_PASSED tests passed)"
+      fi
+    fi
     if [ "$ok" = null ]; then printf '%s %s: planned only, nothing ran\n' "$(paint 33 DRY-RUN)" "$summary"
     elif [ "$ok" = true ]; then printf '%s %s%s in %s\n' "$(paint 32 PASS)" "$summary" "$test_note" "$(fmt_ms "$ms")"
     else printf '%s %s%s in %s\n' "$(paint 31 FAIL)" "$summary" "$test_note" "$(fmt_ms "$ms")"; fi
@@ -205,6 +214,9 @@ cmd_test() {
     ui) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test ui: $1"
       [ -f "$ROOT/tests/ui_interactions.rs" ] || usage_error "tests/ui_interactions.rs not yet present"
       step ui "${CARGO[@]}" test --features test-support --test ui_interactions; emit "test ui" "test ui"; return ;;
+    slice2) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice2: $1"
+      [ -f "$ROOT/tests/slice2_sidebars.rs" ] || usage_error "tests/slice2_sidebars.rs not yet present"
+      step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars; emit "test slice2" "test slice2"; return ;;
     smoke) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test smoke: $1"
       step smoke "${CARGO[@]}" test --test smoke; emit "test smoke" "test smoke"; return ;;
   esac
@@ -224,12 +236,13 @@ cmd_test() {
 }
 
 cmd_verify() {
-  local evidence="$ROOT/build/results/verify" smoke=1 parity=0 strict=0
+  local evidence="$ROOT/build/results/verify" smoke=1 parity=1 strict=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --evidence) [ $# -ge 2 ] || usage_error "--evidence requires a directory"; evidence=$2; shift 2 ;;
       --no-smoke) smoke=0; shift ;;
       --parity) parity=1; shift ;;
+      --no-parity) parity=0; shift ;;
       --strict) strict=1; shift ;;
       *) usage_error "unexpected argument for verify: $1" ;;
     esac
@@ -250,6 +263,11 @@ cmd_verify() {
   else
     untested_items+=('"ui"')
   fi
+  if [ -f "$ROOT/tests/slice2_sidebars.rs" ]; then
+    step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars
+  else
+    untested_items+=('"slice2"')
+  fi
   if [ "$smoke" = 1 ]; then
     step smoke env THOUGHTBOX_SMOKE_PNG="$evidence/smoke.png" "${CARGO[@]}" test --test smoke
   else
@@ -258,11 +276,20 @@ cmd_verify() {
   fi
   if [ "$parity" = 1 ]; then
     step parity python3 "$ROOT/scripts/check_parity.py" --capture
+    if [ -f "$ROOT/scripts/parity_exact_budgets.json" ]; then
+      step parity-exact python3 "$ROOT/scripts/check_parity_exact.py" --capture-rs
+    fi
+  else
+    untested_items+=('"parity"' '"parity-exact"')
+    info "$(paint 33 'warn:') offscreen pixel parity skipped (--no-parity); verify reports it as untested"
   fi
-  local floor_args=(--total "$TESTS_PASSED")
+  local floor_args=(--total "$TESTS_PASSED" --ignored-total "$TESTS_IGNORED")
   local sc
   for sc in "${STEP_COUNTS[@]+"${STEP_COUNTS[@]}"}"; do
     floor_args+=(--step "$sc")
+  done
+  for sc in "${STEP_IGNORED[@]+"${STEP_IGNORED[@]}"}"; do
+    floor_args+=(--ignored-step "$sc")
   done
   if [ "$smoke" = 0 ]; then
     floor_args+=(--skip smoke)

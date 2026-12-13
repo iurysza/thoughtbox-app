@@ -1,0 +1,57 @@
+{
+  "comment": "Ratcheting like-for-like offscreen pixel budgets (visual/baselines-exact vs RS --smoke, tol=16, unmasked). Values may only shrink.",
+  "tolerance": 16,
+  "screens": {
+    "01-read-mode.png": {
+      "max_diff_pct": 2.25
+    },
+    "02-edit-chrome.png": {
+      "max_diff_pct": 2.54
+    },
+    "03-alternatives-3rows.png": {
+      "max_diff_pct": 2.12
+    },
+    "04-overflow-2chunks.png": {
+      "max_diff_pct": 3.02
+    },
+    "05-review-open-cards.png": {
+      "max_diff_pct": 4.09
+    },
+    "06-palette-empty.png": {
+      "max_diff_pct": 3.3
+    },
+    "07-palette-typed-query.png": {
+      "max_diff_pct": 2.55
+    },
+    "08-shortcuts-card.png": {
+      "max_diff_pct": 4.61
+    },
+    "09-export.png": {
+      "max_diff_pct": 3.46
+    },
+    "10-share.png": {
+      "max_diff_pct": 3.5
+    },
+    "11-vim-normal.png": {
+      "max_diff_pct": 2.57
+    },
+    "12-rich-formatting.png": {
+      "max_diff_pct": 2.04
+    },
+    "13-link-popover.png": {
+      "max_diff_pct": 3.9
+    },
+    "14-light-theme.png": {
+      "max_diff_pct": 1.13
+    },
+    "15-word-selection-pill.png": {
+      "max_diff_pct": 2.06
+    },
+    "16-triple-click-block-selection.png": {
+      "max_diff_pct": 2.53
+    },
+    "17-drag-range-selection.png": {
+      "max_diff_pct": 2.48
+    }
+  }
+}

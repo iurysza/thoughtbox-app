@@ -8,6 +8,7 @@ use editor::{GroupSpan, Line, LineKind, Scope, Span, VimMode};
 use gpui::{prelude::*, *};
 
 use super::keymap as k;
+use super::metrics;
 use super::text::{AltMark, LabMark, ReviewMark, RichTextElement, StyledRun, TextSpec};
 use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent};
 use crate::anim;
@@ -32,9 +33,9 @@ fn paint_scan_beam(x: f32, width: f32, beam_y: f32, lab_hex: u32, w: &mut Window
 }
 
 fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
-    let solid_h = 53.0_f32;
-    let fade_h = 43.0_f32;
-    let steps = 16usize;
+    let solid_h = metrics::SCROLL_FADE_SOLID_PX;
+    let fade_h = metrics::SCROLL_FADE_END_PX - metrics::SCROLL_FADE_SOLID_PX;
+    let steps = metrics::SCROLL_FADE_STEPS;
     let x = b.origin.x;
     let width = b.size.width;
     let top_y = f32::from(b.origin.y);
@@ -119,35 +120,31 @@ impl EditorView {
         };
         let is_quote = matches!(block.kind, LineKind::Quote);
         let is_code = matches!(block.kind, LineKind::Code);
-        let indent = match block.kind {
-            LineKind::Quote => 18.0,
-            LineKind::Bullet | LineKind::Numbered(_) => 24.0,
-            LineKind::Code => 12.0,
-            _ => 0.0,
+        let (scale, lh_mult, letter_spacing_em) = metrics::heading_metrics(level);
+        let fs = if is_code {
+            self.opts.prefs.font_size * metrics::CODE_BLOCK_FONT_SCALE
+        } else {
+            self.opts.prefs.font_size * scale
         };
-        let scale = match level {
-            1 => 1.5,
-            2 => 1.25,
-            3 => 1.1,
-            0 => 1.0,
-            _ => 1.02,
-        };
-        let fs = self.opts.prefs.font_size * scale;
-        let lh = if level == 0 {
+        let lh = if is_code {
+            (fs * metrics::CODE_BLOCK_LINE_HEIGHT).floor()
+        } else if level == 0 {
             self.opts.prefs.line_height()
         } else {
-            (fs * match level {
-                1 => 1.32,
-                2 => 1.38,
-                3 => 1.45,
-                _ => 1.55,
-            })
-            .floor()
+            (fs * lh_mult).floor()
+        };
+        let indent = match block.kind {
+            LineKind::Quote => metrics::QUOTE_INDENT_PX,
+            LineKind::Bullet => self.opts.prefs.font_size * metrics::UL_INDENT_EM,
+            LineKind::Numbered(_) => self.opts.prefs.font_size * metrics::OL_INDENT_EM,
+            LineKind::Code => metrics::CODE_INDENT_PX,
+            _ => 0.0,
         };
 
         let base_font = font(self.opts.prefs.font.clone());
         let text_hsla = palette.text_hsla();
         let heading_hsla = palette.heading_hsla();
+        let quote_text_hsla = hsla_hex_alpha(palette.text, metrics::QUOTE_TEXT_ALPHA);
         let accent_hsla = palette.accent_hsla();
         let panel_t = self.opts.panel_dim_t;
         let block_has_panel_target =
@@ -155,9 +152,24 @@ impl EditorView {
 
         // Build intact styled runs (NEVER split for selection/review/lab backgrounds!).
         let mut runs: Vec<StyledRun> = Vec::new();
+        let mut code_ranges: Vec<Range<usize>> = Vec::new();
         let mut span_idx = 0usize;
         while spans.get(span_idx).is_some_and(|s| s.range.end <= start) {
             span_idx += 1;
+        }
+        if !is_code {
+            for s in &spans[span_idx..] {
+                if s.range.start >= block_end {
+                    break;
+                }
+                if s.code {
+                    let lo = s.range.start.saturating_sub(start).min(text.len());
+                    let hi = s.range.end.saturating_sub(start).min(text.len());
+                    if lo < hi {
+                        code_ranges.push(lo..hi);
+                    }
+                }
+            }
         }
         for (i, ch) in text.char_indices() {
             let at = start + i;
@@ -168,14 +180,13 @@ impl EditorView {
             let mut color = if level > 0 {
                 face.weight = FontWeight::BOLD;
                 heading_hsla
+            } else if is_quote {
+                quote_text_hsla
             } else {
                 text_hsla
             };
             if is_code {
                 face.family = chrome::MONO_FONT.into();
-            }
-            if is_quote {
-                face.style = FontStyle::Italic;
             }
             let mut underline: Option<UnderlineStyle> = None;
             if let Some(s) = spans.get(span_idx).filter(|s| s.range.contains(&at)) {
@@ -197,15 +208,23 @@ impl EditorView {
                     });
                 }
                 if s.ghost {
-                    color = color.opacity(0.32);
+                    color = color.opacity(metrics::GHOST_OPACITY);
                 }
                 if s.underline && underline.is_none() {
                     underline = Some(UnderlineStyle {
-                        thickness: px(1.5),
+                        thickness: px(metrics::LAB_UNDERLINE_THICKNESS_PX),
                         color: None,
                         ..Default::default()
                     });
                 }
+            }
+            // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
+            if let EditorLabView::Active { suggestions, .. } = &self.opts.lab
+                && suggestions
+                    .iter()
+                    .any(|sug| sug.replacement.is_empty() && sug.range.contains(&at))
+            {
+                color = color.opacity(metrics::LAB_TRIM_OPACITY);
             }
             if let Some(target_range) = active_panel_range {
                 let dim = if target_range.contains(&at) {
@@ -237,12 +256,21 @@ impl EditorView {
         }
 
         let mut spec = TextSpec::from_palette(palette, self.opts.prefs.font.clone(), fs, lh);
-        spec.color = if level > 0 { heading_hsla } else { text_hsla };
+        spec.color = if level > 0 {
+            let dim = if active_panel_range.is_some() && !block_has_panel_target {
+                1.0 - 0.64 * panel_t
+            } else {
+                1.0
+            };
+            heading_hsla.opacity(dim)
+        } else if is_quote {
+            quote_text_hsla
+        } else {
+            text_hsla
+        };
         if level > 0 {
             spec.weight = FontWeight::BOLD;
-        }
-        if is_quote {
-            spec.italic = true;
+            spec.letter_spacing = fs * letter_spacing_em;
         }
         if is_code {
             spec.font_family = chrome::MONO_FONT.into();
@@ -250,10 +278,12 @@ impl EditorView {
 
         let mut el = RichTextElement::plain(block_idx, text.to_owned(), spec, self.cache.clone());
         el.runs = runs;
+        el.code_ranges = code_ranges;
         el.heading_level = level;
         el.block_selection_out = Some(self.block_selection_geom.clone());
         #[cfg(feature = "test-support")]
         {
+            el.selection_rects_out = Some(self.selection_rects_geom.clone());
             el.shaped_counter = Some(self.frame_blocks_shaped.clone());
         }
 
@@ -289,8 +319,15 @@ impl EditorView {
             el.marked = Some(lo..hi);
         }
 
-        // Hover tint on alternative span
-        if let Some(hr) = hovered_alt
+        // Hover tint or active-panel target glow behind alternative span (`03-alternatives-3rows.png`).
+        if let Some(tr) = active_panel_range
+            && tr.end > start
+            && tr.start < block_end
+        {
+            let lo = tr.start.saturating_sub(start).min(text.len());
+            let hi = tr.end.saturating_sub(start).min(text.len());
+            el.hover_tint = Some((lo..hi, hsla_hex_alpha(palette.accent, 0.14 * panel_t)));
+        } else if let Some(hr) = hovered_alt
             && hr.end > start
             && hr.start < block_end
         {
@@ -319,6 +356,7 @@ impl EditorView {
                     Scope::Paragraph => continue,
                 };
                 el.alts.push(AltMark {
+                    seed: g.id.clone(),
                     range: lo..hi,
                     scope: g.scope,
                     variants: g.variants,
@@ -344,21 +382,34 @@ impl EditorView {
             });
         }
 
-        // Lab highlights
-        if let EditorLabView::Active { suggestions } = &self.opts.lab {
+        // Lab highlights (`web/styles/lab.css:442-475`).
+        // - Trim cuts (`replacement.is_empty()`): dimmed to 0.22 opacity in text runs above;
+        //   only the active walk-through item gets a crimson underline (`is-current`).
+        // - Non-trim marks (`[data-mark]`): crimson underline; active walk item adds wash.
+        if let EditorLabView::Active {
+            suggestions,
+            walk_index,
+        } = &self.opts.lab
+        {
             let lab_wash = hsla_hex_alpha(palette.lab, prefs::strength::LAB_WASH);
             let lab_col = hsla_hex(palette.lab);
-            for sug in suggestions {
+            for (idx, sug) in suggestions.iter().enumerate() {
                 if sug.range.end <= start || sug.range.start >= block_end {
+                    continue;
+                }
+                let is_current = *walk_index == Some(idx);
+                let is_trim = sug.replacement.is_empty();
+                let wash = (!is_trim && is_current).then_some(lab_wash);
+                let underline = (!is_trim || is_current).then_some(lab_col);
+                if wash.is_none() && underline.is_none() {
                     continue;
                 }
                 let lo = sug.range.start.saturating_sub(start).min(text.len());
                 let hi = sug.range.end.saturating_sub(start).min(text.len());
                 el.lab_marks.push(LabMark {
                     range: lo..hi,
-                    wash: lab_wash,
-                    stroke: lab_col,
-                    strikethrough: sug.replacement.is_empty(),
+                    wash,
+                    underline,
                 });
             }
         }
@@ -368,39 +419,52 @@ impl EditorView {
                 .group
                 .as_deref()
                 .is_some_and(|id| self.doc.groups().multi(Some(id)));
-        let review_bar_state = review_spans
-            .iter()
-            .find(|(r, _)| r.start < block_end && start < r.end)
-            .map(|(_, active)| *active);
+        let list_marker_color = hsla_hex_alpha(palette.accent, metrics::LIST_MARKER_ALPHA);
 
         let mut row = div()
             .relative()
             .w_full()
             .pl(px(indent))
-            .when(is_code, |d| d.bg(hsla_hex(palette.panel)).rounded(px(4.0)))
+            .when(is_code, |d| {
+                d.pr(px(metrics::CODE_INDENT_PX))
+                    .py(px(metrics::CODE_BLOCK_PAD_Y_PX))
+                    .my(px(6.0))
+                    .bg(hsla_hex_alpha(palette.text, metrics::CODE_BLOCK_BG_ALPHA))
+                    .border_1()
+                    .border_color(hsla_hex_alpha(palette.text, metrics::CODE_BLOCK_EDGE_ALPHA))
+                    .rounded(px(metrics::CODE_BLOCK_RADIUS_PX))
+            })
+            .when(is_quote, |d| {
+                d.pr(px(metrics::QUOTE_RIGHT_PAD_PX))
+                    .py(px(6.0))
+                    .bg(hsla_hex_alpha(palette.accent, metrics::QUOTE_BG_ALPHA))
+                    .rounded_r(px(6.0))
+            })
             .child(el);
 
         if is_quote {
             row = row.child(
                 div()
                     .absolute()
-                    .left(px(4.0))
-                    .top(px(4.0))
-                    .bottom(px(4.0))
-                    .w(px(3.0))
-                    .bg(hsla_hex(palette.edge)),
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(metrics::QUOTE_RAIL_WIDTH_PX))
+                    .bg(hsla_hex_alpha(palette.accent, metrics::QUOTE_RAIL_ALPHA)),
             );
         }
         if matches!(block.kind, LineKind::Bullet) {
             row = row.child(
                 div()
                     .absolute()
-                    .left(px(8.0))
-                    .top(px(lh * 0.44))
-                    .w(px(4.5))
-                    .h(px(4.5))
-                    .rounded(px(2.25))
-                    .bg(hsla_hex(palette.dim_text)),
+                    .left(px(self.opts.prefs.font_size * 0.42))
+                    .top_0()
+                    .font_family(self.opts.prefs.font.clone())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(fs))
+                    .line_height(px(lh))
+                    .text_color(list_marker_color)
+                    .child("•"),
             );
         }
         if let LineKind::Numbered(n) = block.kind {
@@ -409,10 +473,13 @@ impl EditorView {
                     .absolute()
                     .left_0()
                     .top_0()
+                    .w(px(self.opts.prefs.font_size * 1.55))
+                    .flex()
+                    .justify_end()
                     .font_family(self.opts.prefs.font.clone())
-                    .text_size(px(fs * 0.85))
+                    .text_size(px(fs * 0.92))
                     .line_height(px(lh))
-                    .text_color(hsla_hex(palette.dim_text))
+                    .text_color(list_marker_color)
                     .child(format!("{n}.")),
             );
         }
@@ -425,20 +492,6 @@ impl EditorView {
                     .bottom(px(4.0))
                     .w(px(2.0))
                     .bg(hsla_hex(palette.paragraph_bar)),
-            );
-        }
-        if let Some(is_active) = review_bar_state {
-            row = row.child(
-                div()
-                    .absolute()
-                    .left(px(-10.0))
-                    .top(px(4.0))
-                    .bottom(px(4.0))
-                    .w(px(2.5))
-                    .bg(hsla_hex_alpha(
-                        palette.review,
-                        if is_active { 0.94 } else { 0.58 },
-                    )),
             );
         }
 
@@ -457,6 +510,7 @@ impl Render for EditorView {
             self.frame_blocks_shaped.set(0);
             self.frame_full_doc_scans = self.pending_doc_scans;
             self.pending_doc_scans = 0;
+            self.selection_rects_geom.borrow_mut().clear();
         }
         self.block_selection_geom.set(None);
 
@@ -497,15 +551,16 @@ impl Render for EditorView {
 
         let vw_total = f32::from(w.viewport_size().width);
         let vh_total = f32::from(w.viewport_size().height);
-        let left_inset = self.opts.left_inset;
-        let right_inset = self.opts.right_inset;
-        let viewport_w = (vw_total - left_inset - right_inset).max(240.0);
-        let available = (viewport_w - chrome::GUTTER_WIDTH * 2.0).max(32.0);
+        // `web/styles/editor.css:33-38` & `panels.css`: drawers are fixed overlays; the page
+        // column stays centred in the full viewport and never flex-shifts when drawers open.
+        let available = (vw_total - chrome::GUTTER_WIDTH * 2.0).max(32.0);
         let col_w = self.opts.prefs.column_width(available).max(32.0);
-        let col_left = left_inset + ((viewport_w - col_w) * 0.5).max(chrome::GUTTER_WIDTH * 0.5);
+        let col_left = ((vw_total - col_w) * 0.5).max(chrome::GUTTER_WIDTH * 0.5);
 
-        let top_pad = (vh_total * 0.18).max(80.0);
-        let bottom_pad = (vh_total * 0.45).max(160.0);
+        let top_pad = (vh_total * metrics::PAGE_TOP_PAD_VH + metrics::PAGE_TOP_PAD_OFFSET_PX)
+            .max(metrics::PAGE_TOP_PAD_MIN_PX);
+        let bottom_pad =
+            (vh_total * metrics::PAGE_BOTTOM_PAD_VH).max(metrics::PAGE_BOTTOM_PAD_MIN_PX);
 
         let doc_text = self.doc.text();
         let review_spans: Rc<Vec<(Range<usize>, bool)>> =
@@ -964,14 +1019,17 @@ impl Render for EditorView {
                             cx,
                         );
                         if let Some(started) = lab_scan_started {
-                            let progress = if is_smoke {
-                                0.52
+                            let beam_y = if is_smoke {
+                                f32::from(b.origin.y + b.size.height * 0.52)
                             } else {
-                                anim::scan_beam_progress(started, now)
+                                let progress = anim::scan_beam_progress(started, now);
+                                let top = f32::from(b.origin.y) + metrics::SCROLL_FADE_END_PX;
+                                let span = (f32::from(b.size.height)
+                                    - metrics::SCROLL_FADE_END_PX * 2.0)
+                                    .max(80.0);
+                                top + span * progress
                             };
-                            let top = f32::from(b.origin.y) + 96.0;
-                            let span = (f32::from(b.size.height) - 192.0).max(80.0);
-                            paint_scan_beam(col_left, col_w, top + span * progress, palette.lab, w);
+                            paint_scan_beam(col_left, col_w, beam_y, palette.lab, w);
                         }
                         if !translucent {
                             paint_scroll_fade(b, palette.bg, w);

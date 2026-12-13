@@ -5,6 +5,11 @@
 //! `link_open`, `context_menu`, `lab_open`, `lab_scanning`) with explicit
 //! discriminated unions so invalid UI states are unrepresentable.
 
+use std::ops::Range;
+
+use editor::Scope;
+
+use crate::control::review::{Kind as ReviewKind, ReviewItem, Status as ReviewStatus};
 use crate::studio::Suggestion;
 
 /// Settings modal navigation tabs matching `32-settings-general.png` through `35-settings-appearance.png`.
@@ -60,11 +65,137 @@ impl Default for SettingsState {
     }
 }
 
-/// UI state for the left-hand Alternatives sidebar.
+/// Filter mode for the right-hand Review sidebar (`web/src/features/review.ts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewFilter {
+    #[default]
+    Open,
+    All,
+}
+
+/// Ephemeral feedback state for the Review sidebar's `Skill` copy button.
+/// Exact CLI agent skill installation prompt copied by Review's `Skill` button
+/// (`web/src/doc/review-skill.ts:1-12`).
+pub const AGENT_SKILL_PROMPT: &str = concat!(
+    "Install the Write On CLI skill so you can read and review my open Write On drafts:\n\n",
+    "1. Install the `writeon` skill globally:\n",
+    "   `npx skills add https://github.com/iurysza/write-on-replica --skill writeon -g -y`\n",
+    "2. Make sure `writeon` is runnable: if it is not on PATH, symlink `/Applications/Write_On.app/Contents/SharedSupport/bin/writeon` to `~/.local/bin/writeon` (or invoke the bundle path directly).\n",
+    "3. Verify the connection by running `writeon windows --json` and confirm you are ready to review my open document."
+);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SkillCopyState {
+    #[default]
+    Idle,
+    Copied,
+    Failed,
+}
+
+impl SkillCopyState {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Skill",
+            Self::Copied => "Copied",
+            Self::Failed => "Not copied",
+        }
+    }
+}
+
+/// Pure state machine for the Review sidebar (filter, skill copy feedback, section splitting).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AlternativesPanelState {
-    pub ai_loading: bool,
-    pub status_message: Option<String>,
+pub struct ReviewSidebarState {
+    pub filter: ReviewFilter,
+    pub skill_copy: SkillCopyState,
+}
+
+impl ReviewSidebarState {
+    pub fn set_filter(&mut self, filter: ReviewFilter) {
+        self.filter = filter;
+    }
+
+    pub fn mark_skill_copied(&mut self) {
+        self.skill_copy = SkillCopyState::Copied;
+    }
+
+    pub fn mark_skill_failed(&mut self) {
+        self.skill_copy = SkillCopyState::Failed;
+    }
+
+    pub fn reset_skill_copy(&mut self) {
+        self.skill_copy = SkillCopyState::Idle;
+    }
+
+    /// True when resolved notes exist (so `Open`/`All` filter and `Clear` button should appear).
+    pub fn has_resolved(items: &[ReviewItem]) -> bool {
+        items.iter().any(|r| r.status != ReviewStatus::Open)
+    }
+
+    /// Splits visible review items under the active filter into `(general, anchored_notes)`.
+    pub fn split_visible<'a>(
+        &self,
+        items: &'a [ReviewItem],
+    ) -> (Vec<&'a ReviewItem>, Vec<&'a ReviewItem>) {
+        let show_all = self.filter == ReviewFilter::All && Self::has_resolved(items);
+        let visible = items
+            .iter()
+            .filter(|r| show_all || r.status == ReviewStatus::Open);
+        let mut general = Vec::new();
+        let mut notes = Vec::new();
+        for item in visible {
+            if item.kind == ReviewKind::General || item.anchor.is_none() {
+                general.push(item);
+            } else {
+                notes.push(item);
+            }
+        }
+        // `web/src/doc/review.ts:910-927`: document-general notes ordered by creation time;
+        // anchored notes ordered by `(block, start_offset, created_at)`.
+        general.sort_by_key(|item| item.created_at);
+        notes.sort_by_key(|item| {
+            let (blk, off) = item
+                .anchor
+                .as_ref()
+                .map_or((usize::MAX, 0), |a| (a.block, a.start));
+            (blk, off, item.created_at)
+        });
+        (general, notes)
+    }
+}
+
+/// Pure helper implementing Overflow `Ctrl+Return` ("use into page", `web/src/doc/overflow.ts`):
+/// takes the selected range (or the enclosing paragraph if selection is collapsed) and returns
+/// `(taken_text, remaining_overflow)`.
+pub fn take_overflow_selection(overflow: &str, range: Range<usize>) -> Option<(String, String)> {
+    if overflow.trim().is_empty() {
+        return None;
+    }
+    let len = overflow.len();
+    let start = overflow.floor_char_boundary(range.start.min(len));
+    let end = overflow.floor_char_boundary(range.end.min(len));
+    let (lo, hi) = if start < end {
+        (start, end)
+    } else {
+        // Collapsed caret: select the enclosing blank-line-delimited paragraph.
+        let before = &overflow[..start];
+        let para_start = before.rfind("\n\n").map_or(0, |i| i + 2);
+        let after = &overflow[start..];
+        let para_end = after.find("\n\n").map_or(len, |i| start + i);
+        (para_start, para_end)
+    };
+    let taken = overflow[lo..hi].trim().to_string();
+    if taken.is_empty() {
+        return None;
+    }
+    let left = overflow[..lo].trim_end_matches('\n');
+    let right = overflow[hi..].trim_start_matches('\n');
+    let remaining = match (left.is_empty(), right.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => left.to_string(),
+        (true, false) => right.to_string(),
+        (false, false) => format!("{left}\n\n{right}"),
+    };
+    Some((taken, remaining))
 }
 
 /// UI state for The Lab floating bar, walk-through card, and scan beam.
@@ -167,7 +298,7 @@ impl Default for ContextMenuState {
     }
 }
 
-/// Mutually exclusive side drawer state (matches original `panels.css` / `review.css`).
+/// Legacy single-drawer view derived for backwards-compatible snapshot callers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ActiveDrawer {
     #[default]
@@ -177,12 +308,81 @@ pub enum ActiveDrawer {
     Review,
 }
 
+/// Right-hand drawer state (`web/src/features/review.ts:913-914` — Overflow and Review
+/// exclude each other on the right while Alternatives stays independent on the left).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightDrawer {
+    #[default]
+    None,
+    Overflow,
+    Review,
+}
+
+/// Active Alternatives scope tab (`Word`, `Sentence`, `Paragraph`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AltScope {
+    Word,
+    Sentence,
+    Paragraph,
+}
+
+impl From<Scope> for AltScope {
+    fn from(scope: Scope) -> Self {
+        match scope {
+            Scope::Word => Self::Word,
+            Scope::Sentence => Self::Sentence,
+            Scope::Paragraph => Self::Paragraph,
+        }
+    }
+}
+
+/// Kind of row displayed inside an open sidebar list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Variant,
+    AiVariant,
+    Draft,
+    OverflowParagraph,
+    ReviewGeneral,
+    ReviewNote,
+}
+
+/// One rendered row in the Command Palette (`web/src/keys/palette.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteRow {
+    pub command: String,
+    pub label: String,
+    pub group: String,
+    pub keys: String,
+    pub enabled: bool,
+}
+
+/// One visible list row reported on [`crate::UiSnapshot::sidebar_rows`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarRow {
+    pub text: String,
+    pub kind: RowKind,
+}
+
+/// Per-drawer and per-micro-interaction animation flags exposed behind `test-support`.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawerMotion {
+    pub alternatives_animating: bool,
+    pub overflow_animating: bool,
+    pub review_animating: bool,
+    pub width_animating: bool,
+    pub rows_fading: bool,
+    pub ai_row_arriving: bool,
+    pub row_shaking: bool,
+    pub review_card_arriving: bool,
+}
+
 /// Pure state machine for the Alternatives sidebar (matches `web/src/doc/panel-state.ts`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AltPanelState {
     pub vid: String,
     pub phase: AltPanelPhase,
-    pub draft_row: bool,
     pub focused_row: usize,
     pub status_message: Option<String>,
 }
@@ -198,7 +398,6 @@ impl AltPanelState {
         Self {
             vid,
             phase: AltPanelPhase::Browsing,
-            draft_row: single_variant,
             focused_row: usize::from(single_variant),
             status_message: None,
         }
@@ -206,6 +405,16 @@ impl AltPanelState {
 
     pub fn is_asking(&self) -> bool {
         self.phase == AltPanelPhase::AskingAi
+    }
+
+    pub fn set_asking(&mut self) {
+        self.phase = AltPanelPhase::AskingAi;
+        self.status_message = None;
+    }
+
+    pub fn finish_asking(&mut self, status: Option<String>) {
+        self.phase = AltPanelPhase::Browsing;
+        self.status_message = status;
     }
 
     /// Moves focused row by `delta` (`-1` or `+1`), clamping to `0..row_count` without wrapping.
@@ -218,6 +427,14 @@ impl AltPanelState {
         };
         self.focused_row = next;
         next
+    }
+
+    /// Steps scope `Word <-> Sentence <-> Paragraph` wrapping (`Tab` / `Shift+Tab`, §2).
+    pub fn next_scope(current: Scope, delta: isize) -> Scope {
+        const SCOPES: [Scope; 3] = [Scope::Word, Scope::Sentence, Scope::Paragraph];
+        let idx = SCOPES.iter().position(|&s| s == current).unwrap_or(0) as isize;
+        let next = (idx + delta).rem_euclid(SCOPES.len() as isize) as usize;
+        SCOPES[next]
     }
 }
 
@@ -353,11 +570,15 @@ pub enum FocusTarget {
 }
 
 /// Single coherent UI state for one document window.
+///
+/// Alternatives occupies the left drawer slot independently while Overflow and Review
+/// share the mutually exclusive right drawer slot (`web/src/features/review.ts:913-914`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiState {
     pub read: bool,
     pub alternates_on: bool,
-    pub drawer: ActiveDrawer,
+    pub left_drawer: Option<AltPanelState>,
+    pub right_drawer: RightDrawer,
     pub overlay: ActiveOverlay,
     pub lab: LabPhase,
     /// Focus target remembered before an overlay opened, restored when it closes.
@@ -369,7 +590,8 @@ impl Default for UiState {
         Self {
             read: false,
             alternates_on: true,
-            drawer: ActiveDrawer::None,
+            left_drawer: None,
+            right_drawer: RightDrawer::None,
             overlay: ActiveOverlay::None,
             lab: LabPhase::Closed,
             saved_focus: FocusTarget::Editor,
@@ -385,15 +607,27 @@ pub enum UiEffect {
 }
 
 impl UiState {
+    /// Derived single-drawer projection for backwards-compatible snapshot consumers.
+    pub fn legacy_drawer(&self) -> ActiveDrawer {
+        if let Some(alt) = &self.left_drawer {
+            ActiveDrawer::Alternatives(alt.clone())
+        } else {
+            match self.right_drawer {
+                RightDrawer::Overflow => ActiveDrawer::Overflow,
+                RightDrawer::Review => ActiveDrawer::Review,
+                RightDrawer::None => ActiveDrawer::None,
+            }
+        }
+    }
+
     pub fn set_read(&mut self, read: bool) -> Vec<UiEffect> {
         self.read = read;
         let mut effects = Vec::new();
         if read {
-            if let ActiveDrawer::Alternatives(alt) =
-                std::mem::replace(&mut self.drawer, ActiveDrawer::None)
-            {
+            if let Some(alt) = self.left_drawer.take() {
                 effects.push(UiEffect::ReleaseSingletonGroup(alt.vid));
             }
+            self.right_drawer = RightDrawer::None;
             self.lab = LabPhase::Closed;
             if matches!(self.overlay, ActiveOverlay::Share { .. }) {
                 self.overlay = ActiveOverlay::None;
@@ -405,14 +639,14 @@ impl UiState {
 
     pub fn open_alternatives(&mut self, vid: String, single_variant: bool) -> Vec<UiEffect> {
         let mut effects = Vec::new();
-        if let ActiveDrawer::Alternatives(prev) = &self.drawer
+        if let Some(prev) = &self.left_drawer
             && prev.vid != vid
         {
             effects.push(UiEffect::ReleaseSingletonGroup(prev.vid.clone()));
         }
         self.read = false;
         self.overlay = ActiveOverlay::None;
-        self.drawer = ActiveDrawer::Alternatives(AltPanelState::open(vid, single_variant));
+        self.left_drawer = Some(AltPanelState::open(vid, single_variant));
         let target = if single_variant {
             FocusTarget::AlternativesRow(1)
         } else {
@@ -422,46 +656,47 @@ impl UiState {
         effects
     }
 
-    pub fn close_drawer(&mut self) -> Vec<UiEffect> {
+    /// Closes ONLY the left Alternatives drawer (`Esc`, `panel.ts:480-484`), leaving any
+    /// right-hand Overflow/Review drawer open.
+    pub fn close_alternatives(&mut self) -> Vec<UiEffect> {
         let mut effects = Vec::new();
-        if let ActiveDrawer::Alternatives(alt) =
-            std::mem::replace(&mut self.drawer, ActiveDrawer::None)
-        {
+        if let Some(alt) = self.left_drawer.take() {
             effects.push(UiEffect::ReleaseSingletonGroup(alt.vid));
+            effects.push(UiEffect::Focus(FocusTarget::Editor));
         }
-        effects.push(UiEffect::Focus(FocusTarget::Editor));
         effects
     }
 
-    pub fn toggle_overflow(&mut self) -> Vec<UiEffect> {
-        if matches!(self.drawer, ActiveDrawer::Overflow) {
-            self.drawer = ActiveDrawer::None;
-            return Vec::new();
-        }
-        let mut effects = Vec::new();
-        if let ActiveDrawer::Alternatives(alt) = &self.drawer {
-            effects.push(UiEffect::ReleaseSingletonGroup(alt.vid.clone()));
-            effects.push(UiEffect::Focus(FocusTarget::Editor));
+    pub fn toggle_overflow(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
+        if self.right_drawer == RightDrawer::Overflow {
+            self.right_drawer = RightDrawer::None;
+            // `overflow.ts:112` — closing Overflow while focused inside it returns focus to Editor.
+            return if current_focus == FocusTarget::OverflowField {
+                vec![UiEffect::Focus(FocusTarget::Editor)]
+            } else {
+                Vec::new()
+            };
         }
         self.read = false;
-        self.drawer = ActiveDrawer::Overflow;
-        // Per ORIGINAL-BEHAVIOUR.md §1, opening Overflow does NOT move focus away from Editor.
-        effects
+        self.right_drawer = RightDrawer::Overflow;
+        // Per ORIGINAL-BEHAVIOUR.md §1, opening Overflow does NOT steal focus from Editor,
+        // and leaves any open left-hand Alternatives panel intact.
+        Vec::new()
     }
 
-    pub fn toggle_review(&mut self) -> Vec<UiEffect> {
-        if matches!(self.drawer, ActiveDrawer::Review) {
-            self.drawer = ActiveDrawer::None;
+    pub fn toggle_review(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
+        if self.right_drawer == RightDrawer::Review {
+            self.right_drawer = RightDrawer::None;
             return Vec::new();
         }
-        let mut effects = Vec::new();
-        if let ActiveDrawer::Alternatives(alt) = &self.drawer {
-            effects.push(UiEffect::ReleaseSingletonGroup(alt.vid.clone()));
-            effects.push(UiEffect::Focus(FocusTarget::Editor));
-        }
+        let closing_overflow = self.right_drawer == RightDrawer::Overflow;
         self.read = false;
-        self.drawer = ActiveDrawer::Review;
-        effects
+        self.right_drawer = RightDrawer::Review;
+        if closing_overflow && current_focus == FocusTarget::OverflowField {
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn open_overlay(
@@ -483,32 +718,24 @@ impl UiState {
             return Vec::new();
         }
         self.overlay = ActiveOverlay::None;
-        let restore = match &self.drawer {
-            ActiveDrawer::Alternatives(_) => match self.saved_focus {
-                FocusTarget::AlternativesRow(i) => FocusTarget::AlternativesRow(i),
-                _ => FocusTarget::AlternativesRow(0),
-            },
-            ActiveDrawer::Overflow => match self.saved_focus {
-                FocusTarget::OverflowField => FocusTarget::OverflowField,
-                _ => FocusTarget::Editor,
-            },
+        let restore = match self.saved_focus {
+            FocusTarget::AlternativesRow(i) if self.left_drawer.is_some() => {
+                FocusTarget::AlternativesRow(i)
+            }
+            FocusTarget::OverflowField if self.right_drawer == RightDrawer::Overflow => {
+                FocusTarget::OverflowField
+            }
             _ => FocusTarget::Editor,
         };
         vec![UiEffect::Focus(restore)]
     }
 
     pub fn active_alternatives(&self) -> Option<&AltPanelState> {
-        match &self.drawer {
-            ActiveDrawer::Alternatives(s) => Some(s),
-            _ => None,
-        }
+        self.left_drawer.as_ref()
     }
 
     pub fn active_alternatives_mut(&mut self) -> Option<&mut AltPanelState> {
-        match &mut self.drawer {
-            ActiveDrawer::Alternatives(s) => Some(s),
-            _ => None,
-        }
+        self.left_drawer.as_mut()
     }
 
     pub fn settings_tab(&self) -> SettingsTab {
@@ -524,25 +751,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drawers_are_strictly_mutually_exclusive_and_release_singletons() {
+    fn left_alternatives_coexists_while_right_drawers_exclude_each_other() {
         let mut ui = UiState::default();
         let fx = ui.open_alternatives("g1".into(), true);
-        assert!(matches!(ui.drawer, ActiveDrawer::Alternatives(_)));
+        assert!(ui.left_drawer.is_some());
+        assert_eq!(ui.right_drawer, RightDrawer::None);
         assert_eq!(fx, vec![UiEffect::Focus(FocusTarget::AlternativesRow(1))]);
 
-        let fx2 = ui.toggle_overflow();
-        assert_eq!(ui.drawer, ActiveDrawer::Overflow);
+        // Opening Overflow on the right keeps Alternatives open on the left.
+        let fx2 = ui.toggle_overflow(FocusTarget::AlternativesRow(1));
+        assert!(ui.left_drawer.is_some());
+        assert_eq!(ui.right_drawer, RightDrawer::Overflow);
+        assert!(fx2.is_empty());
+
+        // Switching right side to Review closes Overflow, keeps Alternatives open.
+        let fx3 = ui.toggle_review(FocusTarget::Editor);
+        assert!(ui.left_drawer.is_some());
+        assert_eq!(ui.right_drawer, RightDrawer::Review);
+        assert!(fx3.is_empty());
+
+        // Esc closes only Alternatives, leaving Review open.
+        let fx4 = ui.close_alternatives();
+        assert!(ui.left_drawer.is_none());
+        assert_eq!(ui.right_drawer, RightDrawer::Review);
         assert_eq!(
-            fx2,
+            fx4,
             vec![
                 UiEffect::ReleaseSingletonGroup("g1".into()),
                 UiEffect::Focus(FocusTarget::Editor)
             ]
         );
+    }
 
-        let fx3 = ui.toggle_review();
-        assert_eq!(ui.drawer, ActiveDrawer::Review);
-        assert!(fx3.is_empty());
+    #[test]
+    fn closing_or_switching_focused_overflow_returns_focus_to_editor() {
+        let mut ui = UiState::default();
+        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(ui.right_drawer, RightDrawer::Overflow);
+
+        // Closing Overflow while focused inside it returns focus to Editor.
+        assert_eq!(
+            ui.toggle_overflow(FocusTarget::OverflowField),
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        );
+        assert_eq!(ui.right_drawer, RightDrawer::None);
+
+        // Switching from focused Overflow to Review also returns focus to Editor.
+        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(
+            ui.toggle_review(FocusTarget::OverflowField),
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        );
+        assert_eq!(ui.right_drawer, RightDrawer::Review);
     }
 
     #[test]
@@ -581,6 +841,7 @@ mod tests {
     fn read_mode_closes_drawers_and_lab() {
         let mut ui = UiState::default();
         ui.open_alternatives("g9".into(), true);
+        ui.toggle_overflow(FocusTarget::Editor);
         ui.lab = LabPhase::Scanning {
             mode: "trim".into(),
             trim_percent: 20,
@@ -588,7 +849,8 @@ mod tests {
 
         let fx = ui.set_read(true);
         assert!(ui.read);
-        assert_eq!(ui.drawer, ActiveDrawer::None);
+        assert!(ui.left_drawer.is_none());
+        assert_eq!(ui.right_drawer, RightDrawer::None);
         assert_eq!(ui.lab, LabPhase::Closed);
         assert_eq!(
             fx,
@@ -602,11 +864,84 @@ mod tests {
     #[test]
     fn overflow_and_review_never_steal_editor_focus() {
         let mut ui = UiState::default();
-        assert!(ui.toggle_overflow().is_empty());
-        assert_eq!(ui.drawer, ActiveDrawer::Overflow);
-        assert!(ui.toggle_review().is_empty());
-        assert_eq!(ui.drawer, ActiveDrawer::Review);
-        assert!(ui.toggle_review().is_empty());
-        assert_eq!(ui.drawer, ActiveDrawer::None);
+        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(ui.right_drawer, RightDrawer::Overflow);
+        assert!(ui.toggle_review(FocusTarget::Editor).is_empty());
+        assert_eq!(ui.right_drawer, RightDrawer::Review);
+        assert!(ui.toggle_review(FocusTarget::Editor).is_empty());
+        assert_eq!(ui.right_drawer, RightDrawer::None);
+    }
+
+    #[test]
+    fn alternatives_scope_wraps_and_asking_transitions_are_pure() {
+        assert_eq!(AltPanelState::next_scope(Scope::Word, 1), Scope::Sentence);
+        assert_eq!(
+            AltPanelState::next_scope(Scope::Sentence, 1),
+            Scope::Paragraph
+        );
+        assert_eq!(AltPanelState::next_scope(Scope::Paragraph, 1), Scope::Word);
+        assert_eq!(AltPanelState::next_scope(Scope::Word, -1), Scope::Paragraph);
+
+        let mut alt = AltPanelState::open("g1".into(), true);
+        assert!(!alt.is_asking());
+        alt.set_asking();
+        assert!(alt.is_asking());
+        alt.finish_asking(Some("offline".into()));
+        assert!(!alt.is_asking());
+        assert_eq!(alt.status_message.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn overflow_take_selection_handles_ranges_and_collapsed_paragraphs() {
+        let text = "First note.\n\nSecond note.\n\nThird note.";
+        let (taken, rem) = take_overflow_selection(text, 13..25).expect("selected range");
+        assert_eq!(taken, "Second note.");
+        assert_eq!(rem, "First note.\n\nThird note.");
+
+        // Collapsed caret inside second paragraph takes that whole paragraph.
+        let (taken2, rem2) = take_overflow_selection(text, 16..16).expect("enclosing paragraph");
+        assert_eq!(taken2, "Second note.");
+        assert_eq!(rem2, "First note.\n\nThird note.");
+
+        assert_eq!(take_overflow_selection("   \n ", 0..0), None);
+    }
+
+    #[test]
+    fn review_sidebar_filters_and_splits_general_vs_notes() {
+        use crate::control::review::{Anchor, Scope as ReviewScope};
+        let items = vec![
+            ReviewItem {
+                id: "r1".into(),
+                kind: ReviewKind::General,
+                scope: ReviewScope::Document,
+                body: "Overall".into(),
+                status: ReviewStatus::Open,
+                created_at: 1,
+                author: Some("A".into()),
+                suggestion: None,
+                anchor: None,
+            },
+            ReviewItem {
+                id: "r2".into(),
+                kind: ReviewKind::Comment,
+                scope: ReviewScope::Inline,
+                body: "Tighten".into(),
+                status: ReviewStatus::Resolved,
+                created_at: 2,
+                author: Some("B".into()),
+                suggestion: None,
+                anchor: Some(Anchor::new(0, 0, 5, "hello")),
+            },
+        ];
+        assert!(ReviewSidebarState::has_resolved(&items));
+        let mut st = ReviewSidebarState::default();
+        let (gen_open, notes_open) = st.split_visible(&items);
+        assert_eq!(gen_open.len(), 1);
+        assert!(notes_open.is_empty());
+
+        st.set_filter(ReviewFilter::All);
+        let (gen_all, notes_all) = st.split_visible(&items);
+        assert_eq!(gen_all.len(), 1);
+        assert_eq!(notes_all.len(), 1);
     }
 }

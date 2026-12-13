@@ -3,7 +3,9 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use gpui::{Entity, FocusHandle, ScrollHandle, Subscription, Window};
+#[cfg(feature = "test-support")]
+use gpui::{Bounds, Pixels};
+use gpui::{Entity, ScrollHandle, Subscription, Window};
 
 use crate::anim::Tween;
 use crate::app::SharedApp;
@@ -13,12 +15,17 @@ use crate::design::dialog::DialogFocus;
 pub use crate::editor_view::FrameStats;
 pub use crate::editor_view::text::LineBox;
 pub use crate::editor_view::{BlockSelection, EditorView};
-use crate::panels::AlternativesPanelState;
 use crate::prefs;
 use crate::sound;
-use crate::state::{ActiveDrawer, ActiveOverlay, FocusTarget, LabPhase, UiState};
+#[cfg(feature = "test-support")]
+use crate::state::DrawerMotion;
+use crate::state::{
+    ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, FocusTarget, LabPhase, PaletteRow,
+    RightDrawer, SidebarRow, UiState,
+};
 use crate::storage;
 use crate::text_field::TextField;
+use crate::ui::{AlternativesPanel, OverflowPanel, ReviewPanel};
 
 /// Read-only snapshot of the window's interactive UI state.
 ///
@@ -28,7 +35,10 @@ use crate::text_field::TextField;
 pub struct UiSnapshot {
     pub focus: FocusTarget,
     pub overlay: ActiveOverlay,
+    pub palette_rows: Vec<PaletteRow>,
     pub drawer: ActiveDrawer,
+    pub left_drawer: Option<AltPanelState>,
+    pub right_drawer: RightDrawer,
     pub lab: LabPhase,
     pub markdown: String,
     pub selection: Range<usize>,
@@ -36,13 +46,22 @@ pub struct UiSnapshot {
     pub editor_scroll_y: f32,
     pub overlay_scroll_y: Option<f32>,
     pub sidebar_selected: Option<usize>,
+    pub sidebar_controls: Vec<String>,
+    pub sidebar_rows: Vec<SidebarRow>,
+    pub alternatives_scope: Option<AltScope>,
+    pub review_open_count: usize,
+    pub active_review_id: Option<String>,
     pub visible_lines: Vec<LineBox>,
     pub block_selection: Option<BlockSelection>,
+    #[cfg(feature = "test-support")]
+    pub selection_rects: Vec<Bounds<Pixels>>,
     pub selection_animating: bool,
     pub caret_alpha: f32,
     pub sidebar_input_text: Option<String>,
     #[cfg(feature = "test-support")]
     pub frame_stats: FrameStats,
+    #[cfg(feature = "test-support")]
+    pub drawer_motion: DrawerMotion,
     pub animating: bool,
 }
 
@@ -57,24 +76,20 @@ pub struct AppWindow {
     pub(crate) editor: Entity<EditorView>,
     pub(crate) _editor_sub: Subscription,
     pub(crate) overlay_focus: DialogFocus,
-    pub(crate) drawer_focus: FocusHandle,
     pub(crate) palette_scroll: ScrollHandle,
     pub(crate) palette_field: Entity<TextField>,
     pub(crate) _palette_sub: Subscription,
     pub(crate) link_field: Entity<TextField>,
     pub(crate) _link_sub: Subscription,
-    pub(crate) alt_field: Entity<TextField>,
-    pub(crate) _alt_sub: Subscription,
-    pub(crate) overflow_field: Entity<TextField>,
+    pub(crate) alternatives_panel: Entity<AlternativesPanel>,
+    pub(crate) _alternatives_sub: Subscription,
+    pub(crate) overflow_panel: Entity<OverflowPanel>,
     pub(crate) _overflow_sub: Subscription,
+    pub(crate) review_panel: Entity<ReviewPanel>,
+    pub(crate) _review_sub: Subscription,
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
-    pub(crate) selected_overflow: Option<usize>,
-    pub(crate) alts_state: AlternativesPanelState,
     pub(crate) lab_scan_started: Instant,
-    pub(crate) panel_anim: Tween,
-    pub(crate) overflow_anim: Tween,
-    pub(crate) review_anim: Tween,
     pub(crate) overlay_anim: Tween,
     pub(crate) last_overlay_kind: &'static str,
     pub(crate) sound: sound::Sound,
@@ -94,40 +109,96 @@ impl Workspace {
             ActiveOverlay::Palette(_) => Some(-f32::from(self.palette_scroll.offset().y)),
             _ => None,
         };
-        let sidebar_selected = match &self.ui.drawer {
-            ActiveDrawer::Overflow => self.selected_overflow,
-            ActiveDrawer::Alternatives(alt) => Some(alt.focused_row),
-            _ => None,
+        let sidebar_selected = if let Some(alt) = &self.ui.left_drawer {
+            Some(alt.focused_row)
+        } else if self.ui.right_drawer == RightDrawer::Review {
+            self.review_panel.read(cx).active_index()
+        } else {
+            None
         };
+        let alt_panel = self.alternatives_panel.read(cx);
+        let ovf_panel = self.overflow_panel.read(cx);
+        let rev_panel = self.review_panel.read(cx);
+        let (sidebar_controls, sidebar_rows) = if self.ui.left_drawer.is_some() {
+            (alt_panel.visible_controls(), alt_panel.snapshot_rows(cx))
+        } else {
+            match self.ui.right_drawer {
+                RightDrawer::Overflow => {
+                    (ovf_panel.visible_controls(), ovf_panel.snapshot_rows(cx))
+                }
+                RightDrawer::Review => (rev_panel.visible_controls(), rev_panel.snapshot_rows()),
+                RightDrawer::None => (Vec::new(), Vec::new()),
+            }
+        };
+        let alternatives_scope = self.ui.left_drawer.as_ref().and_then(|_| alt_panel.scope());
+        let review_open_count = rev_panel.open_count();
+        let active_review_id = rev_panel.active_review_id();
         let focus = self.current_focus_target(window, cx);
         let sidebar_input_text = match focus {
-            FocusTarget::AlternativesRow(_) => Some(self.alt_field.read(cx).text().to_string()),
-            FocusTarget::OverflowField => Some(self.overflow_field.read(cx).text().to_string()),
+            FocusTarget::AlternativesRow(_) => Some(alt_panel.input_text(cx)),
+            FocusTarget::OverflowField => Some(ovf_panel.input_text(cx)),
             _ => None,
         };
         let now = cx.background_executor().now();
-        let animating = self.panel_anim.is_active_at(now)
-            || self.overflow_anim.is_active_at(now)
-            || self.review_anim.is_active_at(now)
+        #[cfg(feature = "test-support")]
+        let drawer_motion = DrawerMotion {
+            alternatives_animating: alt_panel.slide_animating(now),
+            overflow_animating: ovf_panel.slide_animating(now),
+            review_animating: rev_panel.slide_animating(now),
+            width_animating: alt_panel.width_animating(now)
+                || ovf_panel.width_animating(now)
+                || rev_panel.width_animating(now),
+            rows_fading: alt_panel.rows_fading(now),
+            ai_row_arriving: alt_panel.ai_row_arriving(now),
+            row_shaking: alt_panel.row_shaking(now),
+            review_card_arriving: rev_panel.card_arriving(now),
+        };
+        let animating = alt_panel.is_animating(now)
+            || ovf_panel.is_animating(now)
+            || rev_panel.is_animating(now)
             || self.overlay_anim.is_active_at(now);
+        let palette_rows = match &self.ui.overlay {
+            ActiveOverlay::Palette(st) => crate::panels::build_palette_rows(
+                &st.query,
+                &self.prefs,
+                ed.doc(),
+                self.cached_reviews.len(),
+                &self.ui.lab,
+                self.ui.right_drawer == RightDrawer::Overflow
+                    && focus == FocusTarget::OverflowField,
+            ),
+            _ => Vec::new(),
+        };
         UiSnapshot {
             focus,
             overlay: self.ui.overlay.clone(),
-            drawer: self.ui.drawer.clone(),
+            palette_rows,
+            drawer: self.ui.legacy_drawer(),
+            left_drawer: self.ui.left_drawer.clone(),
+            right_drawer: self.ui.right_drawer,
             lab: self.ui.lab.clone(),
-            markdown: ed.doc().text().to_string(),
+            markdown: editor::format::blocks_to_markdown(ed.doc().blocks(), true),
             selection: ed.doc().selection(),
             caret: ed.caret_offset(),
             editor_scroll_y: ed.scroll_y(),
             overlay_scroll_y,
             sidebar_selected,
+            sidebar_controls,
+            sidebar_rows,
+            alternatives_scope,
+            review_open_count,
+            active_review_id,
             visible_lines: ed.visible_lines(),
             block_selection: ed.block_selection(),
+            #[cfg(feature = "test-support")]
+            selection_rects: ed.selection_rects(),
             selection_animating: ed.is_selection_animating(cx),
             caret_alpha: ed.caret_alpha(),
             sidebar_input_text,
             #[cfg(feature = "test-support")]
             frame_stats: ed.frame_stats(),
+            #[cfg(feature = "test-support")]
+            drawer_motion,
             animating,
         }
     }

@@ -121,6 +121,7 @@ pub enum EditorLabView {
     },
     Active {
         suggestions: Vec<Suggestion>,
+        walk_index: Option<usize>,
     },
 }
 
@@ -129,8 +130,6 @@ pub struct EditorViewOptions {
     pub prefs: Prefs,
     pub mode: EditorMode,
     pub marks: AlternateMarks,
-    pub left_inset: f32,
-    pub right_inset: f32,
     pub active_panel_vid: Option<String>,
     pub panel_dim_t: f32,
     pub reviews: Vec<ReviewItem>,
@@ -241,6 +240,8 @@ pub struct EditorView {
     pub(super) pending_doc_scans: usize,
     #[cfg(feature = "test-support")]
     pub(super) frame_full_doc_scans: usize,
+    #[cfg(feature = "test-support")]
+    pub(super) selection_rects_geom: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
 }
 
@@ -326,6 +327,8 @@ impl EditorView {
             pending_doc_scans: 0,
             #[cfg(feature = "test-support")]
             frame_full_doc_scans: 0,
+            #[cfg(feature = "test-support")]
+            selection_rects_geom: Rc::new(RefCell::new(Vec::new())),
             block_selection_geom: Rc::new(Cell::new(None)),
         }
     }
@@ -424,6 +427,18 @@ impl EditorView {
     /// blockwise selection, or `None` for word/character pill selections.
     pub fn block_selection(&self) -> Option<BlockSelection> {
         self.block_selection_geom.get()
+    }
+
+    /// Returns the painted inline selection rectangles from the most recent frame, top to bottom.
+    #[cfg(feature = "test-support")]
+    pub fn selection_rects(&self) -> Vec<Bounds<Pixels>> {
+        let mut rects = self.selection_rects_geom.borrow().clone();
+        rects.sort_by(|a, b| {
+            f32::from(a.origin.y)
+                .total_cmp(&f32::from(b.origin.y))
+                .then_with(|| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)))
+        });
+        rects
     }
 
     /// True while the 95 ms ease-out block-selection frame/rail animation is in flight

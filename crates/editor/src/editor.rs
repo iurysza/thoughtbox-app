@@ -81,11 +81,11 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Clone, Debug)]
-struct Draft {
-    blocks: Vec<Block>,
-    groups: Groups,
-    overflow: String,
-    selection: Option<(Pos, Pos)>,
+pub(crate) struct Draft {
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) groups: Groups,
+    pub(crate) overflow: String,
+    pub(crate) selection: Option<(Pos, Pos)>,
 }
 
 #[derive(Clone, Debug)]
@@ -212,7 +212,9 @@ impl Editor {
             goal: None,
             goal_x: None,
             half_page: DEFAULT_HALF_PAGE,
-            autoformat: true,
+            // `web/src/editor/editor.ts:317-335, 500-516`: typed text stays literal by default
+            // so mid-word `**bold**` does not autoformat or split the `type` undo burst.
+            autoformat: false,
             note,
             composition: None,
         };
@@ -311,10 +313,6 @@ impl Editor {
     /// The selection's moving end, as a byte offset.
     pub fn caret(&self) -> usize {
         self.offset_of(self.head)
-    }
-
-    pub fn overflow(&self) -> &str {
-        &self.overflow
     }
 
     /// What could not be read when the file was decoded, if anything.
@@ -459,10 +457,6 @@ impl Editor {
         self.rng = Rng::new(seed);
     }
 
-    pub fn set_overflow(&mut self, overflow: String) -> bool {
-        self.change(None, true, |d| d.overflow = overflow)
-    }
-
     /// Whether typed Markdown turns into formatting (on by default): see `autoformat`.
     pub fn set_autoformat(&mut self, on: bool) {
         self.autoformat = on;
@@ -494,7 +488,12 @@ impl Editor {
         }
     }
 
-    fn change(&mut self, key: Option<&str>, record: bool, f: impl FnOnce(&mut Draft)) -> bool {
+    pub(crate) fn change(
+        &mut self,
+        key: Option<&str>,
+        record: bool,
+        f: impl FnOnce(&mut Draft),
+    ) -> bool {
         let mut draft = Draft {
             blocks: self.blocks.clone(),
             groups: self.groups.clone(),

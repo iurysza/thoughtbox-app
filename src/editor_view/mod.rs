@@ -3,9 +3,12 @@
 
 pub mod bidi;
 pub mod keymap;
+pub mod metrics;
+mod paint_marks;
 mod render;
 pub mod text;
 pub mod view;
+mod wrap;
 
 #[cfg(feature = "test-support")]
 pub use view::FrameStats;

@@ -11,7 +11,7 @@ use crate::editor_view::{
     AlternateMarks, CaretVisibility, EditorLabView, EditorMode, EditorViewOptions, RenderMode,
 };
 use crate::panels::{LabState, PanelAction, PanelCallback};
-use crate::state::{ActiveDrawer, ActiveOverlay, LabPhase};
+use crate::state::{ActiveOverlay, LabPhase};
 use crate::{AppWindow, chrome, design, menubar, open_document_window, panels};
 
 impl Render for AppWindow {
@@ -36,46 +36,21 @@ impl Render for AppWindow {
             .then_some(self.ui.overlay.kind_name());
         self.overlay_focus.sync_tag(overlay_tag, w, cx);
 
-        let panel_t = if self.app.is_smoke {
-            if matches!(self.ui.drawer, ActiveDrawer::Alternatives(_)) {
-                1.0
-            } else {
-                0.0
-            }
+        let left_inset = self.alternatives_panel.read(cx).current_inset(now);
+        let panel_t = if self.prefs.sidebar_width > 1.0 {
+            (left_inset / self.prefs.sidebar_width).clamp(0.0, 1.0)
         } else {
-            self.panel_anim.value_at(now)
-        };
-        let overflow_t = if self.app.is_smoke {
-            if matches!(self.ui.drawer, ActiveDrawer::Overflow) {
-                1.0
-            } else {
-                0.0
-            }
-        } else {
-            self.overflow_anim.value_at(now)
-        };
-        let review_t = if self.app.is_smoke {
-            if matches!(self.ui.drawer, ActiveDrawer::Review) {
-                1.0
-            } else {
-                0.0
-            }
-        } else {
-            self.review_anim.value_at(now)
+            0.0
         };
 
         if !self.app.is_smoke
-            && (self.panel_anim.is_active_at(now)
-                || self.overflow_anim.is_active_at(now)
-                || self.review_anim.is_active_at(now)
+            && (self.alternatives_panel.read(cx).is_animating(now)
+                || self.overflow_panel.read(cx).is_animating(now)
+                || self.review_panel.read(cx).is_animating(now)
                 || self.overlay_anim.is_active_at(now))
         {
             w.request_animation_frame();
         }
-
-        let left_inset = panel_t * self.prefs.sidebar_width;
-        let right_inset =
-            (review_t * self.prefs.review_width()).max(overflow_t * self.prefs.sidebar_width);
 
         // Push current render options into the EditorView entity.
         let lab_view = match &self.ui.lab {
@@ -83,8 +58,13 @@ impl Render for AppWindow {
             LabPhase::Scanning { .. } => EditorLabView::Scanning {
                 started: self.lab_scan_started,
             },
-            LabPhase::Active { suggestions, .. } => EditorLabView::Active {
+            LabPhase::Active {
+                suggestions,
+                walk_index,
+                ..
+            } => EditorLabView::Active {
                 suggestions: suggestions.clone(),
+                walk_index: *walk_index,
             },
         };
         let opts = EditorViewOptions {
@@ -99,8 +79,6 @@ impl Render for AppWindow {
             } else {
                 AlternateMarks::Hidden
             },
-            left_inset,
-            right_inset,
             active_panel_vid: self.ui.active_alternatives().map(|a| a.vid.clone()),
             panel_dim_t: panel_t,
             reviews: reviews.clone(),
@@ -162,7 +140,7 @@ impl Render for AppWindow {
             chars: Some(chars),
             selection_active,
             alternates_on: self.ui.alternates_on,
-            drawer: self.ui.drawer.clone(),
+            right_drawer: self.ui.right_drawer,
             lab: self.ui.lab.clone(),
             review_open_count,
             vim_mode,
@@ -178,6 +156,24 @@ impl Render for AppWindow {
             palette.bg_hsla_translucent(self.prefs.translucent, self.prefs.translucent_strength);
 
         let mut root = design::focus::root(div().relative().size_full().overflow_hidden().bg(bg))
+            // Window bubble phase: Esc closes open Alternatives even when focus is back in the
+            // editor (`web/src/features/panel.ts:480-484`), while NEVER closing Overflow/Review.
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" && !this.ui.overlay.is_open() {
+                    if this.ui.lab.is_open() {
+                        this.ui.lab = LabPhase::Closed;
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        cx.notify();
+                    } else if this.ui.left_drawer.is_some() {
+                        let fx = this.ui.close_alternatives();
+                        this.apply_effects(fx, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+            }))
             // Native macOS menu bar action dispatch.
             .on_action(cx.listener(|this, _: &menubar::AboutApp, _, cx| {
                 this.message = "Thought Box RS 0.1.0 (Rust + GPUI)".into();
@@ -365,120 +361,46 @@ impl Render for AppWindow {
             // LAYER 0: Native GPUI EditorView entity (owns its own FocusHandle, KeyContext & ListState).
             .child(self.editor.clone());
 
-        // LAYER 1 (z-10): Sidebars UNDER chrome so wordcount, Vim badge & corner icons stay bright above them.
-        // Attach `drawer_focus` + `capture_any_mouse_down` directly onto the positioned sidebar element `el`
-        // so clicks anywhere inside the drawer (not a 0x0 wrapper) focus the sidebar without leaking to EditorView.
-        let drawer_el: Option<Div> = match &self.ui.drawer {
-            ActiveDrawer::None => None,
-            ActiveDrawer::Alternatives(alt) => {
-                let slide_x = -self.prefs.sidebar_width * (1.0 - panel_t);
-                let variant_count = doc_snapshot
-                    .groups()
-                    .get(&alt.vid)
-                    .map_or(0, |g| g.variants.len());
-                let draft_text = if alt.focused_row >= variant_count {
-                    self.alt_field.read(cx).text().to_string()
-                } else {
-                    String::new()
-                };
-                Some(
-                    panels::alternatives_view(
-                        &palette,
-                        &self.prefs,
-                        &doc_snapshot,
-                        &self.alts_state,
-                        &draft_text,
-                        on_action.clone(),
-                    )
-                    .left(px(slide_x))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(16.0))
-                            .bottom(px(52.0))
-                            .w(px((self.prefs.sidebar_width - 32.0).max(120.0)))
-                            .child(self.alt_field.clone()),
-                    ),
-                )
-            }
-            ActiveDrawer::Overflow => Some(
-                panels::overflow_view(
-                    &palette,
-                    &self.prefs,
-                    &doc_snapshot,
-                    self.selected_overflow,
-                    on_action.clone(),
-                )
-                .opacity(0.15 + 0.85 * overflow_t)
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(16.0))
-                        .right(px(16.0))
-                        .top(px(72.0))
-                        .bottom(px(48.0))
-                        .child(self.overflow_field.clone()),
-                ),
-            ),
-            ActiveDrawer::Review => Some(
-                panels::review_view(
-                    &palette,
-                    &self.prefs,
-                    &reviews,
-                    active_review_id.as_deref(),
-                    on_action.clone(),
-                )
-                .opacity(0.15 + 0.85 * review_t),
-            ),
-        };
-        if let Some(el) = drawer_el {
+        // LAYER 1 (z-10): Dedicated sidebar entities UNDER chrome so wordcount & corner icons stay above.
+        // Only mount each sidebar's positioned container while visible/animating so closed drawers
+        // never occlude editor clicks or take flex space from `EditorView`.
+        if self.alternatives_panel.read(cx).is_visible(now) {
+            let w = self.alternatives_panel.read(cx).current_width(now);
             root = root.child(
-                el.track_focus(&self.drawer_focus)
-                    .key_context("Drawer")
-                    .capture_any_mouse_down(cx.listener(|this, _, w, cx| {
-                        if matches!(this.ui.drawer, ActiveDrawer::Overflow) {
-                            this.overflow_field.update(cx, |f, cx| f.focus_end(w, cx));
-                            cx.notify();
-                        }
-                    }))
-                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                        let key = e.keystroke.key.as_str();
-                        if key == "escape"
-                            && matches!(this.ui.drawer, ActiveDrawer::Alternatives(_))
-                        {
-                            let fx = this.ui.close_drawer();
-                            this.apply_effects(fx, w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                            cx.notify();
-                            return;
-                        }
-                        // Global shortcuts still work when focused in a sidebar field (never Vim).
-                        if let Some(chord) = crate::keystroke_to_chord(&e.keystroke)
-                            && let Some(command) = this
-                                .prefs
-                                .keybindings
-                                .command_for(&chord)
-                                .map(str::to_string)
-                            && matches!(
-                                command.as_str(),
-                                "palette"
-                                    | "alternatives"
-                                    | "overflow"
-                                    | "review"
-                                    | "source"
-                                    | "shortcuts"
-                                    | "lab"
-                                    | "save"
-                                    | "open"
-                            )
-                        {
-                            this.run_command(&command, w, cx);
-                            w.prevent_default();
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    })),
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(w))
+                    .overflow_hidden()
+                    .child(self.alternatives_panel.clone()),
+            );
+        }
+        if self.overflow_panel.read(cx).is_visible(now) {
+            let w = self.overflow_panel.read(cx).current_width(now);
+            root = root.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(w))
+                    .overflow_hidden()
+                    .child(self.overflow_panel.clone()),
+            );
+        }
+        if self.review_panel.read(cx).is_visible(now) {
+            let w = self.review_panel.read(cx).current_width(now);
+            root = root.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(w))
+                    .overflow_hidden()
+                    .child(self.review_panel.clone()),
             );
         }
 
@@ -692,23 +614,36 @@ impl Render for AppWindow {
                 ActiveOverlay::Palette(st) => {
                     // Register palette TextField as autofocus target inside DialogFocus trap.
                     self.palette_field.read(cx).autofocus();
+                    let palette_rows = panels::build_palette_rows(
+                        &st.query,
+                        &self.prefs,
+                        &doc_snapshot,
+                        reviews.len(),
+                        &self.ui.lab,
+                        false,
+                    );
                     let card = panels::command_palette_view_scrolled(
                         &palette,
                         &self.prefs,
                         st,
+                        &palette_rows,
                         Some(&self.palette_scroll),
                         on_action.clone(),
                     );
-                    div().absolute().inset_0().child(card).child(
-                        div()
-                            .absolute()
-                            .left(relative(0.5))
-                            .ml(px(-266.0))
-                            .top(px(152.0))
-                            .w(px(470.0))
-                            .bg(palette.popover_hsla())
-                            .child(self.palette_field.clone()),
-                    )
+                    let mut layer = div().absolute().inset_0().child(card);
+                    if !self.app.is_smoke {
+                        layer = layer.child(
+                            div()
+                                .absolute()
+                                .left(relative(0.5))
+                                .ml(px(-266.0))
+                                .top(px(152.0))
+                                .w(px(470.0))
+                                .bg(palette.popover_hsla())
+                                .child(self.palette_field.clone()),
+                        );
+                    }
+                    layer
                 }
                 ActiveOverlay::Shortcuts => {
                     panels::shortcuts_card_view(&palette, &self.prefs, on_action.clone())
@@ -763,8 +698,8 @@ impl Render for AppWindow {
                                 .child(self.link_field.clone()),
                         )
                 }
-                ActiveOverlay::ContextMenu { menu, .. } => {
-                    panels::context_menu_view(&palette, &self.prefs, menu, on_action)
+                ActiveOverlay::ContextMenu { menu, selected } => {
+                    panels::context_menu_view(&palette, &self.prefs, menu, *selected, on_action)
                 }
             };
 

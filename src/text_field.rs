@@ -102,6 +102,17 @@ pub enum TextFieldEvent {
     ShiftTab,
     BackspaceEmpty,
     FocusIn,
+    Undo,
+    Redo,
+}
+
+/// Controls whether `Cmd+Z` / `Cmd+Shift+Z` pop the field's local undo stack or delegate to the
+/// enclosing owner (e.g. Overflow routing Undo/Redo through the shared document history).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UndoPolicy {
+    #[default]
+    Local,
+    DelegateToOwner,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +274,7 @@ pub struct TextField {
     drag: DragMode,
     undo: Vec<(String, Range<usize>)>,
     redo: Vec<(String, Range<usize>)>,
+    undo_policy: UndoPolicy,
     blink: CaretBlink,
     blink_task: Option<Task<()>>,
     was_focused: bool,
@@ -290,6 +302,7 @@ impl TextField {
             drag: DragMode::None,
             undo: Vec::new(),
             redo: Vec::new(),
+            undo_policy: UndoPolicy::Local,
             blink: CaretBlink::new_at(cx.background_executor().now()),
             blink_task: None,
             was_focused: false,
@@ -319,6 +332,10 @@ impl TextField {
         &self.text
     }
 
+    pub fn selection(&self) -> Range<usize> {
+        self.sel.clone()
+    }
+
     pub fn set_text_to_end(&mut self, next: impl Into<String>, cx: &mut Context<Self>) {
         self.text = next.into();
         let len = self.text.len();
@@ -335,6 +352,10 @@ impl TextField {
 
     pub fn set_multiline(&mut self, multiline: bool) {
         self.multiline = multiline;
+    }
+
+    pub fn set_undo_policy(&mut self, policy: UndoPolicy) {
+        self.undo_policy = policy;
     }
 
     pub fn set_wrap(&mut self, wrap: bool) {
@@ -785,6 +806,10 @@ impl Render for TextField {
                 }
             }))
             .on_action(cx.listener(|this, _: &Undo, _, cx| {
+                if this.undo_policy == UndoPolicy::DelegateToOwner {
+                    cx.emit(TextFieldEvent::Undo);
+                    return;
+                }
                 if let Some((txt, sel)) = this.undo.pop() {
                     this.redo.push((this.text.clone(), this.sel.clone()));
                     this.text = txt;
@@ -795,6 +820,10 @@ impl Render for TextField {
                 }
             }))
             .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                if this.undo_policy == UndoPolicy::DelegateToOwner {
+                    cx.emit(TextFieldEvent::Redo);
+                    return;
+                }
                 if let Some((txt, sel)) = this.redo.pop() {
                     this.undo.push((this.text.clone(), this.sel.clone()));
                     this.text = txt;

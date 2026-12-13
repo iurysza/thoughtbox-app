@@ -9,7 +9,10 @@ use gpui::*;
 
 use crate::control::review::{ReviewItem, Status as ReviewStatus};
 use crate::design::motion::{self, Easing};
-use crate::state::{ActiveDrawer, ActiveOverlay, FocusTarget, LabPhase, UiEffect};
+use crate::state::{
+    ActiveOverlay, FocusTarget, LabPhase, RightDrawer, UiEffect, take_overflow_selection,
+};
+use crate::ui::{AlternativesProps, DrawerVisibility, OverflowProps, ReviewProps};
 use crate::{AppWindow, ai_client, chrome, open_document_window, prefs, sound, studio};
 
 impl AppWindow {
@@ -44,19 +47,13 @@ impl AppWindow {
             FocusTarget::PaletteField
         } else if self.link_field.read(cx).focus_handle().is_focused(w) {
             FocusTarget::LinkField
-        } else if self.alt_field.read(cx).focus_handle().is_focused(w) {
-            match &self.ui.drawer {
-                ActiveDrawer::Alternatives(alt) => FocusTarget::AlternativesRow(alt.focused_row),
-                _ => FocusTarget::Editor,
+        } else if self.alternatives_panel.read(cx).is_focused(w, cx) {
+            match &self.ui.left_drawer {
+                Some(alt) => FocusTarget::AlternativesRow(alt.focused_row),
+                None => FocusTarget::Editor,
             }
-        } else if self.overflow_field.read(cx).focus_handle().is_focused(w) {
+        } else if self.overflow_panel.read(cx).is_focused(w, cx) {
             FocusTarget::OverflowField
-        } else if self.drawer_focus.contains_focused(w, cx) {
-            match &self.ui.drawer {
-                ActiveDrawer::Overflow => FocusTarget::OverflowField,
-                ActiveDrawer::Alternatives(alt) => FocusTarget::AlternativesRow(alt.focused_row),
-                ActiveDrawer::Review | ActiveDrawer::None => FocusTarget::OverlayCard,
-            }
         } else if self.editor.read(cx).is_focused(w) {
             FocusTarget::Editor
         } else {
@@ -95,74 +92,162 @@ impl AppWindow {
                             alt.focused_row = row;
                         }
                         self.sync_alt_field_text(cx);
-                        self.alt_field.update(cx, |f, cx| f.focus_end(w, cx));
+                        self.alternatives_panel
+                            .update(cx, |p, cx| p.focus_field(w, cx));
                     }
                     FocusTarget::OverflowField => {
-                        self.overflow_field.update(cx, |f, cx| f.focus_end(w, cx));
+                        self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
                     }
                 },
             }
         }
         self.sync_motion_tweens(cx);
+        self.sync_sidebar_props(cx);
     }
 
-    pub(crate) fn sync_alt_field_text(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_alt_field_text(&mut self, cx: &mut App) {
         let text = if let Some(alt) = self.ui.active_alternatives() {
             let vid = alt.vid.clone();
             let row = alt.focused_row;
-            self.editor
+            let variant = self
+                .editor
                 .read(cx)
                 .doc()
                 .groups()
                 .get(&vid)
                 .and_then(|g| g.variants.get(row))
-                .cloned()
-                .unwrap_or_default()
+                .cloned();
+            match variant {
+                Some(t) => t,
+                None => self.alternatives_panel.read(cx).draft_buffer().to_string(),
+            }
         } else {
             String::new()
         };
-        self.alt_field
-            .update(cx, |f, cx| f.set_text_to_end(text, cx));
+        self.alternatives_panel
+            .update(cx, |p, cx| p.set_field_text(text, cx));
+    }
+
+    pub(crate) fn sync_sidebar_props(&mut self, cx: &mut App) {
+        let palette = chrome::palette_from_theme(self.prefs.current_theme());
+        let is_smoke = self.app.is_smoke;
+        let (alt_props, overflow_text, para_map, apply_guards) = {
+            let ed = self.editor.read(cx);
+            let doc = ed.doc();
+            let alt_props = match &self.ui.left_drawer {
+                Some(alt) if !self.ui.read => {
+                    let group = doc.groups().get(&alt.vid);
+                    let variants = group.map(|g| g.variants.clone()).unwrap_or_default();
+                    let ai_flags = group
+                        .map(|g| (0..g.variants.len()).map(|i| g.is_ai(i)).collect())
+                        .unwrap_or_default();
+                    let active_variant = group.map_or(0, |g| g.active);
+                    let scope = group.map(|g| g.scope);
+                    AlternativesProps {
+                        visibility: DrawerVisibility::Open,
+                        is_smoke,
+                        prefs: self.prefs.clone(),
+                        palette,
+                        vid: Some(alt.vid.clone()),
+                        scope,
+                        variants,
+                        ai_flags,
+                        active_variant,
+                        focused_row: alt.focused_row,
+                        asking: alt.is_asking(),
+                        status_message: alt.status_message.clone(),
+                    }
+                }
+                _ => AlternativesProps {
+                    visibility: DrawerVisibility::Closed,
+                    is_smoke,
+                    prefs: self.prefs.clone(),
+                    palette,
+                    ..AlternativesProps::default()
+                },
+            };
+            // `web/src/features/review.ts:344`: 1-based non-blank paragraph ordinal per raw block.
+            let lines = doc.lines();
+            let mut ordinal = 0usize;
+            let para_map: Vec<usize> = lines
+                .iter()
+                .map(|l| {
+                    if l.kind != editor::LineKind::Blank {
+                        ordinal += 1;
+                    }
+                    ordinal.max(1)
+                })
+                .collect();
+            let mut apply_guards = std::collections::HashMap::new();
+            let full_text = doc.text();
+            for item in &self.cached_reviews {
+                if item.status != ReviewStatus::Open
+                    || item.kind != crate::control::review::Kind::Suggestion
+                {
+                    continue;
+                }
+                if let Some(a) = &item.anchor {
+                    if a.detached {
+                        apply_guards.insert(
+                            item.id.clone(),
+                            "Quote detached after the paragraph changed".to_string(),
+                        );
+                    } else if let Some(line) = lines.get(a.block) {
+                        if !a.quote.is_empty() && !full_text[line.range.clone()].contains(&a.quote)
+                        {
+                            apply_guards.insert(
+                                item.id.clone(),
+                                "Quote no longer matches this paragraph".to_string(),
+                            );
+                        }
+                    } else {
+                        apply_guards.insert(
+                            item.id.clone(),
+                            "Target paragraph no longer exists".to_string(),
+                        );
+                    }
+                }
+            }
+            (
+                alt_props,
+                doc.overflow().to_string(),
+                para_map,
+                apply_guards,
+            )
+        };
+        self.alternatives_panel
+            .update(cx, |p, cx| p.sync_props(alt_props, cx));
+
+        let overflow_props = OverflowProps {
+            visibility: DrawerVisibility::from_open(
+                self.ui.right_drawer == RightDrawer::Overflow && !self.ui.read,
+            ),
+            is_smoke,
+            prefs: self.prefs.clone(),
+            palette,
+            text: overflow_text,
+        };
+        self.overflow_panel
+            .update(cx, |p, cx| p.sync_props(overflow_props, cx));
+
+        let review_props = ReviewProps {
+            visibility: DrawerVisibility::from_open(
+                self.ui.right_drawer == RightDrawer::Review && !self.ui.read,
+            ),
+            is_smoke,
+            prefs: self.prefs.clone(),
+            palette,
+            reviews: self.cached_reviews.clone(),
+            active_id: self.cached_active_review.clone(),
+            para_map,
+            apply_guards,
+        };
+        self.review_panel
+            .update(cx, |p, cx| p.sync_props(review_props, cx));
     }
 
     pub(crate) fn sync_motion_tweens(&mut self, cx: &App) {
         let now = cx.background_executor().now();
-        let (p, o, r) = match self.ui.drawer {
-            ActiveDrawer::None => (0.0, 0.0, 0.0),
-            ActiveDrawer::Alternatives(_) => (1.0, 0.0, 0.0),
-            ActiveDrawer::Overflow => (0.0, 1.0, 0.0),
-            ActiveDrawer::Review => (0.0, 0.0, 1.0),
-        };
-        self.panel_anim.animate_to_at(
-            p,
-            if p > 0.5 {
-                motion::DRAWER_IN
-            } else {
-                motion::DRAWER_OUT
-            },
-            Easing::Drawer,
-            now,
-        );
-        self.overflow_anim.animate_to_at(
-            o,
-            if o > 0.5 {
-                motion::DRAWER_IN
-            } else {
-                motion::DRAWER_OUT
-            },
-            Easing::Drawer,
-            now,
-        );
-        self.review_anim.animate_to_at(
-            r,
-            if r > 0.5 {
-                motion::DRAWER_IN
-            } else {
-                motion::DRAWER_OUT
-            },
-            Easing::Drawer,
-            now,
-        );
 
         let kind = self.ui.overlay.kind_name();
         if kind != self.last_overlay_kind {
@@ -225,6 +310,7 @@ impl AppWindow {
             });
         }
         self.style_fields(cx);
+        self.sync_sidebar_props(cx);
     }
 
     pub(crate) fn style_fields(&mut self, cx: &mut Context<Self>) {
@@ -245,26 +331,6 @@ impl AppWindow {
                 &palette,
                 chrome::MONO_FONT,
                 12.5 * scale,
-                20.0 * scale,
-                palette.text_hsla(),
-                palette.dim_text_hsla(),
-            );
-        });
-        self.alt_field.update(cx, |f, _| {
-            f.apply_palette(
-                &palette,
-                chrome::MONO_FONT,
-                13.0 * scale,
-                20.0 * scale,
-                palette.text_hsla(),
-                palette.dim_text_hsla(),
-            );
-        });
-        self.overflow_field.update(cx, |f, _| {
-            f.apply_palette(
-                &palette,
-                chrome::MONO_FONT,
-                13.0 * scale,
                 20.0 * scale,
                 palette.text_hsla(),
                 palette.dim_text_hsla(),
@@ -291,9 +357,9 @@ impl AppWindow {
             win.set_editor(doc.clone());
             win.ui.read = self.ui.read;
             win.ui.alternates = self.ui.alternates_on;
-            win.ui.panel = matches!(self.ui.drawer, ActiveDrawer::Alternatives(_));
-            win.ui.overflow = matches!(self.ui.drawer, ActiveDrawer::Overflow);
-            win.ui.review = matches!(self.ui.drawer, ActiveDrawer::Review);
+            win.ui.panel = self.ui.left_drawer.is_some();
+            win.ui.overflow = self.ui.right_drawer == RightDrawer::Overflow;
+            win.ui.review = self.ui.right_drawer == RightDrawer::Review;
             win.ui.lab = self.ui.lab.is_open();
             win.ui.source = matches!(self.ui.overlay, ActiveOverlay::Source(_));
             win.ui.vim = doc.vim_mode() != VimMode::Off;
@@ -309,10 +375,12 @@ impl AppWindow {
                 .map(|win| (win.ui.review, win.reviews.clone(), win.active_id.clone()))
         });
         if let Some((want_review, reviews, active)) = pulled {
-            if want_review && !matches!(self.ui.drawer, ActiveDrawer::Review) {
+            let mut changed = reviews != self.cached_reviews || active != self.cached_active_review;
+            if want_review && self.ui.right_drawer != RightDrawer::Review {
                 self.ui.read = false;
-                self.ui.drawer = ActiveDrawer::Review;
+                self.ui.right_drawer = RightDrawer::Review;
                 self.sync_motion_tweens(cx);
+                changed = true;
             }
             self.editor.update(cx, |ed, _| {
                 if reviews != ed.doc().reviews() {
@@ -321,6 +389,9 @@ impl AppWindow {
             });
             self.cached_reviews = reviews.clone();
             self.cached_active_review = active.clone();
+            if changed {
+                self.sync_sidebar_props(cx);
+            }
             return (reviews, active);
         }
         (
@@ -331,6 +402,7 @@ impl AppWindow {
 
     pub(crate) fn after_edit(&mut self, cx: &mut Context<Self>) {
         let _ = self.pull_workspace_reviews(cx);
+        self.sync_sidebar_props(cx);
         let encoded = self.editor.read(cx).doc().encode();
         if let Some(storage) = &mut self.storage
             && let Err(err) = storage.draft(&encoded)
@@ -572,94 +644,183 @@ impl AppWindow {
     }
 
     pub(crate) fn add_ai_alternatives(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let (text, sel) = self.editor.read_with(cx, |ed, _| {
-            (ed.doc().text().to_string(), ed.doc().selection())
+        let (text, sel, target_phrase) = self.editor.read_with(cx, |ed, _| {
+            let doc = ed.doc();
+            let text = doc.text().to_string();
+            let sel = doc.selection();
+            let phrase = self
+                .ui
+                .active_alternatives()
+                .and_then(|a| doc.groups().get(&a.vid))
+                .and_then(|g| g.variants.get(g.active).cloned())
+                .or_else(|| doc.target().map(|t| t.text))
+                .unwrap_or_else(|| text[sel.clone()].to_string());
+            (text, sel, phrase)
         });
-        let client = self.ai_client();
-        let alts = match client.alternatives(&text, sel.clone()) {
-            Ok(res) => res.suggestions,
-            Err(_) => studio::scoped_suggestions(&text, "alternatives", sel),
-        };
-        if alts.is_empty() {
-            self.alts_state.status_message = Some("No AI alternatives for selection".into());
-            self.message = "No AI alternatives for selection".into();
+        if self.app.effects.intercept_ai_request(&target_phrase) {
+            // In hermetic windows the outside request is recorded and the panel remains in
+            // `AltPanelPhase::AskingAi` until a synthetic suggestion is delivered.
+            self.sync_sidebar_props(cx);
+            cx.notify();
             return;
         }
-        let created = self.editor.update(cx, |ed, cx| {
-            let id = ed.doc_mut().create_group()?;
-            for sug in alts {
-                ed.doc_mut()
-                    .add_variant_with(&id, &sug.replacement, true, false);
+        let client = self.ai_client();
+        let existing_vid = self.ui.active_alternatives().map(|a| a.vid.clone());
+        // Keep asking glyphs alive immediately and run the AI request off the UI thread.
+        self.sync_sidebar_props(cx);
+        cx.notify();
+        let bg_task = cx.background_executor().spawn(async move {
+            match client.alternatives(&text, sel.clone()) {
+                Ok(res) => res.suggestions,
+                Err(_) => studio::scoped_suggestions(&text, "alternatives", sel),
             }
-            cx.notify();
-            Some(id)
         });
-        if let Some(vid) = created {
-            let fx = self.ui.open_alternatives(vid, false);
-            self.apply_effects(fx, w, cx);
-            self.alts_state.status_message = None;
-            self.app
-                .effects
-                .play_tick(self.prefs.sound, &self.sound, sound::Tone::High);
-            self.after_edit(cx);
+        cx.spawn_in(w, async move |this, cx| {
+            let alts = bg_task.await;
+            if let Err(err) = this.update_in(cx, |win, w, cx| {
+                if alts.is_empty() {
+                    if let Some(alt) = win.ui.active_alternatives_mut() {
+                        alt.finish_asking(Some("No AI alternatives for selection".into()));
+                    }
+                    win.message = "No AI alternatives for selection".into();
+                    win.sync_sidebar_props(cx);
+                    cx.notify();
+                    return;
+                }
+                let target_vid = win.editor.update(cx, |ed, cx| {
+                    let id = existing_vid.or_else(|| ed.doc_mut().create_group())?;
+                    for sug in alts {
+                        ed.doc_mut()
+                            .add_variant_with(&id, &sug.replacement, true, false);
+                    }
+                    ed.sync_list_len();
+                    cx.notify();
+                    Some(id)
+                });
+                if let Some(vid) = target_vid {
+                    if win.ui.left_drawer.is_none() {
+                        let fx = win.ui.open_alternatives(vid, false);
+                        win.apply_effects(fx, w, cx);
+                    }
+                    if let Some(alt) = win.ui.active_alternatives_mut() {
+                        alt.finish_asking(None);
+                    }
+                    win.sync_sidebar_props(cx);
+                    win.app
+                        .effects
+                        .play_tick(win.prefs.sound, &win.sound, sound::Tone::High);
+                    win.after_edit(cx);
+                }
+                cx.notify();
+            }) {
+                eprintln!("thoughtbox: async AI alternatives window closed: {err}");
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn deliver_ai_suggestion_text(&mut self, text: &str, cx: &mut App) {
+        let Some(vid) = self.ui.active_alternatives().map(|a| a.vid.clone()) else {
+            return;
+        };
+        let next_draft_row = self.editor.update(cx, |ed, cx| {
+            ed.doc_mut().add_variant_with(&vid, text, true, false);
+            ed.sync_list_len();
+            cx.notify();
+            ed.doc().groups().get(&vid).map_or(0, |g| g.variants.len())
+        });
+        if let Some(alt) = self.ui.active_alternatives_mut() {
+            alt.finish_asking(None);
+            alt.focused_row = next_draft_row;
         }
+        self.sync_alt_field_text(cx);
+        self.sync_sidebar_props(cx);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn seed_review_items(
+        &mut self,
+        items: Vec<crate::app::test_support::SeedReview>,
+        cx: &mut App,
+    ) {
+        if let Ok(mut ws) = self.app.workspace.lock() {
+            for item in items {
+                let mut params = serde_json::Map::new();
+                params.insert("body".into(), serde_json::json!(item.body));
+                if let Some(author) = item.author {
+                    params.insert("author".into(), serde_json::json!(author));
+                }
+                let (method, params) = if let Some(quote) = item.quote {
+                    params.insert("quote".into(), serde_json::json!(quote));
+                    if let Some(replace) = item.replace {
+                        params.insert("replace".into(), serde_json::json!(replace));
+                        ("review.suggest", params)
+                    } else {
+                        ("review.comment", params)
+                    }
+                } else {
+                    ("review.note", params)
+                };
+                if let Err(err) = ws.handle(method, &params) {
+                    eprintln!("thoughtbox: seed_review_items {method} failed: {err:?}");
+                }
+            }
+            if let Some(win) = ws.window(&self.window_id) {
+                self.cached_reviews = win.reviews.clone();
+                self.cached_active_review = win.active_id.clone();
+            }
+        }
+        let reviews = self.cached_reviews.clone();
+        self.editor.update(cx, |ed, cx| {
+            ed.doc_mut().set_reviews(reviews);
+            cx.notify();
+        });
+        self.sync_sidebar_props(cx);
     }
 
     pub(crate) fn stash_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let stashed = self.editor.update(cx, |ed, cx| {
-            let Some(cut) = ed.doc_mut().cut() else {
-                return false;
-            };
-            let trimmed = cut.trim();
-            if trimmed.is_empty() {
-                return false;
+            let ok = ed.doc_mut().stash_selection();
+            if ok {
+                ed.sync_list_len();
+                cx.notify();
             }
-            let existing = ed.doc().overflow().trim();
-            let next = if existing.is_empty() {
-                trimmed.to_string()
-            } else {
-                format!("{trimmed}\n\n{existing}")
-            };
-            ed.doc_mut().set_overflow(next);
-            ed.sync_list_len();
-            cx.notify();
-            true
+            ok
         });
         if stashed {
-            if !matches!(self.ui.drawer, ActiveDrawer::Overflow) {
-                let fx = self.ui.toggle_overflow();
+            if self.ui.right_drawer != RightDrawer::Overflow {
+                let cur_focus = self.current_focus_target(w, cx);
+                let fx = self.ui.toggle_overflow(cur_focus);
                 self.apply_effects(fx, w, cx);
             }
+            self.sync_sidebar_props(cx);
             self.after_edit(cx);
         }
     }
 
-    pub(crate) fn use_overflow_chunk(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn use_overflow_selection(
+        &mut self,
+        range: Range<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let used = self.editor.update(cx, |ed, cx| {
-            let chunks: Vec<String> = ed
-                .doc()
-                .overflow()
-                .split("\n\n")
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty())
-                .collect();
-            let Some(chosen) = chunks.get(index).cloned() else {
+            let Some((taken, remaining)) = take_overflow_selection(ed.doc().overflow(), range)
+            else {
                 return false;
             };
-            let remaining: Vec<String> = chunks
-                .into_iter()
-                .enumerate()
-                .filter_map(|(i, c)| (i != index).then_some(c))
-                .collect();
-            ed.doc_mut().set_overflow(remaining.join("\n\n"));
-            ed.doc_mut().insert(&chosen);
-            ed.sync_list_len();
-            ed.reveal_caret();
-            cx.notify();
-            true
+            let ok = ed.doc_mut().apply_overflow_use(&taken, remaining);
+            if ok {
+                ed.sync_list_len();
+                ed.reveal_caret();
+                cx.notify();
+            }
+            ok
         });
         if used {
-            self.selected_overflow = None;
+            self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+            self.sync_sidebar_props(cx);
             self.after_edit(cx);
         }
     }
@@ -699,8 +860,16 @@ impl AppWindow {
                             item.status = ReviewStatus::Applied;
                         }
                     }
+                    if win.active_id.as_deref() == Some(rid.as_str()) {
+                        win.active_id = win
+                            .reviews
+                            .iter()
+                            .find(|r| r.status == ReviewStatus::Open)
+                            .map(|r| r.id.clone());
+                    }
                 }
                 self.after_edit(cx);
+                self.sync_sidebar_props(cx);
             }
         }
     }
@@ -714,8 +883,16 @@ impl AppWindow {
                     item.status = ReviewStatus::Resolved;
                 }
             }
+            if win.active_id.as_deref() == Some(id) {
+                win.active_id = win
+                    .reviews
+                    .iter()
+                    .find(|r| r.status == ReviewStatus::Open)
+                    .map(|r| r.id.clone());
+            }
         }
         self.after_edit(cx);
+        self.sync_sidebar_props(cx);
     }
 
     pub(crate) fn delete_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -752,8 +929,10 @@ impl AppWindow {
             });
         }
         self.ui.read = false;
-        self.ui.drawer = ActiveDrawer::Review;
+        self.ui.right_drawer = RightDrawer::Review;
+        self.cached_active_review = Some(id.to_string());
         self.sync_motion_tweens(cx);
+        self.sync_sidebar_props(cx);
         self.sync_workspace(cx);
     }
 }

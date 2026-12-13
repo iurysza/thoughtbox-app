@@ -45,3 +45,7 @@ workspace = true
 [[test]]
 name = "ui_interactions"
 required-features = ["test-support"]
+
+[[test]]
+name = "slice2_sidebars"
+required-features = ["test-support"]
