@@ -638,6 +638,7 @@ struct LaunchOptions {
     vim: Option<String>,
     lab_mode: Option<String>,
     lab_scan: bool,
+    scan_style: Option<prefs::ScanStyle>,
     lab_walk: bool,
     no_caret: bool,
     sample_reviews: bool,
@@ -666,6 +667,7 @@ impl Default for LaunchOptions {
             vim: None,
             lab_mode: None,
             lab_scan: false,
+            scan_style: None,
             lab_walk: false,
             no_caret: false,
             sample_reviews: false,
@@ -753,6 +755,14 @@ fn parse_args() -> LaunchOptions {
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
             "--scan" => opts.lab_scan = true,
+            "--scan-style" => {
+                let raw = next_arg(&mut args, "--scan-style");
+                let Some(style) = prefs::ScanStyle::parse(&raw) else {
+                    eprintln!("Invalid --scan-style (expected beam, liquid, or prism): {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.scan_style = Some(style);
+            }
             "--walk" => opts.lab_walk = true,
             "--no-caret" => opts.no_caret = true,
             "--sample-reviews" => opts.sample_reviews = true,
@@ -828,6 +838,9 @@ pub fn run_cli() {
     }
     if opts.translucent {
         loaded_prefs.translucent = true;
+    }
+    if let Some(style) = opts.scan_style {
+        loaded_prefs.scan_style = style;
     }
     if opts.vim.is_some() {
         loaded_prefs.vim_mode = true;

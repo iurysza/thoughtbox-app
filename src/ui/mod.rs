@@ -67,3 +67,28 @@ pub(crate) fn sidebar_global_command(
     }
     Some(cmd.to_string())
 }
+
+/// Frosted-glass backdrop blur radius (`web/styles/review.css:29-30`, `panels.css:27-28`).
+const PANEL_BLUR_PX: f32 = 24.0;
+const PANEL_SATURATION: f32 = 1.25;
+
+/// Paints a full-bleed native Metal frosted-glass backdrop (`blur(24px) saturate(1.25)`)
+/// behind an open sidebar drawer.
+pub(crate) fn frosted_panel_backdrop(tint: gpui::Hsla) -> gpui::AnyElement {
+    use gpui::{Corners, IntoElement, Styled, canvas, px};
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            w.paint_backdrop_blur(
+                bounds,
+                Corners::default(),
+                px(PANEL_BLUR_PX),
+                PANEL_SATURATION,
+                tint,
+            );
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}

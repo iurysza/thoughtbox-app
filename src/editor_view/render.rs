@@ -15,53 +15,42 @@ use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::control::review::Status as ReviewStatus;
 use crate::prefs;
 
-/// Paints the scan band at `beam_y` in the look the writer picked (`fx/scan-shader.ts`):
-/// `beam` is a tight bright line, `liquid` a soft wide wash with a slow wobble, `prism` three
-/// offset bands. Alpha scales with strength.
-fn paint_scan_beam(
+/// Paints the native Metal Lab scan optical shader (`web/src/fx/scan-shader.ts:152-320`):
+/// `beam` (0) refracts through a cylindrical glass rod, `liquid` (1) applies 2D water-glass
+/// waves + bokeh blur, `prism` (2) splits RGB channels with a travelling specular glint.
+#[allow(clippy::too_many_arguments)]
+fn paint_scan_shader(
     x: f32,
     width: f32,
+    viewport_width: f32,
     beam_y: f32,
-    lab_hex: u32,
+    palette: &ThemePalette,
     look: &ScanLook,
-    phase: f32,
+    time: f32,
+    translucent: bool,
     w: &mut Window,
 ) {
-    let k = look.strength.scale();
-    let band = |h: f32, alpha: f32, dy: f32, w: &mut Window| {
-        w.paint_quad(fill(
-            Bounds::new(
-                point(px(x), px(beam_y + dy - h * 0.5)),
-                size(px(width), px(h)),
-            ),
-            hsla_hex_alpha(lab_hex, (alpha * k).min(1.0)),
-        ));
-    };
-    match look.style {
-        prefs::ScanStyle::Beam => {
-            for &(h, a) in &[
-                (34.0, 0.06),
-                (22.0, 0.12),
-                (12.0, 0.22),
-                (6.0, 0.40),
-                (2.0, 0.88),
-            ] {
-                band(h, a, 0.0, w);
-            }
-        }
-        prefs::ScanStyle::Liquid => {
-            let wobble = (phase * std::f32::consts::TAU).sin() * 4.0;
-            for &(h, a) in &[(90.0, 0.05), (60.0, 0.08), (36.0, 0.12), (18.0, 0.18)] {
-                band(h, a, wobble, w);
-            }
-        }
-        prefs::ScanStyle::Prism => {
-            for &(dy, a) in &[(-8.0, 0.30), (0.0, 0.70), (8.0, 0.30)] {
-                band(14.0, a * 0.35, dy, w);
-                band(2.0, a, dy, w);
-            }
-        }
-    }
+    const SCAN_EDGE_MARGIN: f32 = 24.0;
+    let strip_half = look.strength.strip_half();
+    let scan_left = (x - SCAN_EDGE_MARGIN).max(0.0);
+    let scan_right = (x + width + SCAN_EDGE_MARGIN).min(viewport_width);
+    let scan_w = (scan_right - scan_left).max(2.0);
+    let bounds = Bounds::new(
+        point(px(scan_left), px(beam_y - strip_half)),
+        size(px(scan_w), px(strip_half * 2.0)),
+    );
+    w.paint_scan_shader(
+        bounds,
+        px(beam_y),
+        px(strip_half),
+        time,
+        look.style.shader_index(),
+        look.strength.scale(),
+        chrome::rgb_f32(palette.lab),
+        chrome::rgb_f32(palette.accent),
+        !palette.dark,
+        translucent,
+    );
 }
 
 fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
@@ -1076,9 +1065,8 @@ impl Render for EditorView {
                         if let Some(look) = lab_scan_started {
                             let elapsed = now.saturating_duration_since(look.started).as_secs_f32();
                             let height = f32::from(b.size.height);
-                            let phase = elapsed / crate::lab::sweep_secs(look.speed, height);
-                            let beam_y = if is_smoke {
-                                f32::from(b.origin.y + b.size.height * 0.52)
+                            let (beam_y, time) = if is_smoke {
+                                (f32::from(b.origin.y + b.size.height * 0.52), 0.88)
                             } else {
                                 let progress =
                                     crate::lab::sweep_progress(look.speed, height, elapsed);
@@ -1086,9 +1074,19 @@ impl Render for EditorView {
                                 let span = (f32::from(b.size.height)
                                     - metrics::SCROLL_FADE_END_PX * 2.0)
                                     .max(80.0);
-                                top + span * progress
+                                (top + span * progress, elapsed)
                             };
-                            paint_scan_beam(col_left, col_w, beam_y, palette.lab, &look, phase, w);
+                            paint_scan_shader(
+                                col_left,
+                                col_w,
+                                vw_total,
+                                beam_y,
+                                &palette,
+                                &look,
+                                time,
+                                translucent,
+                                w,
+                            );
                         }
                         if !translucent {
                             paint_scroll_fade(b, palette.bg, w);

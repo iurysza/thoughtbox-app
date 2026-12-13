@@ -22,6 +22,27 @@ pub enum ScanStyle {
     Prism,
 }
 
+impl ScanStyle {
+    /// Shader uniform index matching `web/src/fx/scan-shader.ts:32`.
+    pub const fn shader_index(self) -> u32 {
+        match self {
+            Self::Beam => 0,
+            Self::Liquid => 1,
+            Self::Prism => 2,
+        }
+    }
+
+    /// Parses a CLI scan style name (`beam`, `liquid` / `aurora`, `prism`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "beam" => Some(Self::Beam),
+            "liquid" | "aurora" => Some(Self::Liquid),
+            "prism" => Some(Self::Prism),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScanGlow {
@@ -40,6 +61,15 @@ impl ScanGlow {
             Self::Subtle => 0.45,
             Self::Default => 1.0,
             Self::Vivid => 1.55,
+        }
+    }
+
+    /// Half-height (logical px) of the scan strip matching `SCAN_STRIP_HALF` in `scan-shader.ts:22`.
+    pub const fn strip_half(self) -> f32 {
+        match self {
+            Self::Subtle => 28.0,
+            Self::Default => 42.0,
+            Self::Vivid => 56.0,
         }
     }
 }

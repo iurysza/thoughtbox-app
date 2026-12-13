@@ -179,6 +179,17 @@ pub fn palette_from_theme(t: &crate::prefs::Theme) -> ThemePalette {
     }
 }
 
+pub const PANEL_GLASS_ALPHA: f32 = 0.84;
+
+/// Converts a 24-bit `0xRRGGBB` color to normalized `[r, g, b]` in `0.0..=1.0`.
+pub fn rgb_f32(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xff) as f32 / 255.0,
+        ((hex >> 8) & 0xff) as f32 / 255.0,
+        (hex & 0xff) as f32 / 255.0,
+    ]
+}
+
 /// Converts a 24-bit `0xRRGGBB` color to opaque GPUI `Hsla`.
 pub fn hsla_hex(hex: u32) -> Hsla {
     rgb(hex).into()
@@ -253,12 +264,16 @@ impl ThemePalette {
         hsla_hex(self.accent)
     }
 
-    /// Opaque drawer surface for the Alternatives / Overflow / Review sidebars. The web app
-    /// used `--panel-glass` + `backdrop-filter: blur`; GPUI has no backdrop blur, so a 0.84
-    /// alpha panel let page text bleed through. Drawers sit on the solid panel colour instead
-    /// (a translucent window still shows through the window ground, never the page text).
-    pub fn panel_drawer_hsla(&self) -> Hsla {
-        hsla_hex(self.panel)
+    /// Frosted-glass tint for the Alternatives / Overflow / Review sidebars (`--panel-glass`).
+    /// Paired with native Metal `paint_backdrop_blur` (`blur(24px) saturate(1.25)`), keeping
+    /// sidebar text crisp and legible whether window translucency is ON or OFF.
+    pub fn panel_glass_hsla(&self, translucent: bool, strength: f32) -> Hsla {
+        let alpha = if translucent {
+            self.translucent_ground_alpha(strength).clamp(0.72, 0.86)
+        } else {
+            PANEL_GLASS_ALPHA
+        };
+        hsla_hex_alpha(self.panel, alpha)
     }
 
     pub fn popover_hsla(&self) -> Hsla {

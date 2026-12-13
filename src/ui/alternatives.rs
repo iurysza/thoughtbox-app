@@ -845,8 +845,10 @@ impl Render for AlternativesPanel {
                 .child(hint_text),
         );
 
-        // Opaque drawer surface: no backdrop blur in GPUI, so glass let page text bleed through.
-        let panel_bg = palette.panel_drawer_hsla();
+        let panel_glass = palette.panel_glass_hsla(
+            self.props.prefs.translucent,
+            self.props.prefs.translucent_strength,
+        );
 
         let drawer = dialog::surface(
             div()
@@ -855,14 +857,19 @@ impl Render for AlternativesPanel {
                 .top_0()
                 .bottom_0()
                 .w(px(width))
-                .bg(panel_bg)
-                .border_r_1()
-                .border_color(palette.edge_hsla())
-                .flex()
-                .flex_col()
-                .child(tabs)
-                .child(rows_wrap)
-                .child(hint),
+                .child(super::frosted_panel_backdrop(panel_glass))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .border_r_1()
+                        .border_color(palette.edge_hsla())
+                        .flex()
+                        .flex_col()
+                        .child(tabs)
+                        .child(rows_wrap)
+                        .child(hint),
+                ),
         )
         .track_focus(&self.focus)
         .key_context("AlternativesDrawer")

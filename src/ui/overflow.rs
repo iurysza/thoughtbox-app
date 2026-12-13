@@ -270,8 +270,10 @@ impl Render for OverflowPanel {
         let vh = f32::from(w.viewport_size().height);
         let top_offset = (vh * 0.18 + 0.4).max(72.0);
 
-        // Opaque drawer surface: no backdrop blur in GPUI, so glass let page text bleed through.
-        let panel_bg = palette.panel_drawer_hsla();
+        let panel_glass = palette.panel_glass_hsla(
+            self.props.prefs.translucent,
+            self.props.prefs.translucent_strength,
+        );
 
         let title = div()
             .pt(px(top_offset))
@@ -344,14 +346,19 @@ impl Render for OverflowPanel {
             .top_0()
             .bottom_0()
             .w(px(width))
-            .bg(panel_bg)
-            .border_l_1()
-            .border_color(palette.edge_hsla())
-            .flex()
-            .flex_col()
-            .child(title)
-            .child(body)
-            .child(hint);
+            .child(super::frosted_panel_backdrop(panel_glass))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .border_l_1()
+                    .border_color(palette.edge_hsla())
+                    .flex()
+                    .flex_col()
+                    .child(title)
+                    .child(body)
+                    .child(hint),
+            );
 
         dialog::surface(div().relative().size_full().child(inner))
             .track_focus(&self.focus)
