@@ -139,20 +139,23 @@ impl Render for AppWindow {
         self.settle_lab_reveal(w, cx);
         self.expire_message(now, cx);
 
-        let doc_snapshot = self.editor.read(cx).doc().clone();
         let review_open_count = reviews
             .iter()
             .filter(|r| r.status == ReviewStatus::Open)
             .count();
-        let (words, chars, selection_active) = chrome::count_document_and_selection(&doc_snapshot);
-        let vim_mode = match doc_snapshot.vim_mode() {
-            VimMode::Off => None,
-            VimMode::Insert => Some(VimModeLabel::Insert),
-            VimMode::Normal => Some(VimModeLabel::Normal),
-            VimMode::Visual => Some(VimModeLabel::Visual),
-            VimMode::VisualLine => Some(VimModeLabel::VisualLine),
+        let (words, chars, selection_active, vim_mode, vim_pending) = {
+            let ed = self.editor.read(cx);
+            let doc = ed.doc();
+            let (words, chars, selection_active) = self.word_count_cache.count(doc);
+            let vim_mode = match doc.vim_mode() {
+                VimMode::Off => None,
+                VimMode::Insert => Some(VimModeLabel::Insert),
+                VimMode::Normal => Some(VimModeLabel::Normal),
+                VimMode::Visual => Some(VimModeLabel::Visual),
+                VimMode::VisualLine => Some(VimModeLabel::VisualLine),
+            };
+            (words, chars, selection_active, vim_mode, doc.vim_pending())
         };
-        let vim_pending = doc_snapshot.vim_pending();
         let share_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let chrome_state = ChromeState {
             dark: palette.dark,
@@ -716,7 +719,7 @@ impl Render for AppWindow {
             .child(self.lab_card_view.clone())
             .child(self.lab_menu_view.clone());
 
-        if let Some(layer) = self.render_overlay(&palette, &doc_snapshot, &on_action, cx) {
+        if let Some(layer) = self.render_overlay(&palette, &on_action, cx) {
             root = root.child(layer);
         }
 
@@ -854,7 +857,6 @@ impl AppWindow {
     fn render_overlay(
         &mut self,
         palette: &chrome::ThemePalette,
-        doc: &editor::Editor,
         on_action: &PanelCallback,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -959,12 +961,13 @@ impl AppWindow {
                 self.lab_guide_view.clone().into_any_element()
             }
             ActiveOverlay::Source(st) => {
+                let doc = self.editor.read(cx).doc().clone_without_history();
                 self.export_view.update(cx, |view, cx| {
                     frame(&mut view.frame);
                     view.props = Some(ExportProps {
                         palette,
                         prefs,
-                        doc: doc.clone(),
+                        doc,
                         state: st.clone(),
                         on_action,
                     });
@@ -988,17 +991,19 @@ impl AppWindow {
                 self.share_view.clone().into_any_element()
             }
             ActiveOverlay::Link(st) => {
-                let ed = self.editor.read(cx);
-                let anchor = doc
-                    .link_target()
-                    .and_then(|(range, _)| ed.text_bounds(range))
-                    .unwrap_or_else(|| {
-                        Bounds::new(
-                            ed.caret_window_position()
-                                .unwrap_or(point(px(st.x), px(st.y))),
-                            size(px(1.0), px(prefs.line_height())),
-                        )
-                    });
+                let anchor = {
+                    let ed = self.editor.read(cx);
+                    ed.doc()
+                        .link_target()
+                        .and_then(|(range, _)| ed.text_bounds(range))
+                        .unwrap_or_else(|| {
+                            Bounds::new(
+                                ed.caret_window_position()
+                                    .unwrap_or(point(px(st.x), px(st.y))),
+                                size(px(1.0), px(prefs.line_height())),
+                            )
+                        })
+                };
                 self.link_view.update(cx, |view, cx| {
                     frame(&mut view.frame);
                     view.props = Some(LinkProps {

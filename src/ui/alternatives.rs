@@ -287,12 +287,17 @@ impl AlternativesPanel {
     pub fn sync_props(&mut self, next: AlternativesProps, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let instant = next.is_smoke;
+        let open = next.visibility.is_visible();
+        let was_open = self.prev_visibility.is_visible();
         let target_w = next.prefs.sidebar_width;
         if (target_w - self.props.prefs.sidebar_width).abs() > 0.5 {
-            self.width_anim
-                .transition(target_w, DRAWER_WIDTH, Easing::Drawer, instant, now);
+            if was_open && open {
+                self.width_anim
+                    .transition(target_w, DRAWER_WIDTH, Easing::Drawer, instant, now);
+            } else {
+                self.width_anim.set_settled_at(target_w, now);
+            }
         }
-        let open = next.visibility.is_visible();
         if next.visibility != self.prev_visibility {
             self.prev_visibility = next.visibility;
             let dur = if open { DRAWER_IN } else { DRAWER_OUT };

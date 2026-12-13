@@ -532,28 +532,73 @@ fn flee_to(
     best
 }
 
+/// Zero-allocation whole-document `(words, chars)` scan directly over block runs.
+/// Handles words split across multiple styled runs identically to `b.text().split_whitespace()`.
+pub fn count_blocks_zero_alloc(blocks: &[editor::Block]) -> (usize, usize) {
+    let mut words = 0usize;
+    let mut chars = 0usize;
+    for block in blocks {
+        let mut in_word = false;
+        for run in &block.runs {
+            for ch in run.text.chars() {
+                if ch != '\n' {
+                    chars += 1;
+                }
+                if ch.is_whitespace() {
+                    in_word = false;
+                } else if !in_word {
+                    words += 1;
+                    in_word = true;
+                }
+            }
+        }
+    }
+    (words, chars)
+}
+
 /// Counts `(words, chars, selection_active)` matching `web/src/features/readmode.ts:22-52`.
 /// Selection character count excludes newline characters (`\n`).
 pub fn count_document_and_selection(doc: &editor::Editor) -> (usize, usize, bool) {
     let sel = doc.selection();
-    let selection_active = !sel.is_empty();
-    if selection_active {
+    if !sel.is_empty() {
         let slice = &doc.text()[sel];
         let words = slice.split_whitespace().count();
         let chars = slice.chars().filter(|&c| c != '\n').count();
         (words, chars, true)
     } else {
-        let words: usize = doc
-            .blocks()
-            .iter()
-            .map(|b| b.text().split_whitespace().count())
-            .sum();
-        let chars: usize = doc
-            .blocks()
-            .iter()
-            .map(|b| b.text().chars().filter(|&c| c != '\n').count())
-            .sum();
+        let (words, chars) = count_blocks_zero_alloc(doc.blocks());
         (words, chars, false)
+    }
+}
+
+/// Per-document-revision cache for whole-document `(words, chars)` counts.
+///
+/// Caret moves, scrolling, hover, and animations reuse the cached whole-document counts in O(1);
+/// non-empty selections count only the selected slice without invalidating the document cache.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WordCountCache {
+    rev: Option<(u64, u64)>,
+    words: usize,
+    chars: usize,
+}
+
+impl WordCountCache {
+    pub fn count(&mut self, doc: &editor::Editor) -> (usize, usize, bool) {
+        let sel = doc.selection();
+        if !sel.is_empty() {
+            let slice = &doc.text()[sel];
+            let words = slice.split_whitespace().count();
+            let chars = slice.chars().filter(|&c| c != '\n').count();
+            return (words, chars, true);
+        }
+        let key = (doc.doc_id(), doc.text_rev());
+        if self.rev != Some(key) {
+            let (words, chars) = count_blocks_zero_alloc(doc.blocks());
+            self.rev = Some(key);
+            self.words = words;
+            self.chars = chars;
+        }
+        (self.words, self.chars, false)
     }
 }
 
@@ -889,5 +934,74 @@ mod tests {
             LinkedInEvent::Fled
         );
         assert!(!li_rm.is_animating(t0));
+    }
+
+    fn reference_count(doc: &editor::Editor) -> (usize, usize, bool) {
+        let sel = doc.selection();
+        if !sel.is_empty() {
+            let slice = &doc.text()[sel];
+            let words = slice.split_whitespace().count();
+            let chars = slice.chars().filter(|&c| c != '\n').count();
+            (words, chars, true)
+        } else {
+            let words: usize = doc
+                .blocks()
+                .iter()
+                .map(|b| b.text().split_whitespace().count())
+                .sum();
+            let chars: usize = doc
+                .blocks()
+                .iter()
+                .map(|b| b.text().chars().filter(|&c| c != '\n').count())
+                .sum();
+            (words, chars, false)
+        }
+    }
+
+    #[test]
+    fn word_count_cache_matches_reference_across_split_runs_edits_and_selections() {
+        let mut cache = WordCountCache::default();
+        let mut doc = editor::Editor::new(String::new());
+        assert_eq!(cache.count(&doc), (0, 0, false));
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        assert_eq!(cache.count(&doc), count_document_and_selection(&doc));
+
+        // Multi-paragraph text with a word split mid-word across styled runs ("hel" + bold "lo").
+        doc = editor::Editor::new("hello world\nsecond   line — café\n\nlast".into());
+        doc.select(3..5);
+        assert!(doc.toggle_bold());
+        doc.select(0..0);
+        let expected = reference_count(&doc);
+        assert_eq!(expected, (7, 35, false));
+        assert_eq!(cache.count(&doc), expected);
+        assert_eq!(count_document_and_selection(&doc), expected);
+
+        // Moving caret without editing hits cache and still matches.
+        doc.select(5..5);
+        assert_eq!(cache.count(&doc), expected);
+
+        // Multi-line selection excludes '\n' from char count and does not corrupt doc cache.
+        doc.select(6..18);
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        assert_eq!(cache.count(&doc), count_document_and_selection(&doc));
+
+        // Collapsing selection returns exact whole-document count.
+        doc.select(0..0);
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+
+        // Edits, enter, backspace, undo, and redo all invalidate cache via text_rev.
+        doc.set_time_ms(1_000);
+        doc.insert("prefix ");
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        doc.set_time_ms(2_000);
+        doc.enter();
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        doc.set_time_ms(3_000);
+        doc.backspace();
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        doc.undo();
+        assert_eq!(cache.count(&doc), reference_count(&doc));
+        doc.redo();
+        assert_eq!(cache.count(&doc), reference_count(&doc));
     }
 }

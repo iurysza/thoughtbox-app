@@ -124,14 +124,18 @@ impl ReviewPanel {
     pub fn sync_props(&mut self, next: ReviewProps, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let instant = next.is_smoke;
+        let open = next.visibility.is_visible();
+        let was_already_open = self.prev_visibility.is_visible() && open;
         let target_w = Self::target_width(&next.prefs);
         let prev_w = Self::target_width(&self.props.prefs);
         if (target_w - prev_w).abs() > 0.5 {
-            self.width_anim
-                .transition(target_w, DRAWER_WIDTH, Easing::Drawer, instant, now);
+            if was_already_open {
+                self.width_anim
+                    .transition(target_w, DRAWER_WIDTH, Easing::Drawer, instant, now);
+            } else {
+                self.width_anim.set_settled_at(target_w, now);
+            }
         }
-        let open = next.visibility.is_visible();
-        let was_already_open = self.prev_visibility.is_visible() && open;
         if next.visibility != self.prev_visibility {
             self.prev_visibility = next.visibility;
             let dur = if open { DRAWER_IN } else { DRAWER_OUT };
@@ -199,18 +203,6 @@ impl ReviewPanel {
     #[cfg(feature = "test-support")]
     pub fn card_arriving(&self, now: Instant) -> bool {
         self.card_arrive_anim.is_active_at(now)
-    }
-
-    pub fn open_count(&self) -> usize {
-        self.props
-            .reviews
-            .iter()
-            .filter(|r| r.status == Status::Open)
-            .count()
-    }
-
-    pub fn active_review_id(&self) -> Option<String> {
-        self.props.active_id.clone()
     }
 
     /// Visible control labels rendered in Review in visual order (`ORIGINAL-BEHAVIOUR.md` §6).

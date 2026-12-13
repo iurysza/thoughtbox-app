@@ -6,10 +6,17 @@
 mod alternatives_edit;
 #[path = "link_edit.rs"]
 mod link_edit;
+#[path = "snapshot.rs"]
+mod snapshot;
 #[path = "vim_mode.rs"]
 mod vim_mode;
 
+use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DOC_ID: AtomicU64 = AtomicU64::new(1);
 
 use crate::blocks::{self, BlockEdit, Mark, Pos};
 use crate::chars::floor_boundary;
@@ -88,9 +95,9 @@ pub struct YankEvent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Snapshot {
-    pub(crate) blocks: Vec<Block>,
-    pub(crate) groups: Groups,
-    pub(crate) overflow: String,
+    pub(crate) blocks: Vec<Arc<Block>>,
+    pub(crate) groups: Arc<Groups>,
+    pub(crate) overflow: Arc<String>,
     pub(crate) anchor: Pos,
     pub(crate) head: Pos,
 }
@@ -131,9 +138,15 @@ struct Keys {
 /// The Thought Box editor.
 #[derive(Clone, Debug)]
 pub struct Editor {
+    doc_id: u64,
+    text_rev: u64,
+    content_rev: u64,
     pub(crate) blocks: Vec<Block>,
+    block_arcs: Vec<Arc<Block>>,
     pub(crate) groups: Groups,
+    pub(crate) groups_arc: Arc<Groups>,
     pub(crate) overflow: String,
+    pub(crate) overflow_arc: Arc<String>,
     reviews: Vec<ReviewItem>,
     text: String,
     starts: Vec<usize>,
@@ -213,10 +226,19 @@ impl Editor {
 
     fn from_state(state: DocState, note: Option<String>) -> Editor {
         let (blocks, groups) = blocks::normalize_blocks(&state.blocks, &state.groups);
+        let block_arcs: Vec<Arc<Block>> = blocks.iter().cloned().map(Arc::new).collect();
+        let groups_arc = Arc::new(groups.clone());
+        let overflow_arc = Arc::new(state.overflow.clone());
         let mut editor = Editor {
+            doc_id: NEXT_DOC_ID.fetch_add(1, Ordering::Relaxed),
+            text_rev: 1,
+            content_rev: 1,
             blocks,
+            block_arcs,
             groups,
+            groups_arc,
             overflow: state.overflow,
+            overflow_arc,
             reviews: review::dedupe(state.reviews),
             text: String::new(),
             starts: Vec::new(),
@@ -417,6 +439,9 @@ impl Editor {
         let next = review::dedupe(reviews);
         let changed = next != self.reviews;
         self.reviews = next;
+        if changed {
+            self.content_rev = self.content_rev.wrapping_add(1);
+        }
         changed
     }
 
@@ -492,31 +517,64 @@ impl Editor {
 
     /// Groups with more than one version, in document order.
     pub fn alternatives(&self) -> Vec<GroupSpan> {
+        if self.groups.is_empty() {
+            return Vec::new();
+        }
         let mut found: Vec<GroupSpan> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         for (i, block) in self.blocks.iter().enumerate() {
-            let mut ids: Vec<&String> = Vec::new();
-            for v in std::iter::once(&block.vid)
-                .chain(block.runs.iter().flat_map(|r| [&r.sentence_vid, &r.vid]))
-                .flatten()
-            {
-                if !ids.contains(&v) {
-                    ids.push(v);
-                }
+            if block.vid.is_none() && !block.runs.iter().any(crate::model::Run::any_vid) {
+                continue;
             }
-            for id in ids {
+            let start = self.starts[i];
+            if let Some(id) = &block.vid
+                && seen.insert(id.as_str())
+                && let Some(group) = self.groups.get(id)
+                && group.variants.len() >= 2
+            {
+                found.push(GroupSpan {
+                    id: id.clone(),
+                    range: start..(start + block.len()),
+                    scope: group.scope,
+                    variants: group.variants.len(),
+                    active: group.active,
+                    ai: group.is_ai(group.active),
+                });
+            }
+            // Single O(runs) pass over this block to locate every inline group in discovery order.
+            let mut inline: Vec<(&str, usize, usize, bool)> = Vec::new();
+            let mut at = 0usize;
+            for run in &block.runs {
+                let run_end = at + run.text.len();
+                for entry in &mut inline {
+                    if !entry.3 && !run.has_vid(entry.0) {
+                        entry.3 = true;
+                    }
+                }
+                for v in [&run.sentence_vid, &run.vid].into_iter().flatten() {
+                    if let Some(entry) = inline.iter_mut().find(|e| e.0 == v.as_str()) {
+                        if !entry.3 {
+                            entry.2 = run_end;
+                        }
+                    } else {
+                        inline.push((v.as_str(), at, run_end, false));
+                    }
+                }
+                at = run_end;
+            }
+            for (id, rel_start, rel_end, _) in inline {
+                if !seen.insert(id) {
+                    continue;
+                }
                 let Some(group) = self.groups.get(id) else {
                     continue;
                 };
-                if group.variants.len() < 2 || found.iter().any(|g| &g.id == id) {
+                if group.variants.len() < 2 {
                     continue;
                 }
-                let Some(place) = blocks::locate_group(&self.blocks, id) else {
-                    continue;
-                };
-                let start = self.starts[i];
                 found.push(GroupSpan {
-                    id: id.clone(),
-                    range: start + place.start..start + place.end,
+                    id: id.to_string(),
+                    range: (start + rel_start)..(start + rel_end),
                     scope: group.scope,
                     variants: group.variants.len(),
                     active: group.active,
@@ -560,16 +618,6 @@ impl Editor {
 
     // --- changing --------------------------------------------------------------------------
 
-    pub(crate) fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            blocks: self.blocks.clone(),
-            groups: self.groups.clone(),
-            overflow: self.overflow.clone(),
-            anchor: self.anchor,
-            head: self.head,
-        }
-    }
-
     pub(crate) fn change(
         &mut self,
         key: Option<&str>,
@@ -584,20 +632,33 @@ impl Editor {
         };
         f(&mut draft);
         let (blocks, groups) = blocks::normalize_blocks(&draft.blocks, &draft.groups);
-        let same =
-            blocks == self.blocks && groups == self.groups && draft.overflow == self.overflow;
+        let blocks_same = blocks == self.blocks;
+        let groups_same = groups == self.groups;
+        let overflow_same = draft.overflow == self.overflow;
+        let same = blocks_same && groups_same && overflow_same;
         if !same {
             if record {
-                let now = self.now();
-                self.history.record(self.snapshot(), key, now);
+                self.record_history_lazy(key);
             }
-            if !self.reviews.is_empty() {
-                self.reviews = review::remap_reviews_blocks(&self.reviews, &self.blocks, &blocks);
+            if !blocks_same {
+                if !self.reviews.is_empty() {
+                    self.reviews =
+                        review::remap_reviews_blocks(&self.reviews, &self.blocks, &blocks);
+                }
+                self.update_block_arcs(&blocks);
+                self.blocks = blocks;
+                self.text_rev = self.text_rev.wrapping_add(1);
             }
-            self.blocks = blocks;
-            self.groups = groups;
-            self.overflow = draft.overflow;
+            if !groups_same {
+                self.groups = groups;
+                self.groups_arc = Arc::new(self.groups.clone());
+            }
+            if !overflow_same {
+                self.overflow = draft.overflow;
+                self.overflow_arc = Arc::new(self.overflow.clone());
+            }
             self.doc_rev = self.doc_rev.wrapping_add(1);
+            self.content_rev = self.content_rev.wrapping_add(1);
             self.refresh();
         }
         if let Some((start, end)) = draft.selection {
@@ -728,13 +789,9 @@ impl Editor {
 
     /// Byte range of the block/paragraph containing `byte` (for triple-click selection).
     pub fn line_range_at(&self, byte: usize) -> Range<usize> {
-        let clamped = crate::chars::floor_boundary(&self.text, byte);
-        for line in self.lines() {
-            if clamped <= line.range.end {
-                return line.range;
-            }
-        }
-        self.text.len()..self.text.len()
+        let pos = self.pos_of(byte);
+        let start = self.starts[pos.block];
+        start..(start + self.blocks[pos.block].len())
     }
 
     /// Previous macOS word boundary (Option+Left / Option+Backspace).
@@ -856,6 +913,34 @@ impl Editor {
 
     pub(crate) fn replace(&mut self, text: &str, key: Option<&str>) -> bool {
         let (start, end) = self.ordered();
+        if start.block == end.block
+            && !text.contains(['\n', '\r'])
+            && self.reviews.is_empty()
+            && !block_has_groups(&self.blocks[start.block])
+        {
+            let block = &self.blocks[start.block];
+            let base = if start != end {
+                let (left, _) = blocks::split_runs(&block.runs, start.offset);
+                let (_, right) = blocks::split_runs(&block.runs, end.offset);
+                blocks::with_runs(block.kind, block.vid.as_ref(), [left, right].concat())
+            } else {
+                block.clone()
+            };
+            let marks = blocks::marks_at(&base, start.offset);
+            let (left, right) = blocks::split_runs(&base.runs, start.offset);
+            let kind = if base.kind == BlockKind::Blank {
+                BlockKind::P
+            } else {
+                base.kind
+            };
+            let typed = blocks::with_runs(
+                kind,
+                base.vid.as_ref(),
+                [left, vec![marks.with_text(text)], right].concat(),
+            );
+            let caret = Pos::new(start.block, start.offset + text.len());
+            return self.commit_single_block(start.block, typed, caret, key);
+        }
         let text = text.to_string();
         self.change(key, true, |d| {
             let mut at = start;
@@ -886,10 +971,24 @@ impl Editor {
         })
     }
 
+    fn delete_within_single_block(&mut self, from: Pos, to: Pos) -> bool {
+        let block = &self.blocks[from.block];
+        let (left, _) = blocks::split_runs(&block.runs, from.offset);
+        let (_, right) = blocks::split_runs(&block.runs, to.offset);
+        let updated = blocks::with_runs(block.kind, block.vid.as_ref(), [left, right].concat());
+        self.commit_single_block(from.block, updated, from, Some("delete"))
+    }
+
     fn delete_selection(&mut self) -> bool {
         let (start, end) = self.ordered();
         if start == end {
             return false;
+        }
+        if start.block == end.block
+            && self.reviews.is_empty()
+            && !block_has_groups(&self.blocks[start.block])
+        {
+            return self.delete_within_single_block(start, end);
         }
         self.step(
             Some("delete"),
@@ -911,6 +1010,9 @@ impl Editor {
             start.block,
             vim::prev_grapheme_offset(&text, start.offset, 1),
         );
+        if self.reviews.is_empty() && !block_has_groups(&self.blocks[start.block]) {
+            return self.delete_within_single_block(from, start);
+        }
         self.step(
             Some("delete"),
             Some(blocks::delete_range(&self.blocks, from, start)),
@@ -932,6 +1034,9 @@ impl Editor {
             start.block,
             vim::next_grapheme_offset(&text, start.offset, 1),
         );
+        if self.reviews.is_empty() && !block_has_groups(&self.blocks[start.block]) {
+            return self.delete_within_single_block(start, to);
+        }
         self.step(
             Some("delete"),
             Some(blocks::delete_range(&self.blocks, start, to)),
@@ -953,19 +1058,46 @@ impl Editor {
 
     fn travel(&mut self, undo: bool) -> bool {
         self.clear_pending();
+        if undo && !self.history.can_undo() {
+            return false;
+        }
+        if !undo && !self.history.can_redo() {
+            return false;
+        }
         let current = self.snapshot();
         let entry = if undo {
-            self.history.undo(current)
+            self.history.undo_shared(current)
         } else {
-            self.history.redo(current)
+            self.history.redo_shared(current)
         };
         let Some(state) = entry else { return false };
-        if !self.reviews.is_empty() {
-            self.reviews = review::remap_reviews_blocks(&self.reviews, &self.blocks, &state.blocks);
+        let blocks_changed = self.block_arcs.len() != state.blocks.len()
+            || self
+                .block_arcs
+                .iter()
+                .zip(&state.blocks)
+                .any(|(a, b)| !Arc::ptr_eq(a, b));
+        if blocks_changed {
+            if !self.reviews.is_empty() {
+                let next_blocks: Vec<Block> = state.blocks.iter().map(|b| (**b).clone()).collect();
+                self.reviews =
+                    review::remap_reviews_blocks(&self.reviews, &self.blocks, &next_blocks);
+                self.blocks = next_blocks;
+                self.block_arcs = state.blocks.clone();
+                self.text_rev = self.text_rev.wrapping_add(1);
+            } else {
+                self.restore_snapshot_blocks(&state.blocks);
+            }
         }
-        self.blocks = state.blocks;
-        self.groups = state.groups;
-        self.overflow = state.overflow;
+        if !Arc::ptr_eq(&self.groups_arc, &state.groups) {
+            self.groups = (*state.groups).clone();
+            self.groups_arc = Arc::clone(&state.groups);
+        }
+        if !Arc::ptr_eq(&self.overflow_arc, &state.overflow) {
+            self.overflow = (*state.overflow).clone();
+            self.overflow_arc = Arc::clone(&state.overflow);
+        }
+        self.content_rev = self.content_rev.wrapping_add(1);
         self.anchor = state.anchor;
         self.head = state.head;
         self.doc_rev = self.doc_rev.wrapping_add(1);
@@ -1256,6 +1388,10 @@ impl Editor {
             _ => false,
         }
     }
+}
+
+fn block_has_groups(block: &Block) -> bool {
+    block.vid.is_some() || block.runs.iter().any(crate::model::Run::any_vid)
 }
 
 fn parse_chord(chord: &str) -> (Keys, String) {

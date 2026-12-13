@@ -1,11 +1,11 @@
 //! Public read-only test seam (`Workspace`, `UiSnapshot`, `LineBox`) and the window shell state.
 
 use std::ops::Range;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-support")]
 use gpui::{Bounds, Pixels};
-use gpui::{Entity, FocusHandle, Subscription, Window};
+use gpui::{Entity, FocusHandle, Subscription, Task, Window};
 
 #[cfg(feature = "test-support")]
 use crate::LinkPopoverGeometry;
@@ -112,6 +112,11 @@ pub struct AppWindow {
     pub(crate) app: SharedApp,
     pub(crate) window_id: String,
     pub(crate) storage: Option<storage::Storage>,
+    pub(crate) draft_pending: bool,
+    pub(crate) draft_task: Option<Task<()>>,
+    pub(crate) draft_delay: Duration,
+    pub(crate) _quit_sub: Subscription,
+    pub(crate) word_count_cache: crate::chrome::WordCountCache,
     pub(crate) prefs: prefs::Prefs,
     pub(crate) applied_translucency: bool,
     pub(crate) ui: UiState,
@@ -216,8 +221,12 @@ impl Workspace {
             }
         };
         let alternatives_scope = self.ui.left_drawer.as_ref().and_then(|_| alt_panel.scope());
-        let review_open_count = rev_panel.open_count();
-        let active_review_id = rev_panel.active_review_id();
+        let review_open_count = self
+            .cached_reviews
+            .iter()
+            .filter(|r| r.status == crate::control::review::Status::Open)
+            .count();
+        let active_review_id = self.cached_active_review.clone();
         let focus = self.current_focus_target(window, cx);
         let sidebar_input_text = match focus {
             FocusTarget::AlternativesRow(_) => Some(alt_panel.input_text(cx)),
@@ -386,5 +395,159 @@ impl Workspace {
             chrome,
             animating,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    use gpui::{TestAppContext, VisualTestContext, px, size};
+
+    use crate::app::{Launch, init, open_window};
+    use crate::prefs::Prefs;
+    use crate::storage::Storage;
+
+    static SCRATCH_ID: AtomicU64 = AtomicU64::new(1);
+
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "thoughtbox-draft-test-{tag}-{}-{}",
+                std::process::id(),
+                SCRATCH_ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[gpui::test]
+    fn debounced_draft_flushes_after_delay_and_explicit_flush_writes_immediately(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(init);
+        let scratch = ScratchDir::new("debounce");
+        let root = scratch.0.join("state");
+        let doc_path = scratch.0.join("doc.md");
+        std::fs::write(&doc_path, "initial").unwrap();
+        let (store, _) = Storage::open(Some(doc_path.clone()), root.clone()).unwrap();
+        let draft_path = store.draft_path().to_path_buf();
+
+        let handle = cx
+            .update(|app| {
+                open_window(
+                    app,
+                    Launch {
+                        markdown: "initial".into(),
+                        prefs: Prefs::default(),
+                        size: size(px(900.0), px(640.0)),
+                    },
+                )
+            })
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+        // Attach real Storage to the window and edit once.
+        handle
+            .update(&mut vcx, |win, _w, cx| {
+                win.storage = Some(store);
+                win.editor.update(cx, |ed, _| {
+                    ed.doc_mut().insert(" first");
+                });
+                win.after_edit(cx);
+                assert!(win.draft_pending);
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(
+            !draft_path.exists(),
+            "debounced draft must not write synchronously on the editing turn"
+        );
+
+        // Editing again before 350 ms resets the trailing debounce timer.
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.run_until_parked();
+        assert!(!draft_path.exists());
+        handle
+            .update(&mut vcx, |win, _w, cx| {
+                win.editor.update(cx, |ed, _| {
+                    ed.doc_mut().insert(" second");
+                });
+                win.after_edit(cx);
+                assert!(win.draft_pending);
+            })
+            .unwrap();
+
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.run_until_parked();
+        assert!(
+            !draft_path.exists(),
+            "timer must have restarted on second edit"
+        );
+
+        // Advancing past 350 ms fires the background draft write cleanly.
+        vcx.executor().advance_clock(Duration::from_millis(200));
+        vcx.run_until_parked();
+        assert!(
+            draft_path.exists(),
+            "debounced draft should exist after delay"
+        );
+        handle
+            .update(&mut vcx, |win, _w, _cx| {
+                assert!(!win.draft_pending);
+            })
+            .unwrap();
+        let (_, recovered) = Storage::open(Some(doc_path.clone()), root.clone()).unwrap();
+        assert_eq!(recovered.as_deref(), Some("initial first second\n"));
+
+        // Explicit flush writes immediately without waiting for the debounce timer.
+        handle
+            .update(&mut vcx, |win, _w, cx| {
+                win.editor.update(cx, |ed, _| {
+                    ed.doc_mut().insert(" flushed");
+                });
+                win.after_edit(cx);
+                assert!(win.draft_pending);
+                win.flush_pending_draft(cx);
+                assert!(!win.draft_pending);
+            })
+            .unwrap();
+        let (_, recovered) = Storage::open(Some(doc_path.clone()), root.clone()).unwrap();
+        assert_eq!(recovered.as_deref(), Some("initial first second flushed\n"));
+
+        // Explicit save writes the target file, drops the draft, and cancels any pending timer.
+        handle
+            .update(&mut vcx, |win, w, cx| {
+                win.editor.update(cx, |ed, _| {
+                    ed.doc_mut().insert(" saved");
+                });
+                win.after_edit(cx);
+                assert!(win.draft_pending);
+                win.save(w, cx);
+                assert!(!win.draft_pending);
+            })
+            .unwrap();
+        vcx.executor().advance_clock(Duration::from_millis(500));
+        vcx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(&doc_path).unwrap(),
+            "initial first second flushed saved\n"
+        );
+        assert!(
+            !draft_path.exists(),
+            "explicit save must clear draft and not let stale debounce recreate it"
+        );
     }
 }

@@ -728,10 +728,30 @@ pub(crate) fn build_app_window(
         let mut window_prefs = loaded_prefs.clone();
         window_prefs.read_mode = initial_read;
         let init_now = cx.background_executor().now();
+        let me_close = cx.entity().downgrade();
+        w.on_window_should_close(cx, move |_w, cx| {
+            if let Some(win) = me_close.upgrade() {
+                win.update(cx, |this, cx| this.flush_pending_draft(cx));
+            }
+            true
+        });
+        cx.on_release(|this: &mut AppWindow, cx: &mut App| {
+            this.flush_pending_draft(cx);
+        })
+        .detach();
+        let quit_sub = cx.on_app_quit(|this: &mut AppWindow, cx: &mut Context<AppWindow>| {
+            this.flush_pending_draft(cx);
+            async {}
+        });
         let mut win = AppWindow {
             app: app.clone(),
             window_id,
             storage: store,
+            draft_pending: false,
+            draft_task: None,
+            draft_delay: crate::window_services::DRAFT_DEBOUNCE,
+            _quit_sub: quit_sub,
+            word_count_cache: chrome::WordCountCache::default(),
             applied_translucency: window_prefs.translucent,
             prefs: window_prefs,
             ui,

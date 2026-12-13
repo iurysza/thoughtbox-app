@@ -60,16 +60,32 @@ pub struct Window {
     pub active_id: Option<String>,
     /// Block texts `reviews` are anchored to.
     seen: Vec<String>,
+    /// `(doc_id, text_rev)` corresponding to `seen`.
+    seen_key: Option<(u64, u64)>,
+    /// Last `(doc_id, content_rev)` synced from the live app editor.
+    synced_key: Option<(u64, u64)>,
 }
 
 impl Window {
     /// A window on `editor`, starting with the reviews its file holds.
     pub fn new(id: String, path: Option<PathBuf>, editor: Editor) -> Self {
+        let reviews = editor.reviews().to_vec();
+        let (seen, seen_key) = if reviews.is_empty() {
+            (Vec::new(), None)
+        } else {
+            (
+                editor::review::block_texts(editor.blocks()),
+                Some((editor.doc_id(), editor.text_rev())),
+            )
+        };
+        let synced_key = Some((editor.doc_id(), editor.content_rev()));
         Self {
             id,
             path,
-            reviews: editor.reviews().to_vec(),
-            seen: editor::review::block_texts(editor.blocks()),
+            reviews,
+            seen,
+            seen_key,
+            synced_key,
             editor,
             ui: UiFlags::default(),
             active_id: None,
@@ -78,8 +94,31 @@ impl Window {
 
     /// Replaces the editor (the app's copy after an edit) and syncs reviews with it.
     pub fn set_editor(&mut self, editor: Editor) {
+        self.synced_key = Some((editor.doc_id(), editor.content_rev()));
         self.editor = editor;
         self.sync();
+    }
+
+    /// Syncs from the live app editor without cloning its undo history, skipping block
+    /// clones and review remapping when the document content revision has not changed
+    /// (e.g. pure caret/selection moves or UI flag toggles).
+    pub fn sync_from_editor(&mut self, source: &Editor) {
+        let key = (source.doc_id(), source.content_rev());
+        if self.synced_key == Some(key) {
+            self.editor.sync_selection_and_mode_from(source);
+            return;
+        }
+        self.editor = source.clone_without_history();
+        self.synced_key = Some(key);
+        self.sync();
+    }
+
+    fn ensure_seen(&mut self) {
+        let text_key = (self.editor.doc_id(), self.editor.text_rev());
+        if self.seen_key != Some(text_key) {
+            self.seen = editor::review::block_texts(self.editor.blocks());
+            self.seen_key = Some(text_key);
+        }
     }
 
     /// Brings `reviews` up to date with the editor's text and hands them to the editor, so
@@ -87,20 +126,32 @@ impl Window {
     /// is used when it has the item (it saw each step), else the text before and after are
     /// compared. Status, body and the list itself always come from `reviews`.
     pub fn sync(&mut self) {
-        let now = editor::review::block_texts(self.editor.blocks());
-        if now != self.seen {
-            let stepped = self.editor.reviews();
-            self.reviews = review::remap_reviews(&self.reviews, &self.seen, &now)
-                .into_iter()
-                .map(|item| match stepped.iter().find(|e| e.id == item.id) {
-                    Some(own) if own.anchor.is_some() => ReviewItem {
-                        anchor: own.anchor.clone(),
-                        ..item
-                    },
-                    _ => item,
-                })
-                .collect();
-            self.seen = now;
+        if self.reviews.is_empty() {
+            self.seen.clear();
+            self.seen_key = None;
+            if !self.editor.reviews().is_empty() {
+                self.editor.set_reviews(Vec::new());
+            }
+            return;
+        }
+        let text_key = (self.editor.doc_id(), self.editor.text_rev());
+        if self.seen_key != Some(text_key) {
+            let now = editor::review::block_texts(self.editor.blocks());
+            if now != self.seen {
+                let stepped = self.editor.reviews();
+                self.reviews = review::remap_reviews(&self.reviews, &self.seen, &now)
+                    .into_iter()
+                    .map(|item| match stepped.iter().find(|e| e.id == item.id) {
+                        Some(own) if own.anchor.is_some() => ReviewItem {
+                            anchor: own.anchor.clone(),
+                            ..item
+                        },
+                        _ => item,
+                    })
+                    .collect();
+                self.seen = now;
+            }
+            self.seen_key = Some(text_key);
         }
         if self.editor.reviews() != self.reviews.as_slice() {
             self.editor.set_reviews(self.reviews.clone());
@@ -443,6 +494,7 @@ impl Workspace {
                 let review_id = self.fresh_review_id();
                 let now = self.entropy.now_ms();
                 let window = self.window_mut(id).expect("target exists");
+                window.ensure_seen();
                 let item =
                     review::build_item(&window.blocks(), &spec, default_kind, review_id, now)?;
                 window.active_id = Some(item.id.clone());
@@ -601,6 +653,7 @@ impl Workspace {
             }
         }
         let window = self.window_mut(id).expect("target exists");
+        window.ensure_seen();
         window.active_id = Some(created[0].id.clone());
         window.reviews.extend(created.iter().cloned());
         window.ui.reveal_review();

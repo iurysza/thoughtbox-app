@@ -74,7 +74,7 @@ fn open_hermetic(
     let window_id = shared
         .workspace
         .lock()
-        .map(|mut ws| ws.open(None, doc.clone()))
+        .map(|mut ws| ws.open(None, doc.clone_without_history()))
         .unwrap_or_else(|_| "test-window".to_owned());
     let window_background = if loaded_prefs.translucent {
         WindowBackgroundAppearance::Blurred
@@ -553,7 +553,7 @@ pub(crate) fn open_document_window(
     let Ok(mut ws) = app.workspace.lock() else {
         return;
     };
-    let window_id = ws.open(path, doc.clone());
+    let window_id = ws.open(path, doc.clone_without_history());
     drop(ws);
 
     let bounds = Bounds::centered(
@@ -738,7 +738,7 @@ pub fn run_cli() {
     ))));
     let window_id = match workspace.lock() {
         Ok(mut ws) => {
-            let id = ws.open(opts.file.clone(), doc.clone());
+            let id = ws.open(opts.file.clone(), doc.clone_without_history());
             if opts.sample_reviews {
                 let mut params = serde_json::Map::new();
                 params.insert("quote".into(), serde_json::json!("workbench"));

@@ -6,6 +6,7 @@
 //! the committed text as exactly one isolated undo step.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::blocks;
 use crate::editor::{Editor, Snapshot, VimMode};
@@ -63,13 +64,15 @@ impl Editor {
         let start = self.selection().start;
         let (sel_start, sel_end) = self.ordered();
         let mut at = sel_start;
-        if sel_start != sel_end {
+        let base_blocks = if sel_start != sel_end {
             let cut = blocks::delete_range(&self.blocks, sel_start, sel_end);
-            self.blocks = cut.blocks;
             at = cut.caret;
-        }
-        let typed = blocks::insert_text(&self.blocks, at, preedit);
-        self.blocks = typed.blocks;
+            cut.blocks
+        } else {
+            self.blocks.clone()
+        };
+        let typed = blocks::insert_text(&base_blocks, at, preedit);
+        self.apply_blocks_unrecorded(typed.blocks);
         self.anchor = typed.caret;
         self.head = typed.caret;
         self.refresh();
@@ -132,9 +135,16 @@ impl Editor {
     }
 
     fn restore_composition_base(&mut self, base: &Snapshot) {
-        self.blocks = base.blocks.clone();
-        self.groups = base.groups.clone();
-        self.overflow = base.overflow.clone();
+        self.restore_snapshot_blocks(&base.blocks);
+        if !Arc::ptr_eq(&self.groups_arc, &base.groups) {
+            self.groups = (*base.groups).clone();
+            self.groups_arc = Arc::clone(&base.groups);
+        }
+        if !Arc::ptr_eq(&self.overflow_arc, &base.overflow) {
+            self.overflow = (*base.overflow).clone();
+            self.overflow_arc = Arc::clone(&base.overflow);
+        }
+        self.bump_content_rev();
         self.anchor = base.anchor;
         self.head = base.head;
     }

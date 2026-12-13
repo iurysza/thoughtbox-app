@@ -605,7 +605,10 @@ impl AppWindow {
             "save" => self.save(w, cx),
             "save-as" => self.save_as_dialog(w, cx),
             "open" => self.open_file_dialog(w, cx),
-            "new" => open_document_window(self.app.clone(), None, false, cx),
+            "new" => {
+                self.flush_pending_draft(cx);
+                open_document_window(self.app.clone(), None, false, cx);
+            }
             "post" => self.handle_panel_action(PanelAction::ShareTo("Twitter".into()), w, cx),
             "post.threads" => {
                 self.handle_panel_action(PanelAction::ShareTo("Threads".into()), w, cx)
@@ -725,8 +728,14 @@ impl AppWindow {
             }
             "text.tabBack" => {}
             "minimize" => w.minimize_window(),
-            "close" => w.remove_window(),
-            "quit" => cx.quit(),
+            "close" => {
+                self.flush_pending_draft(cx);
+                w.remove_window();
+            }
+            "quit" => {
+                self.flush_pending_draft(cx);
+                cx.quit();
+            }
             _ => return false,
         }
         self.sync_read_pref(was_read, w, cx);

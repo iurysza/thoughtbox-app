@@ -5,8 +5,8 @@
 //! `web/themes/write-on.json`, `web/themes/write-on-light.json`, and `web/src/theme.ts`.
 
 pub use crate::chrome_fx::{
-    ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, count_document_and_selection,
-    format_vim_badge, link_tooltip_view, tooltip_view,
+    ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, WordCountCache,
+    count_document_and_selection, format_vim_badge, link_tooltip_view, tooltip_view,
 };
 use crate::state::{LabPhase, RightDrawer};
 use gpui::{

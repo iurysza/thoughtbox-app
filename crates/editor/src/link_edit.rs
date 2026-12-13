@@ -10,13 +10,17 @@ impl Editor {
             return None;
         }
         let range = self.selection();
-        if let Some(span) = self.spans().into_iter().find(|s| {
-            s.href.is_some()
-                && s.range.start <= range.start
-                && range.end <= s.range.end
-                && range.start < s.range.end
-        }) {
-            return Some((span.range, span.href));
+        let mut at = self.block_start(start.block);
+        for run in &self.blocks[start.block].runs {
+            let run_end = at + run.text.len();
+            if run.href.is_some()
+                && at <= range.start
+                && range.end <= run_end
+                && range.start < run_end
+            {
+                return Some((at..run_end, run.href.clone()));
+            }
+            at = run_end;
         }
         let range = if range.is_empty() {
             self.word_range_at(range.start)

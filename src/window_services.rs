@@ -3,9 +3,13 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use editor::VimMode;
 use gpui::*;
+
+/// Trailing debounce delay before encoding & writing `.draft` off the UI thread.
+pub(crate) const DRAFT_DEBOUNCE: Duration = Duration::from_millis(350);
 
 use crate::control::review::{ReviewItem, Status as ReviewStatus};
 use crate::state::{ActiveOverlay, FocusTarget, RightDrawer, UiEffect, take_overflow_selection};
@@ -174,12 +178,32 @@ impl AppWindow {
     pub(crate) fn sync_sidebar_props(&mut self, cx: &mut App) {
         self.tooltip
             .set_right_drawer_open(self.ui.right_drawer != RightDrawer::None && !self.ui.read);
+        let now = cx.background_executor().now();
+        let alt_want_open = self.ui.left_drawer.is_some() && !self.ui.read;
+        let alt_active = alt_want_open || {
+            let p = self.alternatives_panel.read(cx);
+            p.is_visible(now) || p.is_animating(now)
+        };
+        let ovf_want_open = self.ui.right_drawer == RightDrawer::Overflow && !self.ui.read;
+        let ovf_active = ovf_want_open || {
+            let p = self.overflow_panel.read(cx);
+            p.is_visible(now) || p.is_animating(now)
+        };
+        let rev_want_open = self.ui.right_drawer == RightDrawer::Review && !self.ui.read;
+        let rev_active = rev_want_open || {
+            let p = self.review_panel.read(cx);
+            p.is_visible(now) || p.is_animating(now)
+        };
+        if !alt_active && !ovf_active && !rev_active {
+            return;
+        }
+
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
         let is_smoke = self.app.is_smoke;
-        let (alt_props, overflow_text, para_map, apply_guards) = {
+        let (alt_props, overflow_text, review_data) = {
             let ed = self.editor.read(cx);
             let doc = ed.doc();
-            let alt_props = match &self.ui.left_drawer {
+            let alt_props = alt_active.then(|| match &self.ui.left_drawer {
                 Some(alt) if !self.ui.read => {
                     let group = doc.groups().get(&alt.vid);
                     let variants = group.map(|g| g.variants.clone()).unwrap_or_default();
@@ -210,85 +234,85 @@ impl AppWindow {
                     palette,
                     ..AlternativesProps::default()
                 },
-            };
-            // `web/src/features/review.ts:344`: 1-based non-blank paragraph ordinal per raw block.
-            let lines = doc.lines();
-            let mut ordinal = 0usize;
-            let para_map: Vec<usize> = lines
-                .iter()
-                .map(|l| {
-                    if l.kind != editor::LineKind::Blank {
-                        ordinal += 1;
+            });
+            let overflow_text = ovf_active.then(|| doc.overflow().to_string());
+            let review_data = rev_active.then(|| {
+                // `web/src/features/review.ts:344`: 1-based non-blank paragraph ordinal per raw block.
+                let lines = doc.lines();
+                let mut ordinal = 0usize;
+                let para_map: Vec<usize> = lines
+                    .iter()
+                    .map(|l| {
+                        if l.kind != editor::LineKind::Blank {
+                            ordinal += 1;
+                        }
+                        ordinal.max(1)
+                    })
+                    .collect();
+                let mut apply_guards = std::collections::HashMap::new();
+                let full_text = doc.text();
+                for item in &self.cached_reviews {
+                    if item.status != ReviewStatus::Open
+                        || item.kind != crate::control::review::Kind::Suggestion
+                    {
+                        continue;
                     }
-                    ordinal.max(1)
-                })
-                .collect();
-            let mut apply_guards = std::collections::HashMap::new();
-            let full_text = doc.text();
-            for item in &self.cached_reviews {
-                if item.status != ReviewStatus::Open
-                    || item.kind != crate::control::review::Kind::Suggestion
-                {
-                    continue;
-                }
-                if let Some(a) = &item.anchor {
-                    if a.detached {
-                        apply_guards.insert(
-                            item.id.clone(),
-                            "Quote detached after the paragraph changed".to_string(),
-                        );
-                    } else if let Some(line) = lines.get(a.block) {
-                        if !a.quote.is_empty() && !full_text[line.range.clone()].contains(&a.quote)
-                        {
+                    if let Some(a) = &item.anchor {
+                        if a.detached {
                             apply_guards.insert(
                                 item.id.clone(),
-                                "Quote no longer matches this paragraph".to_string(),
+                                "Quote detached after the paragraph changed".to_string(),
+                            );
+                        } else if let Some(line) = lines.get(a.block) {
+                            if !a.quote.is_empty()
+                                && !full_text[line.range.clone()].contains(&a.quote)
+                            {
+                                apply_guards.insert(
+                                    item.id.clone(),
+                                    "Quote no longer matches this paragraph".to_string(),
+                                );
+                            }
+                        } else {
+                            apply_guards.insert(
+                                item.id.clone(),
+                                "Target paragraph no longer exists".to_string(),
                             );
                         }
-                    } else {
-                        apply_guards.insert(
-                            item.id.clone(),
-                            "Target paragraph no longer exists".to_string(),
-                        );
                     }
                 }
-            }
-            (
-                alt_props,
-                doc.overflow().to_string(),
+                (para_map, apply_guards)
+            });
+            (alt_props, overflow_text, review_data)
+        };
+        if let Some(alt_props) = alt_props {
+            self.alternatives_panel
+                .update(cx, |p, cx| p.sync_props(alt_props, cx));
+        }
+        if let Some(text) = overflow_text {
+            let overflow_props = OverflowProps {
+                visibility: DrawerVisibility::from_open(ovf_want_open),
+                is_smoke,
+                prefs: self.prefs.clone(),
+                palette,
+                text,
+            };
+            self.overflow_panel
+                .update(cx, |p, cx| p.sync_props(overflow_props, cx));
+        }
+        if let Some((para_map, apply_guards)) = review_data {
+            let review_props = ReviewProps {
+                visibility: DrawerVisibility::from_open(rev_want_open),
+                is_smoke,
+                prefs: self.prefs.clone(),
+                palette,
+                reviews: self.cached_reviews.clone(),
+                active_id: self.cached_active_review.clone(),
                 para_map,
                 apply_guards,
-            )
-        };
-        self.alternatives_panel
-            .update(cx, |p, cx| p.sync_props(alt_props, cx));
-
-        let overflow_props = OverflowProps {
-            visibility: DrawerVisibility::from_open(
-                self.ui.right_drawer == RightDrawer::Overflow && !self.ui.read,
-            ),
-            is_smoke,
-            prefs: self.prefs.clone(),
-            palette,
-            text: overflow_text,
-        };
-        self.overflow_panel
-            .update(cx, |p, cx| p.sync_props(overflow_props, cx));
-
-        let review_props = ReviewProps {
-            visibility: DrawerVisibility::from_open(
-                self.ui.right_drawer == RightDrawer::Review && !self.ui.read,
-            ),
-            is_smoke,
-            prefs: self.prefs.clone(),
-            palette,
-            reviews: self.cached_reviews.clone(),
-            active_id: self.cached_active_review.clone(),
-            para_map,
-            apply_guards,
-        };
-        self.review_panel
-            .update(cx, |p, cx| p.sync_props(review_props, cx));
+            };
+            self.review_panel
+                .update(cx, |p, cx| p.sync_props(review_props, cx));
+        }
     }
 
     pub(crate) fn sync_overlay(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -464,11 +488,12 @@ impl AppWindow {
     }
 
     pub(crate) fn sync_workspace(&self, cx: &App) {
-        let doc = self.editor.read(cx).doc().clone();
+        let ed = self.editor.read(cx);
+        let doc = ed.doc();
         if let Ok(mut ws) = self.app.workspace.lock()
             && let Some(win) = ws.window_mut(&self.window_id)
         {
-            win.set_editor(doc.clone());
+            win.sync_from_editor(doc);
             win.ui.read = self.ui.read;
             win.ui.alternates = self.ui.alternates_on;
             win.ui.panel = self.ui.left_drawer.is_some();
@@ -513,15 +538,81 @@ impl AppWindow {
         )
     }
 
+    pub(crate) fn schedule_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        storage.invalidate_inflight_draft();
+        self.draft_pending = true;
+        let delay = self.draft_delay;
+        let bg = cx.background_executor().clone();
+        self.draft_task = Some(cx.spawn(async move |this, cx| {
+            bg.timer(delay).await;
+            let work = match this.update(cx, |win, cx| {
+                if !win.draft_pending {
+                    return None;
+                }
+                let target = win.storage.as_ref()?.draft_target();
+                let doc = win.editor.read(cx).doc().clone_without_history();
+                Some((doc, target))
+            }) {
+                Ok(work) => work,
+                Err(err) => {
+                    eprintln!("thoughtbox: debounced draft skipped (window closed): {err}");
+                    return;
+                }
+            };
+            let Some((doc, target)) = work else {
+                return;
+            };
+            let target_bg = target.clone();
+            let result = bg
+                .spawn(async move {
+                    if !target_bg.is_current() {
+                        return Ok(false);
+                    }
+                    let encoded = doc.encode();
+                    target_bg.write_draft_if_current(&encoded)
+                })
+                .await;
+            if let Err(err) = this.update(cx, |win, cx| match result {
+                Ok(true) => {
+                    if target.is_current() {
+                        win.draft_pending = false;
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    win.message = format!("Draft failed: {err}");
+                    cx.notify();
+                }
+            }) {
+                eprintln!("thoughtbox: debounced draft completion skipped: {err}");
+            }
+        }));
+    }
+
+    /// Synchronously flushes any pending debounced draft to disk so Save, Save As,
+    /// Open, New, Window close, and App quit never lose unsaved edits.
+    pub(crate) fn flush_pending_draft(&mut self, cx: &App) {
+        self.draft_task = None;
+        if !self.draft_pending {
+            return;
+        }
+        self.draft_pending = false;
+        let Some(storage) = &mut self.storage else {
+            return;
+        };
+        let encoded = self.editor.read(cx).doc().encode();
+        if let Err(err) = storage.draft(&encoded) {
+            self.message = format!("Draft failed: {err}");
+        }
+    }
+
     pub(crate) fn after_edit(&mut self, cx: &mut Context<Self>) {
         let _ = self.pull_workspace_reviews(cx);
         self.sync_sidebar_props(cx);
-        let encoded = self.editor.read(cx).doc().encode();
-        if let Some(storage) = &mut self.storage
-            && let Err(err) = storage.draft(&encoded)
-        {
-            self.message = format!("Draft failed: {err}");
-        }
+        self.schedule_draft(cx);
         self.lab_after_edit(cx);
         self.sync_lab_views(cx);
         self.sync_workspace(cx);
@@ -529,21 +620,28 @@ impl AppWindow {
 
     pub(crate) fn save(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let _ = self.pull_workspace_reviews(cx);
-        let Some(storage) = &mut self.storage else {
-            return;
+        let needs_save_as = match &self.storage {
+            Some(storage) => storage.path().is_none(),
+            None => return,
         };
-        if storage.path().is_none() {
+        if needs_save_as {
+            self.flush_pending_draft(cx);
             self.save_as_dialog(w, cx);
             return;
         }
+        self.draft_task = None;
+        self.draft_pending = false;
         let encoded = self.editor.read(cx).doc().encode();
-        self.message = match storage.save(&encoded) {
-            Ok(()) => "Saved".into(),
-            Err(err) => err.to_string(),
-        };
+        if let Some(storage) = &mut self.storage {
+            self.message = match storage.save(&encoded) {
+                Ok(()) => "Saved".into(),
+                Err(err) => err.to_string(),
+            };
+        }
     }
 
     pub(crate) fn save_as_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_draft(cx);
         let existing_path = self
             .storage
             .as_ref()
@@ -569,6 +667,8 @@ impl AppWindow {
             };
             if let Err(err) = this.update(cx, |win, cx| {
                 let _ = win.pull_workspace_reviews(cx);
+                win.draft_task = None;
+                win.draft_pending = false;
                 let encoded = win.editor.read(cx).doc().encode();
                 if let Some(storage) = &mut win.storage {
                     win.message = match storage.save_as(dest.clone(), &encoded) {
@@ -592,6 +692,7 @@ impl AppWindow {
     }
 
     pub(crate) fn open_file_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_draft(cx);
         if !self.app.effects.allow_prompt_open() {
             return;
         }
