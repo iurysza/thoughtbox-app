@@ -287,14 +287,22 @@ impl EditorView {
             el.shaped_counter = Some(self.frame_blocks_shaped.clone());
         }
 
-        // Selection slice for this block
-        if !selection.is_empty() && selection.end > start && selection.start <= block_end {
+        // Selection slice for this block (skip empty blank lines between paragraphs so no stray
+        // vertical stub paints in inter-paragraph gaps; `17-drag-range-selection.png`).
+        if !selection.is_empty()
+            && !text.is_empty()
+            && selection.end > start
+            && selection.start <= block_end
+        {
             let lo = selection.start.saturating_sub(start).min(text.len());
             let hi = selection.end.saturating_sub(start).min(text.len());
-            el.selection = Some(lo..hi);
-            el.selection_multiline_context = selection.start < start || selection.end > block_end;
-            el.line_select = is_blockwise_sel;
-            el.line_select_t = ctx.block_sel_t;
+            if lo < hi {
+                el.selection = Some(lo..hi);
+                el.selection_multiline_context =
+                    selection.start < start || selection.end > block_end;
+                el.line_select = is_blockwise_sel;
+                el.line_select_t = ctx.block_sel_t;
+            }
         }
 
         // Caret

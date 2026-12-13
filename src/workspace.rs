@@ -20,8 +20,8 @@ use crate::sound;
 #[cfg(feature = "test-support")]
 use crate::state::DrawerMotion;
 use crate::state::{
-    ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, FocusTarget, LabPhase, PaletteRow,
-    RightDrawer, SidebarRow, UiState,
+    ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, ChromeSnapshot, FocusTarget, LabPhase,
+    PaletteRow, RightDrawer, SidebarRow, UiState,
 };
 use crate::storage;
 use crate::text_field::TextField;
@@ -62,6 +62,7 @@ pub struct UiSnapshot {
     pub frame_stats: FrameStats,
     #[cfg(feature = "test-support")]
     pub drawer_motion: DrawerMotion,
+    pub chrome: ChromeSnapshot,
     pub animating: bool,
 }
 
@@ -93,6 +94,8 @@ pub struct AppWindow {
     pub(crate) lab_scan_started: Instant,
     pub(crate) overlay_anim: Tween,
     pub(crate) last_overlay_kind: &'static str,
+    pub(crate) tooltip: crate::chrome::TooltipState,
+    pub(crate) linkedin: crate::chrome::LinkedInGag,
     pub(crate) sound: sound::Sound,
     pub(crate) tone: sound::ToneSession<String>,
     pub(crate) caret_enabled: bool,
@@ -157,7 +160,43 @@ impl Workspace {
         let animating = alt_panel.is_animating(now)
             || ovf_panel.is_animating(now)
             || rev_panel.is_animating(now)
-            || self.overlay_anim.is_active_at(now);
+            || self.overlay_anim.is_active_at(now)
+            || self.tooltip.is_animating(now)
+            || self.linkedin.is_animating(now);
+        let (words, chars, selection_active) =
+            crate::chrome::count_document_and_selection(ed.doc());
+        let wordcount_text =
+            crate::chrome::format_wordcount_selection(words, Some(chars), selection_active);
+        let vim_badge = if self.ui.read {
+            None
+        } else {
+            match ed.doc().vim_mode() {
+                editor::VimMode::Off => None,
+                editor::VimMode::Insert => Some("INSERT".to_string()),
+                editor::VimMode::Normal => Some("NORMAL".to_string()),
+                editor::VimMode::Visual => Some("VISUAL".to_string()),
+                editor::VimMode::VisualLine => Some("V-LINE".to_string()),
+            }
+        };
+        let visible_tip = self.tooltip.visible_tooltip(
+            self.ui.read,
+            matches!(self.ui.overlay, ActiveOverlay::Share { .. }),
+            &self.prefs.keybindings,
+            now,
+        );
+        let chrome = ChromeSnapshot {
+            read_mode: self.ui.read,
+            chrome_visible: !self.ui.read,
+            wordcount_text,
+            vim_badge,
+            alternates_active: self.ui.alternates_on,
+            lab_active: self.ui.lab.is_open(),
+            overflow_active: self.ui.right_drawer == RightDrawer::Overflow,
+            review_active: self.ui.right_drawer == RightDrawer::Review,
+            review_badge_count: review_open_count,
+            tooltip_text: visible_tip.as_ref().map(|t| t.text.clone()),
+            tooltip_instant: visible_tip.as_ref().is_some_and(|t| t.instant),
+        };
         let palette_rows = match &self.ui.overlay {
             ActiveOverlay::Palette(st) => crate::panels::build_palette_rows(
                 &st.query,
@@ -200,6 +239,7 @@ impl Workspace {
             frame_stats: ed.frame_stats(),
             #[cfg(feature = "test-support")]
             drawer_motion,
+            chrome,
             animating,
         }
     }

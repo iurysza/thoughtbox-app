@@ -10,6 +10,7 @@ pub mod state;
 mod ai_client;
 mod anim;
 mod chrome;
+mod chrome_fx;
 #[path = "control/mod.rs"]
 mod control;
 mod design;
@@ -29,6 +30,7 @@ mod window_render;
 mod window_services;
 mod workspace;
 
+pub use state::ChromeSnapshot;
 #[cfg(feature = "test-support")]
 pub use workspace::FrameStats;
 pub use workspace::{BlockSelection, LineBox, UiSnapshot, Workspace};

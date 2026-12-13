@@ -5,7 +5,7 @@ use std::sync::Arc;
 use editor::VimMode;
 use gpui::{prelude::*, *};
 
-use crate::chrome::{ChromeState, VimModeLabel};
+use crate::chrome::{ChromeControl, ChromeState, LinkedInEvent, VimModeLabel};
 use crate::control::review::Status as ReviewStatus;
 use crate::editor_view::{
     AlternateMarks, CaretVisibility, EditorLabView, EditorMode, EditorViewOptions, RenderMode,
@@ -13,6 +13,35 @@ use crate::editor_view::{
 use crate::panels::{LabState, PanelAction, PanelCallback};
 use crate::state::{ActiveOverlay, LabPhase};
 use crate::{AppWindow, chrome, design, menubar, open_document_window, panels};
+
+fn chrome_hover_listener(
+    ctl: ChromeControl,
+    cx: &mut Context<AppWindow>,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, &hovered: &bool, _, cx| {
+        let now = cx.background_executor().now();
+        if hovered {
+            this.tooltip.attend_enter(ctl, &this.prefs.keybindings, now);
+        } else {
+            this.tooltip.attend_leave(ctl, now);
+        }
+        cx.notify();
+    })
+}
+
+fn chrome_click_listener(
+    cmd: &'static str,
+    cx: &mut Context<AppWindow>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, _, w, cx| {
+        let now = cx.background_executor().now();
+        this.tooltip.clear_note(now);
+        w.prevent_default();
+        cx.stop_propagation();
+        this.run_command(cmd, w, cx);
+        cx.notify();
+    })
+}
 
 impl Render for AppWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -55,7 +84,9 @@ impl Render for AppWindow {
             && (self.alternatives_panel.read(cx).is_animating(now)
                 || self.overflow_panel.read(cx).is_animating(now)
                 || self.review_panel.read(cx).is_animating(now)
-                || self.overlay_anim.is_active_at(now))
+                || self.overlay_anim.is_active_at(now)
+                || self.tooltip.is_animating(now)
+                || self.linkedin.is_animating(now))
         {
             w.request_animation_frame();
         }
@@ -112,28 +143,7 @@ impl Render for AppWindow {
             .iter()
             .filter(|r| r.status == ReviewStatus::Open)
             .count();
-        let doc_sel = doc_snapshot.selection();
-        let selection_active = !doc_sel.is_empty();
-        let words: usize = if selection_active {
-            doc_snapshot.text()[doc_sel.clone()]
-                .split_whitespace()
-                .count()
-        } else {
-            doc_snapshot
-                .blocks()
-                .iter()
-                .map(|b| b.text().split_whitespace().count())
-                .sum()
-        };
-        let chars: usize = if selection_active {
-            doc_snapshot.text()[doc_sel].chars().count()
-        } else {
-            doc_snapshot
-                .blocks()
-                .iter()
-                .map(|b| b.text().chars().count())
-                .sum()
-        };
+        let (words, chars, selection_active) = chrome::count_document_and_selection(&doc_snapshot);
         let vim_mode = match doc_snapshot.vim_mode() {
             VimMode::Off => None,
             VimMode::Insert => Some(VimModeLabel::Insert),
@@ -141,6 +151,7 @@ impl Render for AppWindow {
             VimMode::Visual => Some(VimModeLabel::Visual),
             VimMode::VisualLine => Some(VimModeLabel::VisualLine),
         };
+        let share_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let chrome_state = ChromeState {
             dark: palette.dark,
             read: self.ui.read,
@@ -148,10 +159,12 @@ impl Render for AppWindow {
             chars: Some(chars),
             selection_active,
             alternates_on: self.ui.alternates_on,
+            share_active,
             right_drawer: self.ui.right_drawer,
             lab: self.ui.lab.clone(),
             review_open_count,
             vim_mode,
+            hovered: self.tooltip.hovered(),
             ui_scale: self.prefs.ui_scale,
         };
 
@@ -164,6 +177,23 @@ impl Render for AppWindow {
             palette.bg_hsla_translucent(self.prefs.translucent, self.prefs.translucent_strength);
 
         let mut root = design::focus::root(div().relative().size_full().overflow_hidden().bg(bg))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
+                let now = cx.background_executor().now();
+                match this.linkedin.on_mouse_move(
+                    e.position,
+                    w.viewport_size(),
+                    this.ui.read,
+                    this.app.is_smoke,
+                    now,
+                ) {
+                    LinkedInEvent::None => {}
+                    LinkedInEvent::Fled => cx.notify(),
+                    LinkedInEvent::BlownUp => {
+                        this.app.effects.play_thump(this.prefs.sound, &this.sound);
+                        cx.notify();
+                    }
+                }
+            }))
             // Window bubble phase: Esc closes open Alternatives even when focus is back in the
             // editor (`web/src/features/panel.ts:480-484`), while NEVER closing Overflow/Review.
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
@@ -414,29 +444,38 @@ impl Render for AppWindow {
         }
 
         // LAYER 2 (z-20): Chrome & corner icons ABOVE sidebars.
+        let viewport = w.viewport_size();
+        let linkedin_pos = if self.linkedin.is_visible(self.ui.read) {
+            self.linkedin.position(viewport, now)
+        } else {
+            None
+        };
+
         root = root
             .child(chrome::chrome_with_palette(&chrome_state, &palette))
             .child(
                 div()
+                    .id("chrome-wordcount-btn")
                     .absolute()
                     .left(px(chrome::WORDCOUNT_LEFT))
                     .top(px(chrome::WORDCOUNT_TOP))
                     .w(px(160.0))
                     .h(px(28.0))
                     .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, w, cx| {
-                            cx.stop_propagation();
-                            this.run_command("read", w, cx);
-                            cx.notify();
-                        }),
-                    ),
+                    .on_hover(chrome_hover_listener(ChromeControl::WordCount, cx))
+                    .on_mouse_down(MouseButton::Left, chrome_click_listener("read", cx)),
             );
 
         if !self.ui.read {
-            root = root
-                .child(design::motion::with_tooltip(
+            if let Some((li_left, li_bottom)) = linkedin_pos {
+                root = root.child(chrome::linkedin_button(
+                    li_left,
+                    li_bottom,
+                    palette.dim_icon_hsla(),
+                ));
+            }
+            if self.ui.right_drawer == crate::state::RightDrawer::None {
+                root = root.child(
                     div()
                         .id("chrome-shortcuts-btn")
                         .absolute()
@@ -445,17 +484,12 @@ impl Render for AppWindow {
                         .w(px(chrome::ICON_WIDE_WIDTH))
                         .h(px(chrome::ICON_WIDE_HEIGHT))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("shortcuts", w, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    "Shortcuts",
-                ))
-                .child(design::motion::with_tooltip(
+                        .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
+                );
+            }
+            root = root
+                .child(
                     div()
                         .id("chrome-save-btn")
                         .absolute()
@@ -464,17 +498,10 @@ impl Render for AppWindow {
                         .w(px(chrome::ICON_SQUARE_SIZE))
                         .h(px(chrome::ICON_SQUARE_SIZE))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("save", w, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    "Save",
-                ))
-                .child(design::motion::with_tooltip(
+                        .on_hover(chrome_hover_listener(ChromeControl::Save, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("save", cx)),
+                )
+                .child(
                     div()
                         .id("chrome-open-btn")
                         .absolute()
@@ -483,17 +510,10 @@ impl Render for AppWindow {
                         .w(px(chrome::ICON_SQUARE_SIZE))
                         .h(px(chrome::ICON_SQUARE_SIZE))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("open", w, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    "Open",
-                ))
-                .child(design::motion::with_tooltip(
+                        .on_hover(chrome_hover_listener(ChromeControl::Open, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("open", cx)),
+                )
+                .child(
                     div()
                         .id("chrome-share-btn")
                         .absolute()
@@ -502,18 +522,12 @@ impl Render for AppWindow {
                         .w(px(chrome::ICON_SQUARE_SIZE))
                         .h(px(chrome::ICON_SQUARE_SIZE))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("share", w, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    "Share",
-                ))
+                        .on_hover(chrome_hover_listener(ChromeControl::Share, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("share", cx)),
+                )
                 .child(
                     div()
+                        .id("chrome-lab-btn")
                         .absolute()
                         .left(relative(0.5))
                         .ml(px(chrome::LAB_CENTER_OFFSET_X))
@@ -521,17 +535,12 @@ impl Render for AppWindow {
                         .w(px(chrome::LAB_WIDTH))
                         .h(px(chrome::LAB_HEIGHT))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("lab", w, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_hover(chrome_hover_listener(ChromeControl::Lab, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("lab", cx)),
                 )
                 .child(
                     div()
+                        .id("chrome-alternates-btn")
                         .absolute()
                         .left(relative(0.5))
                         .ml(px(chrome::ALTERNATES_CENTER_OFFSET_X))
@@ -539,49 +548,45 @@ impl Render for AppWindow {
                         .w(px(chrome::ICON_WIDE_WIDTH))
                         .h(px(chrome::ICON_WIDE_HEIGHT))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("alternates", w, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_hover(chrome_hover_listener(ChromeControl::Alternates, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("alternates", cx)),
                 )
                 .child(
                     div()
+                        .id("chrome-review-btn")
                         .absolute()
                         .right(px(chrome::REVIEW_RIGHT))
                         .bottom(px(chrome::BOTTOM_RIGHT_OFFSET))
                         .w(px(chrome::ICON_WIDE_WIDTH))
                         .h(px(chrome::ICON_WIDE_HEIGHT))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("review", w, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_hover(chrome_hover_listener(ChromeControl::Review, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("review", cx)),
                 )
                 .child(
                     div()
+                        .id("chrome-overflow-btn")
                         .absolute()
                         .right(px(chrome::OVERFLOW_RIGHT))
                         .bottom(px(chrome::BOTTOM_RIGHT_OFFSET))
                         .w(px(chrome::ICON_WIDE_WIDTH))
                         .h(px(chrome::ICON_WIDE_HEIGHT))
                         .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run_command("overflow", w, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        .on_hover(chrome_hover_listener(ChromeControl::Overflow, cx))
+                        .on_mouse_down(MouseButton::Left, chrome_click_listener("overflow", cx)),
                 );
+        }
+
+        if let Some(tip) =
+            self.tooltip
+                .visible_tooltip(self.ui.read, share_active, &self.prefs.keybindings, now)
+        {
+            root = root.child(chrome::tooltip_view(
+                &tip,
+                viewport,
+                &palette,
+                self.prefs.ui_scale,
+            ));
         }
 
         // LAYER 3 (z-30): Lab floating bar / walk card.

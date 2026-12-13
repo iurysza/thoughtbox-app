@@ -158,6 +158,13 @@ impl AppWindow {
                         share::ShareAction::CopyThenOpen { text, url, notice } => {
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
                             self.app.effects.open_url(&url, cx);
+                            let now = cx.background_executor().now();
+                            self.tooltip.say(
+                                crate::chrome::ChromeControl::Share,
+                                notice,
+                                std::time::Duration::from_secs(4),
+                                now,
+                            );
                             self.message = notice.to_string();
                         }
                     }
@@ -224,6 +231,10 @@ impl AppWindow {
         match command {
             "read" => {
                 let fx = self.ui.set_read(!self.ui.read);
+                if self.ui.read {
+                    let now = cx.background_executor().now();
+                    self.tooltip.clear_hover(now);
+                }
                 self.apply_effects(fx, w, cx);
             }
             "alternatives" => {
@@ -460,6 +471,11 @@ impl AppWindow {
             "stash" => self.stash_selection(w, cx),
             "overflow" => {
                 let fx = self.ui.toggle_overflow(cur_focus);
+                if self.ui.right_drawer != crate::state::RightDrawer::None {
+                    let now = cx.background_executor().now();
+                    self.tooltip
+                        .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
+                }
                 self.apply_effects(fx, w, cx);
             }
             "use" => {
@@ -468,6 +484,11 @@ impl AppWindow {
             }
             "review" => {
                 let fx = self.ui.toggle_review(cur_focus);
+                if self.ui.right_drawer != crate::state::RightDrawer::None {
+                    let now = cx.background_executor().now();
+                    self.tooltip
+                        .clear_hover_if(crate::chrome::ChromeControl::Shortcuts, now);
+                }
                 self.apply_effects(fx, w, cx);
             }
             "review.next" | "review.previous" => {
@@ -807,7 +828,8 @@ impl AppWindow {
                         .map(str::to_string)
                     && matches!(
                         command.as_str(),
-                        "palette"
+                        "read"
+                            | "palette"
                             | "source"
                             | "shortcuts"
                             | "settings"

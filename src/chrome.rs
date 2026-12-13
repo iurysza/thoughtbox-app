@@ -4,6 +4,10 @@
 //! follow `web/styles/base.css`, `web/styles/chrome.css`, `web/index.html`,
 //! `web/themes/write-on.json`, `web/themes/write-on-light.json`, and `web/src/theme.ts`.
 
+pub use crate::chrome_fx::{
+    ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, count_document_and_selection,
+    tooltip_view,
+};
 use crate::state::{LabPhase, RightDrawer};
 use gpui::{
     Bounds, Div, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point,
@@ -34,6 +38,8 @@ pub const SHORTCUTS_TOP: f32 = TITLEBAR_HEIGHT + 23.0;
 pub const SAVE_LEFT: f32 = 21.0;
 pub const OPEN_LEFT: f32 = 55.0;
 pub const SHARE_LEFT: f32 = 91.0;
+pub const LINKEDIN_DEFAULT_CENTER_X: f32 = 136.0;
+pub const LINKEDIN_DEFAULT_UP: f32 = 32.0;
 pub const BOTTOM_LEFT_OFFSET: f32 = 22.0;
 
 pub const LAB_CENTER_OFFSET_X: f32 = -23.0;
@@ -429,10 +435,12 @@ pub struct ChromeState {
     pub chars: Option<usize>,
     pub selection_active: bool,
     pub alternates_on: bool,
+    pub share_active: bool,
     pub right_drawer: RightDrawer,
     pub lab: LabPhase,
     pub review_open_count: usize,
     pub vim_mode: Option<VimModeLabel>,
+    pub hovered: Option<ChromeControl>,
     pub ui_scale: f32,
 }
 
@@ -457,11 +465,13 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
         1.0
     };
 
+    let wordcount_hovered = !state.read && state.hovered == Some(ChromeControl::WordCount);
     let mut root = div().absolute().inset_0().child(wordcount_el(
         palette,
         state.words,
         state.chars,
         state.selection_active,
+        wordcount_hovered,
         scale,
     ));
 
@@ -474,43 +484,55 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     }
 
     let dim_icon = palette.dim_icon_hsla();
+    let lit_icon = palette.lit_icon_hsla();
     let accent = palette.accent_hsla();
 
     let lab_active = state.lab.is_open();
     let review_active = state.right_drawer == RightDrawer::Review;
     let overflow_active = state.right_drawer == RightDrawer::Overflow;
 
-    let alternates_color = if state.alternates_on {
-        accent
-    } else {
-        dim_icon
+    let icon_color = |ctl: ChromeControl, active: bool| -> Hsla {
+        if active {
+            accent
+        } else if state.hovered == Some(ctl) {
+            lit_icon
+        } else {
+            dim_icon
+        }
     };
-    let lab_label_color = if lab_active {
+
+    let shortcuts_color = icon_color(ChromeControl::Shortcuts, false);
+    let save_color = icon_color(ChromeControl::Save, false);
+    let open_color = icon_color(ChromeControl::Open, false);
+    let share_color = icon_color(ChromeControl::Share, state.share_active);
+    let alternates_color = icon_color(ChromeControl::Alternates, state.alternates_on);
+    let lab_lit = lab_active || state.hovered == Some(ChromeControl::Lab);
+    let lab_label_color = if lab_lit {
         accent
     } else {
         palette.lab_label_hsla()
     };
-    let lab_dash_color = if lab_active {
+    let lab_dash_color = if lab_lit {
         accent
     } else {
         palette.lab_dash_hsla()
     };
     let review_color = if review_active {
         palette.review_hsla()
-    } else if state.review_open_count > 0 {
-        palette.lit_icon_hsla()
+    } else if state.review_open_count > 0 || state.hovered == Some(ChromeControl::Review) {
+        lit_icon
     } else {
         dim_icon
     };
-    let overflow_color = if overflow_active { accent } else { dim_icon };
+    let overflow_color = icon_color(ChromeControl::Overflow, overflow_active);
 
     if !review_active && !overflow_active {
-        root = root.child(shortcuts_button(dim_icon));
+        root = root.child(shortcuts_button(shortcuts_color));
     }
 
-    root.child(save_button(dim_icon))
-        .child(open_button(dim_icon))
-        .child(share_button(dim_icon))
+    root.child(save_button(save_color))
+        .child(open_button(open_color))
+        .child(share_button(share_color))
         .child(lab_button(lab_label_color, lab_dash_color))
         .child(alternates_button(alternates_color))
         .child(review_button(
@@ -519,6 +541,23 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
             state.review_open_count,
         ))
         .child(overflow_button(overflow_color))
+}
+
+/// Renders the Runaway LinkedIn gag toolbar icon (`web/index.html:130-136`, `chrome.css:140-146`).
+pub fn linkedin_button(left: f32, bottom: f32, color: Hsla) -> Div {
+    div()
+        .absolute()
+        .left(px(left))
+        .bottom(px(bottom))
+        .w(px(ICON_SQUARE_SIZE))
+        .h(px(ICON_SQUARE_SIZE))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| paint_linkedin_icon(bounds, color, window),
+            )
+            .size_full(),
+        )
 }
 
 // ---------------------------------------------------------------------------
@@ -530,8 +569,17 @@ fn wordcount_el(
     words: usize,
     chars: Option<usize>,
     selected: bool,
+    hovered: bool,
     scale: f32,
 ) -> Div {
+    let color = if hovered {
+        palette.faint_lit_hsla()
+    } else if !palette.dark {
+        // Light theme CoreText glyph thinning reduces perceived contrast of `#faint` (`14-light-theme.png`).
+        hsla_hex(mix_hex(palette.faint, palette.text, 0.06))
+    } else {
+        palette.faint_hsla()
+    };
     div()
         .absolute()
         .left(px(WORDCOUNT_LEFT))
@@ -543,7 +591,7 @@ fn wordcount_el(
         .font_family(MONO_FONT)
         .text_size(px(WORDCOUNT_FONT_SIZE * scale))
         .line_height(px(WORDCOUNT_LINE_HEIGHT * scale))
-        .text_color(palette.faint_hsla())
+        .text_color(color)
         .whitespace_nowrap()
         .child(format_wordcount_selection(words, chars, selected))
 }
@@ -964,7 +1012,8 @@ fn paint_share_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
 
 fn paint_lab_border(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
     let vb = ViewBox::new(bounds, 0.0, 0.0, 46.0, 26.0);
-    let stroke_w = vb.stroke_width(1.0);
+    // Softened stroke weight matching WebKit's 1px SVG dash rendering (`02-edit-chrome.png`).
+    let stroke_w = vb.stroke_width(0.9);
     let mut pb = PathBuilder::stroke(px(stroke_w))
         .with_style(PathStyle::Stroke(StrokeOptions {
             line_width: stroke_w,
@@ -993,6 +1042,35 @@ fn paint_alternates_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Windo
     baseline.move_to(vb.pt(-11.37, 7.58));
     baseline.line_to(vb.pt(11.37, 7.58));
     paint_builder(baseline, color, window);
+}
+
+fn paint_linkedin_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let vb = ViewBox::new(bounds, -10.0, -10.0, 20.0, 20.0);
+    let mut pb = round_stroke(vb.stroke_width(ICON_STROKE_WIDTH));
+    add_rounded_rect(&mut pb, vb, -7.59, -7.59, 15.18, 15.18, 2.65);
+    pb.move_to(vb.pt(-3.58, -1.07));
+    pb.line_to(vb.pt(-3.58, 3.65));
+    pb.move_to(vb.pt(-0.24, -1.07));
+    pb.line_to(vb.pt(-0.24, 3.65));
+    let r = 2.13;
+    let k = r * KAPPA;
+    pb.move_to(vb.pt(-0.24, 1.06));
+    pb.cubic_bezier_to(
+        vb.pt(1.89, 1.06 - r),
+        vb.pt(-0.24, 1.06 - k),
+        vb.pt(1.89 - k, 1.06 - r),
+    );
+    pb.cubic_bezier_to(
+        vb.pt(4.02, 1.06),
+        vb.pt(1.89 + k, 1.06 - r),
+        vb.pt(4.02, 1.06 - k),
+    );
+    pb.line_to(vb.pt(4.02, 3.65));
+    paint_builder(pb, color, window);
+
+    let mut dot = PathBuilder::fill();
+    add_circle(&mut dot, vb, -3.57, -3.72, 0.8);
+    paint_builder(dot, color, window);
 }
 
 fn paint_review_icon(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
@@ -1069,10 +1147,12 @@ mod tests {
                 chars: Some(901),
                 selection_active: false,
                 alternates_on: true,
+                share_active: false,
                 right_drawer: RightDrawer::None,
                 lab: LabPhase::Closed,
                 review_open_count: 0,
                 vim_mode: None,
+                hovered: None,
                 ui_scale: 1.0,
             };
             let _: Div = chrome_with_palette(&st, p);

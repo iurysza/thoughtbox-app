@@ -286,6 +286,8 @@ impl AppWindow {
         self.app
             .effects
             .sync_sound_enabled(&mut self.sound, next.sound);
+        let now = cx.background_executor().now();
+        self.linkedin.sync_enabled(next.linkedin_joke, now);
         if vim_changed {
             self.editor.update(cx, |ed, cx| {
                 ed.doc_mut().set_vim(next.vim_mode);

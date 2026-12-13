@@ -325,6 +325,22 @@ pub struct DrawerMotion {
     pub review_card_arriving: bool,
 }
 
+/// Read-only chrome state snapshot reported on [`crate::UiSnapshot::chrome`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChromeSnapshot {
+    pub read_mode: bool,
+    pub chrome_visible: bool,
+    pub wordcount_text: String,
+    pub vim_badge: Option<String>,
+    pub alternates_active: bool,
+    pub lab_active: bool,
+    pub overflow_active: bool,
+    pub review_active: bool,
+    pub review_badge_count: usize,
+    pub tooltip_text: Option<String>,
+    pub tooltip_instant: bool,
+}
+
 /// Pure state machine for the Alternatives sidebar (matches `web/src/doc/panel-state.ts`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AltPanelState {
@@ -573,7 +589,10 @@ impl UiState {
             }
             self.right_drawer = RightDrawer::None;
             self.lab = LabPhase::Closed;
-            if matches!(self.overlay, ActiveOverlay::Share { .. }) {
+            if matches!(
+                self.overlay,
+                ActiveOverlay::Share { .. } | ActiveOverlay::Source(_)
+            ) {
                 self.overlay = ActiveOverlay::None;
             }
             effects.push(UiEffect::Focus(FocusTarget::Editor));

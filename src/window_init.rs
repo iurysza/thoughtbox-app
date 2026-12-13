@@ -655,6 +655,8 @@ pub(crate) fn build_app_window(
             lab_scan_started: init_now,
             overlay_anim: Tween::settled_at(overlay_init, init_now),
             last_overlay_kind: initial_overlay_kind,
+            tooltip: chrome::TooltipState::new(init_now),
+            linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
             sound: app.effects.sound_backend(loaded_prefs.sound),
             tone: sound::ToneSession::new(),
             caret_enabled: initial_caret,
@@ -663,6 +665,9 @@ pub(crate) fn build_app_window(
         win.style_fields(cx);
         drop(win.pull_workspace_reviews(cx));
         win.sync_sidebar_props(cx);
+        if win.ui.left_drawer.is_some() {
+            win.sync_alt_field_text(cx);
+        }
         if win.ui.lab.is_open() && !win.ui.lab.is_scanning() {
             win.refresh_lab(cx);
             if initial_walk
