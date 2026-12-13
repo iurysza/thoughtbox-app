@@ -388,6 +388,8 @@ pub struct RichTextElement {
     pub reviews: Vec<ReviewMark>,
     pub paragraph_reviews: Vec<ParagraphReviewMark>,
     pub lab_marks: Vec<LabMark>,
+    pub lab_trim_ranges: Vec<Range<usize>>,
+    pub lab_reveal: crate::lab_scan::LabRevealState,
     pub heading_level: u8,
     pub hscroll_state: Option<Rc<Cell<Pixels>>>,
     pub block_selection_out: Option<Rc<Cell<Option<super::view::BlockSelection>>>>,
@@ -449,6 +451,8 @@ impl RichTextElement {
             reviews: Vec::new(),
             paragraph_reviews: Vec::new(),
             lab_marks: Vec::new(),
+            lab_trim_ranges: Vec::new(),
+            lab_reveal: crate::lab_scan::LabRevealState::Settled,
             heading_level: 0,
             hscroll_state: None,
             block_selection_out: None,
@@ -736,6 +740,8 @@ impl Element for RichTextElement {
                     reviews: Vec::new(),
                     paragraph_reviews: Vec::new(),
                     lab_marks: Vec::new(),
+                    lab_trim_ranges: Vec::new(),
+                    lab_reveal: crate::lab_scan::LabRevealState::Settled,
                     heading_level: 0,
                     hscroll_state: None,
                     block_selection_out: None,
@@ -765,7 +771,19 @@ impl Element for RichTextElement {
         } else {
             None
         };
-        let (lines, rows, _) = self.shape_all(wrap_w, window);
+        let (mut lines, mut rows, _) = self.shape_all(wrap_w, window);
+        if let Some(dimmed) = super::scan::apply_trim_reveal_to_runs(
+            &self.runs,
+            &self.lab_trim_ranges,
+            &rows,
+            f32::from(bounds.top()),
+            self.lab_reveal,
+        ) {
+            self.runs = dimmed;
+            let (l2, r2, _) = self.shape_all(wrap_w, window);
+            lines = l2;
+            rows = r2;
+        }
         let lh = px(self.spec.line_height);
 
         let mut layout = TextLayout {
@@ -848,6 +866,12 @@ impl Element for RichTextElement {
                     continue;
                 };
                 for r in layout.rects_for(lm.range.clone()) {
+                    let t = self
+                        .lab_reveal
+                        .reveal_t_for_row(f32::from(r.origin.y), f32::from(r.bottom()));
+                    if t <= 0.001 {
+                        continue;
+                    }
                     let pill = Bounds::new(
                         point(r.origin.x - px(1.0), r.origin.y + px(2.0)),
                         size(
@@ -855,7 +879,7 @@ impl Element for RichTextElement {
                             (r.size.height - px(4.0)).max(px(12.0)),
                         ),
                     );
-                    window.paint_quad(fill(pill, wash).corner_radii(px(3.0)));
+                    window.paint_quad(fill(pill, wash.opacity(t)).corner_radii(px(3.0)));
                 }
             }
 
@@ -1088,13 +1112,19 @@ impl Element for RichTextElement {
                     continue;
                 };
                 for r in layout.rects_for(lm.range.clone()) {
+                    let t = self
+                        .lab_reveal
+                        .reveal_t_for_row(f32::from(r.origin.y), f32::from(r.bottom()));
+                    if t <= 0.001 {
+                        continue;
+                    }
                     let ul_y = r.origin.y + r.size.height * 0.84;
                     window.paint_quad(fill(
                         Bounds::new(
                             point(r.origin.x, ul_y),
                             size(r.size.width, px(metrics::LAB_UNDERLINE_THICKNESS_PX)),
                         ),
-                        ul_col,
+                        ul_col.opacity(t),
                     ));
                 }
             }

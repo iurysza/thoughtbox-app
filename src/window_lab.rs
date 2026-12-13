@@ -6,10 +6,10 @@ use std::ops::Range;
 use gpui::*;
 
 use crate::AppWindow;
-use crate::editor_view::{EditorLabView, LabPaintItem, LabPaintKind, ScanLook};
+use crate::editor_view::{EditorLabView, LabPaintItem, LabPaintKind};
 use crate::lab::{
     CardActionKind, CutDecision, LabCardModel, LabEffect, LabFamily, LabKind, LabMenu, LabMenuKey,
-    LabPhase, MenuChoice, MenuScope, WalkCommand,
+    LabPhase, MenuChoice, MenuScope, ScanLookConfig, WalkCommand,
 };
 use crate::prefs::Motion;
 use crate::state::FocusTarget;
@@ -129,6 +129,7 @@ impl AppWindow {
             MenuChoice::Original => {
                 if matches!(self.ui.lab.kind(), Some(LabKind::Trim(_))) {
                     self.ui.lab = LabPhase::Closed;
+                    self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 }
             }
             MenuChoice::Trim(level) => self.start_lab(LabKind::Trim(level), scope, w, cx),
@@ -158,7 +159,13 @@ impl AppWindow {
             kind,
             scope: scope.clone(),
         };
-        self.lab_scan_started = cx.background_executor().now();
+        let now = cx.background_executor().now();
+        let look = self.scan_look_config();
+        let motion = self.prefs.motion;
+        self.editor.update(cx, |ed, cx| {
+            ed.start_lab_scan(look, motion, now);
+            cx.notify();
+        });
         self.sync_lab_views(cx);
         let read_text = scope
             .as_ref()
@@ -177,8 +184,16 @@ impl AppWindow {
         let wait = if self.prefs.motion == Motion::Reduced {
             std::time::Duration::ZERO
         } else {
-            let vh = f32::from(w.viewport_size().height);
-            std::time::Duration::from_secs_f32(crate::lab::sweep_secs(self.prefs.scan_speed, vh))
+            let sweep_h = self
+                .editor
+                .read(cx)
+                .last_text_bounds()
+                .map(|tb| tb.waiting_band(self.prefs.scan_speed).height())
+                .unwrap_or_else(|| f32::from(w.viewport_size().height));
+            std::time::Duration::from_secs_f32(crate::lab::sweep_secs(
+                self.prefs.scan_speed,
+                sweep_h,
+            ))
         };
         let bg = cx.background_executor().clone();
         let client = self.ai_client();
@@ -248,7 +263,18 @@ impl AppWindow {
                     .any(|g| s.range.start < g.end && g.start < s.range.end)
             })
             .collect();
+        let has_items = !fresh.is_empty();
         self.ui.lab.deliver(fresh, text);
+        let motion = if self.app.is_smoke {
+            Motion::Reduced
+        } else {
+            self.prefs.motion
+        };
+        let now = cx.background_executor().now();
+        self.editor.update(cx, |ed, cx| {
+            ed.on_lab_results_arrived(has_items, motion, now);
+            cx.notify();
+        });
         self.sync_lab_views(cx);
         self.sync_workspace(cx);
         cx.notify();
@@ -274,6 +300,9 @@ impl AppWindow {
     pub(crate) fn lab_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.lab_run = self.lab_run.wrapping_add(1);
         self.ui.lab.escape();
+        if !self.ui.lab.is_open() {
+            self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+        }
         self.editor.update(cx, |ed, cx| ed.focus(w, cx));
         self.sync_lab_views(cx);
         cx.notify();
@@ -286,8 +315,12 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         let fx = match kind {
-            CardActionKind::ApplyAll => self.ui.lab.apply_all(),
+            CardActionKind::ApplyAll => {
+                self.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                self.ui.lab.apply_all()
+            }
             CardActionKind::Walk => {
+                self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 let fx = self.ui.lab.walk();
                 if matches!(self.ui.lab, LabPhase::Walking { .. }) {
                     self.lab_card_view
@@ -298,6 +331,7 @@ impl AppWindow {
             CardActionKind::Dismiss => {
                 self.lab_run = self.lab_run.wrapping_add(1);
                 self.ui.lab = LabPhase::Closed;
+                self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 LabEffect::None
             }
             CardActionKind::Summarize => {
@@ -401,7 +435,7 @@ impl AppWindow {
     }
 
     /// A text edit puts away a pass about the old words (`editor.on('change')`).
-    pub(crate) fn lab_after_edit(&mut self, cx: &App) {
+    pub(crate) fn lab_after_edit(&mut self, cx: &mut App) {
         let reset = match &self.ui.lab {
             LabPhase::Reading { .. } => true,
             other => !other.still_matches(self.editor.read(cx).doc().text()),
@@ -409,6 +443,7 @@ impl AppWindow {
         if reset {
             self.lab_run = self.lab_run.wrapping_add(1);
             self.ui.lab = LabPhase::Closed;
+            self.editor.update(cx, |ed, _| ed.stop_lab_scan());
         }
     }
 
@@ -451,16 +486,23 @@ impl AppWindow {
             .update(cx, |v, cx| v.sync(model, &prefs, &palette, cx));
     }
 
+    pub(crate) fn scan_look_config(&self) -> ScanLookConfig {
+        ScanLookConfig {
+            style: self.prefs.scan_style,
+            strength: self.prefs.scan_glow,
+            speed: self.prefs.scan_speed,
+        }
+    }
+
     /// What the editor paints for the pass.
     pub(crate) fn editor_lab_view(&self) -> EditorLabView {
         match &self.ui.lab {
-            LabPhase::Reading { .. } if self.prefs.motion == Motion::Full || self.app.is_smoke => {
-                EditorLabView::Scanning(ScanLook {
-                    started: self.lab_scan_started,
-                    style: self.prefs.scan_style,
-                    strength: self.prefs.scan_glow,
-                    speed: self.prefs.scan_speed,
-                })
+            LabPhase::Reading { scope, .. }
+                if self.prefs.motion == Motion::Full || self.app.is_smoke =>
+            {
+                EditorLabView::Scanning {
+                    scope: scope.clone(),
+                }
             }
             LabPhase::Proposal(p) | LabPhase::Walking { proposal: p, .. } => {
                 let current = match &self.ui.lab {
@@ -479,7 +521,11 @@ impl AppWindow {
                         },
                     })
                     .collect();
-                EditorLabView::Marks { items, current }
+                EditorLabView::Marks {
+                    items,
+                    current,
+                    scope: p.scope.clone(),
+                }
             }
             _ => EditorLabView::Closed,
         }

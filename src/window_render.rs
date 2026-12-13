@@ -77,7 +77,8 @@ impl Render for AppWindow {
                 || self.lab_card_view.read(cx).is_animating(now)
                 || self.tooltip.is_animating(now)
                 || self.linkedin.is_animating(now)
-                || self.explosions.is_active(now))
+                || self.explosions.is_active(now)
+                || self.editor.read(cx).is_lab_scan_animating())
         {
             w.request_animation_frame();
         }
@@ -117,8 +118,12 @@ impl Render for AppWindow {
                 RenderMode::Interactive
             },
         };
-        self.editor.update(cx, |ed, _| {
+        let is_smoke = self.app.is_smoke;
+        self.editor.update(cx, |ed, cx| {
             ed.set_options_silent(opts);
+            if !is_smoke && ed.is_lab_scan_animating() {
+                cx.notify();
+            }
         });
         self.settle_lab_reveal(w, cx);
         self.expire_message(now, cx);

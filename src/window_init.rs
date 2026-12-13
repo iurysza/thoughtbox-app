@@ -33,6 +33,7 @@ pub(crate) struct WindowInit {
     pub initial_palette_query: Option<String>,
     pub initial_lab: Option<String>,
     pub initial_scan: bool,
+    pub initial_scan_progress: Option<f32>,
     pub initial_walk: bool,
     pub initial_caret: bool,
 }
@@ -53,6 +54,7 @@ pub(crate) fn build_app_window(
         initial_palette_query,
         initial_lab,
         initial_scan,
+        initial_scan_progress,
         initial_walk,
         initial_caret,
     } = init;
@@ -641,7 +643,6 @@ pub(crate) fn build_app_window(
             lab_run: 0,
             cached_reviews: Vec::new(),
             cached_active_review: None,
-            lab_scan_started: init_now,
             overlay_motion: Motion::Hidden,
             tooltip: chrome::TooltipState::new(init_now),
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
@@ -668,6 +669,11 @@ pub(crate) fn build_app_window(
         win.sync_sidebar_props(cx);
         if win.ui.left_drawer.is_some() {
             win.sync_alt_field_text(cx);
+        }
+        if initial_scan_progress.is_some() {
+            win.editor.update(cx, |ed, _| {
+                ed.set_smoke_scan_progress(initial_scan_progress)
+            });
         }
         if let Some(kind) = initial_lab_kind
             && !initial_scan

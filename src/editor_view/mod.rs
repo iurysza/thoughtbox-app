@@ -6,6 +6,7 @@ pub mod keymap;
 pub mod metrics;
 mod paint_marks;
 mod render;
+mod scan;
 pub mod text;
 pub mod view;
 mod wrap;
@@ -14,7 +15,7 @@ mod wrap;
 pub use view::FrameStats;
 pub use view::{
     AlternateMarks, BlockSelection, CaretVisibility, EditorLabView, EditorMode, EditorView,
-    EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode, ScanLook,
+    EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode,
 };
 
 /// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI.

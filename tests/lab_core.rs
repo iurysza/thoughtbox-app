@@ -180,3 +180,53 @@ fn empty_delivery_fails_with_outcome() {
         }
     );
 }
+
+#[test]
+fn scan_empty_delivery_fades_out_smoothly_to_idle() {
+    use std::time::{Duration, Instant};
+    use thoughtbox::prefs::{Motion, ScanSpeed, ScanStrength, ScanStyle};
+
+    let t0 = Instant::now();
+    let bounds = ScanTextBounds {
+        text_top: 150.0,
+        text_bottom: 350.0,
+        viewport_top: 0.0,
+        viewport_bottom: 807.0,
+        has_blocks_above: false,
+        has_blocks_below: false,
+    };
+    let look = ScanLookConfig {
+        style: ScanStyle::Beam,
+        strength: ScanStrength::Default,
+        speed: ScanSpeed::Default,
+    };
+    let mut scan = ScanChoreography::new();
+    scan.start_waiting(look, Motion::Full, t0);
+    scan.tick(t0, Some(bounds));
+    let t1 = t0 + Duration::from_millis(200);
+    scan.tick(t1, Some(bounds));
+    scan.on_results_arrived(false, Motion::Full, t1);
+    assert!(matches!(
+        scan.state(),
+        ScanState::FadingBeforeReveal {
+            then_reveal: RevealAfterFade::Stop,
+            ..
+        }
+    ));
+    assert_eq!(scan.reveal_state(), LabRevealState::Settled);
+    scan.tick(t1 + Duration::from_millis(260), Some(bounds));
+    assert_eq!(*scan.state(), ScanState::Idle);
+    assert!(!scan.is_animating());
+}
+
+#[test]
+fn scan_reveal_duration_and_speed_scaling() {
+    use thoughtbox::prefs::ScanSpeed;
+
+    assert!((reveal_duration_secs(100.0) - 0.90).abs() < 1e-4);
+    assert!(reveal_duration_secs(450.0) > 1.1 && reveal_duration_secs(450.0) < 1.4);
+    assert!((reveal_duration_secs(2000.0) - 1.60).abs() < 1e-4);
+
+    assert!(waiting_overshoot_px(ScanSpeed::Slow) < waiting_overshoot_px(ScanSpeed::Default));
+    assert!(waiting_overshoot_px(ScanSpeed::Default) < waiting_overshoot_px(ScanSpeed::Fast));
+}

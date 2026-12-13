@@ -139,7 +139,6 @@ pub struct AppWindow {
     pub(crate) lab_run: u64,
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
-    pub(crate) lab_scan_started: Instant,
     pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
@@ -228,7 +227,8 @@ impl Workspace {
             || self.lab_card_view.read(cx).is_animating(now)
             || self.tooltip.is_animating(now)
             || self.linkedin.is_animating(now)
-            || self.explosions.is_active(now);
+            || self.explosions.is_active(now)
+            || ed.is_lab_scan_animating();
         let (words, chars, selection_active) =
             crate::chrome::count_document_and_selection(ed.doc());
         let wordcount_text =

@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+pub use crate::lab_scan::*;
 use crate::studio;
 pub use crate::studio::Suggestion;
 

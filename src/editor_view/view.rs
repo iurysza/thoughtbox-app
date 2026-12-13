@@ -106,15 +106,6 @@ impl RenderMode {
     }
 }
 
-/// How the Lab scan looks and moves (`fx/scan-shader.ts` params).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScanLook {
-    pub started: Instant,
-    pub style: crate::prefs::ScanStyle,
-    pub strength: crate::prefs::ScanStrength,
-    pub speed: crate::prefs::ScanSpeed,
-}
-
 /// How one Lab passage is painted (`lab.css:442-475`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabPaintKind {
@@ -137,11 +128,14 @@ pub struct LabPaintItem {
 pub enum EditorLabView {
     #[default]
     Closed,
-    Scanning(ScanLook),
+    Scanning {
+        scope: Option<Range<usize>>,
+    },
     Marks {
         items: Vec<LabPaintItem>,
         /// Item under review while walking through.
         current: Option<usize>,
+        scope: Option<Range<usize>>,
     },
 }
 
@@ -170,8 +164,8 @@ pub(super) enum DragMode {
 
 #[derive(Clone)]
 pub(super) struct CachedBlockSpan {
-    start: usize,
-    end: usize,
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 struct CacheVimLayout<'a> {
@@ -259,6 +253,9 @@ pub struct EditorView {
     pub(super) last_caret_alpha: f32,
     pub(super) block_sel_anim: Tween,
     pub(super) last_block_sel: Option<Range<usize>>,
+    pub(super) scan: Rc<RefCell<crate::lab_scan::ScanChoreography>>,
+    pub(super) last_text_bounds: Rc<Cell<Option<crate::lab_scan::ScanTextBounds>>>,
+    pub(super) smoke_scan_progress: Option<f32>,
     pub(super) doc_rev: u64,
     pub(super) cached_doc: Option<CachedDoc>,
     #[cfg(feature = "test-support")]
@@ -355,6 +352,9 @@ impl EditorView {
             last_caret_alpha: 1.0,
             block_sel_anim: Tween::settled_at(1.0, cx.background_executor().now()),
             last_block_sel: None,
+            scan: Rc::new(RefCell::new(crate::lab_scan::ScanChoreography::new())),
+            last_text_bounds: Rc::new(Cell::new(None)),
+            smoke_scan_progress: None,
             doc_rev: 1,
             cached_doc: None,
             #[cfg(feature = "test-support")]

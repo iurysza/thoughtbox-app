@@ -2601,3 +2601,111 @@ fn right_click_through_lab_menu_scroll_close_and_read_mode_persistence(cx: &mut 
         ActiveOverlay::ContextMenu { .. }
     ));
 }
+
+/// Lab scan choreography: short docs stay strictly within laid-out text bounds, and result
+/// delivery transitions Waiting -> FadingBeforeReveal -> Revealing -> FadingOut -> Idle cleanly.
+#[gpui::test]
+fn lab_scan_choreography_tracks_text_bounds_and_progressively_reveals(cx: &mut TestAppContext) {
+    use thoughtbox::lab::{ScanState, WaitingPosition};
+
+    let body = "Actually this first short paragraph really has basically extra filler words.\n\n\
+                Perhaps this second short paragraph also has quite a few unnecessary words to cut.";
+    let (mut vcx, handle) = open_test_workspace(cx, body);
+    let tick_frames = |vcx: &mut VisualTestContext, n: usize| {
+        for _ in 0..n {
+            advance_ms(vcx, 16);
+            vcx.refresh().unwrap();
+            vcx.run_until_parked();
+        }
+    };
+
+    tick_frames(&mut vcx, 3);
+
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(
+                ws,
+                thoughtbox::lab::LabKind::Trim(thoughtbox::lab::TrimLevel::Half),
+                w,
+                cx,
+            );
+        })
+        .unwrap();
+    tick_frames(&mut vcx, 14);
+
+    let bounds = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_text_bounds(ws, cx))
+        .unwrap()
+        .expect("editor must measure laid-out text bounds");
+    assert!(
+        !bounds.has_blocks_above && !bounds.has_blocks_below,
+        "short doc must not report off-screen blocks: {bounds:?}"
+    );
+    assert!(
+        bounds.text_bottom < bounds.viewport_bottom - 200.0,
+        "short doc text bottom ({}) must sit well above empty viewport bottom ({})",
+        bounds.text_bottom,
+        bounds.viewport_bottom
+    );
+    let waiting_state = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .unwrap();
+    match waiting_state {
+        ScanState::Waiting {
+            position: WaitingPosition::Active { beam_y, band, .. },
+            ..
+        } => {
+            assert!(
+                band.top >= bounds.text_top - 1.0 && band.bottom <= bounds.text_bottom + 1.0,
+                "waiting sweep band {band:?} must stay within text bounds {bounds:?}"
+            );
+            assert!(
+                beam_y >= band.top - 1.0 && beam_y <= band.bottom + 1.0,
+                "waiting beam_y={beam_y} must stay inside band {band:?}"
+            );
+        }
+        other => panic!("expected Waiting Active scan state, got {other:?}"),
+    }
+
+    // Deliver results -> smooth FadingBeforeReveal -> Revealing -> FadingOut -> Idle.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::deliver_offline_lab(ws, cx);
+        })
+        .unwrap();
+    let after_deliver = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .unwrap();
+    assert!(
+        matches!(after_deliver, ScanState::FadingBeforeReveal { .. }),
+        "result arrival must enter FadingBeforeReveal, got {after_deliver:?}"
+    );
+
+    tick_frames(&mut vcx, 16);
+    let during_reveal = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .unwrap();
+    assert!(
+        matches!(during_reveal, ScanState::Revealing { .. }),
+        "after ~250ms fade, choreography must enter Revealing, got {during_reveal:?}"
+    );
+
+    // Advance into bottom fade-out (~208ms of 240ms), then past fade-out -> cleanly Idle.
+    tick_frames(&mut vcx, 72);
+    let during_fadeout = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .unwrap();
+    assert!(
+        matches!(during_fadeout, ScanState::FadingOut { .. }),
+        "at bottom of reveal pass, scan must enter FadingOut, got {during_fadeout:?}"
+    );
+    tick_frames(&mut vcx, 20);
+    let settled_state = handle
+        .read_with(&vcx, |ws, cx| test_support::lab_scan_state(ws, cx))
+        .unwrap();
+    assert_eq!(
+        settled_state,
+        ScanState::Idle,
+        "after reveal + fade-out, scan must settle cleanly to Idle"
+    );
+}

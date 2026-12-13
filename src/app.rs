@@ -99,6 +99,7 @@ fn open_hermetic(
                     initial_palette_query: None,
                     initial_lab: None,
                     initial_scan: false,
+                    initial_scan_progress: None,
                     initial_walk: false,
                     initial_caret: true,
                 },
@@ -332,6 +333,16 @@ pub mod test_support {
         let range = proposal.items.get(*step)?.suggestion.range.clone();
         ws.editor.read(cx).text_bounds(range)
     }
+
+    /// Current Lab scan choreography state (for interactive animation lifecycle tests).
+    pub fn lab_scan_state(ws: &Workspace, cx: &App) -> crate::lab::ScanState {
+        ws.editor.read(cx).lab_scan_state()
+    }
+
+    /// Most recently measured laid-out text vertical bounds inside the editor viewport.
+    pub fn lab_text_bounds(ws: &Workspace, cx: &App) -> Option<crate::lab::ScanTextBounds> {
+        ws.editor.read(cx).last_text_bounds()
+    }
 }
 
 mod effects;
@@ -536,6 +547,7 @@ pub(crate) fn open_document_window(
                     initial_palette_query: None,
                     initial_lab: None,
                     initial_scan: false,
+                    initial_scan_progress: None,
                     initial_walk: false,
                     initial_caret: true,
                 },
@@ -638,6 +650,8 @@ struct LaunchOptions {
     vim: Option<String>,
     lab_mode: Option<String>,
     lab_scan: bool,
+    scan_progress: Option<f32>,
+    scan_reveal: Option<f32>,
     scan_style: Option<prefs::ScanStyle>,
     lab_walk: bool,
     no_caret: bool,
@@ -667,6 +681,8 @@ impl Default for LaunchOptions {
             vim: None,
             lab_mode: None,
             lab_scan: false,
+            scan_progress: None,
+            scan_reveal: None,
             scan_style: None,
             lab_walk: false,
             no_caret: false,
@@ -755,6 +771,12 @@ fn parse_args() -> LaunchOptions {
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
             "--scan" => opts.lab_scan = true,
+            "--scan-progress" => {
+                opts.scan_progress = Some(parse_f32_arg(&mut args, "--scan-progress"));
+            }
+            "--scan-reveal" => {
+                opts.scan_reveal = Some(parse_f32_arg(&mut args, "--scan-reveal"));
+            }
             "--scan-style" => {
                 let raw = next_arg(&mut args, "--scan-style");
                 let Some(style) = prefs::ScanStyle::parse(&raw) else {
@@ -966,6 +988,8 @@ pub fn run_cli() {
         );
     let initial_lab = opts.lab_mode;
     let initial_scan = opts.lab_scan;
+    let initial_scan_progress = opts.scan_progress;
+    let initial_scan_reveal = opts.scan_reveal;
     let initial_walk = opts.lab_walk;
     let initial_caret = !opts.no_caret;
     let bg_appearance = if loaded_prefs.translucent {
@@ -1024,6 +1048,7 @@ pub fn run_cli() {
                             initial_palette_query,
                             initial_lab,
                             initial_scan,
+                            initial_scan_progress,
                             initial_walk,
                             initial_caret,
                         },
@@ -1048,6 +1073,32 @@ pub fn run_cli() {
         };
 
         if let Some(out) = smoke_out {
+            if let Some(reveal_progress) = initial_scan_reveal
+                && let Err(err) = handle.update(cx, |root_view, w, cx| {
+                    // Warm up one offscreen layout pass so EditorView measures real text bounds.
+                    if let Err(err) = w.render_offscreen(cx) {
+                        eprintln!("warmup offscreen render failed: {err}");
+                    }
+                    let now = cx.background_executor().now();
+                    match root_view.downcast::<AppWindow>() {
+                        Ok(app_win) => {
+                            app_win.update(cx, |win, cx| {
+                                let look = win.scan_look_config();
+                                win.editor.update(cx, |ed, cx| {
+                                    ed.set_smoke_scan_reveal(look, reveal_progress, now);
+                                    cx.notify();
+                                });
+                            });
+                        }
+                        Err(_) => {
+                            eprintln!("scan-reveal skipped: window root is not AppWindow");
+                        }
+                    }
+                    w.refresh();
+                })
+            {
+                eprintln!("seed scan reveal failed: {err}");
+            }
             if let Err(err) = handle.update(cx, |_, w, cx| match w.render_offscreen(cx) {
                 Ok(img) => {
                     let res = if let Some((ow, oh)) = output_size

@@ -12,51 +12,15 @@ use super::metrics;
 use super::paint_marks::{
     InlineReviewSpan, partition_reviews, resolve_active_panel_range, resolve_hover_target,
 };
+use super::scan::{measure_text_bounds, paint_scan_shader};
 use super::text::{
     AltMark, HoverTint, LabMark, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
     RichTextElement, StyledRun, TextSpec,
 };
-use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind, ScanLook};
+use super::view::{DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
+use crate::lab_scan::{LabRevealState, ScanChoreography, ScanLookConfig};
 use crate::prefs;
-
-/// Paints the native Metal Lab scan optical shader (`web/src/fx/scan-shader.ts:152-320`):
-/// `beam` (0) refracts through a cylindrical glass rod, `liquid` (1) applies 2D water-glass
-/// waves + bokeh blur, `prism` (2) splits RGB channels with a travelling specular glint.
-#[allow(clippy::too_many_arguments)]
-fn paint_scan_shader(
-    x: f32,
-    width: f32,
-    viewport_width: f32,
-    beam_y: f32,
-    palette: &ThemePalette,
-    look: &ScanLook,
-    time: f32,
-    translucent: bool,
-    w: &mut Window,
-) {
-    const SCAN_EDGE_MARGIN: f32 = 24.0;
-    let strip_half = look.strength.strip_half();
-    let scan_left = (x - SCAN_EDGE_MARGIN).max(0.0);
-    let scan_right = (x + width + SCAN_EDGE_MARGIN).min(viewport_width);
-    let scan_w = (scan_right - scan_left).max(2.0);
-    let bounds = Bounds::new(
-        point(px(scan_left), px(beam_y - strip_half)),
-        size(px(scan_w), px(strip_half * 2.0)),
-    );
-    w.paint_scan_shader(
-        bounds,
-        px(beam_y),
-        px(strip_half),
-        time,
-        look.style.shader_index(),
-        look.strength.scale(),
-        chrome::rgb_f32(palette.lab),
-        chrome::rgb_f32(palette.accent),
-        !palette.dark,
-        translucent,
-    );
-}
 
 fn paint_scroll_fade(b: Bounds<Pixels>, bg_hex: u32, w: &mut Window) {
     let solid_h = metrics::SCROLL_FADE_SOLID_PX;
@@ -111,6 +75,7 @@ struct BlockRenderCtx<'a> {
     caret_alpha: f32,
     block_sel_t: f32,
     editor_focused: bool,
+    lab_reveal: LabRevealState,
 }
 
 impl EditorView {
@@ -267,7 +232,9 @@ impl EditorView {
                 }
             }
             // `web/styles/lab.css:442-446` — `#editor [data-trim] { opacity: 0.22; }`.
-            if let EditorLabView::Marks { items, .. } = &self.opts.lab
+            // During an active reveal sweep, per-row dimming runs in `RichTextElement::prepaint`.
+            if ctx.lab_reveal.is_settled()
+                && let EditorLabView::Marks { items, .. } = &self.opts.lab
                 && items
                     .iter()
                     .any(|it| it.kind == LabPaintKind::Cut && it.range.contains(&at))
@@ -479,15 +446,21 @@ impl EditorView {
         }
 
         // Lab highlights (`web/styles/lab.css:442-475`).
-        // - Trim cuts (`replacement.is_empty()`): dimmed to 0.22 opacity in text runs above;
-        //   only the active walk-through item gets a crimson underline (`is-current`).
+        // - Trim cuts (`replacement.is_empty()`): dimmed to 0.22 opacity (progressively per row
+        //   during reveal sweeps); only the active walk-through item gets a crimson underline.
         // - Non-trim marks (`[data-mark]`): crimson underline; active walk item adds wash.
-        if let EditorLabView::Marks { items, current } = &self.opts.lab {
+        el.lab_reveal = ctx.lab_reveal;
+        if let EditorLabView::Marks { items, current, .. } = &self.opts.lab {
             let lab_wash = hsla_hex_alpha(palette.lab, prefs::strength::LAB_WASH);
             let lab_col = hsla_hex(palette.lab);
             for (idx, sug) in items.iter().enumerate() {
                 if sug.range.end <= start || sug.range.start >= block_end {
                     continue;
+                }
+                let lo = sug.range.start.saturating_sub(start).min(text.len());
+                let hi = sug.range.end.saturating_sub(start).min(text.len());
+                if !ctx.lab_reveal.is_settled() && sug.kind == LabPaintKind::Cut && lo < hi {
+                    el.lab_trim_ranges.push(lo..hi);
                 }
                 let is_current = *current == Some(idx);
                 let is_trim = sug.kind != LabPaintKind::Mark;
@@ -496,8 +469,6 @@ impl EditorView {
                 if wash.is_none() && underline.is_none() {
                     continue;
                 }
-                let lo = sug.range.start.saturating_sub(start).min(text.len());
-                let hi = sug.range.end.saturating_sub(start).min(text.len());
                 el.lab_marks.push(LabMark {
                     range: lo..hi,
                     wash,
@@ -617,13 +588,27 @@ impl Render for EditorView {
         let caret_alpha = self.compute_caret_alpha(editor_focused, now);
         self.last_caret_alpha = caret_alpha;
         let block_sel_t = self.sync_block_selection_anim(&doc_lines, now, w);
-        let lab_scan_started = match &self.opts.lab {
-            EditorLabView::Scanning(look) => Some(*look),
-            EditorLabView::Closed | EditorLabView::Marks { .. } => None,
+        let scan_look = ScanLookConfig {
+            style: self.opts.prefs.scan_style,
+            strength: self.opts.prefs.scan_glow,
+            speed: self.opts.prefs.scan_speed,
         };
-        if lab_scan_started.is_some() && !is_smoke {
-            w.request_animation_frame();
+        if !is_smoke {
+            let mut scan = self.scan.borrow_mut();
+            scan.sync_look(scan_look, self.opts.prefs.motion);
+            scan.tick(now, self.last_text_bounds.get());
         }
+        let lab_reveal = self.scan.borrow().reveal_state();
+        let (smoke_waiting_scan, lab_scope) = match &self.opts.lab {
+            EditorLabView::Scanning { scope } => (true, scope.clone()),
+            EditorLabView::Marks { scope, .. } => (false, scope.clone()),
+            EditorLabView::Closed => (false, None),
+        };
+        let scan_handle = self.scan.clone();
+        let cache_for_scan = self.cache.clone();
+        let last_bounds_out = self.last_text_bounds.clone();
+        let block_spans_for_scan = self.block_spans.clone();
+        let smoke_scan_progress = self.smoke_scan_progress;
 
         let vw_total = f32::from(w.viewport_size().width);
         let vh_total = f32::from(w.viewport_size().height);
@@ -713,6 +698,7 @@ impl Render for EditorView {
                 caret_alpha,
                 block_sel_t,
                 editor_focused,
+                lab_reveal,
             };
             let row_el = entity_for_list.read(cx).build_block_element(bi, &row_ctx);
             div()
@@ -1086,31 +1072,58 @@ impl Render for EditorView {
                             ElementInputHandler::new(b, entity.clone()),
                             cx,
                         );
-                        if let Some(look) = lab_scan_started {
-                            let elapsed = now.saturating_duration_since(look.started).as_secs_f32();
-                            let height = f32::from(b.size.height);
-                            let (beam_y, time) = if is_smoke {
-                                (f32::from(b.origin.y + b.size.height * 0.52), 0.88)
+                        let text_bounds = measure_text_bounds(
+                            &cache_for_scan,
+                            &block_spans_for_scan,
+                            b,
+                            lab_scope.as_ref(),
+                        );
+                        last_bounds_out.set(text_bounds);
+                        if is_smoke {
+                            let smoke_frame = if smoke_waiting_scan {
+                                text_bounds.map(|tb| {
+                                    ScanChoreography::smoke_waiting_frame(
+                                        scan_look,
+                                        tb,
+                                        smoke_scan_progress.unwrap_or(0.52),
+                                    )
+                                })
                             } else {
-                                let progress =
-                                    crate::lab::sweep_progress(look.speed, height, elapsed);
-                                let top = f32::from(b.origin.y) + metrics::SCROLL_FADE_END_PX;
-                                let span = (f32::from(b.size.height)
-                                    - metrics::SCROLL_FADE_END_PX * 2.0)
-                                    .max(80.0);
-                                (top + span * progress, elapsed)
+                                scan_handle.borrow().beam_frame()
                             };
-                            paint_scan_shader(
-                                col_left,
-                                col_w,
-                                vw_total,
-                                beam_y,
-                                &palette,
-                                &look,
-                                time,
-                                translucent,
-                                w,
-                            );
+                            if let Some(frame) = smoke_frame {
+                                paint_scan_shader(
+                                    col_left,
+                                    col_w,
+                                    vw_total,
+                                    &frame,
+                                    &palette,
+                                    translucent,
+                                    w,
+                                );
+                            }
+                        } else {
+                            if let Some(tb) = text_bounds {
+                                scan_handle.borrow_mut().sync_bounds(tb);
+                            }
+                            let (frame, animating) = {
+                                let s = scan_handle.borrow();
+                                (s.beam_frame(), s.is_animating())
+                            };
+                            if let Some(frame) = frame {
+                                paint_scan_shader(
+                                    col_left,
+                                    col_w,
+                                    vw_total,
+                                    &frame,
+                                    &palette,
+                                    translucent,
+                                    w,
+                                );
+                            }
+                            if animating {
+                                w.request_animation_frame();
+                            }
                         }
                         if !translucent {
                             paint_scroll_fade(b, palette.bg, w);
