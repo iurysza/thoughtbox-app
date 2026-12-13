@@ -16,8 +16,12 @@
 //! - Opening without a path recovers the newest untitled draft that no other
 //!   open `Storage` in this process holds. Blank untitled drafts are removed.
 //!
-//! Not covered with std alone: Finder tags and other extended attributes are
-//! not carried over when a file is replaced.
+//! - On macOS a save keeps the replaced file's extended attributes, Finder
+//!   tags (`com.apple.metadata:_kMDItemUserTags`) included, as
+//!   `FileManager.replaceItemAt` does in the original. They are copied onto
+//!   the temporary file before the rename, so the file never appears without
+//!   them. Copying is best effort: an attribute the system refuses to copy
+//!   does not stop the text from being saved.
 
 use std::error::Error;
 use std::fmt;
@@ -464,6 +468,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         _ => Path::new("."),
     };
     let permissions = fs::metadata(&target).ok().map(|m| m.permissions());
+    // A file we cannot read the attributes of is still saved, without them.
+    let attributes = xattr::read_all(&target).unwrap_or_default();
     let temp = dir.join(format!(
         ".{}.{}-{}.tmp",
         name.to_string_lossy(),
@@ -476,6 +482,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .create_new(true)
             .open(&temp)?;
         file.write_all(bytes)?;
+        xattr::write_all(&file, &attributes);
         if let Some(permissions) = permissions {
             file.set_permissions(permissions)?;
         }
@@ -490,6 +497,181 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// The Finder tags attribute: a binary property list of tag names.
+pub const FINDER_TAGS: &str = "com.apple.metadata:_kMDItemUserTags";
+
+/// Every extended attribute of the file at `path` (symlinks followed), by
+/// name. Empty where the platform has none.
+pub fn extended_attributes(path: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
+    Ok(xattr::read_all(path)?
+        .into_iter()
+        .map(|(name, value)| (name.to_string_lossy().into_owned(), value))
+        .collect())
+}
+
+/// Sets one extended attribute on the file at `path` (symlinks followed).
+pub fn set_extended_attribute(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
+    xattr::set(path, name, value)
+}
+
+/// Extended attributes through libSystem (`sys/xattr.h`).
+#[cfg(target_os = "macos")]
+mod xattr {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::fs::File;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+    use std::path::Path;
+    use std::ptr;
+
+    /// `errno` when the buffer was too small because the attribute grew.
+    const ERANGE: i32 = 34;
+
+    unsafe extern "C" {
+        fn listxattr(path: *const c_char, names: *mut c_char, size: usize, options: c_int)
+        -> isize;
+        fn getxattr(
+            path: *const c_char,
+            name: *const c_char,
+            value: *mut c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> isize;
+        fn setxattr(
+            path: *const c_char,
+            name: *const c_char,
+            value: *const c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> c_int;
+        fn fsetxattr(
+            fd: c_int,
+            name: *const c_char,
+            value: *const c_void,
+            size: usize,
+            position: u32,
+            options: c_int,
+        ) -> c_int;
+    }
+
+    fn c_path(path: &Path) -> io::Result<CString> {
+        CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path holds a NUL byte"))
+    }
+
+    fn c_name(name: &str) -> io::Result<CString> {
+        CString::new(name)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name holds a NUL byte"))
+    }
+
+    /// Asks for the size, then the bytes, again if they grew in between.
+    fn sized(mut call: impl FnMut(*mut u8, usize) -> isize) -> io::Result<Vec<u8>> {
+        for _ in 0..8 {
+            let size = call(ptr::null_mut(), 0);
+            if size < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buffer = vec![0u8; size as usize];
+            if buffer.is_empty() {
+                return Ok(buffer);
+            }
+            let got = call(buffer.as_mut_ptr(), buffer.len());
+            if got >= 0 {
+                buffer.truncate(got as usize);
+                return Ok(buffer);
+            }
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERANGE) {
+                return Err(error);
+            }
+        }
+        Err(io::Error::other(
+            "extended attributes kept changing while read",
+        ))
+    }
+
+    pub fn read_all(path: &Path) -> io::Result<Vec<(CString, Vec<u8>)>> {
+        let path = c_path(path)?;
+        // SAFETY: `path` is NUL-terminated; the buffer is `size` bytes or null with 0.
+        let names = sized(|buf, size| unsafe { listxattr(path.as_ptr(), buf.cast(), size, 0) })?;
+        let mut found = Vec::new();
+        for name in names.split(|&b| b == 0).filter(|n| !n.is_empty()) {
+            let name = CString::new(name).expect("split at NUL");
+            // SAFETY: as above, with a NUL-terminated `name`.
+            let value = sized(|buf, size| unsafe {
+                getxattr(path.as_ptr(), name.as_ptr(), buf.cast(), size, 0, 0)
+            });
+            // An attribute removed since the list was read is simply gone.
+            if let Ok(value) = value {
+                found.push((name, value));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Best effort: an attribute the system refuses is left off.
+    pub fn write_all(file: &File, attributes: &[(CString, Vec<u8>)]) {
+        for (name, value) in attributes {
+            // SAFETY: `name` is NUL-terminated and `value` is valid for its length.
+            unsafe {
+                fsetxattr(
+                    file.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                );
+            }
+        }
+    }
+
+    pub fn set(path: &Path, name: &str, value: &[u8]) -> io::Result<()> {
+        let (path, name) = (c_path(path)?, c_name(name)?);
+        // SAFETY: both strings are NUL-terminated and `value` is valid for its length.
+        let status = unsafe {
+            setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// Elsewhere attributes are not carried over.
+#[cfg(not(target_os = "macos"))]
+mod xattr {
+    use std::ffi::CString;
+    use std::fs::File;
+    use std::io;
+    use std::path::Path;
+
+    pub fn read_all(_path: &Path) -> io::Result<Vec<(CString, Vec<u8>)>> {
+        Ok(Vec::new())
+    }
+
+    pub fn write_all(_file: &File, _attributes: &[(CString, Vec<u8>)]) {}
+
+    pub fn set(_path: &Path, _name: &str, _value: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "extended attributes are only kept on macOS",
+        ))
+    }
 }
 
 fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -903,5 +1085,119 @@ mod tests {
         for record in [named, absent, untitled] {
             assert_eq!(Record::decode(record.encode().into_bytes()), Some(record));
         }
+    }
+
+    /// Finder's tag list as Finder writes it: a binary property list holding an
+    /// array of `name\ncolour` strings (short ASCII only, which is all tests need).
+    #[cfg(target_os = "macos")]
+    fn finder_tags_plist(tags: &[&str]) -> Vec<u8> {
+        assert!(tags.len() < 15 && tags.iter().all(|t| t.is_ascii() && t.len() < 15));
+        let mut out = b"bplist00".to_vec();
+        let mut offsets = vec![out.len()];
+        out.push(0xA0 | tags.len() as u8);
+        out.extend((1..=tags.len()).map(|r| r as u8));
+        for tag in tags {
+            offsets.push(out.len());
+            out.push(0x50 | tag.len() as u8);
+            out.extend_from_slice(tag.as_bytes());
+        }
+        let table = out.len();
+        out.extend(offsets.iter().map(|&o| u8::try_from(o).unwrap()));
+        out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 1]);
+        out.extend_from_slice(&(offsets.len() as u64).to_be_bytes());
+        out.extend_from_slice(&0u64.to_be_bytes());
+        out.extend_from_slice(&(table as u64).to_be_bytes());
+        out
+    }
+
+    #[cfg(target_os = "macos")]
+    fn attribute(path: &Path, name: &str) -> Option<Vec<u8>> {
+        extended_attributes(path)
+            .unwrap()
+            .into_iter()
+            .find_map(|(n, v)| (n == name).then_some(v))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keeps_finder_tags_and_custom_attributes_across_saves() {
+        let s = Scratch::new("xattrs");
+        let doc = s.doc("tagged.md");
+        fs::write(&doc, "before").unwrap();
+        let tags = finder_tags_plist(&["Red\n6", "Work"]);
+        let big: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        set_extended_attribute(&doc, FINDER_TAGS, &tags).unwrap();
+        set_extended_attribute(&doc, "com.thoughtbox.test", b"kept").unwrap();
+        set_extended_attribute(&doc, "com.thoughtbox.big", &big).unwrap();
+        set_extended_attribute(&doc, "com.thoughtbox.empty", b"").unwrap();
+
+        let (mut store, _) = open(&s, Some(doc.clone()));
+        store.save("after").unwrap();
+        store.save("after again").unwrap();
+
+        assert_eq!(fs::read_to_string(&doc).unwrap(), "after again");
+        assert_eq!(attribute(&doc, FINDER_TAGS), Some(tags));
+        assert_eq!(
+            attribute(&doc, "com.thoughtbox.test").as_deref(),
+            Some(&b"kept"[..])
+        );
+        assert_eq!(attribute(&doc, "com.thoughtbox.big"), Some(big));
+        assert_eq!(attribute(&doc, "com.thoughtbox.empty"), Some(Vec::new()));
+        assert!(s.stray_temps().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keeps_attributes_through_a_symlink_and_a_confirmed_replace() {
+        use std::os::unix::fs::symlink;
+        let s = Scratch::new("xattr-links");
+        let real = s.doc("real.md");
+        let link = s.doc("link.md");
+        fs::write(&real, "one").unwrap();
+        symlink(&real, &link).unwrap();
+        let tags = finder_tags_plist(&["Blue\n4"]);
+        set_extended_attribute(&real, FINDER_TAGS, &tags).unwrap();
+
+        let (mut store, _) = open(&s, Some(link.clone()));
+        fs::write(&real, "changed elsewhere").unwrap();
+        assert_eq!(refusal(store.save("two")), SaveRefusal::Changed);
+        assert_eq!(attribute(&real, FINDER_TAGS), Some(tags.clone()));
+        store.save_replacing("two").unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), "two");
+        assert_eq!(attribute(&real, FINDER_TAGS), Some(tags));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saves_files_without_attributes_and_new_files() {
+        let s = Scratch::new("xattr-none");
+        let plain = s.doc("plain.md");
+        fs::write(&plain, "x").unwrap();
+        let (mut store, _) = open(&s, Some(plain.clone()));
+        store.save("y").unwrap();
+        assert!(attribute(&plain, "com.thoughtbox.test").is_none());
+
+        let fresh = s.doc("fresh.md");
+        let (mut store, _) = open(&s, Some(fresh.clone()));
+        store.save("new").unwrap();
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "new");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_names_with_nul_bytes() {
+        let s = Scratch::new("xattr-nul");
+        let doc = s.doc("a.md");
+        fs::write(&doc, "x").unwrap();
+        let error = set_extended_attribute(&doc, "bad\0name", b"v").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(extended_attributes(&s.doc("missing.md")).is_err());
     }
 }
