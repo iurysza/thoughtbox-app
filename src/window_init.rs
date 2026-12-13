@@ -134,6 +134,10 @@ pub(crate) fn build_app_window(
                                 s.group.as_deref() == Some(old_vid.as_str())
                                     && s.range.start <= caret
                                     && caret <= s.range.end
+                            }) || ed.doc().lines().into_iter().any(|l| {
+                                l.group.as_deref() == Some(old_vid.as_str())
+                                    && l.range.start <= caret
+                                    && caret <= l.range.end
                             })
                         });
                         if still_same_group {

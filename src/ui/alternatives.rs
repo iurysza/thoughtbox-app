@@ -189,6 +189,19 @@ impl AlternativesPanel {
         self.props.scope.map(AltScope::from)
     }
 
+    /// Number of visible rows listed in the open Alternatives panel (`decor.ts:278`, `panel.ts:154`).
+    pub fn listed_rows(&self) -> usize {
+        if !self.props.visibility.is_visible() {
+            return 0;
+        }
+        let base = self.props.variants.len();
+        if self.props.focused_row >= base || self.props.asking {
+            base + 1
+        } else {
+            base
+        }
+    }
+
     /// Visible control labels rendered in Alternatives (`Word`, `Sentence`, `Paragraph` tabs; §6).
     pub fn visible_controls(&self) -> Vec<String> {
         vec![

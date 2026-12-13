@@ -97,11 +97,16 @@ impl Render for AppWindow {
                 AlternateMarks::Hidden
             },
             active_panel_vid: self.ui.active_alternatives().map(|a| a.vid.clone()),
+            active_panel_rows: if self.ui.active_alternatives().is_some() {
+                self.alternatives_panel.read(cx).listed_rows()
+            } else {
+                0
+            },
             panel_dim_t: panel_t,
             reviews: reviews.clone(),
             active_review: active_review_id.clone(),
             lab: lab_view,
-            caret: if self.caret_enabled {
+            caret: if self.caret_enabled && self.ui.active_alternatives().is_none() {
                 CaretVisibility::Shown
             } else {
                 CaretVisibility::Hidden

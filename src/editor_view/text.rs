@@ -13,13 +13,16 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use editor::Scope;
 use gpui::*;
 
 use super::bidi;
 use super::metrics;
+pub use super::paint_marks::{
+    AltMark, HoverTint, ParagraphAltMark, ParagraphReviewMark, ReviewMark,
+};
 use super::paint_marks::{
-    paint_alt_dots, paint_code_pills, paint_tracked_line, paint_wobble_underline,
+    paint_code_pills, paint_hover_tint, paint_inline_alts, paint_paragraph_alt, paint_reviews,
+    paint_tracked_line,
 };
 use super::wrap::{row_starts, shape_css_wrapped_segments};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
@@ -212,6 +215,44 @@ impl TextLayout {
             .map(|(_, l)| l.unwrapped_layout.width)
             .fold(px(0.0), Pixels::max)
     }
+
+    fn row_metrics(&self, row: &Row) -> Option<(f32, f32, f32)> {
+        let (_, line) = self.lines.get(row.hard)?;
+        let ul = &line.unwrapped_layout;
+        let pad_top = ((self.line_height - (ul.ascent + ul.descent)) * 0.5).max(px(0.0));
+        let top = f32::from(self.bounds.top() + row.y + pad_top);
+        let baseline = top + f32::from(ul.ascent);
+        let bottom = baseline + f32::from(ul.descent);
+        Some((top, baseline, bottom))
+    }
+
+    pub fn baseline_for_y(&self, y: Pixels) -> f32 {
+        let target = f32::from(y);
+        self.rows
+            .iter()
+            .min_by(|a, b| {
+                let da = (f32::from(self.bounds.top() + a.y) - target).abs();
+                let db = (f32::from(self.bounds.top() + b.y) - target).abs();
+                da.total_cmp(&db)
+            })
+            .and_then(|r| self.row_metrics(r))
+            .map_or_else(
+                || target + f32::from(self.line_height) * 0.72,
+                |(_, b, _)| b,
+            )
+    }
+
+    pub fn first_and_last_baselines(&self) -> Option<(f32, f32)> {
+        let first = self.row_metrics(self.rows.first()?)?.1;
+        let last = self.row_metrics(self.rows.last()?)?.1;
+        Some((first, last))
+    }
+
+    pub fn first_and_last_glyph_bounds(&self) -> Option<(f32, f32)> {
+        let first = self.row_metrics(self.rows.first()?)?.0;
+        let last = self.row_metrics(self.rows.last()?)?.2;
+        Some((first, last))
+    }
 }
 
 /// Single-line horizontal scroll keeping the caret 8pt inside the visible box (`quiet-md`).
@@ -307,27 +348,6 @@ impl TextSpec {
     }
 }
 
-/// Inline alternative underline + dot indicator painted over intact text.
-#[derive(Clone, Debug)]
-pub struct AltMark {
-    pub seed: String,
-    pub range: Range<usize>,
-    pub scope: Scope,
-    pub variants: usize,
-    pub active: usize,
-    pub line_color: Hsla,
-    pub dot_color: Hsla,
-    pub ring_color: Hsla,
-}
-
-/// Inline review wash + underline painted behind intact text.
-#[derive(Clone, Debug)]
-pub struct ReviewMark {
-    pub range: Range<usize>,
-    pub wash: Hsla,
-    pub line: Hsla,
-}
-
 /// Inline Lab mark painted behind/under intact text (`web/styles/lab.css:442-475`).
 #[derive(Clone, Debug)]
 pub struct LabMark {
@@ -360,10 +380,13 @@ pub struct RichTextElement {
     pub caret_alpha: f32,
     pub block_caret: bool,
     pub marked: Option<Range<usize>>,
-    pub hover_tint: Option<(Range<usize>, Hsla)>,
+    pub hover_tint: Option<HoverTint>,
     pub code_ranges: Vec<Range<usize>>,
     pub alts: Vec<AltMark>,
+    pub paragraph_alt: Option<ParagraphAltMark>,
+    pub decor_scale: f32,
     pub reviews: Vec<ReviewMark>,
+    pub paragraph_reviews: Vec<ParagraphReviewMark>,
     pub lab_marks: Vec<LabMark>,
     pub heading_level: u8,
     pub hscroll_state: Option<Rc<Cell<Pixels>>>,
@@ -421,7 +444,10 @@ impl RichTextElement {
             hover_tint: None,
             code_ranges: Vec::new(),
             alts: Vec::new(),
+            paragraph_alt: None,
+            decor_scale: 1.0,
             reviews: Vec::new(),
+            paragraph_reviews: Vec::new(),
             lab_marks: Vec::new(),
             heading_level: 0,
             hscroll_state: None,
@@ -705,7 +731,10 @@ impl Element for RichTextElement {
                     hover_tint: None,
                     code_ranges: Vec::new(),
                     alts: Vec::new(),
+                    paragraph_alt: None,
+                    decor_scale: 1.0,
                     reviews: Vec::new(),
+                    paragraph_reviews: Vec::new(),
                     lab_marks: Vec::new(),
                     heading_level: 0,
                     hscroll_state: None,
@@ -784,18 +813,9 @@ impl Element for RichTextElement {
         let text_origin = point(bounds.left() - sx, bounds.top());
 
         let paint_inner = |window: &mut Window, cx: &mut App| {
-            // 1. UNDERLAY: Hover tint behind hovered or active-panel alternative span.
-            if let Some((range, color)) = &self.hover_tint {
-                for r in layout.rects_for(range.clone()) {
-                    let padded = Bounds::new(
-                        point(r.origin.x - px(3.0), r.origin.y + px(2.0)),
-                        size(
-                            r.size.width + px(6.0),
-                            (r.size.height - px(4.0)).max(px(12.0)),
-                        ),
-                    );
-                    window.paint_quad(fill(padded, *color).corner_radii(px(4.0)));
-                }
+            // 1. UNDERLAY: Hover/caret tint behind hovered or careted alternative span.
+            if let Some(tint) = &self.hover_tint {
+                paint_hover_tint(window, layout, bounds, tint);
             }
 
             // 1b. UNDERLAY: Inline code chips (`web/styles/editor.css:347-356`).
@@ -811,26 +831,16 @@ impl Element for RichTextElement {
                 );
             }
 
-            // 2. UNDERLAY: Review highlight wash + amber underline (tight glyph-fit box).
-            let rev_glyph_h = (self.spec.size * metrics::CARET_HEIGHT_RATIO).min(f32::from(lh));
-            for rev in &self.reviews {
-                for r in layout.rects_for(rev.range.clone()) {
-                    let g_top = f32::from(r.origin.y) + (f32::from(lh) - rev_glyph_h) * 0.5;
-                    let pill = Bounds::new(
-                        point(r.origin.x - px(1.5), px(g_top - 2.0)),
-                        size(r.size.width + px(3.0), px(rev_glyph_h + 4.0)),
-                    );
-                    window.paint_quad(fill(pill, rev.wash).corner_radii(px(3.0)));
-                    let ul_y = px(g_top + rev_glyph_h + 1.5);
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(r.origin.x - px(1.5), ul_y),
-                            size(r.size.width + px(3.0), px(1.5)),
-                        ),
-                        rev.line,
-                    ));
-                }
-            }
+            // 2. UNDERLAY: Review highlights (inline wash+underline & paragraph wash+margin bar).
+            paint_reviews(
+                window,
+                layout,
+                bounds,
+                lh,
+                self.spec.size,
+                &self.reviews,
+                &self.paragraph_reviews,
+            );
 
             // 3. UNDERLAY: Lab suggestion wash (`lab.css:472-475`, active walk item only).
             for lm in &self.lab_marks {
@@ -1089,48 +1099,12 @@ impl Element for RichTextElement {
                 }
             }
 
-            // 8. OVERLAY: Thought Box alternative underlines + variant dots.
-            let y_factor = if self.heading_level > 0 {
-                metrics::ALT_UNDERLINE_HEADING_Y_FACTOR
-            } else {
-                metrics::ALT_UNDERLINE_BODY_Y_FACTOR
-            };
-            for alt in &self.alts {
-                let rects = layout.rects_for(alt.range.clone());
-                if rects.is_empty() {
-                    continue;
-                }
-                let stroke_w = match alt.scope {
-                    Scope::Word => 1.3_f32,
-                    Scope::Sentence => 1.2_f32,
-                    Scope::Paragraph => continue,
-                };
-                for (ri, r) in rects.iter().enumerate() {
-                    let by = f32::from(r.origin.y) + f32::from(lh) * y_factor;
-                    let seed = format!("{}:{ri}", alt.seed);
-                    paint_wobble_underline(
-                        window,
-                        f32::from(r.origin.x),
-                        f32::from(r.origin.x + r.size.width),
-                        by,
-                        &seed,
-                        stroke_w,
-                        alt.line_color,
-                    );
-                }
-                if let Some(last_r) = rects.last() {
-                    let by = f32::from(last_r.origin.y) + f32::from(lh) * y_factor;
-                    let cx_dots = f32::from(last_r.origin.x) + f32::from(last_r.size.width) * 0.5;
-                    paint_alt_dots(
-                        window,
-                        cx_dots,
-                        by + 4.8,
-                        alt.variants,
-                        alt.active,
-                        alt.dot_color,
-                        alt.ring_color,
-                    );
-                }
+            // 8. OVERLAY: Thought Box alternative underlines, paragraph gutter bar & variant dots.
+            if !self.alts.is_empty() {
+                paint_inline_alts(window, layout, &self.alts, self.decor_scale);
+            }
+            if let Some(para) = &self.paragraph_alt {
+                paint_paragraph_alt(window, layout, f32::from(text_origin.x), para);
             }
 
             // 9. OVERLAY: IME marked range underline.

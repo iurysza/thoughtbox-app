@@ -1,9 +1,5 @@
 //! Native GPUI document editor entity ported from `refs/quiet-md/src/editor/{view,render}.rs`,
 //! driving the pure [`editor::Editor`] document model.
-//!
-//! Owns its own `FocusHandle`, `KeyContext` (`"Editor"` / `"EditorVim"`), `ListState`
-//! virtualized scrolling, `LayoutCache` hit-testing, multi-click/drag selection, IME
-//! (`EntityInputHandler`), and Thought Box inline marks.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -155,6 +151,7 @@ pub struct EditorViewOptions {
     pub mode: EditorMode,
     pub marks: AlternateMarks,
     pub active_panel_vid: Option<String>,
+    pub active_panel_rows: usize,
     pub panel_dim_t: f32,
     pub reviews: Vec<ReviewItem>,
     pub active_review: Option<String>,
@@ -439,10 +436,13 @@ impl EditorView {
     }
 
     pub(super) fn compute_caret_alpha(&self, editor_focused: bool, now: Instant) -> f32 {
+        if !self.opts.caret.is_shown() || self.opts.active_panel_vid.is_some() {
+            return 0.0;
+        }
         if self.opts.render_mode.is_smoke_snapshot() {
             return 1.0;
         }
-        if editor_focused && self.opts.caret.is_shown() && self.doc.selection().is_empty() {
+        if editor_focused && self.doc.selection().is_empty() {
             self.blink.alpha(now)
         } else {
             0.0

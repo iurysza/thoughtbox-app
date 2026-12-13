@@ -1448,3 +1448,80 @@ fn slice2_alternatives_live_edit_without_enter_and_no_trailing_bullet(cx: &mut T
         three.sidebar_controls
     );
 }
+
+/// Decor & caret parity (`panel.ts:352`): opening the Alternatives panel on a paragraph
+/// hides the editor caret (including the Vim block caret), keeps the same paragraph group
+/// active on same-paragraph clicks, and restores the caret when closed.
+#[gpui::test]
+fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAppContext) {
+    let md = concat!(
+        "\n",
+        "# My Agentic Coding workflow\n\n",
+        "Berlin is freezing and grey right now, a blunt reminder that the year is almost over.\n",
+        "<!-- write_on {\"version\":1,\"html\":\"<p><br></p><p># My Agentic Coding workflow</p><p><br></p>",
+        "<p data-vid=\\\"p1\\\">Berlin is freezing and grey right now, a blunt reminder that the year is almost over.</p>\",",
+        "\"groups\":{\"p1\":{\"scope\":\"paragraph\",\"variants\":[",
+        "\"Berlin is freezing and grey right now, a blunt reminder that the year is almost over.\",",
+        "\"Winter in Berlin has arrived in full force.\",",
+        "\"Another grey December week in Berlin.\",",
+        "\"The year is winding down under grey Berlin skies.\"],\"active\":0}}} -->\n"
+    );
+    let mut prefs = Prefs::default();
+    prefs.vim_mode = true;
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, md, prefs);
+
+    let initial = snap(&mut vcx, handle);
+    assert!(
+        initial.caret_alpha > 0.5,
+        "precondition: Vim Normal mode caret must be visible before opening Alternatives (got {})",
+        initial.caret_alpha
+    );
+
+    // Click inside the paragraph with 4 alternatives and open Alternatives.
+    let para_line = initial
+        .visible_lines
+        .last()
+        .expect("paragraph line must be laid out")
+        .clone();
+    let para_pt = point(
+        para_line.origin.x + px(24.0),
+        para_line.origin.y + para_line.size.height * 0.5,
+    );
+    click_at(&mut vcx, para_pt, 1, Modifiers::none());
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    advance_ms(&mut vcx, 260);
+
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.alternatives_scope, Some(AltScope::Paragraph));
+    assert_eq!(opened.sidebar_rows.len(), 4);
+    assert_eq!(
+        opened.caret_alpha, 0.0,
+        "editor caret (including Vim block caret) must hide while Alternatives panel is open"
+    );
+
+    // Clicking inside the same paragraph must keep the same group open and caret hidden.
+    click_at(&mut vcx, para_pt, 1, Modifiers::none());
+    let after_same_click = snap(&mut vcx, handle);
+    assert_eq!(
+        alternatives_vid(&after_same_click),
+        alternatives_vid(&opened)
+    );
+    assert_eq!(after_same_click.caret_alpha, 0.0);
+
+    // Pressing Enter adds a 5th draft row (which drives listed_rows / dotsFor).
+    vcx.simulate_keystrokes("enter");
+    let with_draft = snap(&mut vcx, handle);
+    assert_eq!(with_draft.sidebar_rows.len(), 5);
+    assert_eq!(with_draft.caret_alpha, 0.0);
+
+    // Closing Alternatives with Esc restores focus & Vim caret visibility.
+    vcx.simulate_keystrokes("escape");
+    advance_ms(&mut vcx, 220);
+    let closed = snap(&mut vcx, handle);
+    assert!(!has_alternatives(&closed));
+    assert!(
+        closed.caret_alpha > 0.5,
+        "closing Alternatives must restore editor caret visibility (got {})",
+        closed.caret_alpha
+    );
+}

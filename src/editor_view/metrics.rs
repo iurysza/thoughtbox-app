@@ -50,10 +50,6 @@ pub const QUOTE_BG_ALPHA: f32 = 0.035;
 pub const QUOTE_TEXT_ALPHA: f32 = 0.80;
 pub const LIST_MARKER_ALPHA: f32 = 0.72;
 
-/// Alternative underline vertical position ratios inside line height.
-pub const ALT_UNDERLINE_HEADING_Y_FACTOR: f32 = 0.92;
-pub const ALT_UNDERLINE_BODY_Y_FACTOR: f32 = 0.80;
-
 /// `web/styles/editor.css:444-445` — `#editor [data-ghost] { opacity: 0.11; }`.
 pub const GHOST_OPACITY: f32 = 0.11;
 
