@@ -385,91 +385,10 @@ pub enum Appearance {
 // Fonts, sizes, widths
 // ---------------------------------------------------------------------------
 
-pub const DEFAULT_FONT: &str = "IBM Plex Mono";
-/// The curated list under Settings > Appearance > Font.
-pub const FONTS: &[&str] = &[
-    "IBM Plex Mono",
-    "SF Mono",
-    "New York",
-    "Charter",
-    "Iowan Old Style",
-    "SF Pro",
-    "Avenir Next",
-];
+mod typography;
 
-pub const DEFAULT_FONT_SIZE: f32 = 20.0;
-pub const SMALLEST_FONT_SIZE: f32 = 12.0;
-pub const LARGEST_FONT_SIZE: f32 = 40.0;
-pub const FONT_SIZE_STEP: f32 = 2.0;
-const DEFAULT_LINE: f32 = 36.0;
-
-/// Column width in px. `FULL_WIDTH` (0.0) fills the window inside the gutters.
-pub const FULL_WIDTH: f32 = 0.0;
-pub const DEFAULT_WIDTH: f32 = 780.0;
-/// Narrow, Compact, Default, Wide, Wider, Full.
-pub const WIDTHS: &[f32] = &[600.0, 680.0, 780.0, 920.0, 1120.0, FULL_WIDTH];
-pub const WIDTH_LABELS: &[&str] = &[
-    "Narrow (600 px)",
-    "Compact (680 px)",
-    "Default (780 px)",
-    "Wide (920 px)",
-    "Wider (1120 px)",
-    "Full",
-];
-
-/// Small, Default, Large.
-pub const UI_SCALES: &[f32] = &[0.88, 1.0, 1.18];
-pub const UI_SCALE_LABELS: &[&str] = &["Small", "Default", "Large"];
-
-/// Alternatives panel width in px: Default, Wide.
-pub const SIDEBAR_WIDTHS: &[f32] = &[280.0, 364.0];
-/// Review sidebar width paired with each `SIDEBAR_WIDTHS` entry.
-pub const REVIEW_WIDTHS: &[f32] = &[330.0, 429.0];
-
-pub const DEFAULT_TRANSLUCENCY: f32 = 50.0;
-
-fn snap(value: f32, choices: &[f32], fallback: f32) -> f32 {
-    if !value.is_finite() {
-        return fallback;
-    }
-    choices
-        .iter()
-        .copied()
-        .min_by(|a, b| (a - value).abs().total_cmp(&(b - value).abs()))
-        .unwrap_or(fallback)
-}
-
-fn index_of(value: f32, choices: &[f32]) -> Option<usize> {
-    choices.iter().position(|c| (c - value).abs() < 0.001)
-}
-
-/// textsize.ts `sizeFrom`: 2px steps from 20, clamped to 12..=40.
-pub fn font_size_from(value: f32) -> f32 {
-    if !value.is_finite() {
-        return DEFAULT_FONT_SIZE;
-    }
-    let stepped =
-        DEFAULT_FONT_SIZE + ((value - DEFAULT_FONT_SIZE) / FONT_SIZE_STEP).round() * FONT_SIZE_STEP;
-    stepped.clamp(SMALLEST_FONT_SIZE, LARGEST_FONT_SIZE)
-}
-
-/// Line spacing for a text size, whole pixels (36 at 20px).
-pub fn line_height_of(font_size: f32) -> f32 {
-    (font_size_from(font_size) / DEFAULT_FONT_SIZE * DEFAULT_LINE).round()
-}
-
-/// font.ts `nameFrom`: trimmed, 1..=100 chars, no control characters, else the default.
-pub fn font_from(name: &str) -> String {
-    let name = name.trim();
-    if name.is_empty()
-        || name.chars().count() > 100
-        || name.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
-    {
-        DEFAULT_FONT.to_string()
-    } else {
-        name.to_string()
-    }
-}
+pub use typography::*;
+use typography::{index_of, snap};
 
 fn valid_theme_id(id: &str) -> bool {
     THEMES.iter().any(|t| t.id == id)
@@ -478,6 +397,33 @@ fn valid_theme_id(id: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Prefs
 // ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScanStyle {
+    #[default]
+    Beam,
+    Liquid,
+    Prism,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScanGlow {
+    Subtle,
+    #[default]
+    Default,
+    Vivid,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScanSpeed {
+    Slow,
+    #[default]
+    Default,
+    Fast,
+}
 
 /// Everything Settings keeps across launches. Serialize with `to_json` / `from_json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -506,10 +452,21 @@ pub struct Prefs {
     pub autocorrect: bool,
     pub smart_quotes: bool,
     pub sound: bool,
+    pub share_threads: bool,
+    pub share_linkedin: bool,
+    pub linkedin_joke: bool,
+    pub share_obsidian: bool,
+    pub obsidian_vault: String,
+    pub obsidian_subfolder: String,
+    pub obsidian_folder: Option<std::path::PathBuf>,
+    pub scan_style: ScanStyle,
+    pub scan_glow: ScanGlow,
+    pub scan_speed: ScanSpeed,
     pub check_updates: bool,
     pub ai_provider: String,
     pub ai_model: String,
     pub ai_endpoint: String,
+    pub ai_format: Option<String>,
     pub keybindings: Keybindings,
 }
 
@@ -533,10 +490,21 @@ impl Default for Prefs {
             autocorrect: false,
             smart_quotes: false,
             sound: true,
+            share_threads: false,
+            share_linkedin: false,
+            linkedin_joke: false,
+            share_obsidian: false,
+            obsidian_vault: String::new(),
+            obsidian_subfolder: String::new(),
+            obsidian_folder: None,
+            scan_style: ScanStyle::default(),
+            scan_glow: ScanGlow::default(),
+            scan_speed: ScanSpeed::default(),
             check_updates: false,
             ai_provider: "offline".to_string(),
             ai_model: "offline-studio".to_string(),
             ai_endpoint: String::new(),
+            ai_format: None,
             keybindings: Keybindings::default(),
         }
     }

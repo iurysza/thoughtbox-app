@@ -1,0 +1,230 @@
+#![cfg(feature = "test-support")]
+
+use std::time::Duration;
+
+use gpui::{
+    AnyWindowHandle, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext,
+    WindowHandle, point, px, size,
+};
+use thoughtbox::app::{self, Launch, test_support};
+use thoughtbox::prefs::Prefs;
+use thoughtbox::{Workspace, state::ActiveOverlay};
+
+fn document(cx: &mut TestAppContext) -> WindowHandle<Workspace> {
+    cx.update(app::init);
+    let markdown = (1..=140)
+        .map(|n| format!("Paragraph {n}. This should fill several screen heights."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    cx.update(|cx| {
+        app::open_window(
+            cx,
+            Launch {
+                markdown,
+                prefs: Prefs::default(),
+                size: size(px(1100.), px(720.)),
+            },
+        )
+    })
+    .unwrap()
+}
+
+fn open_settings(window: WindowHandle<Workspace>, cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window.into(), "cmd-,");
+    cx.update(|cx| test_support::settings_window(cx).expect("Cmd+, opens a native Settings window"))
+}
+
+fn snapshot(cx: &mut TestAppContext, handle: AnyWindowHandle) -> test_support::SettingsSnapshot {
+    cx.update(|cx| test_support::settings_snapshot(handle, cx).unwrap())
+}
+
+fn click(vcx: &mut VisualTestContext, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    vcx.simulate_event(MouseDownEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.simulate_event(MouseUpEvent {
+        position,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    vcx.run_until_parked();
+}
+
+fn wheel(vcx: &mut VisualTestContext, position: Point<Pixels>, dy: f32) {
+    vcx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn opens_one_native_window_activates_existing_and_esc_closes_only_settings(
+    cx: &mut TestAppContext,
+) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    assert_ne!(settings.window_id(), editor.window_id());
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    assert_eq!(snapshot(cx, settings).section, "General");
+    assert!(snapshot(cx, settings).sidebar_focused);
+    assert_eq!(
+        editor
+            .update(cx, |ws, w, cx| ws.snapshot(w, cx).overlay)
+            .unwrap(),
+        ActiveOverlay::None
+    );
+    editor.update(cx, |_, w, _| w.activate_window()).unwrap();
+    assert_eq!(open_settings(editor, cx).window_id(), settings.window_id());
+    assert_eq!(
+        cx.update(|cx| cx.active_window().unwrap().window_id()),
+        settings.window_id()
+    );
+    cx.simulate_keystrokes(settings, "escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_none()));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    assert_ne!(open_settings(editor, cx).window_id(), settings.window_id());
+}
+
+#[gpui::test]
+fn sidebar_owns_arrows_find_focuses_search_and_reduce_motion_skips_fade(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.simulate_keystrokes(settings, "down");
+    assert_eq!(snapshot(cx, settings).section, "Appearance");
+    assert!(snapshot(cx, settings).animating);
+    cx.background_executor
+        .advance_clock(Duration::from_millis(120));
+    cx.run_until_parked();
+    assert!(!snapshot(cx, settings).animating);
+    cx.simulate_keystrokes(settings, "down");
+    assert_eq!(snapshot(cx, settings).section, "AI");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes(settings, "end cmd-f");
+    let state = snapshot(cx, settings);
+    assert_eq!(state.section, "Shortcuts");
+    assert!(state.search_focused);
+    assert!(!state.animating);
+    cx.simulate_keystrokes(settings, "up");
+    assert_eq!(snapshot(cx, settings).section, "Shortcuts");
+    cx.simulate_keystrokes(settings, "escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_none()));
+    let reopened = open_settings(editor, cx);
+    assert_eq!(snapshot(cx, reopened).section, "Shortcuts");
+}
+
+#[gpui::test]
+fn prefs_update_in_every_document_and_settings_scroll_is_independent(cx: &mut TestAppContext) {
+    let first = document(cx);
+    let second = cx
+        .update(|cx| {
+            test_support::open_sibling(
+                first,
+                "Another draft".to_string(),
+                size(px(1100.), px(720.)),
+                cx,
+            )
+        })
+        .unwrap();
+    let mut editor_ui = VisualTestContext::from_window(first.into(), cx);
+    wheel(&mut editor_ui, point(px(550.), px(345.)), -180.);
+    let editor_scroll = |cx: &mut TestAppContext| {
+        first
+            .update(cx, |ws, w, cx| ws.snapshot(w, cx).editor_scroll_y)
+            .unwrap()
+    };
+    let before = editor_scroll(cx);
+    assert_ne!(before, 0.);
+
+    let settings = open_settings(first, cx);
+    let mut settings_ui = VisualTestContext::from_window(settings, cx);
+    let sound = |cx: &mut TestAppContext, window: WindowHandle<Workspace>| {
+        window
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws).sound)
+            .unwrap()
+    };
+    let previous = sound(cx, first);
+    assert_eq!(sound(cx, second), previous);
+    click(&mut settings_ui, 718., 109.);
+    assert_eq!(sound(cx, first), !previous);
+    assert_eq!(sound(cx, second), !previous);
+
+    click(&mut settings_ui, 112., 100.);
+    assert_eq!(snapshot(cx, settings).section, "Appearance");
+    wheel(&mut settings_ui, point(px(540.), px(310.)), -260.);
+    assert!(snapshot(cx, settings).scroll_y > 0.);
+    assert_eq!(editor_scroll(cx), before);
+    click(&mut settings_ui, 84., 68.);
+    assert_eq!(snapshot(cx, settings).scroll_y, 0.);
+    assert_eq!(editor_scroll(cx), before);
+
+    cx.simulate_keystrokes(settings, "end");
+    assert_eq!(snapshot(cx, settings).section, "Shortcuts");
+    click(&mut settings_ui, 718., 109.);
+    for editor in [first, second] {
+        assert!(
+            editor
+                .update(cx, |ws, _, _| test_support::workspace_prefs(ws).vim_mode)
+                .unwrap()
+        );
+    }
+}
+
+fn click_control(ui: &mut VisualTestContext, selector: &'static str) {
+    let center = ui
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing control {selector}"))
+        .center();
+    click(ui, f32::from(center.x), f32::from(center.y));
+}
+
+#[gpui::test]
+fn recorder_cancels_conflicts_then_replaces_and_resets(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    ui.simulate_keystrokes("end cmd-f");
+    ui.simulate_input("Command Palette");
+
+    let keys = |cx: &mut TestAppContext| {
+        editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws).keybindings)
+            .unwrap()
+    };
+    let defaults = keys(cx);
+    click_control(&mut ui, "shortcut-record-palette");
+    assert_eq!(snapshot(cx, settings).shortcuts_status, "recording");
+    ui.simulate_keystrokes("escape");
+    assert_eq!(snapshot(cx, settings).shortcuts_status, "idle");
+    assert_eq!(keys(cx), defaults);
+
+    click_control(&mut ui, "shortcut-record-palette");
+    ui.simulate_keystrokes("ctrl-u");
+    assert_eq!(snapshot(cx, settings).shortcuts_status, "conflict");
+    assert_eq!(keys(cx), defaults);
+    click_control(&mut ui, "shortcut-conflict-cancel");
+    assert_eq!(keys(cx), defaults);
+
+    click_control(&mut ui, "shortcut-record-palette");
+    ui.simulate_keystrokes("ctrl-u");
+    click_control(&mut ui, "shortcut-conflict-replace");
+    assert_eq!(keys(cx).keys_for("palette"), vec!["Ctrl+U"]);
+    assert!(keys(cx).keys_for("source").is_empty());
+
+    click_control(&mut ui, "shortcuts-reset-all");
+    assert_eq!(keys(cx), defaults);
+    ui.simulate_keystrokes("escape");
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_none()));
+}

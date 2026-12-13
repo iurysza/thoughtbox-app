@@ -7,9 +7,7 @@ use editor::Scope;
 use gpui::*;
 
 use crate::control::review::Status as ReviewStatus;
-use crate::panels::{
-    CommandPaletteState, LinkPopoverState, PanelAction, SettingsState, SourceOverlayState,
-};
+use crate::panels::{CommandPaletteState, LinkPopoverState, PanelAction, SourceOverlayState};
 use crate::state::{ActiveOverlay, LabPhase, OverlayKeyPolicy};
 use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, studio, updates};
 
@@ -25,82 +23,8 @@ impl AppWindow {
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
             }
-            PanelAction::SelectTheme(id) => {
-                self.prefs.set_theme(&id);
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SelectAppearance(appearance) => {
-                let sys_dark = matches!(
-                    w.appearance(),
-                    WindowAppearance::Dark | WindowAppearance::VibrantDark
-                );
-                self.prefs.set_appearance(appearance, sys_dark);
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SelectFont(font) => {
-                self.prefs.set_font(&font);
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::FontLarger => {
-                self.prefs.larger_text();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::FontSmaller => {
-                self.prefs.smaller_text();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::FontReset => {
-                self.prefs.reset_text();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SelectWidth(width) => {
-                self.prefs.width = width;
-                self.prefs.sanitize();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SelectUiScale(scale) => {
-                self.prefs.ui_scale = scale;
-                self.prefs.sanitize();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SelectSidebarWidth(width) => {
-                self.prefs.sidebar_width = width;
-                self.prefs.sanitize();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ToggleVim => {
-                self.prefs.vim_mode = !self.prefs.vim_mode;
-                self.editor
-                    .update(cx, |ed, _| ed.doc_mut().set_vim(self.prefs.vim_mode));
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ToggleVimWrapped => {
-                self.prefs.vim_wrapped_lines = !self.prefs.vim_wrapped_lines;
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ToggleTranslucent => {
-                self.prefs.translucent = !self.prefs.translucent;
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SetTranslucentStrength(val) => {
-                self.prefs.translucent_strength = val.clamp(0.0, 100.0).round();
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ToggleSound => {
-                self.prefs.sound = !self.prefs.sound;
-                self.app
-                    .effects
-                    .sync_sound_enabled(&mut self.sound, self.prefs.sound);
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ToggleCheckUpdates => {
-                self.prefs.check_updates = !self.prefs.check_updates;
-                self.commit_prefs(w, cx);
-            }
             PanelAction::CheckUpdatesNow => {
-                if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-                    st.update_status = Some("Checking GitHub releases…".into());
-                }
+                self.message = "Checking GitHub releases…".into();
                 let current = env!("CARGO_PKG_VERSION").to_string();
                 let allow_live = self.app.effects.allow_update_check();
                 cx.spawn_in(w, async move |this, cx| {
@@ -127,21 +51,13 @@ impl AppWindow {
                         }
                     };
                     if let Err(err) = this.update(cx, |win, cx| {
-                        if let ActiveOverlay::SettingsModal(st) = &mut win.ui.overlay {
-                            st.update_status = Some(msg);
-                        }
+                        win.message = msg;
                         cx.notify();
                     }) {
                         eprintln!("thoughtbox: update check window closed: {err}");
                     }
                 })
                 .detach();
-            }
-            PanelAction::SelectSettingsTab(tab) => {
-                if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-                    st.tab = tab;
-                    st.recording_command = None;
-                }
             }
             PanelAction::TriggerAiAlternatives => self.add_ai_alternatives(w, cx),
             PanelAction::AddVariantText(text) => {
@@ -214,8 +130,24 @@ impl AppWindow {
                         share::LocalDate::today(),
                         &[],
                     );
-                    cx.write_to_clipboard(ClipboardItem::new_string(note));
-                    self.message = "Copied Obsidian note with frontmatter".into();
+                    if self.app.is_live()
+                        && let Some(folder) = &self.prefs.obsidian_folder
+                    {
+                        match share::export_note(folder, Some(&title), "Thought Box Note", &note) {
+                            Ok(path) => {
+                                self.app
+                                    .effects
+                                    .open_url(&share::obsidian_path_uri(&path), cx);
+                                self.message = format!("Exported {}", path.display());
+                            }
+                            Err(err) => {
+                                self.message = format!("Could not export to Obsidian: {err}")
+                            }
+                        }
+                    } else {
+                        cx.write_to_clipboard(ClipboardItem::new_string(note));
+                        self.message = "Copied Obsidian note with frontmatter".into();
+                    }
                 } else if let Some(platform) = share::SharePlatform::parse(&target) {
                     let text = doc.encode_readable();
                     match share::post_action(platform, &text) {
@@ -277,33 +209,6 @@ impl AppWindow {
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
                 self.after_edit(cx);
-            }
-            PanelAction::StartRecordKey(cmd) => {
-                if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-                    st.recording_command = Some(cmd);
-                }
-            }
-            PanelAction::ResetKey(cmd) => {
-                self.prefs.keybindings.reset(&cmd);
-                if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-                    st.recording_command = None;
-                }
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::ResetAllKeys => {
-                self.prefs.keybindings.reset_all();
-                if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-                    st.recording_command = None;
-                }
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SetAiProvider(provider) => {
-                self.prefs.ai_provider = provider;
-                self.commit_prefs(w, cx);
-            }
-            PanelAction::SetAiModel(model) => {
-                self.prefs.ai_model = model;
-                self.commit_prefs(w, cx);
             }
         }
         cx.notify();
@@ -702,22 +607,8 @@ impl AppWindow {
                 }
             }
             "settings" => {
-                if matches!(self.ui.overlay, ActiveOverlay::SettingsModal(_)) {
-                    let fx = self.ui.close_overlay();
-                    self.apply_effects(fx, w, cx);
-                } else {
-                    let st = SettingsState {
-                        sound_enabled: self.prefs.sound,
-                        ai_provider: self.prefs.ai_provider.clone(),
-                        ai_model: self.prefs.ai_model.clone(),
-                        ai_endpoint: self.prefs.ai_endpoint.clone(),
-                        ai_key_configured: self.ai_client().is_live(),
-                        ..SettingsState::default()
-                    };
-                    let fx = self
-                        .ui
-                        .open_overlay(ActiveOverlay::SettingsModal(st), cur_focus);
-                    self.apply_effects(fx, w, cx);
+                if let Err(err) = crate::ui::settings::open(self.app.clone(), cx) {
+                    self.message = format!("Could not open Settings: {err}");
                 }
             }
             "view.fontLarger" => {
@@ -788,29 +679,6 @@ impl AppWindow {
     ) {
         let k = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-
-        // Keybinding recorder in Settings > Shortcuts.
-        if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay
-            && let Some(target_cmd) = st.recording_command.clone()
-        {
-            if k == "escape" {
-                st.recording_command = None;
-            } else if let Some(chord) = keystroke_to_chord(&e.keystroke) {
-                match self.prefs.keybindings.set_replacing(&target_cmd, &[&chord]) {
-                    Ok(()) => {
-                        st.recording_command = None;
-                        self.commit_prefs(w, cx);
-                    }
-                    Err(err) => {
-                        self.message = err.to_string();
-                    }
-                }
-            }
-            w.prevent_default();
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
 
         if k == "escape" && !m.platform && !m.control && !m.alt {
             let fx = self.ui.close_overlay();

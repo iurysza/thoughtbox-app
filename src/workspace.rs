@@ -72,6 +72,7 @@ pub struct AppWindow {
     pub(crate) window_id: String,
     pub(crate) storage: Option<storage::Storage>,
     pub(crate) prefs: prefs::Prefs,
+    pub(crate) applied_translucency: bool,
     pub(crate) ui: UiState,
     pub(crate) editor: Entity<EditorView>,
     pub(crate) _editor_sub: Subscription,

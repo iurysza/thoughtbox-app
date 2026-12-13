@@ -9,8 +9,7 @@ use crate::editor_view::{
     CaretVisibility, EditorMode, EditorView, EditorViewEvent, EditorViewOptions, RenderMode,
 };
 use crate::panels::{
-    CommandPaletteState, ContextMenuState, LinkPopoverState, PanelAction, SettingsState,
-    SettingsTab, SourceOverlayState,
+    CommandPaletteState, ContextMenuState, LinkPopoverState, PanelAction, SourceOverlayState,
 };
 use crate::state::{ActiveOverlay, AltPanelState, LabPhase, RightDrawer, UiState};
 use crate::text_field::{TextField, TextFieldEvent};
@@ -28,7 +27,6 @@ pub(crate) struct WindowInit {
     pub initial_read: bool,
     pub initial_panel: Option<String>,
     pub initial_palette_query: Option<String>,
-    pub initial_settings_tab: SettingsTab,
     pub initial_lab: Option<String>,
     pub initial_scan: bool,
     pub initial_walk: bool,
@@ -49,12 +47,17 @@ pub(crate) fn build_app_window(
         initial_read,
         initial_panel,
         initial_palette_query,
-        initial_settings_tab,
         initial_lab,
         initial_scan,
         initial_walk,
         initial_caret,
     } = init;
+    if app.is_live() {
+        let shared = app.clone();
+        w.observe_window_appearance(move |w, cx| shared.follow_system_look(w.appearance(), cx))
+            .detach();
+    }
+
     cx.new(|cx| {
         let palette = chrome::palette_from_theme(loaded_prefs.current_theme());
         let editor = cx.new(|cx| {
@@ -573,16 +576,6 @@ pub(crate) fn build_app_window(
                 });
             }
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
-            Some("settings") => {
-                ui.overlay = ActiveOverlay::SettingsModal(SettingsState {
-                    tab: initial_settings_tab,
-                    sound_enabled: loaded_prefs.sound,
-                    ai_provider: loaded_prefs.ai_provider.clone(),
-                    ai_model: loaded_prefs.ai_model.clone(),
-                    ai_endpoint: loaded_prefs.ai_endpoint.clone(),
-                    ..SettingsState::default()
-                });
-            }
             Some("source") => ui.overlay = ActiveOverlay::Source(SourceOverlayState::default()),
             Some("share") => ui.overlay = ActiveOverlay::Share { selected: 0 },
             Some("link") => {
@@ -640,6 +633,7 @@ pub(crate) fn build_app_window(
             app: app.clone(),
             window_id,
             storage: store,
+            applied_translucency: loaded_prefs.translucent,
             prefs: loaded_prefs.clone(),
             ui,
             editor,

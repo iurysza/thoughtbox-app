@@ -247,10 +247,6 @@ impl ThemePalette {
         hsla_hex(self.accent)
     }
 
-    pub fn panel_hsla(&self) -> Hsla {
-        hsla_hex(self.panel)
-    }
-
     /// `--panel-glass`: `rgba(var(--panel-rgb), 0.84)`.
     pub fn panel_glass_hsla(&self) -> Hsla {
         hsla_hex_alpha(self.panel, 0.84)
@@ -288,10 +284,6 @@ impl ThemePalette {
         hsla_hex(self.faint_lit)
     }
 
-    pub fn tip_hsla(&self) -> Hsla {
-        hsla_hex(self.tip)
-    }
-
     pub fn lab_hsla(&self) -> Hsla {
         hsla_hex(self.lab)
     }
@@ -306,10 +298,6 @@ impl ThemePalette {
 
     pub fn review_hsla(&self) -> Hsla {
         hsla_hex(self.review)
-    }
-
-    pub fn review_ins_hsla(&self) -> Hsla {
-        hsla_hex(self.review_ins)
     }
 
     /// `--row-lit`: `rgba(var(--text-rgb), 0.09)`.

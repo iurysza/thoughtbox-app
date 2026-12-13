@@ -30,15 +30,7 @@ impl AppWindow {
     }
 
     pub(crate) fn ai_client(&self) -> ai_client::AiClient {
-        let provider = ai_client::Provider::parse(&self.prefs.ai_provider)
-            .unwrap_or(ai_client::Provider::Offline);
-        let mut cfg = ai_client::AiConfig::for_provider(provider);
-        if !self.prefs.ai_model.trim().is_empty() {
-            cfg.model = Some(self.prefs.ai_model.clone());
-        }
-        if !self.prefs.ai_endpoint.trim().is_empty() {
-            cfg.endpoint = Some(self.prefs.ai_endpoint.clone());
-        }
+        let cfg = crate::ui::settings::ai_config(&self.prefs);
         self.app.effects.ai_client(&cfg)
     }
 
@@ -278,7 +270,6 @@ impl AppWindow {
                         .animate_to_at(1.0, motion::POPOVER_IN, Easing::EaseOut, now);
                 }
                 ActiveOverlay::Shortcuts
-                | ActiveOverlay::SettingsModal(_)
                 | ActiveOverlay::Source(_)
                 | ActiveOverlay::ContextMenu { .. } => {
                     self.overlay_anim.set_settled_at(0.0, now);
@@ -295,14 +286,6 @@ impl AppWindow {
         self.app
             .effects
             .sync_sound_enabled(&mut self.sound, next.sound);
-        let ai_live = self.ai_client().is_live();
-        if let ActiveOverlay::SettingsModal(st) = &mut self.ui.overlay {
-            st.sound_enabled = next.sound;
-            st.ai_provider = next.ai_provider.clone();
-            st.ai_model = next.ai_model.clone();
-            st.ai_endpoint = next.ai_endpoint.clone();
-            st.ai_key_configured = ai_live;
-        }
         if vim_changed {
             self.editor.update(cx, |ed, cx| {
                 ed.doc_mut().set_vim(next.vim_mode);
@@ -338,12 +321,7 @@ impl AppWindow {
         });
     }
 
-    pub(crate) fn commit_prefs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        w.set_background_appearance(if self.prefs.translucent {
-            WindowBackgroundAppearance::Blurred
-        } else {
-            WindowBackgroundAppearance::Opaque
-        });
+    pub(crate) fn commit_prefs(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let updated = self.prefs.clone();
         self.apply_shared_prefs(&updated, cx);
         self.app.sync_all_windows(cx.entity_id(), &updated, cx);

@@ -1,7 +1,7 @@
 //! Pure UI state machines (Functional Core, zero GPUI dependencies).
 //!
 //! Replaces parallel boolean flags (`panel_open`, `overflow_open`, `review_open`,
-//! `palette_open`, `shortcuts_open`, `settings_open`, `source_open`, `share_open`,
+//! `palette_open`, `shortcuts_open`, `source_open`, `share_open`,
 //! `link_open`, `context_menu`, `lab_open`, `lab_scanning`) with explicit
 //! discriminated unions so invalid UI states are unrepresentable.
 
@@ -11,59 +11,6 @@ use editor::Scope;
 
 use crate::control::review::{Kind as ReviewKind, ReviewItem, Status as ReviewStatus};
 use crate::studio::Suggestion;
-
-/// Settings modal navigation tabs matching `32-settings-general.png` through `35-settings-appearance.png`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SettingsTab {
-    #[default]
-    General,
-    Appearance,
-    Ai,
-    Shortcuts,
-}
-
-impl SettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Ai, Self::Shortcuts];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Ai => "AI",
-            Self::Shortcuts => "Shortcuts",
-        }
-    }
-}
-
-/// UI state for the tabbed Settings modal.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SettingsState {
-    pub tab: SettingsTab,
-    pub sound_enabled: bool,
-    pub recording_command: Option<String>,
-    pub ai_provider: String,
-    pub ai_model: String,
-    pub ai_endpoint: String,
-    pub ai_key_configured: bool,
-    pub ai_status: Option<String>,
-    pub update_status: Option<String>,
-}
-
-impl Default for SettingsState {
-    fn default() -> Self {
-        Self {
-            tab: SettingsTab::General,
-            sound_enabled: true,
-            recording_command: None,
-            ai_provider: "offline".to_string(),
-            ai_model: "offline-studio".to_string(),
-            ai_endpoint: "https://api.openai.com/v1".to_string(),
-            ai_key_configured: false,
-            ai_status: None,
-            update_status: None,
-        }
-    }
-}
 
 /// Filter mode for the right-hand Review sidebar (`web/src/features/review.ts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -454,7 +401,6 @@ pub enum ActiveOverlay {
     None,
     Palette(CommandPaletteState),
     Shortcuts,
-    SettingsModal(SettingsState),
     Source(SourceOverlayState),
     Share {
         selected: usize,
@@ -476,7 +422,6 @@ impl ActiveOverlay {
             Self::Palette(_) => OverlayKeyPolicy::SwallowExceptNative,
             Self::None
             | Self::Shortcuts
-            | Self::SettingsModal(_)
             | Self::Source(_)
             | Self::Share { .. }
             | Self::Link(_)
@@ -489,7 +434,6 @@ impl ActiveOverlay {
             Self::None => "none",
             Self::Palette(_) => "palette",
             Self::Shortcuts => "shortcuts",
-            Self::SettingsModal(_) => "settings",
             Self::Source(_) => "source",
             Self::Share { .. } => "share",
             Self::Link(_) => "link",
@@ -736,13 +680,6 @@ impl UiState {
 
     pub fn active_alternatives_mut(&mut self) -> Option<&mut AltPanelState> {
         self.left_drawer.as_mut()
-    }
-
-    pub fn settings_tab(&self) -> SettingsTab {
-        match &self.overlay {
-            ActiveOverlay::SettingsModal(s) => s.tab,
-            _ => SettingsTab::General,
-        }
     }
 }
 

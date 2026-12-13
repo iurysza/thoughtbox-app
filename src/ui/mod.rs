@@ -6,6 +6,7 @@
 pub mod alternatives;
 pub mod overflow;
 pub mod review;
+pub(crate) mod settings;
 
 pub use alternatives::{AlternativesEvent, AlternativesPanel, AlternativesProps};
 pub use overflow::{OverflowEvent, OverflowPanel, OverflowProps};

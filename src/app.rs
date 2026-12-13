@@ -15,10 +15,10 @@ use crate::control::server::{QuitHandle, Server};
 use crate::control::workspace::{SystemEntropy, Workspace as ControlWorkspace};
 use crate::editor_view;
 use crate::menubar;
-use crate::panels::SettingsTab;
 use crate::prefs::{self, Prefs};
 use crate::storage;
 use crate::text_field;
+use crate::ui::settings::{self, Section};
 use crate::window_init::{self, WindowInit};
 use crate::workspace::{AppWindow, Workspace};
 
@@ -35,21 +35,14 @@ pub fn init(cx: &mut App) {
     editor_view::load_fonts(cx);
     editor_view::keymap::bind_keys(cx);
     text_field::bind_keys(cx);
+    settings::bind_keys(cx);
 }
 
 /// Opens a hermetic in-memory document window for headless GPUI E2E tests.
 pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Workspace>> {
-    let mut doc = Editor::decode(&launch.markdown);
-    if launch.prefs.vim_mode {
-        doc.set_vim(true);
-    }
     let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
         SystemEntropy::default(),
     ))));
-    let window_id = workspace
-        .lock()
-        .map(|mut ws| ws.open(None, doc.clone()))
-        .unwrap_or_else(|_| "test-window".to_string());
     let shared = SharedApp {
         prefs: Arc::new(Mutex::new(launch.prefs.clone())),
         workspace,
@@ -58,10 +51,37 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
         is_smoke: false,
         effects: EffectsPort::hermetic(),
     };
-    let bounds = Bounds::new(point(px(0.0), px(0.0)), launch.size);
+    open_hermetic(cx, shared, launch.markdown, launch.size)
+}
+
+fn open_hermetic(
+    cx: &mut App,
+    shared: SharedApp,
+    markdown: String,
+    extent: Size<Pixels>,
+) -> gpui::Result<WindowHandle<Workspace>> {
+    let loaded_prefs = shared
+        .prefs
+        .lock()
+        .map(|prefs| prefs.clone())
+        .unwrap_or_default();
+    let mut doc = Editor::decode(&markdown);
+    doc.set_vim(loaded_prefs.vim_mode);
+    let window_id = shared
+        .workspace
+        .lock()
+        .map(|mut ws| ws.open(None, doc.clone()))
+        .unwrap_or_else(|_| "test-window".to_owned());
+    let window_background = if loaded_prefs.translucent {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), extent);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_background,
             show: false,
             ..Default::default()
         },
@@ -71,12 +91,11 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
                     app: shared.clone(),
                     doc,
                     store: None,
-                    loaded_prefs: launch.prefs,
+                    loaded_prefs,
                     window_id,
                     initial_read: false,
                     initial_panel: None,
                     initial_palette_query: None,
-                    initial_settings_tab: SettingsTab::General,
                     initial_lab: None,
                     initial_scan: false,
                     initial_walk: false,
@@ -95,7 +114,40 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
 
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    use gpui::{App, EntityInputHandler, Window};
+    use crate::prefs::Prefs;
+    pub use crate::ui::settings::SettingsSnapshot;
+    use gpui::{AnyWindowHandle, App, EntityInputHandler, Pixels, Size, Window, WindowHandle};
+
+    pub fn settings_window(cx: &App) -> Option<AnyWindowHandle> {
+        cx.windows().into_iter().find(|handle| {
+            handle
+                .downcast::<crate::ui::settings::SettingsWindow>()
+                .is_some()
+        })
+    }
+
+    pub fn settings_snapshot(handle: AnyWindowHandle, cx: &mut App) -> Option<SettingsSnapshot> {
+        handle
+            .downcast::<crate::ui::settings::SettingsWindow>()?
+            .update(cx, |view, w, cx| view.snapshot(w, cx))
+            .ok()
+    }
+
+    /// Opens another in-memory document in the same preference-sharing session.
+    pub fn open_sibling(
+        origin: WindowHandle<Workspace>,
+        markdown: String,
+        size: Size<Pixels>,
+        cx: &mut App,
+    ) -> gpui::Result<WindowHandle<Workspace>> {
+        let shared = origin.update(cx, |view, _, _| view.app.clone())?;
+        super::open_hermetic(cx, shared, markdown, size)
+    }
+
+    /// Reads the prefs the editor actually received, not the shared copy.
+    pub fn workspace_prefs(ws: &Workspace) -> Prefs {
+        ws.prefs.clone()
+    }
 
     use crate::workspace::Workspace;
 
@@ -409,6 +461,27 @@ pub(crate) struct SharedApp {
 }
 
 impl SharedApp {
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(self.effects, EffectsPort::Live { .. })
+    }
+
+    pub(crate) fn follow_system_look(&self, appearance: WindowAppearance, cx: &mut App) {
+        let Ok(mut next) = self.prefs.lock().map(|prefs| prefs.clone()) else {
+            return;
+        };
+        if next.appearance != prefs::Appearance::System {
+            return;
+        }
+        let previous = next.theme.clone();
+        next.apply_system_look(matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ));
+        if next.theme != previous {
+            self.apply_prefs(None, &next, cx);
+        }
+    }
+
     pub(crate) fn save_prefs(&self, updated: &prefs::Prefs) {
         if let Ok(mut guard) = self.prefs.lock() {
             *guard = updated.clone();
@@ -417,6 +490,25 @@ impl SharedApp {
     }
 
     pub(crate) fn sync_all_windows(&self, origin: EntityId, updated: &prefs::Prefs, cx: &mut App) {
+        let keys_changed = self
+            .prefs
+            .lock()
+            .is_ok_and(|prefs| prefs.keybindings != updated.keybindings);
+        if self.is_live()
+            && keys_changed
+            && let Err(err) = settings::key_file::save(&self.support_dir, &updated.keybindings)
+        {
+            eprintln!("thoughtbox: failed to write keybindings: {err}");
+        }
+        self.apply_prefs(Some(origin), updated, cx);
+    }
+
+    pub(crate) fn apply_prefs(
+        &self,
+        origin: Option<EntityId>,
+        updated: &prefs::Prefs,
+        cx: &mut App,
+    ) {
         self.save_prefs(updated);
         let live: Vec<Entity<AppWindow>> = self
             .windows
@@ -427,14 +519,16 @@ impl SharedApp {
             })
             .unwrap_or_default();
         for entity in live {
-            if entity.entity_id() == origin {
+            if Some(entity.entity_id()) == origin {
                 continue;
             }
             entity.update(cx, |win, cx| {
                 win.apply_shared_prefs(updated, cx);
+                win.sync_workspace(cx);
                 cx.notify();
             });
         }
+        settings::refresh(cx);
     }
 }
 
@@ -553,7 +647,6 @@ pub(crate) fn open_document_window(
                     initial_read: false,
                     initial_panel: None,
                     initial_palette_query: None,
-                    initial_settings_tab: SettingsTab::General,
                     initial_lab: None,
                     initial_scan: false,
                     initial_walk: false,
@@ -654,7 +747,7 @@ struct LaunchOptions {
     panel: Option<String>,
     palette_query: Option<String>,
     select: Option<SmokeSelection>,
-    settings_tab: Option<SettingsTab>,
+    settings_tab: Option<Section>,
     vim: Option<String>,
     lab_mode: Option<String>,
     lab_scan: bool,
@@ -768,12 +861,7 @@ fn parse_args() -> LaunchOptions {
             }
             "--settings-tab" => {
                 let raw = next_arg(&mut args, "--settings-tab");
-                opts.settings_tab = Some(match raw.to_ascii_lowercase().as_str() {
-                    "appearance" => SettingsTab::Appearance,
-                    "ai" => SettingsTab::Ai,
-                    "shortcuts" => SettingsTab::Shortcuts,
-                    _ => SettingsTab::General,
-                });
+                opts.settings_tab = Some(Section::from_cli(&raw));
             }
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
@@ -823,6 +911,12 @@ pub fn run_cli() {
     };
     let prefs_path = (!is_smoke).then(|| support_dir.join("prefs.json"));
     let mut loaded_prefs = prefs_path.as_deref().map(load_prefs).unwrap_or_default();
+    if !is_smoke {
+        match settings::key_file::load(&support_dir, &loaded_prefs.keybindings) {
+            Ok(keys) => loaded_prefs.keybindings = keys,
+            Err(err) => eprintln!("thoughtbox: could not read keybindings: {err}"),
+        }
+    }
 
     if let Some(theme) = &opts.theme {
         loaded_prefs.set_theme(theme);
@@ -850,6 +944,11 @@ pub fn run_cli() {
     }
     if opts.vim.is_some() {
         loaded_prefs.vim_mode = true;
+    }
+
+    if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
+        // The original exact-capture fixture forces Sound off.
+        loaded_prefs.sound = false;
     }
 
     let (store, recovered) = storage::Storage::open(opts.file.clone(), support_dir.clone())
@@ -955,7 +1054,12 @@ pub fn run_cli() {
         !opts.edit && opts.panel.is_none() && opts.lab_mode.is_none() && !opts.lab_scan;
     let initial_panel = opts.panel;
     let initial_palette_query = opts.palette_query;
-    let initial_settings_tab = opts.settings_tab.unwrap_or(SettingsTab::General);
+    let section = opts.settings_tab.unwrap_or_default();
+    let settings_smoke = is_smoke
+        && matches!(
+            initial_panel.as_deref(),
+            Some("settings-window" | "settings")
+        );
     let initial_lab = opts.lab_mode;
     let initial_scan = opts.lab_scan;
     let initial_walk = opts.lab_walk;
@@ -968,8 +1072,16 @@ pub fn run_cli() {
 
     gpui_platform::application().run(move |cx| {
         init(cx);
+        let mut loaded_prefs = loaded_prefs;
         if smoke_out.is_none() {
+            if loaded_prefs.appearance == prefs::Appearance::System {
+                shared_app.follow_system_look(cx.window_appearance(), cx);
+                if let Ok(shared) = shared_app.prefs.lock() {
+                    loaded_prefs.theme.clone_from(&shared.theme);
+                }
+            }
             menubar::install(cx);
+            settings::key_file::watch(shared_app.clone(), cx);
         }
         let bounds = if smoke_out.is_some() {
             // Place offscreen capture windows far outside the desktop so the host mouse pointer
@@ -981,43 +1093,48 @@ pub fn run_cli() {
         } else {
             Bounds::centered(None, size(px(win_w), px(win_h)), cx)
         };
-        let handle = match cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_background: bg_appearance,
-                show: smoke_out.is_none(),
-                titlebar: Some(TitlebarOptions {
-                    appears_transparent: true,
+        let result = if settings_smoke {
+            settings::smoke(shared_app, section, cx)
+        } else {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_background: bg_appearance,
+                    show: smoke_out.is_none(),
+                    titlebar: Some(TitlebarOptions {
+                        appears_transparent: true,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |w, cx| {
-                let entity = window_init::build_app_window(
-                    WindowInit {
-                        app: shared_app.clone(),
-                        doc,
-                        store: Some(store),
-                        loaded_prefs,
-                        window_id,
-                        initial_read,
-                        initial_panel,
-                        initial_palette_query,
-                        initial_settings_tab,
-                        initial_lab,
-                        initial_scan,
-                        initial_walk,
-                        initial_caret,
-                    },
-                    w,
-                    cx,
-                );
-                if let Ok(mut list) = shared_app.windows.lock() {
-                    list.push(entity.downgrade());
-                }
-                entity
-            },
-        ) {
+                },
+                move |w, cx| {
+                    let entity = window_init::build_app_window(
+                        WindowInit {
+                            app: shared_app.clone(),
+                            doc,
+                            store: Some(store),
+                            loaded_prefs,
+                            window_id,
+                            initial_read,
+                            initial_panel,
+                            initial_palette_query,
+                            initial_lab,
+                            initial_scan,
+                            initial_walk,
+                            initial_caret,
+                        },
+                        w,
+                        cx,
+                    );
+                    if let Ok(mut list) = shared_app.windows.lock() {
+                        list.push(entity.downgrade());
+                    }
+                    entity
+                },
+            )
+            .map(Into::into)
+        };
+        let handle = match result {
             Ok(h) => h,
             Err(err) => {
                 eprintln!("open Thought Box failed: {err}");
@@ -1027,8 +1144,7 @@ pub fn run_cli() {
         };
 
         if let Some(out) = smoke_out {
-            let any: AnyWindowHandle = handle.into();
-            if let Err(err) = any.update(cx, |_, w, cx| match w.render_offscreen(cx) {
+            if let Err(err) = handle.update(cx, |_, w, cx| match w.render_offscreen(cx) {
                 Ok(img) => {
                     let res = if let Some((ow, oh)) = output_size
                         && (img.width() != ow || img.height() != oh)
@@ -1071,9 +1187,11 @@ pub fn run_cli() {
             })
             .detach();
             cx.activate(true);
-            if let Err(err) = handle.update(cx, |ws, w, cx| {
-                ws.editor.update(cx, |ed, cx| ed.focus(w, cx));
-            }) {
+            if let Some(editor_window) = handle.downcast::<Workspace>()
+                && let Err(err) = editor_window.update(cx, |ws, w, cx| {
+                    ws.editor.update(cx, |ed, cx| ed.focus(w, cx));
+                })
+            {
                 eprintln!("thoughtbox: failed to focus initial editor: {err}");
             }
         }

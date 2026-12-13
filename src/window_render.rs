@@ -16,6 +16,14 @@ use crate::{AppWindow, chrome, design, menubar, open_document_window, panels};
 
 impl Render for AppWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.applied_translucency != self.prefs.translucent {
+            self.applied_translucency = self.prefs.translucent;
+            w.set_background_appearance(if self.prefs.translucent {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
+        }
         let now = cx.background_executor().now();
         let (reviews, active_review_id) = self.pull_workspace_reviews(cx);
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
@@ -180,7 +188,6 @@ impl Render for AppWindow {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::CheckForUpdates, w, cx| {
-                this.run_command("settings", w, cx);
                 this.handle_panel_action(PanelAction::CheckUpdatesNow, w, cx);
                 cx.notify();
             }))
@@ -318,7 +325,9 @@ impl Render for AppWindow {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::ToggleTranslucent, w, cx| {
-                this.handle_panel_action(PanelAction::ToggleTranslucent, w, cx);
+                this.prefs.translucent = !this.prefs.translucent;
+                this.commit_prefs(w, cx);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::ToggleAlternatives, w, cx| {
                 this.run_command("alternatives", w, cx);
@@ -647,9 +656,6 @@ impl Render for AppWindow {
                 }
                 ActiveOverlay::Shortcuts => {
                     panels::shortcuts_card_view(&palette, &self.prefs, on_action.clone())
-                }
-                ActiveOverlay::SettingsModal(st) => {
-                    panels::settings_view(&palette, &self.prefs, st, on_action.clone())
                 }
                 ActiveOverlay::Source(st) => panels::source_overlay_view(
                     &palette,

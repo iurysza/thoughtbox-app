@@ -1,0 +1,550 @@
+//! Native Settings window and the boundary between its pages and shared editor preferences.
+
+mod ai;
+mod appearance;
+mod general;
+mod icons;
+pub(crate) mod key_file;
+mod shortcuts;
+mod widgets;
+
+use std::time::Duration;
+
+use gpui::{prelude::*, *};
+
+use crate::anim::{Easing, Tween};
+use crate::app::SharedApp;
+use crate::menubar;
+use crate::prefs::Prefs;
+
+use self::shortcuts::ShortcutPage;
+use self::widgets::Look;
+
+pub(crate) fn ai_config(prefs: &Prefs) -> crate::ai_client::AiConfig {
+    ai::config(prefs)
+}
+
+const SECTION_FADE: Duration = Duration::from_millis(120);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Section {
+    #[default]
+    General,
+    Appearance,
+    Ai,
+    Shortcuts,
+}
+
+impl Section {
+    const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Ai, Self::Shortcuts];
+
+    const fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Ai => "AI",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+
+    pub(crate) fn from_cli(name: &str) -> Self {
+        match name.to_ascii_lowercase().as_str() {
+            "appearance" => Self::Appearance,
+            "ai" => Self::Ai,
+            "shortcuts" => Self::Shortcuts,
+            _ => Self::General,
+        }
+    }
+
+    fn step(self, delta: isize) -> Self {
+        let index = self as usize;
+        Self::ALL[index.saturating_add_signed(delta).min(Self::ALL.len() - 1)]
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum OpenSettings {
+    #[default]
+    New,
+    Open(WindowHandle<SettingsWindow>),
+    Closed {
+        section: Section,
+        bounds: WindowBounds,
+    },
+}
+impl Global for OpenSettings {}
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-,", menubar::OpenSettings, None),
+        KeyBinding::new("cmd-w", menubar::CloseWindow, Some("Settings")),
+    ]);
+}
+
+pub(crate) fn open(shared: SharedApp, cx: &mut App) -> gpui::Result<WindowHandle<SettingsWindow>> {
+    let (section, bounds) = match cx.try_global::<OpenSettings>().copied().unwrap_or_default() {
+        OpenSettings::Open(handle)
+            if handle
+                .update(cx, |view, w, cx| {
+                    w.activate_window();
+                    general::refresh_vaults(view, cx);
+                    ai::refresh(view, cx);
+                })
+                .is_ok() =>
+        {
+            return Ok(handle);
+        }
+        OpenSettings::Closed { section, bounds } => (section, Some(bounds)),
+        _ => (Section::General, None),
+    };
+    let handle = build(shared, section, bounds, true, cx)?;
+    *cx.default_global::<OpenSettings>() = OpenSettings::Open(handle);
+    Ok(handle)
+}
+
+pub(crate) fn smoke(
+    shared: SharedApp,
+    section: Section,
+    cx: &mut App,
+) -> gpui::Result<AnyWindowHandle> {
+    build(shared, section, None, false, cx).map(Into::into)
+}
+
+fn build(
+    shared: SharedApp,
+    section: Section,
+    bounds: Option<WindowBounds>,
+    show: bool,
+    cx: &mut App,
+) -> gpui::Result<WindowHandle<SettingsWindow>> {
+    let bounds = bounds.unwrap_or_else(|| {
+        WindowBounds::Windowed(Bounds::centered(None, size(px(780.), px(520.)), cx))
+    });
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(bounds),
+            window_min_size: Some(size(px(680.), px(400.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Settings".into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            show,
+            focus: show,
+            ..Default::default()
+        },
+        move |w, cx| cx.new(|cx| SettingsWindow::new(shared, section, w, cx)),
+    )
+}
+
+pub(crate) fn refresh(cx: &mut App) {
+    if let Some(OpenSettings::Open(handle)) = cx.try_global::<OpenSettings>().copied() {
+        cx.defer(move |cx| {
+            if let Err(err) = handle.update(cx, |_, w, _| w.refresh())
+                && matches!(cx.try_global::<OpenSettings>(), Some(OpenSettings::Open(current)) if *current == handle)
+            {
+                eprintln!("thoughtbox: Settings no longer available: {err}");
+                *cx.default_global::<OpenSettings>() = OpenSettings::New;
+            }
+        });
+    }
+}
+
+pub(crate) struct SettingsWindow {
+    shared: SharedApp,
+    focus: FocusHandle,
+    sidebar: Entity<Sidebar>,
+    shortcuts: Entity<ShortcutPage>,
+    appearance: appearance::AppearancePage,
+    general: general::GeneralPage,
+    ai: ai::AiPage,
+    section: Section,
+    scroll: ScrollHandle,
+    fade: Tween,
+    _events: [Subscription; 2],
+}
+
+impl SettingsWindow {
+    fn new(shared: SharedApp, section: Section, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        let sidebar = cx.new(|cx| Sidebar {
+            focus: cx.focus_handle().tab_stop(true),
+            shared: shared.clone(),
+            selected: section,
+        });
+        w.set_window_title("Settings");
+        sidebar.read(cx).focus.clone().focus(w, cx);
+        let shortcuts = cx.new(|cx| ShortcutPage::new(this.clone(), shared.clone(), cx));
+        if shared.is_live() {
+            let app = shared.clone();
+            w.observe_window_appearance(move |w, cx| app.follow_system_look(w.appearance(), cx))
+                .detach();
+        }
+        let id = w.window_handle().window_id();
+        let native_close = this.clone();
+        w.on_window_should_close(cx, move |w, cx| {
+            if let Err(err) = native_close.update(cx, |view, cx| view.remember_close(w, cx)) {
+                eprintln!("thoughtbox: Settings already closed: {err}");
+            }
+            true
+        });
+        let keys = cx.intercept_keystrokes(move |ev, w, cx| {
+            if w.window_handle().window_id() != id {
+                return;
+            }
+            let keystroke = &ev.keystroke;
+            let mods = keystroke.modifiers;
+            let escape = keystroke.key == "escape" && mods == Modifiers::none();
+            let find =
+                keystroke.key == "f" && mods.platform && !mods.shift && !mods.alt && !mods.control;
+            let tab = keystroke.key == "tab" && !mods.platform && !mods.control && !mods.alt;
+            if escape || find || tab {
+                let handled = this
+                    .update(cx, |this, cx| {
+                        if escape {
+                            this.escape(w, cx);
+                            true
+                        } else if find && this.section == Section::Shortcuts {
+                            this.shortcuts.update(cx, |page, cx| page.find(w, cx));
+                            true
+                        } else {
+                            tab && this.appearance.chooser_visible()
+                        }
+                    })
+                    .unwrap_or(false);
+                if handled {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
+        });
+        let selection = cx.subscribe_in(&sidebar, w, |view, _, section: &Section, w, cx| {
+            view.select(*section, w, cx);
+        });
+        let prefs = shared
+            .prefs
+            .lock()
+            .map(|value| value.clone())
+            .unwrap_or_default();
+        let general = general::GeneralPage::new(&shared, &prefs, w, cx);
+        let ai = ai::AiPage::new(&prefs, w, cx);
+        if shared.is_live() {
+            cx.defer_in(w, |view, _, cx| ai::refresh(view, cx));
+        }
+        Self {
+            shared,
+            focus: cx.focus_handle(),
+            sidebar,
+            shortcuts,
+            appearance: appearance::AppearancePage::new(cx),
+            general,
+            ai,
+            section,
+            scroll: ScrollHandle::new(),
+            fade: Tween::settled_at(1., cx.background_executor().now()),
+            _events: [keys, selection],
+        }
+    }
+
+    fn select(&mut self, section: Section, w: &mut Window, cx: &mut Context<Self>) {
+        if self.section == section {
+            return;
+        }
+        if self.section == Section::Shortcuts {
+            self.shortcuts.update(cx, |page, cx| page.deactivate(cx));
+        }
+        if self.section == Section::Appearance {
+            self.appearance.dismiss_transient();
+        }
+        if self.section == Section::General {
+            self.general.dismiss_transient();
+        }
+        if self.section == Section::Ai {
+            self.ai.dismiss_transient();
+        }
+        self.section = section;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.sidebar.read(cx).focus.clone().focus(w, cx);
+        let now = cx.background_executor().now();
+        if cx.reduce_motion() || (self.shared.is_live() && host_reduce_motion()) {
+            self.fade.set_settled_at(1., now);
+        } else {
+            self.fade.set_settled_at(0., now);
+            self.fade
+                .animate_to_at(1., SECTION_FADE, Easing::EaseOut, now);
+        }
+        cx.notify();
+    }
+
+    fn escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if (self.section == Section::Appearance && self.appearance.dismiss_transient())
+            || (self.section == Section::General && self.general.dismiss_transient())
+            || (self.section == Section::Ai && self.ai.dismiss_transient())
+        {
+            self.sidebar.read(cx).focus.clone().focus(w, cx);
+            cx.notify();
+            return;
+        }
+        if self.section != Section::Shortcuts
+            || !self.shortcuts.update(cx, |page, cx| page.escape(w, cx))
+        {
+            self.close(w, cx);
+        }
+    }
+
+    fn remember_close(&self, w: &Window, cx: &mut App) {
+        *cx.default_global::<OpenSettings>() = OpenSettings::Closed {
+            section: self.section,
+            bounds: w.window_bounds(),
+        };
+    }
+
+    fn close(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.remember_close(w, cx);
+        w.remove_window();
+    }
+
+    fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Prefs)) {
+        let Ok(mut next) = self.shared.prefs.lock().map(|prefs| prefs.clone()) else {
+            return;
+        };
+        f(&mut next);
+        next.sanitize();
+        let dark = matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        next.apply_system_look(dark);
+        self.shared.sync_all_windows(cx.entity_id(), &next, cx);
+        cx.notify();
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let prefs = self
+            .shared
+            .prefs
+            .lock()
+            .map(|prefs| prefs.clone())
+            .unwrap_or_default();
+        let look = Look::new(prefs.current_theme());
+        let now = cx.background_executor().now();
+        if self.fade.is_active_at(now) && !cx.reduce_motion() {
+            w.request_animation_frame();
+        }
+        let page = match self.section {
+            Section::General => general::render(self, &prefs, look, cx).into_any_element(),
+            Section::Appearance => appearance::render(self, &prefs, look, cx).into_any_element(),
+            Section::Ai => ai::render(self, &prefs, look, cx).into_any_element(),
+            Section::Shortcuts => self.shortcuts.clone().into_any_element(),
+        };
+        let sheet = appearance::sheet(self, look, cx);
+        div()
+            .id("settings-window")
+            .relative()
+            .track_focus(&self.focus)
+            .key_context("Settings")
+            .size_full()
+            .flex()
+            .bg(look.ground)
+            .text_color(look.text)
+            .font_family(".SystemUIFont")
+            .text_size(px(13.))
+            .line_height(px(16.))
+            .on_action(|_: &menubar::OpenSettings, w, _| w.activate_window())
+            .on_action(cx.listener(|this, _: &menubar::CloseWindow, w, cx| this.close(w, cx)))
+            .child(self.sidebar.clone())
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(52.))
+                            .pl(px(32.))
+                            .flex()
+                            .items_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(15.))
+                            .line_height(px(18.))
+                            .child(self.section.title()),
+                    )
+                    .child(
+                        div()
+                            .id("settings-pane-scroll")
+                            .track_scroll(&self.scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .px(px(22.))
+                                    .pt(px(6.))
+                                    .pb(px(22.))
+                                    .opacity(if cx.reduce_motion() {
+                                        1.
+                                    } else {
+                                        self.fade.value_at(now)
+                                    })
+                                    .child(page),
+                            ),
+                    ),
+            )
+            .children(sheet)
+    }
+}
+
+struct Sidebar {
+    focus: FocusHandle,
+    shared: SharedApp,
+    selected: Section,
+}
+
+impl EventEmitter<Section> for Sidebar {}
+
+impl Sidebar {
+    fn select(&mut self, next: Section, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w, cx);
+        if self.selected != next {
+            self.selected = next;
+            cx.emit(next);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus_ring = !self.shared.is_smoke && self.focus.is_focused(w) && w.is_window_active();
+        let prefs = self
+            .shared
+            .prefs
+            .lock()
+            .map(|prefs| prefs.clone())
+            .unwrap_or_default();
+        let look = Look::new(prefs.current_theme());
+        div()
+            .id("settings-sidebar")
+            .track_focus(&self.focus)
+            .key_context("SettingsSidebar")
+            .w(px(196.))
+            .h_full()
+            .flex_none()
+            .pt(px(52.))
+            .pl(px(10.))
+            .pr(px(9.))
+            .border_r_1()
+            .border_color(look.edge)
+            .bg(look.sidebar)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if !this.focus.is_focused(w) || e.keystroke.modifiers != Modifiers::none() {
+                    return;
+                }
+                let next = match e.keystroke.key.as_str() {
+                    "up" => this.selected.step(-1),
+                    "down" => this.selected.step(1),
+                    "home" | "pageup" => Section::General,
+                    "end" | "pagedown" => Section::Shortcuts,
+                    _ => return,
+                };
+                this.select(next, w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }))
+            .children(Section::ALL.into_iter().map(|section| {
+                div()
+                    .id(section.title())
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .when(section == self.selected, |d| {
+                        d.bg(look.selected).when(focus_ring, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset(px(1.))
+                                    .rounded(px(6.))
+                                    .border_2()
+                                    .border_color(look.accent),
+                            )
+                        })
+                    })
+                    .relative()
+                    .cursor_pointer()
+                    .child(icons::tile(section))
+                    .child(section.title())
+                    .on_click(cx.listener(move |this, _, w, cx| this.select(section, w, cx)))
+            }))
+    }
+}
+
+// Read AppKit's accessibility setting rather than caching it for the lifetime of the app.
+#[cfg(target_os = "macos")]
+fn host_reduce_motion() -> bool {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+    // AppKit is already loaded by GPUI. Each message uses the declared AppKit return ABI.
+    unsafe {
+        let send_object: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let send_bool: unsafe extern "C" fn(*mut c_void, *const c_void) -> bool =
+            std::mem::transmute(objc_msgSend as *const ());
+        let class = objc_getClass(c"NSWorkspace".as_ptr());
+        let workspace = send_object(class, sel_registerName(c"sharedWorkspace".as_ptr()));
+        send_bool(
+            workspace,
+            sel_registerName(c"accessibilityDisplayShouldReduceMotion".as_ptr()),
+        )
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_reduce_motion() -> bool {
+    false
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Debug, PartialEq)]
+pub struct SettingsSnapshot {
+    pub section: &'static str,
+    pub sidebar_focused: bool,
+    pub search_focused: bool,
+    pub shortcuts_status: &'static str,
+    pub scroll_y: f32,
+    pub animating: bool,
+}
+
+#[cfg(feature = "test-support")]
+impl SettingsWindow {
+    pub(crate) fn snapshot(&self, w: &Window, cx: &App) -> SettingsSnapshot {
+        let shortcuts = self.shortcuts.read(cx);
+        SettingsSnapshot {
+            section: self.section.title(),
+            sidebar_focused: self.sidebar.read(cx).focus.is_focused(w),
+            search_focused: self.section == Section::Shortcuts && shortcuts.search_focused(w, cx),
+            shortcuts_status: shortcuts.status(),
+            scroll_y: -f32::from(self.scroll.offset().y),
+            animating: !cx.reduce_motion()
+                && self.fade.is_active_at(cx.background_executor().now()),
+        }
+    }
+}
