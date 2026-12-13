@@ -1258,7 +1258,7 @@ fn exchange_plain(
     let target = if web.path.is_empty() { "/" } else { &web.path };
     let query = web.rest.split('#').next().unwrap_or("");
     let mut head = format!(
-        "{method} {target}{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: Thoughtbox-RS\r\n",
+        "{method} {target}{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: ThoughtBox\r\n",
         web.host_header()
     );
     for (name, value) in headers {
@@ -1462,7 +1462,7 @@ fn exchange_curl(
             "--speed-time",
         ])
         .arg(&idle_seconds)
-        .args(["--user-agent", "Thoughtbox-RS", "--config", "-"])
+        .args(["--user-agent", "ThoughtBox", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

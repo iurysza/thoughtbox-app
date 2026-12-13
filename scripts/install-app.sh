@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build Thought Box RS in release mode and install it as a native macOS .app bundle.
+# Build Thought Box in release mode and install it as a native macOS .app bundle.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-DEST="${1:-$HOME/Applications/Thought Box RS.app}"
+DEST="${1:-$HOME/Applications/Thought Box.app}"
 BIN="$ROOT/target/release/thoughtbox"
 ICON_SRC="/Applications/Thoughtbox.app/Contents/Resources/AppIcon.icns"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
@@ -23,13 +23,13 @@ fi
 
 echo "==> Packaging $DEST..."
 mkdir -p "$(dirname "$DEST")"
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/thoughtbox-rs-bundle.XXXXXX")"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/thoughtbox-bundle.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-APP="$STAGE/Thought Box RS.app"
+APP="$STAGE/Thought Box.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/ThoughtBoxRS"
-chmod +x "$APP/Contents/MacOS/ThoughtBoxRS"
+cp "$BIN" "$APP/Contents/MacOS/ThoughtBox"
+chmod +x "$APP/Contents/MacOS/ThoughtBox"
 
 if [ -f "$ROOT/assets/AppIcon.icns" ]; then
   cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
@@ -45,7 +45,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Thought Box RS</string>
+	<string>Thought Box</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -62,7 +62,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>ThoughtBoxRS</string>
+	<string>ThoughtBox</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
@@ -70,7 +70,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Thought Box RS</string>
+	<string>Thought Box</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -89,12 +89,12 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Thought Box RS reaches your local network only to ask an AI model served there, and only if the address in its Settings names one.</string>
+	<string>Thought Box reaches your local network only to ask an AI model served there, and only if the address in its Settings names one.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
-	<key>ThoughtBoxRSCommit</key>
+	<key>ThoughtBoxCommit</key>
 	<string>${COMMIT}</string>
 </dict>
 </plist>

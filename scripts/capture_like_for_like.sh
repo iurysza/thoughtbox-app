@@ -100,6 +100,7 @@ REAL_HOME = pathlib.Path(os.path.expanduser("~")).resolve()
 REAL_APP_SUPPORT_DIRS = [
     REAL_HOME / "Library" / "Application Support" / "Write_On",
     REAL_HOME / "Library" / "Application Support" / "Thoughtbox RS",
+    REAL_HOME / "Library" / "Application Support" / "Thought Box",
 ]
 REAL_PREFS_PLISTS = [
     REAL_HOME / "Library" / "Preferences" / "dev.iurysouza.writeon.plist",
@@ -295,7 +296,7 @@ def inspect_lsof_forbidden(pid: int) -> list[str]:
 
 
 def detect_external_user_apps(exclude_prefix: pathlib.Path | None = None) -> list[tuple[int, str]]:
-    """Detect already-running Thought Box RS / thoughtbox / WriteOn user apps outside our process tree."""
+    """Detect already-running Thought Box / Thought Box RS / thoughtbox / WriteOn user apps outside our process tree."""
     try:
         proc = subprocess.run(
             ["ps", "-axo", "pid=,ppid=,ucomm=,args="],
@@ -350,6 +351,7 @@ def detect_external_user_apps(exclude_prefix: pathlib.Path | None = None) -> lis
         ucomm_low = ucomm.lower()
         is_user_app = (
             ucomm_low in {"thoughtboxrs", "thoughtbox", "writeon"}
+            or "Thought Box.app/Contents/MacOS/" in args
             or "Thought Box RS.app/Contents/MacOS/" in args
             or "Thoughtbox.app/Contents/MacOS/" in args
         )
@@ -651,7 +653,7 @@ def run_rs_captures() -> None:
             if external_apps:
                 pids_str = ", ".join(f"{pid} ({name})" for pid, name in external_apps)
                 print(
-                    f"SNAPSHOT GUARD PASS (external Thought Box RS PID {pids_str} active; "
+                    f"SNAPSHOT GUARD PASS (external Thought Box PID {pids_str} active; "
                     f"isolated HOME verified; {len(diffs)} external Library change(s) ignored)"
                 )
             else:
@@ -664,7 +666,7 @@ def run_rs_captures() -> None:
                 pids_str = ", ".join(f"{pid} ({name})" for pid, name in external_apps)
                 print(
                     f"SNAPSHOT GUARD PASS (capture-rs): 0 differences in real Library "
-                    f"(external Thought Box RS PID {pids_str} active; isolated HOME verified)"
+                    f"(external Thought Box PID {pids_str} active; isolated HOME verified)"
                 )
             else:
                 print("SNAPSHOT GUARD PASS (capture-rs): 0 differences in real Library")

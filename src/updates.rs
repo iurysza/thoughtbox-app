@@ -139,12 +139,12 @@ struct Asset {
 /// Reads GitHub's `releases/latest` answer. Errors are a line a person can read.
 pub fn parse_release(json: &str) -> Result<Release, String> {
     let feed: Feed = serde_json::from_str(json).map_err(|_| {
-        "Thoughtbox could not read GitHub\u{2019}s answer. It does not say what the latest release is."
+        "Thought Box could not read GitHub\u{2019}s answer. It does not say what the latest release is."
             .to_string()
     })?;
     let version = Version::from_tag(&feed.tag_name).ok_or_else(|| {
         format!(
-            "Thoughtbox could not read GitHub\u{2019}s answer. The latest release is tagged \u{201C}{}\u{201D}, which is not a version.",
+            "Thought Box could not read GitHub\u{2019}s answer. The latest release is tagged \u{201C}{}\u{201D}, which is not a version.",
             feed.tag_name
         )
     })?;
@@ -222,7 +222,7 @@ fn latest(feed: &str) -> Result<Release, String> {
     if !allowed(feed) {
         return Err(off_limits(feed));
     }
-    let agent = format!("Thoughtbox-RS/{}", env!("CARGO_PKG_VERSION"));
+    let agent = format!("ThoughtBox/{}", env!("CARGO_PKG_VERSION"));
     let headers = [
         ("Accept", "application/vnd.github+json"),
         ("X-GitHub-Api-Version", "2022-11-28"),
@@ -240,7 +240,7 @@ fn latest(feed: &str) -> Result<Release, String> {
 
 fn off_limits(url: &str) -> String {
     let host = Url::parse(url).map_or_else(|| "this address".to_string(), |u| u.host);
-    format!("Thoughtbox asks for updates only over https, and {host} is not.")
+    format!("Thought Box asks for updates only over https, and {host} is not.")
 }
 
 /// https anywhere; plain http only to this Mac or its own network.
@@ -347,7 +347,7 @@ fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<(u16, V
 }
 
 fn unreachable_github(detail: impl fmt::Display) -> String {
-    format!("Thoughtbox could not reach GitHub. {detail}")
+    format!("Thought Box could not reach GitHub. {detail}")
 }
 
 fn get_with_curl(
@@ -648,7 +648,7 @@ mod tests {
         );
         assert!(request.contains("Accept: application/vnd.github+json\r\n"));
         assert!(request.contains("X-GitHub-Api-Version: 2022-11-28\r\n"));
-        assert!(request.contains("User-Agent: Thoughtbox-RS/"));
+        assert!(request.contains("User-Agent: ThoughtBox/"));
     }
 
     #[test]
@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(
             far,
             UpdateState::Failed(
-                "Thoughtbox asks for updates only over https, and example.com is not.".into()
+                "Thought Box asks for updates only over https, and example.com is not.".into()
             )
         );
         assert!(matches!(

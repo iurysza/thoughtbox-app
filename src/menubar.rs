@@ -1,7 +1,7 @@
 //! Native macOS menu bar mirroring `refs/original/Sources/WriteOn/MainMenu.swift`.
 //!
 //! Uses GPUI's `Menu` / `MenuItem` API so macOS renders the authentic top menu bar
-//! (Thoughtbox, File, Edit, Format, View, Tools, Window, Help) and dispatches every
+//! (Thought Box, File, Edit, Format, View, Tools, Window, Help) and dispatches every
 //! item directly to the frontmost `Page` or app handler.
 
 use gpui::{App, Menu, MenuItem, SystemMenuType, actions};
@@ -74,20 +74,20 @@ actions!(
 pub fn menu_bar() -> Vec<Menu> {
     vec![
         Menu {
-            name: "Thoughtbox".into(),
+            name: "Thought Box".into(),
             items: vec![
-                MenuItem::action("About Thoughtbox", AboutApp),
+                MenuItem::action("About Thought Box", AboutApp),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Thoughtbox", HideApp),
+                MenuItem::action("Hide Thought Box", HideApp),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Thoughtbox", QuitApp),
+                MenuItem::action("Quit Thought Box", QuitApp),
             ],
             disabled: false,
         },
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "Thoughtbox",
+                "Thought Box",
                 "File",
                 "Edit",
                 "Format",

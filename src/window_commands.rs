@@ -33,7 +33,7 @@ impl AppWindow {
                 let allow_live = self.app.effects.allow_update_check();
                 cx.spawn_in(w, async move |this, cx| {
                     let msg = if !allow_live {
-                        format!("Thought Box RS {current} (offline)")
+                        format!("Thought Box {current} (offline)")
                     } else {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let cur_copy = current.clone();
@@ -45,7 +45,7 @@ impl AppWindow {
                         });
                         match rx.recv() {
                             Ok(updates::UpdateState::UpToDate) => {
-                                format!("Thought Box RS {current} is up to date.")
+                                format!("Thought Box {current} is up to date.")
                             }
                             Ok(updates::UpdateState::Available { version, .. }) => {
                                 format!("Update {version} available on GitHub Releases.")

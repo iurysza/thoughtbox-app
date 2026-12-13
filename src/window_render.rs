@@ -319,7 +319,7 @@ impl Render for AppWindow {
             }))
             // Native macOS menu bar action dispatch.
             .on_action(cx.listener(|this, _: &menubar::AboutApp, _, cx| {
-                this.message = "Thought Box RS 0.1.0 (Rust + GPUI)".into();
+                this.message = format!("Thought Box {}", env!("CARGO_PKG_VERSION"));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::CheckForUpdates, w, cx| {

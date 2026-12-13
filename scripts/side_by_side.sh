@@ -102,7 +102,7 @@ if [ "$MODE" = "live" ] || [ "$MODE" = "preflight" ]; then
 fi
 
 if [ "$MODE" = "live" ] && [ "$ORIG_ONLY" = 0 ]; then
-  [ -x "$RS_BIN" ] || { echo "error: Thought Box RS binary not executable at $RS_BIN (run ./pilot build)" >&2; exit 2; }
+  [ -x "$RS_BIN" ] || { echo "error: Thought Box binary not executable at $RS_BIN (run ./pilot build)" >&2; exit 2; }
 fi
 
 exec python3 -u - "$ROOT" "$WORKFLOWS_FILE" "$OUT_ROOT" "$ORIG_APP_SRC" "$RS_BIN" "$WORKFLOW" "$PHASE" "$ORIG_ONLY" "$MODE" <<'PY'
@@ -134,6 +134,7 @@ REAL_HOME = pathlib.Path(os.path.expanduser("~")).resolve()
 REAL_APP_SUPPORT_DIRS = [
     REAL_HOME / "Library" / "Application Support" / "Write_On",
     REAL_HOME / "Library" / "Application Support" / "Thoughtbox RS",
+    REAL_HOME / "Library" / "Application Support" / "Thought Box",
 ]
 REAL_PREFS_PLISTS = [
     REAL_HOME / "Library" / "Preferences" / "dev.iurysouza.writeon.plist",
