@@ -5,27 +5,36 @@ use std::time::Instant;
 
 #[cfg(feature = "test-support")]
 use gpui::{Bounds, Pixels};
-use gpui::{Entity, ScrollHandle, Subscription, Window};
+use gpui::{Entity, FocusHandle, Subscription, Window};
 
-use crate::anim::Tween;
+#[cfg(feature = "test-support")]
+use crate::LinkPopoverGeometry;
 use crate::app::SharedApp;
 use crate::control::review::ReviewItem;
-use crate::design::dialog::DialogFocus;
 #[cfg(feature = "test-support")]
 pub use crate::editor_view::FrameStats;
 pub use crate::editor_view::text::LineBox;
 pub use crate::editor_view::{BlockSelection, EditorView};
 use crate::prefs;
 use crate::sound;
-#[cfg(feature = "test-support")]
-use crate::state::DrawerMotion;
 use crate::state::{
-    ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, ChromeSnapshot, FocusTarget, LabPhase,
-    PaletteRow, RightDrawer, SidebarRow, UiState,
+    ActiveDrawer, ActiveOverlay, AltPanelState, AltScope, ChromeSnapshot, ExportFormat,
+    FocusTarget, LabPhase, MenuRow, PaletteRow, RightDrawer, ShareRow, SidebarRow, UiState,
 };
+#[cfg(feature = "test-support")]
+use crate::state::{DrawerMotion, OverlayMotion};
 use crate::storage;
 use crate::text_field::TextField;
 use crate::ui::{AlternativesPanel, OverflowPanel, ReviewPanel};
+use crate::ui::{
+    context_menu::{self, ContextMenu},
+    export::Export,
+    link::Link,
+    overlay::{Kind, Motion},
+    palette::Palette,
+    share::Share,
+    shortcuts::{self, Shortcuts},
+};
 
 /// Read-only snapshot of the window's interactive UI state.
 ///
@@ -36,6 +45,20 @@ pub struct UiSnapshot {
     pub focus: FocusTarget,
     pub overlay: ActiveOverlay,
     pub palette_rows: Vec<PaletteRow>,
+    #[cfg(feature = "test-support")]
+    pub overlay_motion: OverlayMotion,
+    pub share_items: Vec<ShareRow>,
+    pub share_button_active: bool,
+    pub shortcuts_rows: Vec<(String, String, String)>,
+    pub export_stats: Option<String>,
+    pub export_scroll_y: Option<f32>,
+    #[cfg(feature = "test-support")]
+    pub link_popover_geometry: Option<LinkPopoverGeometry>,
+    #[cfg(feature = "test-support")]
+    pub link_input_selection: Option<Range<usize>>,
+    #[cfg(feature = "test-support")]
+    pub overlay_controls: Vec<(String, Bounds<Pixels>)>,
+    pub context_menu_items: Vec<MenuRow>,
     pub drawer: ActiveDrawer,
     pub left_drawer: Option<AltPanelState>,
     pub right_drawer: RightDrawer,
@@ -67,7 +90,7 @@ pub struct UiSnapshot {
 }
 
 /// Thin window shell coordinating the pure [`UiState`] machine, the [`EditorView`] entity,
-/// focus-trapped overlays (`DialogFocus`), sidebars, and side effects (disk/sound/AI/workspace).
+/// focused overlay entities, sidebars, and side effects (disk/sound/AI/workspace).
 pub struct AppWindow {
     pub(crate) app: SharedApp,
     pub(crate) window_id: String,
@@ -77,8 +100,19 @@ pub struct AppWindow {
     pub(crate) ui: UiState,
     pub(crate) editor: Entity<EditorView>,
     pub(crate) _editor_sub: Subscription,
-    pub(crate) overlay_focus: DialogFocus,
-    pub(crate) palette_scroll: ScrollHandle,
+    /// Routes keys to the open context menu before editor keybindings see them.
+    pub(crate) _context_menu_keys: Subscription,
+    pub(crate) overlay_kind: Option<Kind>,
+    pub(crate) overlay_return_focus: Option<FocusHandle>,
+    pub(crate) settings_focus: FocusHandle,
+    pub(crate) palette_view: Entity<Palette>,
+    pub(crate) shortcuts_view: Entity<Shortcuts>,
+    pub(crate) export_view: Entity<Export>,
+    pub(crate) share_view: Entity<Share>,
+    pub(crate) link_view: Entity<Link>,
+    pub(crate) context_view: Entity<ContextMenu>,
+    pub(crate) palette_recent: Vec<String>,
+    pub(crate) export_format: ExportFormat,
     pub(crate) palette_field: Entity<TextField>,
     pub(crate) _palette_sub: Subscription,
     pub(crate) link_field: Entity<TextField>,
@@ -92,8 +126,7 @@ pub struct AppWindow {
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
     pub(crate) lab_scan_started: Instant,
-    pub(crate) overlay_anim: Tween,
-    pub(crate) last_overlay_kind: &'static str,
+    pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
     pub(crate) sound: sound::Sound,
@@ -110,7 +143,15 @@ impl Workspace {
     pub fn snapshot(&self, window: &Window, cx: &gpui::App) -> UiSnapshot {
         let ed = self.editor.read(cx);
         let overlay_scroll_y = match &self.ui.overlay {
-            ActiveOverlay::Palette(_) => Some(-f32::from(self.palette_scroll.offset().y)),
+            ActiveOverlay::Palette(_) => {
+                Some(-f32::from(self.palette_view.read(cx).scroll.offset().y))
+            }
+            ActiveOverlay::Shortcuts => {
+                Some(-f32::from(self.shortcuts_view.read(cx).scroll.offset().y))
+            }
+            ActiveOverlay::Source(_) => {
+                Some(-f32::from(self.export_view.read(cx).scroll.offset().y))
+            }
             _ => None,
         };
         let sidebar_selected = if let Some(alt) = &self.ui.left_drawer {
@@ -160,7 +201,7 @@ impl Workspace {
         let animating = alt_panel.is_animating(now)
             || ovf_panel.is_animating(now)
             || rev_panel.is_animating(now)
-            || self.overlay_anim.is_active_at(now)
+            || self.overlay_motion.animating(now)
             || self.tooltip.is_animating(now)
             || self.linkedin.is_animating(now);
         let (words, chars, selection_active) =
@@ -178,9 +219,10 @@ impl Workspace {
                 editor::VimMode::VisualLine => Some("V-LINE".to_string()),
             }
         };
+        let share_button_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let visible_tip = self.tooltip.visible_tooltip(
             self.ui.read,
-            matches!(self.ui.overlay, ActiveOverlay::Share { .. }),
+            share_button_active,
             &self.prefs.keybindings,
             now,
         );
@@ -197,22 +239,61 @@ impl Workspace {
             tooltip_text: visible_tip.as_ref().map(|t| t.text.clone()),
             tooltip_instant: visible_tip.as_ref().is_some_and(|t| t.instant),
         };
-        let palette_rows = match &self.ui.overlay {
-            ActiveOverlay::Palette(st) => crate::panels::build_palette_rows(
-                &st.query,
-                &self.prefs,
-                ed.doc(),
-                self.cached_reviews.len(),
-                &self.ui.lab,
-                self.ui.right_drawer == RightDrawer::Overflow
-                    && focus == FocusTarget::OverflowField,
-            ),
-            _ => Vec::new(),
+        let palette_rows = self.palette_rows(cx);
+        let share_items = if share_button_active {
+            self.share_rows(cx)
+        } else {
+            Vec::new()
         };
+        let shortcuts_rows = if matches!(self.ui.overlay, ActiveOverlay::Shortcuts) {
+            shortcuts::rows(&self.prefs)
+        } else {
+            Vec::new()
+        };
+        let export_stats = if let ActiveOverlay::Source(source) = &self.ui.overlay {
+            Some(crate::ui::export::stats(ed.doc(), source.format))
+        } else {
+            None
+        };
+        let context_menu_items = if let ActiveOverlay::ContextMenu { menu, .. } = &self.ui.overlay {
+            context_menu::rows(menu, &self.prefs)
+        } else {
+            Vec::new()
+        };
+        #[cfg(feature = "test-support")]
+        let link_open = matches!(self.ui.overlay, ActiveOverlay::Link(_));
         UiSnapshot {
             focus,
             overlay: self.ui.overlay.clone(),
             palette_rows,
+            #[cfg(feature = "test-support")]
+            overlay_motion: OverlayMotion {
+                palette_animating: self.overlay_motion.animating_kind(Kind::Palette, now),
+                card_animating: self.overlay_motion.animating_kind(Kind::Shortcuts, now),
+                source_animating: self.overlay_motion.animating_kind(Kind::Source, now),
+                share_animating: self.overlay_motion.animating_kind(Kind::Share, now),
+                link_animating: self.overlay_motion.animating_kind(Kind::Link, now),
+                menu_animating: self.overlay_motion.animating_kind(Kind::Context, now),
+            },
+            share_items,
+            share_button_active,
+            shortcuts_rows,
+            export_stats,
+            export_scroll_y: matches!(self.ui.overlay, ActiveOverlay::Source(_))
+                .then_some(overlay_scroll_y)
+                .flatten(),
+            #[cfg(feature = "test-support")]
+            link_popover_geometry: link_open
+                .then(|| self.link_view.read(cx).geometry.borrow().clone()),
+            #[cfg(feature = "test-support")]
+            link_input_selection: link_open.then(|| self.link_field.read(cx).selection()),
+            #[cfg(feature = "test-support")]
+            overlay_controls: match &self.ui.overlay {
+                ActiveOverlay::Source(_) => self.export_view.read(cx).controls.borrow().clone(),
+                ActiveOverlay::Link(_) => self.link_view.read(cx).controls.borrow().clone(),
+                _ => Vec::new(),
+            },
+            context_menu_items,
             drawer: self.ui.legacy_drawer(),
             left_drawer: self.ui.left_drawer.clone(),
             right_drawer: self.ui.right_drawer,

@@ -3,20 +3,23 @@
 use editor::Editor;
 use gpui::*;
 
-use crate::anim::Tween;
-use crate::design::dialog::DialogFocus;
 use crate::editor_view::{
     CaretVisibility, EditorMode, EditorView, EditorViewEvent, EditorViewOptions, RenderMode,
 };
-use crate::panels::{
-    CommandPaletteState, ContextMenuState, LinkPopoverState, PanelAction, SourceOverlayState,
+use crate::panels::PanelAction;
+use crate::state::{
+    ActiveOverlay, AltPanelState, CommandPaletteState, ContextMenuState, LabPhase, RightDrawer,
+    SourceOverlayState, UiState,
 };
-use crate::state::{ActiveOverlay, AltPanelState, LabPhase, RightDrawer, UiState};
 use crate::text_field::{TextField, TextFieldEvent};
 use crate::ui::{
     AlternativesEvent, AlternativesPanel, OverflowEvent, OverflowPanel, ReviewEvent, ReviewPanel,
 };
-use crate::{AppWindow, SharedApp, chrome, panels, prefs, sound, state, storage, studio};
+use crate::ui::{
+    context_menu::ContextMenu, export::Export, link::Link, overlay::Motion, palette::Palette,
+    share::Share, shortcuts::Shortcuts,
+};
+use crate::{AppWindow, SharedApp, chrome, prefs, sound, state, storage, studio};
 
 pub(crate) struct WindowInit {
     pub app: SharedApp,
@@ -88,6 +91,27 @@ pub(crate) fn build_app_window(
             ed
         });
 
+        // The context menu keeps editor focus (contextmenu.ts), so its keys must be taken
+        // before GPUI matches editor keybindings; interceptors run first.
+        let this_window = w.window_handle();
+        let me: WeakEntity<AppWindow> = cx.entity().downgrade();
+        let context_menu_keys = cx.intercept_keystrokes(move |ev, w, cx| {
+            if w.window_handle() != this_window {
+                return;
+            }
+            let Some(me) = me.upgrade() else { return };
+            me.update(cx, |this: &mut AppWindow, cx| {
+                if matches!(this.ui.overlay, ActiveOverlay::ContextMenu { .. }) {
+                    let key = KeyDownEvent {
+                        keystroke: ev.keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    };
+                    this.handle_overlay_key(&key, w, cx);
+                }
+            });
+        });
+
         let editor_sub = cx.subscribe_in(&editor, w, |win: &mut AppWindow, _, ev, w, cx| {
             match ev {
                 EditorViewEvent::Edited => win.after_edit(cx),
@@ -136,6 +160,9 @@ pub(crate) fn build_app_window(
                     }
                 }
                 EditorViewEvent::ContextMenu { position } => {
+                    if win.ui.read {
+                        return;
+                    }
                     let cur_focus = win.current_focus_target(w, cx);
                     // `web/src/features/contextmenu.ts:47-60`, `doc/ghost.ts:32-66`, `doc/overflow.ts:27-47`.
                     let (target_label, has_target, is_ghosted, can_ghost, can_stash) =
@@ -144,12 +171,8 @@ pub(crate) fn build_app_window(
                             let sel = doc.selection();
                             let has_sel = !sel.is_empty();
                             let i = sel.start;
-                            let ghosted = doc
-                                .spans()
-                                .into_iter()
-                                .any(|s| s.ghost && s.range.start <= i && i < s.range.end);
+                            let ghost = doc.ghost_will_revive();
                             let target = doc.target();
-                            let word_here = !doc.word_range_at(i).is_empty();
                             let non_blank_block = doc.lines().into_iter().any(|l| {
                                 l.range.start <= i
                                     && i <= l.range.end
@@ -168,16 +191,14 @@ pub(crate) fn build_app_window(
                             (
                                 label,
                                 target.is_some(),
-                                ghosted,
-                                ghosted || sel_non_ws || (!has_sel && word_here),
+                                ghost == Some(true),
+                                ghost.is_some(),
                                 sel_non_ws || (!has_sel && non_blank_block),
                             )
                         });
-                    let vw = f32::from(w.viewport_size().width);
-                    let vh = f32::from(w.viewport_size().height);
                     let menu = ContextMenuState {
-                        x: f32::from(position.x).min((vw - 392.0).max(8.0)),
-                        y: f32::from(position.y).min((vh - 160.0).max(8.0)),
+                        x: f32::from(position.x),
+                        y: f32::from(position.y),
                         target_label,
                         has_target,
                         is_ghosted,
@@ -203,74 +224,28 @@ pub(crate) fn build_app_window(
         });
         let palette_sub =
             cx.subscribe_in(&palette_field, w, |win: &mut AppWindow, _, ev, w, cx| {
-                let ActiveOverlay::Palette(st) = &mut win.ui.overlay else {
+                if !matches!(win.ui.overlay, ActiveOverlay::Palette(_)) {
                     return;
-                };
+                }
                 match ev {
-                    TextFieldEvent::Changed(q) => {
-                        st.query = q.clone();
-                        st.selected_index = 0;
-                    }
-                    TextFieldEvent::Down => {
-                        let q = st.query.clone();
-                        let count = panels::build_palette_rows(
-                            &q,
-                            &win.prefs,
-                            win.editor.read(cx).doc(),
-                            win.cached_reviews.len(),
-                            &win.ui.lab,
-                            false,
-                        )
-                        .len();
-                        if count > 0
-                            && let ActiveOverlay::Palette(st) = &mut win.ui.overlay
-                        {
-                            st.selected_index = (st.selected_index + 1) % count;
+                    TextFieldEvent::Changed(query) => {
+                        if let ActiveOverlay::Palette(st) = &mut win.ui.overlay {
+                            st.query.clone_from(query);
                         }
-                    }
-                    TextFieldEvent::Up => {
-                        let q = st.query.clone();
-                        let count = panels::build_palette_rows(
-                            &q,
-                            &win.prefs,
-                            win.editor.read(cx).doc(),
-                            win.cached_reviews.len(),
-                            &win.ui.lab,
-                            false,
-                        )
-                        .len();
-                        if count > 0
-                            && let ActiveOverlay::Palette(st) = &mut win.ui.overlay
-                        {
-                            st.selected_index = if st.selected_index == 0 {
-                                count - 1
-                            } else {
-                                st.selected_index - 1
-                            };
+                        let next = crate::ui::palette::first_enabled(&win.palette_rows(cx));
+                        if let ActiveOverlay::Palette(st) = &mut win.ui.overlay {
+                            st.selected_index = next;
                         }
+                        win.palette_view
+                            .read(cx)
+                            .scroll
+                            .set_offset(point(px(0.), px(0.)));
                     }
-                    TextFieldEvent::Submit => {
-                        let q = st.query.clone();
-                        let idx = st.selected_index;
-                        let rows = panels::build_palette_rows(
-                            &q,
-                            &win.prefs,
-                            win.editor.read(cx).doc(),
-                            win.cached_reviews.len(),
-                            &win.ui.lab,
-                            false,
-                        );
-                        if let Some(row) = rows.get(idx).filter(|r| r.enabled) {
-                            let cmd = row.command.clone();
-                            let fx = win.ui.close_overlay();
-                            win.overlay_focus.sync_tag(None, w, cx);
-                            win.apply_effects(fx, w, cx);
-                            win.run_command(&cmd, w, cx);
-                        }
-                    }
+                    TextFieldEvent::Down => win.step_palette(true, cx),
+                    TextFieldEvent::Up => win.step_palette(false, cx),
+                    TextFieldEvent::Submit => win.submit_palette(w, cx),
                     TextFieldEvent::Cancel => {
-                        let fx = win.ui.close_overlay();
-                        win.apply_effects(fx, w, cx);
+                        win.handle_panel_action(PanelAction::CloseOverlays, w, cx)
                     }
                     _ => {}
                 }
@@ -578,13 +553,17 @@ pub(crate) fn build_app_window(
             Some("shortcuts") => ui.overlay = ActiveOverlay::Shortcuts,
             Some("source") => ui.overlay = ActiveOverlay::Source(SourceOverlayState::default()),
             Some("share") => ui.overlay = ActiveOverlay::Share { selected: 0 },
+            // The link fixture opens the actual link once the editor has been laid out.
             Some("link") => {
-                ui.overlay = ActiveOverlay::Link(LinkPopoverState {
-                    url: "https://thoughtbox.app".into(),
-                    has_existing_link: true,
-                    x: 360.0,
-                    y: 260.0,
-                    error: None,
+                editor.update(cx, |view, _| {
+                    if let Some(span) = view
+                        .doc()
+                        .spans()
+                        .into_iter()
+                        .find(|span| span.href.is_some())
+                    {
+                        view.doc_mut().select(span.range.start..span.range.start);
+                    }
                 });
             }
             Some("context") => {
@@ -627,8 +606,6 @@ pub(crate) fn build_app_window(
         }
 
         let init_now = cx.background_executor().now();
-        let initial_overlay_kind = ui.overlay.kind_name();
-        let overlay_init = if ui.overlay.is_open() { 1.0 } else { 0.0 };
         let mut win = AppWindow {
             app: app.clone(),
             window_id,
@@ -638,8 +615,18 @@ pub(crate) fn build_app_window(
             ui,
             editor,
             _editor_sub: editor_sub,
-            overlay_focus: DialogFocus::new(cx),
-            palette_scroll: ScrollHandle::new(),
+            _context_menu_keys: context_menu_keys,
+            overlay_kind: None,
+            overlay_return_focus: None,
+            settings_focus: cx.focus_handle(),
+            palette_view: cx.new(|cx| Palette::new(cx)),
+            shortcuts_view: cx.new(|cx| Shortcuts::new(cx)),
+            export_view: cx.new(|cx| Export::new(cx)),
+            share_view: cx.new(|cx| Share::new(cx)),
+            link_view: cx.new(|cx| Link::new(cx)),
+            context_view: cx.new(|cx| ContextMenu::new(cx)),
+            palette_recent: Vec::new(),
+            export_format: Default::default(),
             palette_field,
             _palette_sub: palette_sub,
             link_field,
@@ -653,8 +640,7 @@ pub(crate) fn build_app_window(
             cached_reviews: Vec::new(),
             cached_active_review: None,
             lab_scan_started: init_now,
-            overlay_anim: Tween::settled_at(overlay_init, init_now),
-            last_overlay_kind: initial_overlay_kind,
+            overlay_motion: Motion::Hidden,
             tooltip: chrome::TooltipState::new(init_now),
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
             sound: app.effects.sound_backend(loaded_prefs.sound),
@@ -662,6 +648,16 @@ pub(crate) fn build_app_window(
             caret_enabled: initial_caret,
             message: String::new(),
         };
+        if initial_panel.as_deref() == Some("link") {
+            let win = cx.entity().downgrade();
+            w.on_next_frame(move |w, cx| {
+                if let Some(window) = win.upgrade() {
+                    window.update(cx, |this, cx| {
+                        this.run_command("link", w, cx);
+                    });
+                }
+            });
+        }
         win.style_fields(cx);
         drop(win.pull_workspace_reviews(cx));
         win.sync_sidebar_props(cx);

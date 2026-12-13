@@ -219,6 +219,9 @@ cmd_test() {
     slice2) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice2: $1"
       [ -f "$ROOT/tests/slice2_sidebars.rs" ] || usage_error "tests/slice2_sidebars.rs not yet present"
       step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars; emit "test slice2" "test slice2"; return ;;
+    slice3) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice3: $1"
+      [ -f "$ROOT/tests/slice3_overlays.rs" ] || usage_error "tests/slice3_overlays.rs not yet present"
+      step slice3 "${CARGO[@]}" test --features test-support --test slice3_overlays; emit "test slice3" "test slice3"; return ;;
     slice4) shift; [ $# -eq 0 ] || usage_error "unexpected argument for test slice4: $1"
       [ -f "$ROOT/tests/slice4_settings.rs" ] || usage_error "tests/slice4_settings.rs not yet present"
       step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings; emit "test slice4" "test slice4"; return ;;
@@ -275,6 +278,11 @@ cmd_verify() {
     step slice2 "${CARGO[@]}" test --features test-support --test slice2_sidebars
   else
     untested_items+=('"slice2"')
+  fi
+  if [ -f "$ROOT/tests/slice3_overlays.rs" ]; then
+    step slice3 "${CARGO[@]}" test --features test-support --test slice3_overlays
+  else
+    untested_items+=('"slice3"')
   fi
   if [ -f "$ROOT/tests/slice4_settings.rs" ]; then
     step slice4 "${CARGO[@]}" test --features test-support --test slice4_settings

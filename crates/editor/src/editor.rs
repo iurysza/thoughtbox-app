@@ -2,6 +2,9 @@
 //! through a small API. Offsets in this API are UTF-8 byte offsets into `text()`, the visible
 //! text: one line per block, joined by `\n`, without Markdown markers.
 
+#[path = "link_edit.rs"]
+mod link_edit;
+
 use std::ops::Range;
 
 use crate::blocks::{self, BlockEdit, Mark, Pos};
@@ -928,34 +931,6 @@ impl Editor {
     }
     pub fn toggle_code(&mut self) -> bool {
         self.toggle_mark(Mark::Code)
-    }
-
-    /// Links the selection (or the word at the caret) to `href`, or unlinks it with None.
-    pub fn set_link(&mut self, href: Option<&str>) -> bool {
-        let (mut start, mut end) = self.ordered();
-        if start.block != end.block {
-            return false;
-        }
-        let href = match href {
-            Some(h) => match crate::links::normalize_link_href(h, true) {
-                Some(ok) => Some(ok),
-                None => return false,
-            },
-            None => None,
-        };
-        if start == end {
-            let Some(word) = crate::text::word_at(&self.blocks[start.block].text(), start.offset)
-            else {
-                return false;
-            };
-            start.offset = word.start;
-            end.offset = word.end;
-        }
-        let (anchor, head) = (self.anchor, self.head);
-        self.change(None, true, |d| {
-            d.blocks = blocks::set_link(&d.blocks, start, end, href.as_deref());
-            d.selection = Some((anchor, head));
-        })
     }
 
     /// Ghosts the selection (or the word at the caret), or revives ghost text it touches.

@@ -29,18 +29,6 @@ pub const REVIEW_CARD_ARRIVE: Duration = Duration::from_millis(160);
 pub const ASKING_Q1_CYCLE_SECS: f32 = 0.9;
 /// Animated `??` asking second glyph cycle (`1.15 s`).
 pub const ASKING_Q2_CYCLE_SECS: f32 = 1.15;
-/// Command Palette entrance (`150 ms`, `--ease-out`).
-pub const PALETTE_IN: Duration = Duration::from_millis(150);
-/// Command Palette exit (instant per §5).
-pub const PALETTE_OUT: Duration = Duration::ZERO;
-/// Modal card / Export view entrance (`180 ms`, `--ease-out`).
-pub const OVERLAY_IN: Duration = Duration::from_millis(180);
-/// Modal card / Export view exit (instant per §5).
-pub const OVERLAY_OUT: Duration = Duration::ZERO;
-/// Popover (Link / Share) entrance (`150 ms`, `--ease-out`).
-pub const POPOVER_IN: Duration = Duration::from_millis(150);
-/// Popover (Link / Share) exit (`120 ms`, `--ease-out`).
-pub const POPOVER_OUT: Duration = Duration::from_millis(120);
 /// Tooltip hover delay (no delay per `OPEN-QUESTIONS-ANSWERED.md` §4).
 pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
 /// Tooltip fade-in duration (`140 ms`, `--ease-out`, per `OPEN-QUESTIONS-ANSWERED.md` §4).

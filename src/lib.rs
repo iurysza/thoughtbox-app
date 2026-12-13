@@ -32,6 +32,8 @@ mod workspace;
 
 pub use state::ChromeSnapshot;
 #[cfg(feature = "test-support")]
+pub use ui::link::LinkPopoverGeometry;
+#[cfg(feature = "test-support")]
 pub use workspace::FrameStats;
 pub use workspace::{BlockSelection, LineBox, UiSnapshot, Workspace};
 

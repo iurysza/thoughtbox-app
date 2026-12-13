@@ -591,9 +591,12 @@ impl UiState {
             self.lab = LabPhase::Closed;
             if matches!(
                 self.overlay,
-                ActiveOverlay::Share { .. } | ActiveOverlay::Source(_)
+                ActiveOverlay::Share { .. }
+                    | ActiveOverlay::Source(_)
+                    | ActiveOverlay::ContextMenu { .. }
+                    | ActiveOverlay::Link(_)
             ) {
-                self.overlay = ActiveOverlay::None;
+                effects.extend(self.close_overlay());
             }
             effects.push(UiEffect::Focus(FocusTarget::Editor));
         }
@@ -900,4 +903,30 @@ mod tests {
         assert_eq!(gen_all.len(), 1);
         assert_eq!(notes_all.len(), 1);
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRow {
+    pub id: String,
+    pub label: String,
+    pub keys: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    pub label: String,
+    pub keys: String,
+    pub enabled: bool,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverlayMotion {
+    pub palette_animating: bool,
+    pub card_animating: bool,
+    pub source_animating: bool,
+    pub share_animating: bool,
+    pub link_animating: bool,
+    pub menu_animating: bool,
 }

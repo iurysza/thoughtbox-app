@@ -51,6 +51,10 @@ name = "slice2_sidebars"
 required-features = ["test-support"]
 
 [[test]]
+name = "slice3_overlays"
+required-features = ["test-support"]
+
+[[test]]
 name = "slice4_settings"
 required-features = ["test-support"]
 

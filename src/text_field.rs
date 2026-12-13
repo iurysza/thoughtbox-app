@@ -85,6 +85,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
+        KeyBinding::new("ctrl-a", Home, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-e", End, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-w", DeleteWordBack, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-b", Left, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-f", Right, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-h", Backspace, Some("Palette > TextField")),
+        KeyBinding::new("ctrl-d", Delete, Some("Palette > TextField")),
         KeyBinding::new("cmd-z", Undo, c),
         KeyBinding::new("cmd-shift-z", Redo, c),
     ]);
@@ -313,11 +320,6 @@ impl TextField {
         self.focus.clone()
     }
 
-    /// Registers this field as the autofocus target for its enclosing `design::focus::Scope`.
-    pub fn autofocus(&self) {
-        crate::design::focus::autofocus(&self.focus);
-    }
-
     pub fn focus_end(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let len = self.text.len();
         self.sel = len..len;
@@ -343,6 +345,13 @@ impl TextField {
         self.reversed = false;
         self.at_row_end = false;
         self.marked = None;
+        cx.notify();
+    }
+
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.sel = 0..self.text.len();
+        self.reversed = false;
+        self.at_row_end = false;
         cx.notify();
     }
 

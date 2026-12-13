@@ -629,6 +629,27 @@ impl EditorView {
         })
     }
 
+    /// Actual window bounds of a link or word in a shaped block.
+    pub(crate) fn text_bounds(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        let (block, start) = self.block_local(range.start)?;
+        let (end_block, end) = self.block_local(range.end)?;
+        let map = self.cache.borrow();
+        let layout = map.get(&block)?;
+        let a = layout.position_for(start);
+        let b = if block == end_block {
+            layout.position_at_row_end(end)
+        } else {
+            a
+        };
+        Some(Bounds::new(
+            point(a.x.min(b.x), a.y),
+            size(
+                (a.x - b.x).abs().max(px(1.0)),
+                b.y - a.y + layout.line_height,
+            ),
+        ))
+    }
+
     pub fn reveal_caret(&mut self) {
         let byte = self.caret_byte();
         if let Some((bi, _)) = self.block_local(byte) {

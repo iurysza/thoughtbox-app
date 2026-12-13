@@ -8,10 +8,10 @@ use editor::VimMode;
 use gpui::*;
 
 use crate::control::review::{ReviewItem, Status as ReviewStatus};
-use crate::design::motion::{self, Easing};
 use crate::state::{
     ActiveOverlay, FocusTarget, LabPhase, RightDrawer, UiEffect, take_overflow_selection,
 };
+use crate::ui::overlay::Kind;
 use crate::ui::{AlternativesProps, DrawerVisibility, OverflowProps, ReviewProps};
 use crate::{AppWindow, ai_client, chrome, open_document_window, prefs, sound, studio};
 
@@ -76,10 +76,14 @@ impl AppWindow {
                     FocusTarget::LinkField => {
                         self.link_field.update(cx, |f, cx| f.focus_end(w, cx));
                     }
-                    FocusTarget::OverlayCard => {
-                        self.overlay_focus.handle.focus(w, cx);
-                    }
+                    FocusTarget::OverlayCard => self.settings_focus.focus(w, cx),
                     FocusTarget::AlternativesRow(row) => {
+                        if let Some(prev) = self.overlay_return_focus.take()
+                            && Kind::from_state(&self.ui.overlay).is_none()
+                        {
+                            prev.focus(w, cx);
+                            continue;
+                        }
                         if let Some(alt) = self.ui.active_alternatives_mut() {
                             alt.focused_row = row;
                         }
@@ -88,12 +92,18 @@ impl AppWindow {
                             .update(cx, |p, cx| p.focus_field(w, cx));
                     }
                     FocusTarget::OverflowField => {
+                        if let Some(prev) = self.overlay_return_focus.take()
+                            && Kind::from_state(&self.ui.overlay).is_none()
+                        {
+                            prev.focus(w, cx);
+                            continue;
+                        }
                         self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
                     }
                 },
             }
         }
-        self.sync_motion_tweens(cx);
+        self.sync_overlay(w, cx);
         self.sync_sidebar_props(cx);
     }
 
@@ -238,46 +248,36 @@ impl AppWindow {
             .update(cx, |p, cx| p.sync_props(review_props, cx));
     }
 
-    pub(crate) fn sync_motion_tweens(&mut self, cx: &App) {
-        let now = cx.background_executor().now();
-
-        let kind = self.ui.overlay.kind_name();
-        if kind != self.last_overlay_kind {
-            let prev_kind = self.last_overlay_kind;
-            self.last_overlay_kind = kind;
-            match &self.ui.overlay {
-                ActiveOverlay::None => {
-                    let out = match prev_kind {
-                        "share" | "link" => motion::POPOVER_OUT,
-                        "palette" => motion::PALETTE_OUT,
-                        _ => motion::OVERLAY_OUT,
-                    };
-                    if out.is_zero() {
-                        self.overlay_anim.set_settled_at(0.0, now);
-                    } else {
-                        self.overlay_anim
-                            .animate_to_at(0.0, out, Easing::EaseOut, now);
-                    }
-                }
-                ActiveOverlay::Palette(_) => {
-                    self.overlay_anim.set_settled_at(0.0, now);
-                    self.overlay_anim
-                        .animate_to_at(1.0, motion::PALETTE_IN, Easing::EaseOut, now);
-                }
-                ActiveOverlay::Share { .. } | ActiveOverlay::Link(_) => {
-                    self.overlay_anim.set_settled_at(0.0, now);
-                    self.overlay_anim
-                        .animate_to_at(1.0, motion::POPOVER_IN, Easing::EaseOut, now);
-                }
-                ActiveOverlay::Shortcuts
-                | ActiveOverlay::Source(_)
-                | ActiveOverlay::ContextMenu { .. } => {
-                    self.overlay_anim.set_settled_at(0.0, now);
-                    self.overlay_anim
-                        .animate_to_at(1.0, motion::OVERLAY_IN, Easing::EaseOut, now);
-                }
-            }
+    pub(crate) fn sync_overlay(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let next = Kind::from_state(&self.ui.overlay);
+        if next == self.overlay_kind {
+            return;
         }
+        if self.overlay_kind.is_none() {
+            self.overlay_return_focus = w.focused(cx);
+        }
+        self.overlay_motion.change(
+            self.overlay_kind,
+            next,
+            cx.background_executor().now(),
+            self.app.is_smoke,
+        );
+        self.overlay_kind = next;
+        let handle = match next {
+            Some(Kind::Palette) => self.palette_field.read(cx).focus_handle(),
+            Some(Kind::Link) => self.link_field.read(cx).focus_handle(),
+            Some(Kind::Shortcuts) => self.shortcuts_view.read(cx).frame.focus.clone(),
+            Some(Kind::Source) => self.export_view.read(cx).frame.focus.clone(),
+            Some(Kind::Share) => self.share_view.read(cx).frame.focus.clone(),
+            // Context-menu keys are routed in window capture so the remainder of the
+            // same key event still reaches the editor when dismissing the menu.
+            Some(Kind::Context) => return,
+            None => {
+                self.overlay_return_focus = None;
+                return;
+            }
+        };
+        handle.focus(w, cx);
     }
 
     pub(crate) fn apply_shared_prefs(&mut self, next: &prefs::Prefs, cx: &mut Context<Self>) {
@@ -359,7 +359,6 @@ impl AppWindow {
             if want_review && self.ui.right_drawer != RightDrawer::Review {
                 self.ui.read = false;
                 self.ui.right_drawer = RightDrawer::Review;
-                self.sync_motion_tweens(cx);
                 changed = true;
             }
             self.editor.update(cx, |ed, _| {
@@ -911,7 +910,6 @@ impl AppWindow {
         self.ui.read = false;
         self.ui.right_drawer = RightDrawer::Review;
         self.cached_active_review = Some(id.to_string());
-        self.sync_motion_tweens(cx);
         self.sync_sidebar_props(cx);
         self.sync_workspace(cx);
     }

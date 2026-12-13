@@ -4,9 +4,16 @@
 //! emitting typed events to `AppWindow` without duplicating document or state-machine state.
 
 pub mod alternatives;
+pub(crate) mod context_menu;
+pub(crate) mod export;
+pub(crate) mod link;
 pub mod overflow;
+pub(crate) mod overlay;
+pub(crate) mod palette;
 pub mod review;
 pub(crate) mod settings;
+pub(crate) mod share;
+pub(crate) mod shortcuts;
 
 pub use alternatives::{AlternativesEvent, AlternativesPanel, AlternativesProps};
 pub use overflow::{OverflowEvent, OverflowPanel, OverflowProps};

@@ -3,6 +3,7 @@
 
 pub mod dialog;
 pub mod focus;
+pub(crate) mod menu;
 pub mod motion;
 pub mod scroll;
 

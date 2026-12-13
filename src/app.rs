@@ -36,6 +36,7 @@ pub fn init(cx: &mut App) {
     editor_view::keymap::bind_keys(cx);
     text_field::bind_keys(cx);
     settings::bind_keys(cx);
+    crate::ui::link::bind_keys(cx);
 }
 
 /// Opens a hermetic in-memory document window for headless GPUI E2E tests.
@@ -155,6 +156,8 @@ pub mod test_support {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum OutsideEffect {
         OpenUrl(String),
+        WriteClipboard(String),
+        ExportFile { ext: String, name: Option<String> },
         PlaySound(String),
         WritePrefs,
         CheckUpdates,
@@ -175,6 +178,15 @@ pub mod test_support {
     /// Returns all outside effects recorded by a hermetic window without touching the host OS.
     pub fn recorded_effects(ws: &Workspace, _cx: &App) -> Vec<OutsideEffect> {
         ws.app.effects.recorded_effects()
+    }
+
+    /// Seeds only the test window's clipboard, without recording an outbound write.
+    pub fn set_clipboard_text(ws: &mut Workspace, text: &str, _cx: &mut App) {
+        if let super::EffectsPort::Hermetic { clipboard, .. } = &ws.app.effects {
+            *clipboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = text.to_owned();
+        }
     }
 
     /// Delivers a synthetic AI alternative suggestion into the active Alternatives group,
@@ -260,195 +272,8 @@ pub mod test_support {
     }
 }
 
-/// Outside-world effects port injected into [`SharedApp`].
-///
-/// In live desktop sessions this performs real OS side effects (opening URLs, writing prefs,
-/// playing audio, opening native file panels, querying network APIs). In hermetic test/smoke
-/// windows it never reaches the host OS and records every attempted effect for assertions.
-#[derive(Clone)]
-pub(crate) enum EffectsPort {
-    Live {
-        prefs_path: Option<PathBuf>,
-    },
-    Hermetic {
-        #[cfg(feature = "test-support")]
-        log: Arc<Mutex<Vec<test_support::OutsideEffect>>>,
-    },
-}
-
-impl EffectsPort {
-    pub(crate) fn live(prefs_path: Option<PathBuf>) -> Self {
-        Self::Live { prefs_path }
-    }
-
-    pub(crate) fn hermetic() -> Self {
-        Self::Hermetic {
-            #[cfg(feature = "test-support")]
-            log: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(crate) fn recorded_effects(&self) -> Vec<test_support::OutsideEffect> {
-        match self {
-            Self::Live { .. } => Vec::new(),
-            Self::Hermetic { log } => log
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone(),
-        }
-    }
-
-    #[cfg(feature = "test-support")]
-    fn record(&self, effect: test_support::OutsideEffect) {
-        if let Self::Hermetic { log } = self {
-            log.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(effect);
-        }
-    }
-
-    /// Records an AI alternatives request in hermetic mode (returning `true` so callers never
-    /// hit the network or overwrite the asking state); returns `false` in live mode.
-    pub(crate) fn intercept_ai_request(&self, prompt: &str) -> bool {
-        match self {
-            Self::Live { .. } => false,
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::AiRequest(prompt.to_string()));
-                #[cfg(not(feature = "test-support"))]
-                let _unused = prompt;
-                true
-            }
-        }
-    }
-
-    pub(crate) fn open_url(&self, url: &str, cx: &mut App) {
-        match self {
-            Self::Live { .. } => cx.open_url(url),
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::OpenUrl(url.to_string()));
-            }
-        }
-    }
-
-    pub(crate) fn write_prefs(&self, json: &str) {
-        match self {
-            Self::Live { prefs_path } => {
-                if let Some(path) = prefs_path {
-                    if let Some(parent) = path.parent()
-                        && let Err(err) = fs::create_dir_all(parent)
-                    {
-                        eprintln!("thoughtbox: failed to create prefs dir: {err}");
-                    }
-                    if let Err(err) = fs::write(path, json) {
-                        eprintln!("thoughtbox: failed to write prefs: {err}");
-                    }
-                }
-            }
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::WritePrefs);
-            }
-        }
-    }
-
-    pub(crate) fn sound_backend(&self, enabled: bool) -> crate::sound::Sound {
-        match self {
-            Self::Live { .. } => crate::sound::Sound::new(enabled),
-            Self::Hermetic { .. } => crate::sound::Sound::silent(),
-        }
-    }
-
-    pub(crate) fn sync_sound_enabled(&self, sound: &mut crate::sound::Sound, enabled: bool) {
-        match self {
-            Self::Live { .. } => sound.set_enabled(enabled),
-            Self::Hermetic { .. } => sound.set_enabled(false),
-        }
-    }
-
-    pub(crate) fn play_tick(
-        &self,
-        enabled: bool,
-        sound: &crate::sound::Sound,
-        tone: crate::sound::Tone,
-    ) {
-        if !enabled {
-            return;
-        }
-        match self {
-            Self::Live { .. } => {
-                sound.tick(tone);
-            }
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                {
-                    let name = match tone {
-                        crate::sound::Tone::High => "tick-high",
-                        crate::sound::Tone::Low => "tick-low",
-                    };
-                    self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
-                }
-            }
-        }
-    }
-
-    pub(crate) fn play_thump(&self, enabled: bool, sound: &crate::sound::Sound) {
-        if !enabled {
-            return;
-        }
-        match self {
-            Self::Live { .. } => {
-                sound.thump();
-            }
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::PlaySound("thump".to_string()));
-            }
-        }
-    }
-
-    pub(crate) fn ai_client(&self, cfg: &crate::ai_client::AiConfig) -> crate::ai_client::AiClient {
-        match self {
-            Self::Live { .. } => crate::ai_client::AiClient::from_environment(cfg),
-            Self::Hermetic { .. } => crate::ai_client::AiClient::offline(),
-        }
-    }
-
-    pub(crate) fn allow_update_check(&self) -> bool {
-        match self {
-            Self::Live { .. } => true,
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::CheckUpdates);
-                false
-            }
-        }
-    }
-
-    pub(crate) fn allow_prompt_save(&self) -> bool {
-        match self {
-            Self::Live { .. } => true,
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::PromptSave);
-                false
-            }
-        }
-    }
-
-    pub(crate) fn allow_prompt_open(&self) -> bool {
-        match self {
-            Self::Live { .. } => true,
-            Self::Hermetic { .. } => {
-                #[cfg(feature = "test-support")]
-                self.record(test_support::OutsideEffect::PromptOpen);
-                false
-            }
-        }
-    }
-}
+mod effects;
+pub(crate) use effects::EffectsPort;
 
 #[derive(Clone)]
 pub(crate) struct SharedApp {

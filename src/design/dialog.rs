@@ -5,8 +5,6 @@
 
 use gpui::*;
 
-pub type DialogFocus = super::focus::Scope;
-
 /// Full-window occluded scrim that blocks hover, pointer, and scroll events from reaching the page.
 pub fn scrim() -> Div {
     div()

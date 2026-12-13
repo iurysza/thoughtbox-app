@@ -7,8 +7,12 @@ use editor::Scope;
 use gpui::*;
 
 use crate::control::review::Status as ReviewStatus;
-use crate::panels::{CommandPaletteState, LinkPopoverState, PanelAction, SourceOverlayState};
-use crate::state::{ActiveOverlay, LabPhase, OverlayKeyPolicy};
+use crate::panels::PanelAction;
+use crate::state::{
+    ActiveOverlay, CommandPaletteState, ExportFormat, LabPhase, LinkPopoverState, PaletteRow,
+    ShareRow, SourceOverlayState,
+};
+use crate::ui::{context_menu, palette, share as share_menu};
 use crate::{AppWindow, keystroke_to_chord, open_document_window, share, sound, studio, updates};
 
 impl AppWindow {
@@ -59,7 +63,6 @@ impl AppWindow {
                 })
                 .detach();
             }
-            PanelAction::TriggerAiAlternatives => self.add_ai_alternatives(w, cx),
             PanelAction::AddVariantText(text) => {
                 let trimmed = text.trim();
                 if trimmed == "??" {
@@ -106,12 +109,29 @@ impl AppWindow {
             PanelAction::FocusReview(id) => self.focus_review_by_id(&id, cx),
             PanelAction::ApplyReview(id) => self.apply_review_by_id(&id, cx),
             PanelAction::ResolveReview(id) => self.resolve_review_by_id(&id, cx),
+            PanelAction::HoverPaletteRow(index) => {
+                if let ActiveOverlay::Palette(st) = &mut self.ui.overlay {
+                    st.selected_index = index;
+                }
+            }
             PanelAction::RunCommand(cmd) => {
+                if matches!(self.ui.overlay, ActiveOverlay::Source(_))
+                    && cmd.starts_with("source.format.")
+                {
+                    self.run_command(&cmd, w, cx);
+                    return;
+                }
+                if matches!(self.ui.overlay, ActiveOverlay::Palette(_)) {
+                    palette::record_recent(&mut self.palette_recent, &cmd);
+                }
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
                 self.run_command(&cmd, w, cx);
             }
             PanelAction::ShareTo(target) => {
+                if self.editor.read(cx).doc().text().trim().is_empty() {
+                    return;
+                }
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
                 let doc = self.editor.read(cx).doc();
@@ -145,18 +165,18 @@ impl AppWindow {
                             }
                         }
                     } else {
-                        cx.write_to_clipboard(ClipboardItem::new_string(note));
+                        self.write_clipboard(note, None, cx);
                         self.message = "Copied Obsidian note with frontmatter".into();
                     }
                 } else if let Some(platform) = share::SharePlatform::parse(&target) {
-                    let text = doc.encode_readable();
+                    let text = editor::format::plain_text(doc.blocks(), true, false, false);
                     match share::post_action(platform, &text) {
                         share::ShareAction::Open { url } => {
                             self.app.effects.open_url(&url, cx);
                             self.message = format!("Opened {} composer", platform.label());
                         }
                         share::ShareAction::CopyThenOpen { text, url, notice } => {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            self.write_clipboard(text, None, cx);
                             self.app.effects.open_url(&url, cx);
                             let now = cx.background_executor().now();
                             self.tooltip.say(
@@ -169,54 +189,36 @@ impl AppWindow {
                         }
                     }
                 } else {
-                    let text = doc.encode_readable();
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    let text = editor::format::plain_text(doc.blocks(), true, false, false);
+                    self.write_clipboard(text, None, cx);
                     self.message = format!("Copied formatted piece for {target}");
                 }
             }
             PanelAction::ExportCopy => {
-                let md = self.editor.read(cx).doc().markdown();
-                cx.write_to_clipboard(ClipboardItem::new_string(md));
                 if let ActiveOverlay::Source(st) = &mut self.ui.overlay {
+                    let format = st.format;
                     st.copied = true;
+                    let doc = self.editor.read(cx).doc();
+                    let text = export_text(doc, format);
+                    let html = (format == ExportFormat::RichText).then(|| export_html(doc));
+                    self.write_clipboard(text, html, cx);
                 }
-                self.message = "Copied Markdown to clipboard".into();
             }
-            PanelAction::ExportSave => {
-                let fx = self.ui.close_overlay();
-                self.apply_effects(fx, w, cx);
-                self.save_as_dialog(w, cx);
-            }
+            PanelAction::ExportSave => self.export_file(w, cx),
             PanelAction::SetLink(url) => {
-                let actual = if url.is_empty() {
-                    self.link_field.read(cx).text().to_string()
-                } else {
-                    url
+                let ActiveOverlay::Link(link) = &self.ui.overlay else {
+                    return;
                 };
-                let ok = self.editor.update(cx, |ed, cx| {
-                    let r = ed.doc_mut().set_link(Some(&actual));
-                    if r {
-                        cx.notify();
-                    }
-                    r
-                });
-                if ok {
-                    let fx = self.ui.close_overlay();
-                    self.apply_effects(fx, w, cx);
-                    self.after_edit(cx);
-                } else if let ActiveOverlay::Link(st) = &mut self.ui.overlay {
-                    st.error = Some("Enter a valid https:// or http:// URL".into());
+                if url.trim().is_empty() && link.has_existing_link {
+                    self.handle_panel_action(PanelAction::RemoveLink, w, cx);
+                } else if let Some(href) = editor::links::normalize_link_href(&url, true) {
+                    self.commit_link(Some(&href), w, cx);
+                } else if let ActiveOverlay::Link(link) = &mut self.ui.overlay {
+                    link.error = Some("Enter a valid URL".into());
+                    self.link_field.update(cx, |f, cx| f.select_all(cx));
                 }
             }
-            PanelAction::RemoveLink => {
-                self.editor.update(cx, |ed, cx| {
-                    ed.doc_mut().set_link(None);
-                    cx.notify();
-                });
-                let fx = self.ui.close_overlay();
-                self.apply_effects(fx, w, cx);
-                self.after_edit(cx);
-            }
+            PanelAction::RemoveLink => self.commit_link(None, w, cx),
         }
         cx.notify();
     }
@@ -378,34 +380,30 @@ impl AppWindow {
                 if matches!(self.ui.overlay, ActiveOverlay::Link(_)) {
                     let fx = self.ui.close_overlay();
                     self.apply_effects(fx, w, cx);
-                } else {
-                    let (existing, pos) = self.editor.read_with(cx, |ed, _| {
-                        let sel = ed.doc().selection();
-                        let ex = ed
-                            .doc()
-                            .spans()
-                            .into_iter()
-                            .find(|s| s.range.start <= sel.start && sel.start < s.range.end)
-                            .and_then(|s| s.href);
-                        let p = ed
-                            .caret_window_position()
-                            .unwrap_or(point(px(320.0), px(200.0)));
-                        (ex, p)
-                    });
-                    let url_str = existing.clone().unwrap_or_default();
-                    self.link_field
-                        .update(cx, |f, cx| f.set_text_to_end(url_str.clone(), cx));
-                    let fx = self.ui.open_overlay(
-                        ActiveOverlay::Link(LinkPopoverState {
-                            url: url_str,
-                            has_existing_link: existing.is_some(),
-                            x: f32::from(pos.x),
-                            y: f32::from(pos.y) + self.prefs.line_height(),
-                            error: None,
-                        }),
-                        cur_focus,
-                    );
-                    self.apply_effects(fx, w, cx);
+                } else if let Some((_, existing)) = self.editor.read(cx).doc().link_target() {
+                    let clip = self.app.effects.read_clipboard_text(cx);
+                    if existing.is_none()
+                        && !self.app.is_smoke
+                        && let Some(href) = editor::links::safe_href(&clip)
+                    {
+                        self.commit_link(Some(&href), w, cx);
+                    } else {
+                        let url = existing.clone().unwrap_or_default();
+                        self.link_field.update(cx, |f, cx| {
+                            f.set_text_to_end(url.clone(), cx);
+                            f.select_all(cx);
+                        });
+                        let fx = self.ui.open_overlay(
+                            ActiveOverlay::Link(LinkPopoverState {
+                                url,
+                                has_existing_link: existing.is_some(),
+                                error: None,
+                                ..LinkPopoverState::default()
+                            }),
+                            cur_focus,
+                        );
+                        self.apply_effects(fx, w, cx);
+                    }
                 }
             }
             "heading.1" | "heading.2" | "heading.3" => {
@@ -553,11 +551,33 @@ impl AppWindow {
                     let fx = self.ui.close_overlay();
                     self.apply_effects(fx, w, cx);
                 } else {
+                    self.ui.read = false;
                     let fx = self.ui.open_overlay(
-                        ActiveOverlay::Source(SourceOverlayState::default()),
+                        ActiveOverlay::Source(SourceOverlayState {
+                            format: self.export_format,
+                            ..SourceOverlayState::default()
+                        }),
                         cur_focus,
                     );
                     self.apply_effects(fx, w, cx);
+                }
+            }
+            "source.format.markdown" | "source.format.plain" | "source.format.rich" => {
+                if let ActiveOverlay::Source(st) = &mut self.ui.overlay {
+                    let format = match command {
+                        "source.format.plain" => ExportFormat::PlainText,
+                        "source.format.rich" => ExportFormat::RichText,
+                        _ => ExportFormat::Markdown,
+                    };
+                    if st.format != format {
+                        st.format = format;
+                        st.copied = false;
+                        self.export_format = format;
+                        self.export_view
+                            .read(cx)
+                            .scroll
+                            .set_offset(point(px(0.), px(0.)));
+                    }
                 }
             }
             "save" => self.save(w, cx),
@@ -579,9 +599,17 @@ impl AppWindow {
                     let fx = self.ui.close_overlay();
                     self.apply_effects(fx, w, cx);
                 } else {
+                    if self.ui.read {
+                        return true;
+                    }
+                    let selected = self
+                        .share_rows(cx)
+                        .iter()
+                        .position(|row| row.enabled)
+                        .unwrap_or(0);
                     let fx = self
                         .ui
-                        .open_overlay(ActiveOverlay::Share { selected: 0 }, cur_focus);
+                        .open_overlay(ActiveOverlay::Share { selected }, cur_focus);
                     self.apply_effects(fx, w, cx);
                 }
             }
@@ -609,6 +637,10 @@ impl AppWindow {
                     let fx = self.ui.close_overlay();
                     self.apply_effects(fx, w, cx);
                 } else {
+                    self.palette_view
+                        .read(cx)
+                        .scroll
+                        .set_offset(point(px(0.), px(0.)));
                     self.palette_field
                         .update(cx, |f, cx| f.set_text_to_end(String::new(), cx));
                     let fx = self.ui.open_overlay(
@@ -623,6 +655,10 @@ impl AppWindow {
                     let fx = self.ui.close_overlay();
                     self.apply_effects(fx, w, cx);
                 } else {
+                    // `card.scrollTop = 0` on every open.
+                    self.shortcuts_view.update(cx, |view, _| {
+                        view.scroll.set_offset(point(px(0.0), px(0.0)));
+                    });
                     let fx = self.ui.open_overlay(ActiveOverlay::Shortcuts, cur_focus);
                     self.apply_effects(fx, w, cx);
                 }
@@ -687,11 +723,145 @@ impl AppWindow {
             _ => return false,
         }
         self.sync_workspace(cx);
+        cx.notify();
         true
     }
 
-    /// Overlay-layer key handler: runs ONLY when an overlay has focus (via `DialogFocus` trap),
-    /// ensuring keys NEVER reach `EditorView`.
+    pub(crate) fn palette_rows(&self, cx: &App) -> Vec<PaletteRow> {
+        let ActiveOverlay::Palette(st) = &self.ui.overlay else {
+            return Vec::new();
+        };
+        palette::rows(
+            &st.query,
+            &self.prefs,
+            self.editor.read(cx).doc(),
+            self.cached_reviews.len(),
+            &self.ui.lab,
+            self.ui.saved_focus == crate::state::FocusTarget::OverflowField,
+            &self.palette_recent,
+        )
+    }
+
+    pub(crate) fn step_palette(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let rows = self.palette_rows(cx);
+        if let ActiveOverlay::Palette(st) = &mut self.ui.overlay {
+            st.selected_index = palette::step(&rows, st.selected_index, forward);
+            self.palette_view
+                .read(cx)
+                .scroll
+                .scroll_to_item(st.selected_index);
+        }
+    }
+
+    pub(crate) fn submit_palette(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ActiveOverlay::Palette(st) = &self.ui.overlay else {
+            return;
+        };
+        if let Some(row) = self
+            .palette_rows(cx)
+            .get(st.selected_index)
+            .filter(|r| r.enabled)
+        {
+            self.handle_panel_action(PanelAction::RunCommand(row.command.clone()), w, cx);
+        }
+    }
+
+    pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
+        let doc = self.editor.read(cx).doc();
+        share_menu::rows(
+            &self.prefs,
+            !editor::format::plain_text(doc.blocks(), true, false, false)
+                .trim()
+                .is_empty(),
+        )
+    }
+
+    fn write_clipboard(&self, text: String, html: Option<String>, cx: &mut App) {
+        let item = if let Some(html) = html {
+            ClipboardItem::from(ClipboardEntry::String(
+                ClipboardString::new(text.clone()).with_html(html),
+            ))
+        } else {
+            ClipboardItem::new_string(text.clone())
+        };
+        self.app.effects.write_clipboard(text, item, cx);
+    }
+
+    fn commit_link(&mut self, href: Option<&str>, w: &mut Window, cx: &mut Context<Self>) {
+        let fx = self.ui.close_overlay();
+        self.apply_effects(fx, w, cx);
+        if self.editor.update(cx, |ed, cx| {
+            let changed = ed.doc_mut().set_link(href);
+            if changed {
+                cx.notify();
+            }
+            changed
+        }) {
+            self.after_edit(cx);
+        }
+    }
+
+    fn export_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let ActiveOverlay::Source(st) = &self.ui.overlay else {
+            return;
+        };
+        let doc = self.editor.read(cx).doc();
+        let ext = match st.format {
+            ExportFormat::Markdown => "md",
+            ExportFormat::PlainText => "txt",
+            ExportFormat::RichText => "html",
+        };
+        let plain = export_text(doc, ExportFormat::PlainText);
+        let name = plain
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| {
+                line.trim()
+                    .chars()
+                    .take(64)
+                    .map(|c| {
+                        if matches!(c, '/' | ':' | '\\') {
+                            '-'
+                        } else {
+                            c
+                        }
+                    })
+                    .collect::<String>()
+            });
+        if !self.app.effects.allow_export(ext, name.as_deref()) {
+            return;
+        }
+        let content = match st.format {
+            ExportFormat::RichText => format!(
+                "<!doctype html><meta charset=\"utf-8\"><body>{}</body>",
+                export_html(doc)
+            ),
+            format => export_text(doc, format),
+        };
+        let filename = format!("{}.{ext}", name.as_deref().unwrap_or("Untitled"));
+        let dir = self
+            .storage
+            .as_ref()
+            .and_then(crate::storage::Storage::path)
+            .and_then(Path::parent)
+            .unwrap_or(Path::new("."));
+        let path = cx.prompt_for_new_path(dir, Some(&filename));
+        cx.spawn_in(w, async move |this, cx| {
+            let Some(dest) = path.await.ok().and_then(Result::ok).flatten() else {
+                return;
+            };
+            let result = std::fs::write(dest, content);
+            let _ = this.update(cx, |win, cx| {
+                win.message = match result {
+                    Ok(()) => "Exported".into(),
+                    Err(err) => format!("Export failed: {err}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn handle_overlay_key(
         &mut self,
         e: &KeyDownEvent,
@@ -700,17 +870,70 @@ impl AppWindow {
     ) {
         let k = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-
-        if k == "escape" && !m.platform && !m.control && !m.alt {
-            let fx = self.ui.close_overlay();
-            self.apply_effects(fx, w, cx);
+        let plain = !m.platform && !m.control && !m.alt && !m.shift;
+        let cmd = m.platform && !m.control && !m.alt && !m.shift;
+        let ctrl = m.control && !m.platform && !m.alt && !m.shift;
+        let swallow = |w: &mut Window, cx: &mut App| {
             w.prevent_default();
             cx.stop_propagation();
-            cx.notify();
+        };
+
+        if k == "escape" && plain {
+            self.handle_panel_action(PanelAction::CloseOverlays, w, cx);
+            swallow(w, cx);
             return;
         }
-
-        // ContextMenu keyboard navigation (`web/src/features/contextmenu.ts:157-182`).
+        if matches!(&self.ui.overlay, ActiveOverlay::Palette(_)) {
+            if cmd && k == "p" {
+                self.handle_panel_action(PanelAction::CloseOverlays, w, cx);
+            } else if ctrl && matches!(k, "n" | "p" | "j" | "k") {
+                self.step_palette(matches!(k, "n" | "j"), cx);
+                cx.notify();
+            } else if cmd && k == "," {
+                self.run_command("settings", w, cx);
+            } else if (!m.platform && !m.control && !m.alt && k != "tab")
+                || (m.platform
+                    && !m.control
+                    && ((!m.alt
+                        && matches!(
+                            k,
+                            "q" | "w"
+                                | "m"
+                                | "h"
+                                | "a"
+                                | "c"
+                                | "v"
+                                | "x"
+                                | "z"
+                                | "left"
+                                | "right"
+                                | "backspace"
+                        ))
+                        || m.alt && k == "h"))
+                || (m.alt
+                    && !m.control
+                    && !m.platform
+                    && matches!(k, "left" | "right" | "backspace" | "delete"))
+                || (ctrl && matches!(k, "a" | "e" | "w" | "h" | "d" | "b" | "f"))
+            {
+                return;
+            }
+            swallow(w, cx);
+            return;
+        }
+        if let ActiveOverlay::Link(st) = &self.ui.overlay {
+            let action = match (cmd, k) {
+                (true, "l") => Some(PanelAction::CloseOverlays),
+                (true, "enter" | "return") => Some(PanelAction::SetLink(st.url.clone())),
+                (true, "backspace") if st.has_existing_link => Some(PanelAction::RemoveLink),
+                _ => None,
+            };
+            if let Some(action) = action {
+                self.handle_panel_action(action, w, cx);
+                swallow(w, cx);
+                return;
+            }
+        }
         if let ActiveOverlay::ContextMenu { menu, selected } = &mut self.ui.overlay {
             let enabled = [
                 menu.has_target,
@@ -718,132 +941,86 @@ impl AppWindow {
                 menu.can_ghost,
                 menu.can_stash,
             ];
-            let live: Vec<usize> = enabled
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &ok)| ok.then_some(i))
-                .collect();
-            if !m.platform && !m.control && !m.alt && matches!(k, "down" | "up") {
-                if !live.is_empty() {
-                    let cur_pos = live.iter().position(|&i| i == *selected);
-                    let next_pos = match (cur_pos, k == "down") {
-                        (Some(p), true) => (p + 1) % live.len(),
-                        (Some(p), false) => (p + live.len() - 1) % live.len(),
-                        (None, true) => 0,
-                        (None, false) => live.len() - 1,
-                    };
-                    *selected = live[next_pos];
+            if plain && matches!(k, "down" | "up") {
+                if let Some(next) = crate::design::menu::step(enabled, *selected, k == "down") {
+                    *selected = next;
                 }
-                w.prevent_default();
-                cx.stop_propagation();
                 cx.notify();
+                swallow(w, cx);
+            } else if plain && matches!(k, "enter" | "return") {
+                if let Some((&command, true)) = context_menu::COMMANDS
+                    .get(*selected)
+                    .zip(enabled.get(*selected).copied())
+                {
+                    self.handle_panel_action(PanelAction::RunCommand(command.into()), w, cx);
+                }
+                swallow(w, cx);
+            } else {
+                self.handle_panel_action(PanelAction::CloseOverlays, w, cx);
+            }
+            return;
+        }
+        if let ActiveOverlay::Share { selected } = self.ui.overlay
+            && plain
+        {
+            let rows = self.share_rows(cx);
+            let next = match k {
+                "down" | "up" => crate::design::menu::step(
+                    rows.iter().map(|row| row.enabled),
+                    selected,
+                    k == "down",
+                ),
+                "home" => rows.iter().position(|row| row.enabled),
+                "end" => rows.iter().rposition(|row| row.enabled),
+                _ => None,
+            };
+            if let Some(next) = next {
+                self.ui.overlay = ActiveOverlay::Share { selected: next };
+                cx.notify();
+                swallow(w, cx);
                 return;
             }
-            if !m.platform && !m.control && !m.alt && matches!(k, "enter" | "return") {
-                let chosen = *selected;
-                let is_live = enabled.get(chosen).copied().unwrap_or(false);
-                if is_live {
-                    let fx = self.ui.close_overlay();
-                    self.overlay_focus.sync_tag(None, w, cx);
-                    self.apply_effects(fx, w, cx);
-                    self.ui.read = false;
-                    match chosen {
-                        0 => {
-                            self.run_command("alternatives", w, cx);
-                        }
-                        1 => {
-                            self.handle_panel_action(
-                                crate::panels::PanelAction::TriggerAiAlternatives,
-                                w,
-                                cx,
-                            );
-                        }
-                        2 => {
-                            self.run_command("ghost", w, cx);
-                        }
-                        3 => {
-                            self.run_command("stash", w, cx);
-                        }
-                        _ => {}
+            if matches!(k, "enter" | "return" | "space") {
+                if let Some(row) = rows.get(selected).filter(|row| row.enabled) {
+                    if row.id == "export" {
+                        self.run_command("source", w, cx);
+                    } else {
+                        self.handle_panel_action(PanelAction::ShareTo(row.label.clone()), w, cx);
                     }
                 }
-                w.prevent_default();
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-            // Any other unmodified key dismisses the menu (`contextmenu.ts:172-175`).
-            if !m.platform && !m.control && !m.alt {
-                let fx = self.ui.close_overlay();
-                self.apply_effects(fx, w, cx);
-                cx.notify();
+                swallow(w, cx);
                 return;
             }
         }
-
-        match self.ui.overlay.key_policy() {
-            OverlayKeyPolicy::SwallowExceptNative => {
-                // Palette: Cmd+P closes it; native Cmd+Q/W/,/M/H pass; plain typing and
-                // standard text-editing chords reach `palette_field`; all other modified chords
-                // (Cmd+S, Ctrl+Shift+D/C, Cmd+K, Ctrl+U, Tab) are swallowed.
-                if m.platform && !m.control && !m.shift && !m.alt && k == "p" {
-                    let fx = self.ui.close_overlay();
-                    self.apply_effects(fx, w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                let is_native = m.platform
-                    && !m.control
-                    && !m.shift
-                    && ((!m.alt && matches!(k, "q" | "w" | "," | "m" | "h"))
-                        || (m.alt && k == "h"));
-                let is_plain_typing = !m.platform && !m.control && !m.alt && k != "tab";
-                let is_field_edit = (m.platform
-                    && !m.control
-                    && !m.alt
-                    && matches!(
-                        k,
-                        "a" | "c" | "v" | "x" | "z" | "left" | "right" | "backspace"
-                    ))
-                    || (m.alt
-                        && !m.platform
-                        && !m.control
-                        && matches!(k, "left" | "right" | "backspace" | "delete"));
-                if is_plain_typing || is_field_edit || is_native {
-                    // Let plain typing and text-field edit chords propagate so GPUI dispatches
-                    // them to `palette_field`'s `EntityInputHandler` (and native chords to OS).
-                } else {
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
-            }
-            OverlayKeyPolicy::AllowGlobals => {
-                if let Some(chord) = keystroke_to_chord(&e.keystroke)
-                    && let Some(command) = self
-                        .prefs
-                        .keybindings
-                        .command_for(&chord)
-                        .map(str::to_string)
-                    && matches!(
-                        command.as_str(),
-                        "read"
-                            | "palette"
-                            | "source"
-                            | "shortcuts"
-                            | "settings"
-                            | "overflow"
-                            | "review"
-                            | "lab"
-                    )
-                {
-                    self.run_command(&command, w, cx);
-                    w.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }
+        if let Some(chord) = keystroke_to_chord(&e.keystroke)
+            && let Some(command) = self
+                .prefs
+                .keybindings
+                .command_for(&chord)
+                .map(str::to_owned)
+            && (matches!(
+                command.as_str(),
+                "palette" | "source" | "shortcuts" | "settings" | "read" | "link" | "share"
+            ) || (matches!(self.ui.overlay, ActiveOverlay::None)
+                && matches!(command.as_str(), "overflow" | "review" | "lab")))
+        {
+            self.run_command(&command, w, cx);
+            swallow(w, cx);
         }
     }
+}
+
+fn export_text(doc: &editor::Editor, format: ExportFormat) -> String {
+    match format {
+        ExportFormat::Markdown => doc.markdown(),
+        _ => editor::format::plain_text(doc.blocks(), true, false, false),
+    }
+}
+
+fn export_html(doc: &editor::Editor) -> String {
+    let mut blocks = doc.blocks().to_vec();
+    for block in &mut blocks {
+        block.runs.retain(|run| !run.ghost);
+    }
+    editor::format::blocks_to_html(&blocks)
 }

@@ -1,16 +1,13 @@
 //! Keyboard focus, focus scopes, and focus trapping ported from `refs/quiet-md/src/design/focus.rs`.
 //!
-//! A dialog, popover, or sidebar layer holds focus via [`Scope`] (`sync`ed each frame):
-//! opening saves the previous focus and focuses the layer (or an `autofocus` control inside);
-//! closing restores focus cleanly back to whoever held it before.
+//! Focus traps restrict Tab traversal to an interactive surface.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use gpui::*;
 
 thread_local! {
     static VISIBLE: Cell<bool> = const { Cell::new(false) };
-    static AUTOFOCUS: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
     static EAT_UP: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -80,102 +77,6 @@ pub fn step(forward: bool, scope: Option<&FocusHandle>, window: &mut Window, cx:
     window.focus(&stops[i], cx);
     set_visible(true, window);
     true
-}
-
-/// Marks `handle` as the preferred initial focus target when its enclosing [`Scope`] opens.
-pub fn autofocus(handle: &FocusHandle) {
-    AUTOFOCUS.with(|a| {
-        let mut a = a.borrow_mut();
-        a.retain(|h| h.upgrade().is_some());
-        if a.len() > 64 {
-            a.clear();
-        }
-        a.push(handle.downgrade());
-    });
-}
-
-/// Clears any pending autofocus registrations before laying out a new frame.
-pub fn clear_autofocus() {
-    AUTOFOCUS.with(|a| a.borrow_mut().clear());
-}
-
-fn enter(scope: &FocusHandle, first: bool, window: &mut Window, cx: &mut App) {
-    let marked = AUTOFOCUS.with(|a| {
-        a.borrow()
-            .iter()
-            .filter_map(WeakFocusHandle::upgrade)
-            .find(|h| h.is_rendered(window) && scope.contains(h, window))
-    });
-    let target = marked.or_else(|| {
-        if first {
-            stops(Some(scope), window).into_iter().next()
-        } else {
-            None
-        }
-    });
-    if let Some(t) = target {
-        window.focus(&t, cx);
-    }
-}
-
-/// A focus-trapped layer (dialog, popover, menu) that takes focus on open and restores it on close.
-pub struct Scope {
-    pub handle: FocusHandle,
-    prev: Option<FocusHandle>,
-    active_tag: Option<&'static str>,
-    first: bool,
-}
-
-impl Scope {
-    pub fn new(cx: &mut App) -> Self {
-        Self {
-            handle: cx.focus_handle(),
-            prev: None,
-            active_tag: None,
-            first: true,
-        }
-    }
-
-    /// Synchronizes focus with the active overlay tag (`None` when closed, `Some(kind)` when open).
-    ///
-    /// Owns initial focus entry (via [`autofocus`] or the scope handle), preserves the original
-    /// pre-overlay focus across overlay switches, and restores it cleanly when closed.
-    pub fn sync_tag(&mut self, tag: Option<&'static str>, window: &mut Window, cx: &mut App) {
-        if tag == self.active_tag {
-            return;
-        }
-        let was_open = self.active_tag.is_some();
-        self.active_tag = tag;
-        if tag.is_some() {
-            if !was_open {
-                let current = window.focused(cx);
-                if !self.handle.contains_focused(window, cx) {
-                    self.prev = current.filter(|f| *f != self.handle);
-                }
-            }
-            let marked = AUTOFOCUS.with(|a| {
-                a.borrow()
-                    .iter()
-                    .rev()
-                    .filter_map(WeakFocusHandle::upgrade)
-                    .next()
-            });
-            if let Some(target) = marked {
-                window.focus(&target, cx);
-            } else {
-                window.focus(&self.handle, cx);
-            }
-            let (scope, first) = (self.handle.clone(), self.first);
-            window.on_next_frame(move |window, cx| {
-                if scope.contains_focused(window, cx) && window.focused(cx).as_ref() == Some(&scope)
-                {
-                    enter(&scope, first, window, cx);
-                }
-            });
-        } else if let Some(p) = self.prev.take() {
-            window.focus(&p, cx);
-        }
-    }
 }
 
 /// Container that tracks `scope` and keeps Tab / Shift+Tab trapped inside it.

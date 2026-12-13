@@ -58,20 +58,7 @@ impl Render for AppWindow {
         let palette = chrome::palette_from_theme(self.prefs.current_theme());
         design::set_palette(palette);
 
-        // Register overlay autofocus targets BEFORE syncing `overlay_focus` so the scope
-        // owns initial focus, overlay switches, and restore without any competing UiEffect.
-        design::focus::clear_autofocus();
-        match &self.ui.overlay {
-            ActiveOverlay::Palette(_) => self.palette_field.read(cx).autofocus(),
-            ActiveOverlay::Link(_) => self.link_field.read(cx).autofocus(),
-            _ => {}
-        }
-        let overlay_tag = self
-            .ui
-            .overlay
-            .is_open()
-            .then_some(self.ui.overlay.kind_name());
-        self.overlay_focus.sync_tag(overlay_tag, w, cx);
+        self.sync_overlay(w, cx);
 
         let left_inset = self.alternatives_panel.read(cx).current_inset(now);
         let panel_t = if self.prefs.sidebar_width > 1.0 {
@@ -84,7 +71,7 @@ impl Render for AppWindow {
             && (self.alternatives_panel.read(cx).is_animating(now)
                 || self.overflow_panel.read(cx).is_animating(now)
                 || self.review_panel.read(cx).is_animating(now)
-                || self.overlay_anim.is_active_at(now)
+                || self.overlay_motion.animating(now)
                 || self.tooltip.is_animating(now)
                 || self.linkedin.is_animating(now))
         {
@@ -168,9 +155,11 @@ impl Render for AppWindow {
             ui_scale: self.prefs.ui_scale,
         };
 
-        let win_entity = cx.entity();
+        let win_entity = cx.entity().downgrade();
         let on_action: PanelCallback = Arc::new(move |action, w, cx| {
-            win_entity.update(cx, |this, cx| this.handle_panel_action(action, w, cx));
+            if let Some(window) = win_entity.upgrade() {
+                window.update(cx, |this, cx| this.handle_panel_action(action, w, cx));
+            }
         });
 
         let bg =
@@ -621,110 +610,8 @@ impl Render for AppWindow {
             }
         }
 
-        // LAYER 4 (z-40): Focus-trapped, occluded modal overlay (strictly mutually exclusive!).
-        if self.ui.overlay.is_open() {
-            let overlay_el: Div = match &self.ui.overlay {
-                ActiveOverlay::None => div(),
-                ActiveOverlay::Palette(st) => {
-                    // Register palette TextField as autofocus target inside DialogFocus trap.
-                    self.palette_field.read(cx).autofocus();
-                    let palette_rows = panels::build_palette_rows(
-                        &st.query,
-                        &self.prefs,
-                        &doc_snapshot,
-                        reviews.len(),
-                        &self.ui.lab,
-                        false,
-                    );
-                    let card = panels::command_palette_view_scrolled(
-                        &palette,
-                        &self.prefs,
-                        st,
-                        &palette_rows,
-                        Some(&self.palette_scroll),
-                        on_action.clone(),
-                    );
-                    let mut layer = div().absolute().inset_0().child(card);
-                    if !self.app.is_smoke {
-                        layer = layer.child(
-                            div()
-                                .absolute()
-                                .left(relative(0.5))
-                                .ml(px(-266.0))
-                                .top(px(152.0))
-                                .w(px(470.0))
-                                .bg(palette.popover_hsla())
-                                .child(self.palette_field.clone()),
-                        );
-                    }
-                    layer
-                }
-                ActiveOverlay::Shortcuts => {
-                    panels::shortcuts_card_view(&palette, &self.prefs, on_action.clone())
-                }
-                ActiveOverlay::Source(st) => panels::source_overlay_view(
-                    &palette,
-                    &self.prefs,
-                    &doc_snapshot,
-                    st,
-                    on_action.clone(),
-                ),
-                ActiveOverlay::Share { .. } => design::dialog::scrim()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, w, cx| {
-                            cx.stop_propagation();
-                            let fx = this.ui.close_overlay();
-                            this.apply_effects(fx, w, cx);
-                            cx.notify();
-                        }),
-                    )
-                    .child(panels::share_popover_view(
-                        &palette,
-                        &self.prefs,
-                        on_action.clone(),
-                    )),
-                ActiveOverlay::Link(st) => {
-                    self.link_field.read(cx).autofocus();
-                    let pop =
-                        panels::link_popover_view(&palette, &self.prefs, st, on_action.clone());
-                    design::dialog::scrim()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                let fx = this.ui.close_overlay();
-                                this.apply_effects(fx, w, cx);
-                                cx.notify();
-                            }),
-                        )
-                        .child(pop)
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(st.x.max(12.0) + 15.0))
-                                .top(px(st.y.max(40.0) + 11.0))
-                                .w(px(260.0))
-                                .bg(palette.popover_hsla())
-                                .child(self.link_field.clone()),
-                        )
-                }
-                ActiveOverlay::ContextMenu { menu, selected } => {
-                    panels::context_menu_view(&palette, &self.prefs, menu, *selected, on_action)
-                }
-            };
-
-            root = root.child(
-                design::focus::trap(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .key_context("Dialog")
-                        .on_key_down(cx.listener(Self::handle_overlay_key)),
-                    &self.overlay_focus.handle,
-                )
-                .child(overlay_el),
-            );
+        if let Some(layer) = self.render_overlay(&palette, &doc_snapshot, &on_action, cx) {
+            root = root.child(layer);
         }
 
         if !self.message.is_empty() {
@@ -741,5 +628,175 @@ impl Render for AppWindow {
         }
 
         root
+    }
+}
+
+impl AppWindow {
+    fn render_overlay(
+        &mut self,
+        palette: &chrome::ThemePalette,
+        doc: &editor::Editor,
+        on_action: &PanelCallback,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::ui::{
+            context_menu::ContextMenuProps,
+            export::ExportProps,
+            link::LinkProps,
+            overlay::{KeyHandler, Kind},
+            palette::PaletteProps,
+            share::ShareProps,
+            shortcuts::ShortcutsProps,
+        };
+        let now = cx.background_executor().now();
+        let Some(kind) = self.overlay_kind else {
+            let exiting = self.overlay_motion.exiting(now)?;
+            let alpha = self.overlay_motion.opacity(exiting, now);
+            let empty: PanelCallback = Arc::new(|_, _, _| {});
+            return match exiting {
+                Kind::Share => {
+                    self.share_view.update(cx, |view, cx| {
+                        view.frame.alpha = alpha;
+                        view.frame.keys = None;
+                        view.frame.exiting = true;
+                        if let Some(props) = &mut view.props {
+                            props.on_action = empty;
+                        }
+                        cx.notify();
+                    });
+                    Some(self.share_view.clone().into_any_element())
+                }
+                Kind::Link => {
+                    self.link_view.update(cx, |view, cx| {
+                        view.frame.alpha = alpha;
+                        view.frame.keys = None;
+                        view.frame.exiting = true;
+                        if let Some(props) = &mut view.props {
+                            props.on_action = empty;
+                        }
+                        cx.notify();
+                    });
+                    Some(self.link_view.clone().into_any_element())
+                }
+                _ => None,
+            };
+        };
+        let alpha = self.overlay_motion.opacity(kind, now);
+        let target = cx.entity().downgrade();
+        let keys: KeyHandler = Arc::new(move |e, w, cx| {
+            if let Some(window) = target.upgrade() {
+                window.update(cx, |this, cx| this.handle_overlay_key(e, w, cx));
+            }
+        });
+        let prefs = self.prefs.clone();
+        let on_action = on_action.clone();
+        let palette = *palette;
+        let frame = |frame: &mut crate::ui::overlay::Frame| {
+            frame.keys = Some(keys.clone());
+            frame.alpha = alpha;
+            frame.exiting = false;
+        };
+        Some(match &self.ui.overlay {
+            ActiveOverlay::Palette(st) => {
+                let rows = self.palette_rows(cx);
+                self.palette_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(PaletteProps {
+                        palette,
+                        prefs,
+                        query: st.query.clone(),
+                        selected: st.selected_index,
+                        rows,
+                        field: self.palette_field.clone(),
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.palette_view.clone().into_any_element()
+            }
+            ActiveOverlay::Shortcuts => {
+                self.shortcuts_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(ShortcutsProps {
+                        palette,
+                        prefs,
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.shortcuts_view.clone().into_any_element()
+            }
+            ActiveOverlay::Source(st) => {
+                self.export_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(ExportProps {
+                        palette,
+                        prefs,
+                        doc: doc.clone(),
+                        state: st.clone(),
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.export_view.clone().into_any_element()
+            }
+            ActiveOverlay::Share { selected } => {
+                let items = self.share_rows(cx);
+                self.share_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(ShareProps {
+                        palette,
+                        prefs,
+                        rows: items,
+                        selected: *selected,
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.share_view.clone().into_any_element()
+            }
+            ActiveOverlay::Link(st) => {
+                let ed = self.editor.read(cx);
+                let anchor = doc
+                    .link_target()
+                    .and_then(|(range, _)| ed.text_bounds(range))
+                    .unwrap_or_else(|| {
+                        Bounds::new(
+                            ed.caret_window_position()
+                                .unwrap_or(point(px(st.x), px(st.y))),
+                            size(px(1.0), px(prefs.line_height())),
+                        )
+                    });
+                self.link_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.props = Some(LinkProps {
+                        palette,
+                        prefs,
+                        state: st.clone(),
+                        anchor,
+                        field: self.link_field.clone(),
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.link_view.clone().into_any_element()
+            }
+            ActiveOverlay::ContextMenu { menu, selected } => {
+                self.context_view.update(cx, |view, cx| {
+                    frame(&mut view.frame);
+                    view.frame.keys = None;
+                    view.props = Some(ContextMenuProps {
+                        palette,
+                        prefs,
+                        state: menu.clone(),
+                        selected: *selected,
+                        on_action,
+                    });
+                    cx.notify();
+                });
+                self.context_view.clone().into_any_element()
+            }
+            ActiveOverlay::None => return None,
+        })
     }
 }

@@ -989,9 +989,11 @@ impl Render for EditorView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    if this.opts.mode.is_read_only() { return; }
                     this.focus.focus(w, cx);
                     let (i, row_end) = this.hit_doc(e.position);
-                    if this.doc.selection().is_empty() {
+                    let selection = this.doc.selection();
+                    if selection.is_empty() || i < selection.start || i > selection.end {
                         this.go(i, false, row_end, cx);
                     }
                     cx.emit(EditorViewEvent::ContextMenu {
