@@ -326,7 +326,7 @@ impl Render for LabCardView {
 }
 
 /// Floating Lab mark reason tooltip (`#labtip`, `lab.css:477-512`), anchored cleanly
-/// above (or below near the top edge) a hovered, caret-focused, or active stepped mark.
+/// above (or below near the top edge) a mouse-hovered Proposal mark.
 pub fn lab_tip_view(
     text: &str,
     anchor: Bounds<Pixels>,

@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use crate::lab::{
-    CutDecision, LabFamily, LabKind, LabMenu, LabMenuZone, LabPhase, LabScopeChoice, Suggestion,
-    WalkCommand, family_hint,
+    LabFamily, LabKind, LabMenu, LabMenuZone, LabPhase, LabScopeChoice, Suggestion, WalkCommand,
+    pass_hint, walk_hint,
 };
 use crate::studio;
 
@@ -78,7 +78,7 @@ impl LabCardModel {
         let kind = phase.kind()?;
         let family = kind.family();
         let name = kind.label().to_string();
-        let hint = family_hint(family).to_string();
+        let hint = pass_hint(kind).to_string();
         let model = |card_phase,
                      state_text: String,
                      hint_text: String,
@@ -159,16 +159,10 @@ impl LabCardModel {
                 };
                 let (hint_text, highlight) = match focused_item {
                     Some(idx) => match family {
-                        LabFamily::Trim => {
-                            let msg = match p.items.get(idx).map(|i| i.decision) {
-                                Some(CutDecision::Revived) => {
-                                    "Revived \u{b7} click to cut again".to_string()
-                                }
-                                Some(_) => "Proposed cut \u{b7} click to revive".to_string(),
-                                None => hint.clone(),
-                            };
-                            (msg, true)
-                        }
+                        LabFamily::Trim => match p.trim_card_status(idx, true) {
+                            Some(msg) => (msg, true),
+                            None => (hint, false),
+                        },
                         LabFamily::Typos | LabFamily::Marks => match p.item_reason(idx) {
                             Some(reason) => (reason, true),
                             None => (hint, false),
@@ -187,11 +181,15 @@ impl LabCardModel {
             }
             LabPhase::Walking { proposal, step } => {
                 let (pos, total) = phase.step().unwrap_or((step + 1, proposal.items.len()));
-                let (hint_text, actions) = match family {
+                let (hint_text, highlight, actions) = match family {
                     LabFamily::Typos => {
-                        let line = proposal.item_reason(*step).unwrap_or(hint);
+                        let (line, lit) = match proposal.item_reason(*step) {
+                            Some(line) => (line, true),
+                            None => (hint, false),
+                        };
                         (
                             line,
+                            lit,
                             vec![
                                 act("Fix", "F", CardActionKind::Step(WalkCommand::Fix)),
                                 act("Keep", "K", CardActionKind::Step(WalkCommand::Keep)),
@@ -202,9 +200,13 @@ impl LabCardModel {
                         )
                     }
                     LabFamily::Marks => {
-                        let line = proposal.item_reason(*step).unwrap_or(hint);
+                        let (line, lit) = match proposal.item_reason(*step) {
+                            Some(line) => (line, true),
+                            None => (walk_hint(kind).to_string(), false),
+                        };
                         (
                             line,
+                            lit,
                             vec![
                                 act("Dismiss", "D", CardActionKind::Step(WalkCommand::Dismiss)),
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
@@ -214,15 +216,13 @@ impl LabCardModel {
                         )
                     }
                     LabFamily::Trim => {
-                        let line = proposal.item_reason(*step).unwrap_or_else(|| {
-                            match proposal.items.get(*step).map(|i| i.decision) {
-                                Some(CutDecision::Ghost) => "Marked to ghost".into(),
-                                Some(CutDecision::Revived) => "Revived \u{b7} kept in piece".into(),
-                                _ => hint,
-                            }
-                        });
+                        let (line, lit) = match proposal.trim_card_status(*step, false) {
+                            Some(line) => (line, true),
+                            None => (hint, false),
+                        };
                         (
                             line,
+                            lit,
                             vec![
                                 act("Ghost", "G", CardActionKind::Step(WalkCommand::Ghost)),
                                 act("Revive", "R", CardActionKind::Step(WalkCommand::Revive)),
@@ -237,7 +237,7 @@ impl LabCardModel {
                     LabCardPhase::Walking,
                     format!("{pos} of {total}"),
                     hint_text,
-                    true,
+                    highlight,
                     actions,
                     proposal.scope.is_some(),
                 )

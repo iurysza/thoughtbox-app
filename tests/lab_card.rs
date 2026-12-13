@@ -13,7 +13,7 @@ use gpui::{
 };
 use thoughtbox::app::test_support;
 use thoughtbox::app::{self, Launch};
-use thoughtbox::lab::{CutDecision, LabKind, LabPhase, TrimLevel};
+use thoughtbox::lab::{CutDecision, LabKind, LabPhase, TrimLevel, walk_hint};
 use thoughtbox::prefs::Prefs;
 use thoughtbox::{UiSnapshot, Workspace};
 
@@ -236,17 +236,18 @@ fn vim_normal_mode_lab_proposal_and_walking_keybindings(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestAppContext) {
-    let text = "This essay is really basically just filled with kind of filler words.";
+    // Tone pass carries concrete non-tautological reasons per mark.
+    let text = "This essay must utilize synergy and awesome stuff today.";
     let (mut vcx, handle) = open_workspace(cx, text, true);
-    start_offline(&mut vcx, handle, LabKind::Filler);
+    start_offline(&mut vcx, handle, LabKind::Tone);
 
     let items: Vec<_> = match &snap(&mut vcx, handle).lab {
         LabPhase::Proposal(p) => p.items.clone(),
-        other => panic!("expected Filler Proposal, got {other:?}"),
+        other => panic!("expected Tone Proposal, got {other:?}"),
     };
     assert!(
         items.len() >= 3,
-        "expected >= 3 filler marks, got {}",
+        "expected >= 3 tone marks, got {}",
         items.len()
     );
     let r0 = items[0].suggestion.range.clone();
@@ -255,7 +256,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
     let reason1 = items[1].suggestion.reason.clone();
     assert!(!reason0.is_empty() && !reason1.is_empty());
 
-    // Trigger (a): Mouse hover over mark 1 shows floating reason tooltip anchored near mark 1.
+    // Trigger (a): Proposal mouse hover over mark 1 shows floating reason tooltip.
     let mark1_bounds = handle
         .update(&mut vcx, |ws, _, cx| {
             test_support::lab_mark_bounds(ws, 1, cx)
@@ -271,7 +272,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
     assert_eq!(
         snap(&mut vcx, handle).lab_tooltip.as_deref(),
         Some(reason1.as_str()),
-        "hovering a marked range must show its reason tooltip"
+        "hovering a marked range in Proposal must show its reason tooltip"
     );
 
     // Moving mouse off marks clears the hover tooltip.
@@ -283,8 +284,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         "moving mouse away from marks must hide the hover tooltip"
     );
 
-    // Trigger (b): Caret / Vim cursor placed inside mark 0 shows reason on BOTH tooltip & Lab card.
-    // Move Vim Normal cursor to line start (`0`) then forward 3 words into `"really"`.
+    // Trigger (b): Caret / Vim cursor inside mark 0 updates ONLY the bottom Lab card (NEVER floating tooltip).
     vcx.simulate_keystrokes("0 w w w");
     draw_frames(&mut vcx, 2);
     let caret_snap = snap(&mut vcx, handle);
@@ -294,30 +294,42 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         caret_snap.caret
     );
     assert_eq!(
-        caret_snap.lab_tooltip.as_deref(),
-        Some(reason0.as_str()),
-        "caret inside mark must show floating reason tooltip"
+        caret_snap.lab_tooltip, None,
+        "caret focus must never trigger floating Lab tooltip"
     );
     assert_eq!(
         caret_snap.lab_card_hint.as_deref(),
         Some(reason0.as_str()),
-        "caret inside mark must display reason on the Lab card"
+        "caret inside mark must display reason on the bottom Lab card"
     );
 
-    // Trigger (c): Stepping with `n` / `p` selects each item and updates card & tooltip reason.
+    // Trigger (c): Stepping with `n` / `p` selects each item and updates bottom card ONLY (never floating tooltip).
     vcx.simulate_keystrokes("n");
     draw_frames(&mut vcx, 4);
     let step0 = snap(&mut vcx, handle);
     assert_eq!(step0.selection, r0, "step 1 must select mark 0");
     assert_eq!(step0.lab_card_hint.as_deref(), Some(reason0.as_str()));
-    assert_eq!(step0.lab_tooltip.as_deref(), Some(reason0.as_str()));
+    assert_eq!(
+        step0.lab_tooltip, None,
+        "Walking must not show a floating tooltip"
+    );
+
+    // Even hovering a mark during Walking must NOT open the floating tooltip.
+    move_mouse(&mut vcx, mark1_center);
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip,
+        None,
+        "mouse hover during Walking must not show a floating tooltip"
+    );
+    move_mouse(&mut vcx, point(px(12.0), px(120.0)));
 
     vcx.simulate_keystrokes("n");
     draw_frames(&mut vcx, 4);
     let step1 = snap(&mut vcx, handle);
     assert_eq!(step1.selection, r1, "step 2 must select mark 1");
     assert_eq!(step1.lab_card_hint.as_deref(), Some(reason1.as_str()));
-    assert_eq!(step1.lab_tooltip.as_deref(), Some(reason1.as_str()));
+    assert_eq!(step1.lab_tooltip, None);
 
     vcx.simulate_keystrokes("p");
     draw_frames(&mut vcx, 4);
@@ -327,6 +339,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         "`p` must move selection back to mark 0"
     );
     assert_eq!(back0.lab_card_hint.as_deref(), Some(reason0.as_str()));
+    assert_eq!(back0.lab_tooltip, None);
 
     // Return to Proposal and click directly on mark 0 in the editor -> dismisses mark 0.
     vcx.simulate_keystrokes("escape");
@@ -355,7 +368,74 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         other => panic!("expected Proposal with remaining marks, got {other:?}"),
     }
 
-    // Trim click-to-revive: clicking a faded Trim cut toggles Revived <-> Proposed.
+    // Filler: no floating tooltip on Proposal hover; pass-aware hint on walk card.
+    let (mut vcx, handle) = open_workspace(
+        cx,
+        "This essay is really basically just filled with kind of filler words.",
+        false,
+    );
+    start_offline(&mut vcx, handle, LabKind::Filler);
+    let filler0_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 0, cx)
+        })
+        .unwrap()
+        .expect("filler 0 must be laid out");
+    move_mouse(
+        &mut vcx,
+        point(
+            filler0_bounds.origin.x + filler0_bounds.size.width * 0.5,
+            filler0_bounds.origin.y + filler0_bounds.size.height * 0.5,
+        ),
+    );
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip,
+        None,
+        "Filler must not show a floating tooltip on hover"
+    );
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let filler_walk = snap(&mut vcx, handle);
+    assert_eq!(filler_walk.lab_tooltip, None);
+    assert_eq!(
+        filler_walk.lab_card_hint.as_deref(),
+        Some(walk_hint(LabKind::Filler))
+    );
+
+    // Long: deterministic word & clause metrics on Proposal hover and on Walking card.
+    let long_doc = "We kept adding clause after clause, piling on extra qualifying words, and stretching every thought, until the reader finally lost the thread before the end of the sentence.";
+    let (mut vcx, handle) = open_workspace(cx, long_doc, false);
+    start_offline(&mut vcx, handle, LabKind::Long);
+    let long0_bounds = handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::lab_mark_bounds(ws, 0, cx)
+        })
+        .unwrap()
+        .expect("long 0 must be laid out");
+    move_mouse(
+        &mut vcx,
+        point(
+            long0_bounds.origin.x + long0_bounds.size.width * 0.5,
+            long0_bounds.origin.y + long0_bounds.size.height * 0.5,
+        ),
+    );
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip.as_deref(),
+        Some("28 words \u{b7} 4 clauses"),
+        "Long Proposal hover must show deterministic word & clause metrics"
+    );
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let long_walk = snap(&mut vcx, handle);
+    assert_eq!(long_walk.lab_tooltip, None);
+    assert_eq!(
+        long_walk.lab_card_hint.as_deref(),
+        Some("28 words \u{b7} 4 clauses")
+    );
+
+    // Trim: no floating tooltip on hover, factual word delta on walk card, click toggles revive.
     let (mut vcx, handle) = open_workspace(
         cx,
         "This is really basically just a long draft sentence. In order to keep things simple, I kind of cut the extra words out of the paragraph.",
@@ -372,6 +452,27 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         cut0_bounds.origin.x + cut0_bounds.size.width * 0.5,
         cut0_bounds.origin.y + cut0_bounds.size.height * 0.5,
     );
+    move_mouse(&mut vcx, cut0_center);
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip,
+        None,
+        "Trim must never show a floating tooltip on hover"
+    );
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let trim_walk = snap(&mut vcx, handle);
+    assert_eq!(trim_walk.lab_tooltip, None);
+    assert!(
+        trim_walk
+            .lab_card_hint
+            .as_deref()
+            .is_some_and(|h| h.starts_with("Proposed cut \u{b7} \u{2212}")),
+        "Trim walk card must show factual word delta, got {:?}",
+        trim_walk.lab_card_hint
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
     click_at(&mut vcx, cut0_center);
     draw_frames(&mut vcx, 2);
     match &snap(&mut vcx, handle).lab {
@@ -393,7 +494,8 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         other => panic!("expected Trim Proposal, got {other:?}"),
     }
 
-    // Typos click-to-keep & reason-only floating tooltip:
+    // Typos: Proposal hover shows `<before> → <after>` directly (never "Misspelled.");
+    // Walking shows it on the bottom card only (no floating tooltip); click keeps original.
     let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence today.", false);
     start_offline(&mut vcx, handle, LabKind::Typos);
     let typo_count = match &snap(&mut vcx, handle).lab {
@@ -401,22 +503,6 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         other => panic!("expected Typos Proposal, got {other:?}"),
     };
     assert!(typo_count >= 2, "expected >= 2 typos, got {typo_count}");
-    // Walking a Typo shows ONLY the reason in the floating tooltip while the card keeps diff + reason.
-    vcx.simulate_keystrokes("cmd-shift-enter");
-    draw_frames(&mut vcx, 3);
-    let typo_walk = snap(&mut vcx, handle);
-    assert_eq!(
-        typo_walk.lab_tooltip.as_deref(),
-        Some("Misspelled."),
-        "floating Typo tooltip must show ONLY the reason"
-    );
-    assert_eq!(
-        typo_walk.lab_card_hint.as_deref(),
-        Some("teh \u{2192} the \u{b7} Misspelled."),
-        "bottom Lab card keeps the concise diff + reason summary"
-    );
-    vcx.simulate_keystrokes("escape");
-    draw_frames(&mut vcx, 2);
     let typo0_bounds = handle
         .update(&mut vcx, |ws, _, cx| {
             test_support::lab_mark_bounds(ws, 0, cx)
@@ -427,6 +513,28 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         typo0_bounds.origin.x + typo0_bounds.size.width * 0.5,
         typo0_bounds.origin.y + typo0_bounds.size.height * 0.5,
     );
+    move_mouse(&mut vcx, typo0_center);
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_tooltip.as_deref(),
+        Some("teh \u{2192} the"),
+        "Proposal hover tooltip on an obvious typo must show `before → after`"
+    );
+
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let typo_walk = snap(&mut vcx, handle);
+    assert_eq!(
+        typo_walk.lab_tooltip, None,
+        "Walking a Typo must not show a floating tooltip"
+    );
+    assert_eq!(
+        typo_walk.lab_card_hint.as_deref(),
+        Some("teh \u{2192} the"),
+        "bottom Lab card shows `before → after` without tautological reason"
+    );
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 2);
     click_at(&mut vcx, typo0_center);
     draw_frames(&mut vcx, 2);
     match &snap(&mut vcx, handle).lab {

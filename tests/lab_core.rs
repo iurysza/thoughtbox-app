@@ -257,20 +257,23 @@ fn mark_sug(range: Range<usize>, reason: &str) -> Suggestion {
 
 #[test]
 fn marks_walk_next_prev_dismiss_and_reason() {
+    // Filler pass: no prose reason, no tooltip, and no crimson note row (highlight_hint = false).
     let text = "This is really basically just filler.".to_string();
     let mut phase = LabPhase::Proposal(LabProposal::new(
         LabKind::Filler,
         None,
         vec![
-            mark_sug(8..14, "Filler / hedge: \"really\""),
+            mark_sug(8..14, ""),
             mark_sug(15..24, "Filler / hedge: \"basically\""),
-            mark_sug(25..29, "Filler / hedge: \"just\""),
+            mark_sug(25..29, ""),
         ],
         text,
     ));
 
     let prop_card = LabCardModel::from_phase(&phase).unwrap();
     assert_eq!(prop_card.state_text, "3 marked");
+    assert_eq!(prop_card.hint_text, pass_hint(LabKind::Filler));
+    assert!(!prop_card.highlight_hint);
     assert_eq!(
         prop_card
             .actions
@@ -283,8 +286,8 @@ fn marks_walk_next_prev_dismiss_and_reason() {
     assert_eq!(phase.walk(), LabEffect::Reveal(8..14));
     assert_eq!(phase.step(), Some((1, 3)));
     let walk_card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(walk_card.hint_text, "Filler / hedge: \"really\"");
-    assert!(walk_card.highlight_hint);
+    assert_eq!(walk_card.hint_text, walk_hint(LabKind::Filler));
+    assert!(!walk_card.highlight_hint);
     assert_eq!(
         walk_card
             .actions
@@ -376,8 +379,9 @@ fn trim_and_typos_support_prev_and_walk_last() {
 }
 
 #[test]
-fn lab_tooltip_shows_only_reason_and_falls_back_when_empty() {
-    let text = "what My goal wasn't to predict teh future.".to_string();
+fn lab_feedback_tooltips_tautology_filter_long_metrics_and_trim_deltas() {
+    // 1. Typos: `<before> → <after>` directly, plus ` · <reason>` ONLY when non-tautological.
+    let text = "what My goal wasn't to predict teh the the its future.".to_string();
     let prop = LabProposal::new(
         LabKind::Typos,
         None,
@@ -390,35 +394,158 @@ fn lab_tooltip_shows_only_reason_and_falls_back_when_empty() {
             Suggestion {
                 range: 31..34,
                 replacement: "the".into(),
-                reason: "   ".into(),
+                reason: "Misspelled.".into(),
+            },
+            Suggestion {
+                range: 35..42,
+                replacement: "the".into(),
+                reason: "Doubled word.".into(),
+            },
+            Suggestion {
+                range: 43..46,
+                replacement: "it's".into(),
+                reason: "Contraction for \"it is\"".into(),
             },
         ],
         text,
     );
-
-    // Floating tooltip shows ONLY the trimmed reason (no `original → replacement · ` prefix).
     assert_eq!(
         prop.item_tooltip(0).as_deref(),
-        Some("Stray word 'what' at start of sentence.")
-    );
-    // Card summary keeps the diff + trimmed reason preview.
-    assert_eq!(
-        prop.item_reason(0).as_deref(),
         Some("what My goal \u{2192} My goal \u{b7} Stray word 'what' at start of sentence.")
     );
-    // Empty/whitespace reason falls back cleanly to the short fix summary (never blank).
+    assert_eq!(prop.item_reason(0), prop.item_tooltip(0));
     assert_eq!(prop.item_tooltip(1).as_deref(), Some("teh \u{2192} the"));
+    assert_eq!(
+        prop.item_tooltip(2).as_deref(),
+        Some("the the \u{2192} the")
+    );
+    assert_eq!(
+        prop.item_tooltip(3).as_deref(),
+        Some("its \u{2192} it's \u{b7} Contraction for \"it is\"")
+    );
     assert_eq!(prop.item_tooltip(99), None);
 
-    // Marks pass: returns trimmed reason, or None when empty.
-    let marks = LabProposal::new(
+    // 2. Trim: no floating tooltip; walk card shows factual word deltas (accounting for case fixes).
+    let trim_text = "In my view, this line stays. Extra filler sentence goes here.".to_string();
+    let mut trim = LabPhase::Proposal(LabProposal::new(
+        LabKind::Trim(TrimLevel::Tighten),
+        None,
+        vec![
+            Suggestion {
+                range: 0..16,
+                replacement: "This".into(),
+                reason: "Padding this sentence can lose.".into(),
+            },
+            Suggestion {
+                range: 28..61,
+                replacement: String::new(),
+                reason: "Little would be lost without this sentence.".into(),
+            },
+        ],
+        trim_text,
+    ));
+    let trim_prop = trim.proposal().unwrap();
+    assert_eq!(trim_prop.item_tooltip(0), None);
+    assert_eq!(trim_prop.item_tooltip(1), None);
+    assert_eq!(trim_prop.item_reason(0), None);
+    let focus_card = LabCardModel::from_phase_with_focus(&trim, Some(0)).unwrap();
+    assert_eq!(
+        focus_card.hint_text,
+        "Proposed cut \u{b7} \u{2212}3 words \u{b7} click to revive"
+    );
+    trim.walk();
+    let walk0 = LabCardModel::from_phase(&trim).unwrap();
+    assert_eq!(walk0.hint_text, "Proposed cut \u{b7} \u{2212}3 words");
+    trim.choose(WalkCommand::Revive);
+    let walk1 = LabCardModel::from_phase(&trim).unwrap();
+    assert_eq!(walk1.hint_text, "Proposed cut \u{b7} \u{2212}5 words");
+    trim.choose(WalkCommand::Prev);
+    let walk0_revived = LabCardModel::from_phase(&trim).unwrap();
+    assert_eq!(walk0_revived.hint_text, "Revived \u{b7} kept in piece");
+
+    // 3. Filler: no floating tooltip even if raw reason is populated.
+    let filler = LabProposal::new(
         LabKind::Filler,
         None,
         vec![mark_sug(0..4, "Filler word"), mark_sug(5..7, "")],
         "just it".into(),
     );
-    assert_eq!(marks.item_tooltip(0).as_deref(), Some("Filler word"));
-    assert_eq!(marks.item_tooltip(1), None);
+    assert_eq!(filler.item_tooltip(0), None);
+    assert_eq!(filler.item_reason(0), None);
+
+    // 4. Long: deterministic word/clause metrics (ignores numbers like $1,000 and times like 12:30).
+    let long_single = "One two three four five six seven eight nine ten.";
+    let long_multi = "At 12:30 we paid $1,000, waited an hour, checked the ledger; then we left.";
+    let long_doc = format!("{long_single} {long_multi}");
+    let long_prop = LabProposal::new(
+        LabKind::Long,
+        None,
+        vec![
+            mark_sug(0..long_single.len(), "Long sentence."),
+            mark_sug(long_single.len() + 1..long_doc.len(), "Sprawling sentence."),
+        ],
+        long_doc,
+    );
+    assert_eq!(long_prop.item_tooltip(0).as_deref(), Some("10 words"));
+    assert_eq!(
+        long_prop.item_tooltip(1).as_deref(),
+        Some("14 words \u{b7} 4 clauses")
+    );
+    assert_eq!(long_prop.item_reason(1), long_prop.item_tooltip(1));
+
+    // 5. Weak / Convoluted / Tone: tautology filter suppresses tooltip AND crimson note row.
+    assert_eq!(clean_reason(LabKind::Weak, "Weak sentence."), None);
+    assert_eq!(clean_reason(LabKind::Weak, "Adds little."), None);
+    assert_eq!(
+        clean_reason(LabKind::Weak, "Repeats the opening claim about latency."),
+        Some("Repeats the opening claim about latency.".into())
+    );
+    assert_eq!(clean_reason(LabKind::Convoluted, "Hard to follow."), None);
+    assert_eq!(
+        clean_reason(LabKind::Convoluted, "Convoluted phrasing."),
+        None
+    );
+    assert_eq!(
+        clean_reason(LabKind::Convoluted, "Buries the verb behind two clauses."),
+        Some("Buries the verb behind two clauses.".into())
+    );
+    assert_eq!(
+        clean_reason(LabKind::Tone, "Doesn\u{2019}t fit the tone."),
+        None
+    );
+    assert_eq!(clean_reason(LabKind::Tone, "Tone clash."), None);
+    assert_eq!(
+        clean_reason(LabKind::Tone, "Corporate jargon in plain prose."),
+        Some("Corporate jargon in plain prose.".into())
+    );
+
+    let mut weak_phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Weak,
+        None,
+        vec![
+            mark_sug(0..10, "Weak sentence."),
+            mark_sug(11..25, "Repeats the first sentence."),
+        ],
+        "First one. Second part ok".into(),
+    ));
+    assert_eq!(weak_phase.proposal().unwrap().item_tooltip(0), None);
+    let focused_taut = LabCardModel::from_phase_with_focus(&weak_phase, Some(0)).unwrap();
+    assert!(!focused_taut.highlight_hint);
+    let focused_good = LabCardModel::from_phase_with_focus(&weak_phase, Some(1)).unwrap();
+    assert!(focused_good.highlight_hint);
+    assert_eq!(focused_good.hint_text, "Repeats the first sentence.");
+
+    weak_phase.walk();
+    let walk_taut = LabCardModel::from_phase(&weak_phase).unwrap();
+    assert!(
+        !walk_taut.highlight_hint,
+        "tautological reason must suppress crimson note row while walking"
+    );
+    assert_eq!(walk_taut.hint_text, walk_hint(LabKind::Weak));
+    weak_phase.walk_mark(WalkCommand::Next);
+    let walk_good = LabCardModel::from_phase(&weak_phase).unwrap();
+    assert!(walk_good.highlight_hint);
+    assert_eq!(walk_good.hint_text, "Repeats the first sentence.");
 }
 
 #[test]

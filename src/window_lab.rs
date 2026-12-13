@@ -343,6 +343,7 @@ impl AppWindow {
                 self.ui.lab.apply_all()
             }
             CardActionKind::Walk | CardActionKind::WalkLast => {
+                self.lab_hovered_mark = None;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.app.effects.stop_scan_bed(&self.sound);
                 let fx = if kind == CardActionKind::WalkLast {
@@ -702,14 +703,15 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Updates the hovered Lab mark index on pointer motion (notifying only on change).
+    /// Updates the hovered Lab mark index on pointer motion (Proposal phase only;
+    /// notifies only on change).
     pub(crate) fn update_lab_hover(
         &mut self,
         pos: Point<Pixels>,
         dragging: bool,
         cx: &mut Context<Self>,
     ) {
-        let next = if !self.ui.lab.is_open()
+        let next = if !matches!(self.ui.lab, LabPhase::Proposal(_))
             || self.ui.read
             || self.ui.overlay.is_open()
             || self.ui.lab_menu.is_some()
@@ -737,40 +739,25 @@ impl AppWindow {
         p.item_for_selection(&sel)
     }
 
-    /// Floating Lab reason tooltip `(reason_text, anchor_bounds)` for hover, walking, or caret.
+    /// Floating Lab reason tooltip `(reason_text, anchor_bounds)` for Proposal mouse-hover ONLY.
+    /// Walking and caret-focus feedback live exclusively on the bottom `LabCardView`.
     pub(crate) fn active_lab_tip(&self, cx: &App) -> Option<(String, Bounds<Pixels>)> {
         if self.ui.read || self.ui.overlay.is_open() || self.ui.lab_menu.is_some() {
             return None;
         }
-        let proposal = self.ui.lab.proposal()?;
-        let candidate = |idx: usize| -> Option<(String, Bounds<Pixels>)> {
-            let item = proposal.items.get(idx)?;
-            let reason = proposal.item_tooltip(idx)?;
-            let anchor = self
-                .editor
-                .read(cx)
-                .range_rects(item.suggestion.range.clone())
-                .into_iter()
-                .next()?;
-            Some((reason, anchor))
+        let LabPhase::Proposal(proposal) = &self.ui.lab else {
+            return None;
         };
-        if let Some(idx) = self.lab_hovered_mark
-            && let Some(found) = candidate(idx)
-        {
-            return Some(found);
-        }
-        if let LabPhase::Walking { step, .. } = &self.ui.lab
-            && let Some(found) = candidate(*step)
-        {
-            return Some(found);
-        }
-        if self.editor.read(cx).doc().vim_mode() != editor::VimMode::Insert
-            && let Some(idx) = self.lab_caret_item(cx)
-            && let Some(found) = candidate(idx)
-        {
-            return Some(found);
-        }
-        None
+        let idx = self.lab_hovered_mark?;
+        let item = proposal.items.get(idx)?;
+        let reason = proposal.item_tooltip(idx)?;
+        let anchor = self
+            .editor
+            .read(cx)
+            .range_rects(item.suggestion.range.clone())
+            .into_iter()
+            .next()?;
+        Some((reason, anchor))
     }
 
     /// Walking keys reach the pass from wherever focus is in the page (`LAB_WALK` keymap).
@@ -859,5 +846,29 @@ impl AppWindow {
             }
             _ => EditorLabView::Closed,
         }
+    }
+}
+
+/// Seeds a hovered Lab item index for `--smoke --lab <kind> --lab-hover <idx>` captures
+/// after warming up one offscreen layout pass so `range_rects` has real coordinates.
+pub(crate) fn seed_smoke_lab_hover(handle: AnyWindowHandle, hover_idx: usize, cx: &mut App) {
+    if let Err(err) = handle.update(cx, |root_view, w, cx| {
+        if let Err(err) = w.render_offscreen(cx) {
+            eprintln!("warmup offscreen render failed: {err}");
+        }
+        match root_view.downcast::<AppWindow>() {
+            Ok(app_win) => {
+                app_win.update(cx, |win, cx| {
+                    win.lab_hovered_mark = Some(hover_idx);
+                    cx.notify();
+                });
+            }
+            Err(_) => {
+                eprintln!("lab-hover skipped: window root is not AppWindow");
+            }
+        }
+        w.refresh();
+    }) {
+        eprintln!("seed lab hover failed: {err}");
     }
 }

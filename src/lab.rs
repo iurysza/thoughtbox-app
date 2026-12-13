@@ -548,43 +548,83 @@ impl LabProposal {
         }
     }
 
-    /// Human-readable reason or fix preview for item `idx`.
-    /// - Typos: `"<original> → <replacement>"` (plus `" · <reason>"` when present).
-    /// - Marks: the mark's reason (if non-empty).
-    /// - Trim: the item's reason if non-empty.
+    /// Net words removed by Trim item `idx` (accounting for case-fix replacements).
+    pub fn trim_cut_words(&self, idx: usize) -> Option<usize> {
+        let item = self.items.get(idx)?;
+        let before = self
+            .text
+            .get(item.suggestion.range.clone())
+            .map_or(0, studio::count_words);
+        let after = studio::count_words(&item.suggestion.replacement);
+        Some(before.saturating_sub(after))
+    }
+
+    /// Factual word-delta status line for a Trim item on the bottom Lab card.
+    pub fn trim_card_status(&self, idx: usize, proposal_focus: bool) -> Option<String> {
+        let item = self.items.get(idx)?;
+        let words = self.trim_cut_words(idx)?;
+        let delta = (words > 0).then(|| format!("\u{2212}{words} word{}", plural(words)));
+        Some(if proposal_focus {
+            match item.decision {
+                CutDecision::Revived => "Revived \u{b7} click to cut again".into(),
+                CutDecision::Proposed | CutDecision::Ghost => match delta {
+                    Some(d) => format!("Proposed cut \u{b7} {d} \u{b7} click to revive"),
+                    None => "Proposed cut \u{b7} click to revive".into(),
+                },
+            }
+        } else {
+            match item.decision {
+                CutDecision::Revived => "Revived \u{b7} kept in piece".into(),
+                CutDecision::Ghost => match delta {
+                    Some(d) => format!("Marked to ghost \u{b7} {d}"),
+                    None => "Marked to ghost".into(),
+                },
+                CutDecision::Proposed => match delta {
+                    Some(d) => format!("Proposed cut \u{b7} {d}"),
+                    None => "Proposed cut".into(),
+                },
+            }
+        })
+    }
+
+    /// Human-readable reason, metric, or fix preview for item `idx`.
+    /// - Typos: `"<original> → <replacement>"` (plus `" · <reason>"` when non-tautological).
+    /// - Long: deterministic word/clause metrics (`"42 words · 4 clauses"` or `"42 words"`).
+    /// - Weak / Convoluted / Tone: cleaned reason, or `None` if empty/tautological.
+    /// - Filler / Trim: `None`.
     pub fn item_reason(&self, idx: usize) -> Option<String> {
         let item = self.items.get(idx)?;
-        let reason = item.suggestion.reason.trim();
-        match self.kind.family() {
-            LabFamily::Typos => {
+        match self.kind {
+            LabKind::Typos => {
                 let under = self
                     .text
                     .get(item.suggestion.range.clone())
                     .unwrap_or_default();
                 let mut line = format!("{under} \u{2192} {}", item.suggestion.replacement);
-                if !reason.is_empty() {
+                if let Some(reason) = clean_reason(LabKind::Typos, &item.suggestion.reason) {
                     line.push_str(" \u{b7} ");
-                    line.push_str(reason);
+                    line.push_str(&reason);
                 }
                 Some(line)
             }
-            LabFamily::Marks | LabFamily::Trim => (!reason.is_empty()).then(|| reason.to_string()),
+            LabKind::Long => {
+                let passage = self.text.get(item.suggestion.range.clone())?;
+                long_metrics(passage)
+            }
+            LabKind::Weak | LabKind::Convoluted | LabKind::Tone => {
+                clean_reason(self.kind, &item.suggestion.reason)
+            }
+            LabKind::Filler | LabKind::Trim(_) => None,
         }
     }
 
-    /// Concise floating hint tooltip text for item `idx`.
+    /// Floating Proposal mouse-hover tooltip text for item `idx`.
     ///
-    /// Shows ONLY the mark's `reason` so the floating tooltip stays uncluttered. When `reason` is
-    /// empty, falls back to [`Self::item_reason`] (e.g. `"<original> → <replacement>"` for Typos)
-    /// so a tooltip with no prose explanation is never blank.
+    /// Returns `None` for Trim and Filler, `<before> → <after>` (+ optional non-obvious reason)
+    /// for Typos, deterministic metrics for Long, and cleaned non-tautological reasons for
+    /// Weak / Convoluted / Tone.
     pub fn item_tooltip(&self, idx: usize) -> Option<String> {
-        let item = self.items.get(idx)?;
-        let reason = item.suggestion.reason.trim();
-        if !reason.is_empty() {
-            Some(reason.to_string())
-        } else {
-            self.item_reason(idx)
-        }
+        self.item_reason(idx)
     }
 
     /// Ranges a Ghost all would ghost.
@@ -998,3 +1038,7 @@ impl LabPhase {
 #[path = "lab_card.rs"]
 mod card_model;
 pub use card_model::*;
+
+#[path = "lab_feedback.rs"]
+mod feedback;
+pub use feedback::*;

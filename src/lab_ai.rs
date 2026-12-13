@@ -79,6 +79,13 @@ pub fn parse(
                 .collect();
             studio::typos_with_answer(text, selection, &fixes).0
         }
+        "filler" | "long" => {
+            let marks: Vec<(i64, String, String)> = list("marks")
+                .iter()
+                .filter_map(|v| Some((int(v, "n")?, string(v, "text"), String::new())))
+                .collect();
+            marks_with_answer(text, selection, &marks)
+        }
         _ => {
             let marks: Vec<(i64, String, String)> = list("marks")
                 .iter()
@@ -167,30 +174,47 @@ fn ask(system: &str, user: &[String], max: u32, schema: Value) -> Asked {
     }
 }
 
-fn mark_task(kind: &str) -> Option<(&'static str, &'static str)> {
+struct MarkSpec {
+    task: &'static str,
+    unit: &'static str,
+    reason_guidance: Option<&'static str>,
+}
+
+fn mark_spec(kind: &str) -> Option<MarkSpec> {
     const SENTENCE: &str = "Quote each whole sentence.";
     const PHRASE: &str = "Quote only the word or phrase.";
     Some(match kind {
-        "weak" => (
-            "Find the weakest sentences: the ones that say least, repeat what has already been said, or could be dropped without loss.",
-            SENTENCE,
-        ),
-        "long" => (
-            "Find the sentences that run long: so many words or clauses that a reader loses the thread before the end.",
-            SENTENCE,
-        ),
-        "convoluted" => (
-            "Find the convoluted sentences: ones whose structure makes a reader work to untangle a simple point.",
-            SENTENCE,
-        ),
-        "tone" => (
-            "Find words or short phrases that do not fit the tone of the rest: fancier, more formal, more technical or more casual than the writing around them.",
-            PHRASE,
-        ),
-        "filler" => (
-            "Find hedges and filler: words that soften or pad without adding meaning, such as \"kind of\", \"really\", \"I think\" or \"in order to\".",
-            PHRASE,
-        ),
+        "weak" => MarkSpec {
+            task: "Find the weakest sentences: the ones that say least, repeat what has already been said, or could be dropped without loss.",
+            unit: SENTENCE,
+            reason_guidance: Some(
+                "In reason (at most 12 words), name the specific flaw: what earlier point it repeats, what generic claim lacks support, or why the paragraph stands without it. Never repeat the category (no \"Weak sentence.\" or \"Adds little.\").",
+            ),
+        },
+        "long" => MarkSpec {
+            task: "Find the sentences that run long: so many words or clauses that a reader loses the thread before the end.",
+            unit: SENTENCE,
+            reason_guidance: None,
+        },
+        "convoluted" => MarkSpec {
+            task: "Find the convoluted sentences: ones whose structure makes a reader work to untangle a simple point.",
+            unit: SENTENCE,
+            reason_guidance: Some(
+                "In reason (at most 12 words), pinpoint the structural snag: buried verb, nested clauses, double negative, passive chain, or misplaced modifier. Never repeat the category (no \"Convoluted sentence.\" or \"Hard to follow.\").",
+            ),
+        },
+        "tone" => MarkSpec {
+            task: "Find words or short phrases that do not fit the tone of the rest: fancier, more formal, more technical or more casual than the writing around them.",
+            unit: PHRASE,
+            reason_guidance: Some(
+                "In reason (at most 12 words), name the register clash relative to the draft (e.g., \"Corporate jargon in plain prose\" or \"Casual slang in formal essay\"). Never repeat the category (no \"Tone clash.\" or \"Doesn't fit the tone.\").",
+            ),
+        },
+        "filler" => MarkSpec {
+            task: "Find hedges and filler: words that soften or pad without adding meaning, such as \"kind of\", \"really\", \"I think\" or \"in order to\".",
+            unit: PHRASE,
+            reason_guidance: None,
+        },
         _ => return None,
     })
 }
@@ -252,7 +276,8 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
                 String::new(),
                 "Do not flag style, word choice, or anything that is only a preference. If there are no mistakes, return an empty list.".into(),
                 String::new(),
-                "For each mistake give its paragraph number, the smallest passage that contains it copied exactly as written (just the mistaken word or phrase, not the whole clause or sentence), the corrected passage with only the mistake fixed, and a reason of at most ten words.".into(),
+                "For each mistake give its paragraph number, the smallest passage that contains it copied exactly as written (just the mistaken word or phrase, not the whole clause or sentence), the corrected passage with only the mistake fixed, and an optional reason of at most ten words.".into(),
+                "Leave reason empty (\"\") for obvious misspellings or doubled words. Give a reason only when the rule is non-obvious (e.g., \"Contraction for 'it is'\"). Never write generic labels like \"Typo.\", \"Misspelled.\", or \"Doubled word.\".".into(),
                 String::new(),
                 draft,
             ],
@@ -260,16 +285,38 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
             schema("fixes", &[("n", "integer"), ("find", "string"), ("replace", "string"), ("reason", "string")]),
         ));
     }
-    let (task, unit) = mark_task(kind)?;
+    let spec = mark_spec(kind)?;
     let limit = (paras.len() * 3).div_ceil(4).clamp(3, 12);
-    Some(ask(
-        "You are a careful editor. You point at passages and say why. You never rewrite them.",
-        &[
-            format!("Below is a draft, one numbered paragraph per line. {task}"),
-            String::new(),
+    let (system, instruction, fields): (&str, String, &[(&str, &str)]) = if let Some(guidance) =
+        spec.reason_guidance
+    {
+        (
+            "You are a careful editor. You point at passages and say specifically why. You never rewrite them.",
             format!(
-                "{unit} Copy each passage exactly as it appears, character for character, and give its paragraph number and a reason of at most twelve words."
+                "{} Copy each passage exactly as it appears, character for character, with its paragraph number and reason. {guidance}",
+                spec.unit
             ),
+            &[("n", "integer"), ("text", "string"), ("reason", "string")],
+        )
+    } else {
+        (
+            "You are a careful editor. You point at passages. You never rewrite them.",
+            format!(
+                "{} Copy each passage exactly as it appears, character for character, with its paragraph number.",
+                spec.unit
+            ),
+            &[("n", "integer"), ("text", "string")],
+        )
+    };
+    Some(ask(
+        system,
+        &[
+            format!(
+                "Below is a draft, one numbered paragraph per line. {}",
+                spec.task
+            ),
+            String::new(),
+            instruction,
             format!(
                 "Mark at most {limit} passages, choosing the ones that matter most. If nothing qualifies, return an empty list."
             ),
@@ -277,10 +324,7 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
             draft,
         ],
         room(chars.div_ceil(4) + 400, 1000 + 4 * words),
-        schema(
-            "marks",
-            &[("n", "integer"), ("text", "string"), ("reason", "string")],
-        ),
+        schema("marks", fields),
     ))
 }
 
@@ -292,11 +336,27 @@ mod tests {
 
     #[test]
     fn marks_are_kept_only_when_found_word_for_word() {
-        let answer = r#"{"marks":[{"n":1,"text":"kind of","reason":"Hedge."},{"n":1,"text":"not in the text","reason":"x"},{"n":9,"text":"river","reason":"x"},{"n":1,"text":"kind","reason":"overlap"}]}"#;
+        let answer = r#"{"marks":[{"n":1,"text":"kind of"},{"n":1,"text":"not in the text"},{"n":9,"text":"river"},{"n":1,"text":"kind"}]}"#;
         let got = parse(TEXT, "filler", 10, None, answer).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(&TEXT[got[0].range.clone()], "kind of");
-        assert_eq!(got[0].reason, "Hedge.");
+        assert!(got[0].reason.is_empty());
+
+        // Weak/Convoluted/Tone keep their reasons verbatim for clean_reason() downstream.
+        let weak_answer = r#"{"marks":[{"n":2,"text":"The river path was quiet.","reason":"Repeats the opening setting without advancing the plot."}]}"#;
+        let weak = parse(TEXT, "weak", 10, None, weak_answer).unwrap();
+        assert_eq!(weak.len(), 1);
+        assert_eq!(
+            weak[0].reason,
+            "Repeats the opening setting without advancing the plot."
+        );
+
+        // Long drops any stray reason because deterministic Rust metrics own it.
+        let long_answer =
+            r#"{"marks":[{"n":2,"text":"The river path was quiet.","reason":"Long sentence."}]}"#;
+        let long = parse(TEXT, "long", 10, None, long_answer).unwrap();
+        assert_eq!(long.len(), 1);
+        assert!(long[0].reason.is_empty());
     }
 
     #[test]
@@ -316,18 +376,59 @@ mod tests {
     }
 
     #[test]
-    fn requests_match_the_original_shape() {
-        let marks = request(TEXT, "filler", None).unwrap();
-        let prompt = &marks.messages[1].content;
+    fn requests_match_pass_specific_schemas_and_guidance() {
+        // Filler and Long omit `reason` from their JSON schema to save tokens & latency.
+        for kind in ["filler", "long"] {
+            let req = request(TEXT, kind, None).unwrap();
+            let schema = req.schema.unwrap();
+            let props = &schema["properties"]["marks"]["items"]["properties"];
+            assert!(props.get("n").is_some(), "{kind} needs n");
+            assert!(props.get("text").is_some(), "{kind} needs text");
+            assert!(
+                props.get("reason").is_none(),
+                "{kind} must not ask the model for reason"
+            );
+            assert!(
+                !req.messages[1].content.contains("reason"),
+                "{kind} prompt should not ask for reason"
+            );
+        }
+
+        let filler = request(TEXT, "filler", None).unwrap();
+        let prompt = &filler.messages[1].content;
         assert!(prompt.contains("[1] I kind of think teh run"), "{prompt}");
         assert!(prompt.contains("Find hedges and filler"), "{prompt}");
         assert!(prompt.contains("Mark at most 3 passages"), "{prompt}");
+
+        // Weak, Convoluted, Tone each include `reason` and pass-specific anti-tautology guidance.
+        for (kind, needle) in [
+            ("weak", "Never repeat the category"),
+            ("convoluted", "pinpoint the structural snag"),
+            ("tone", "name the register clash"),
+        ] {
+            let req = request(TEXT, kind, None).unwrap();
+            let schema = req.schema.unwrap();
+            let props = &schema["properties"]["marks"]["items"]["properties"];
+            assert!(props.get("reason").is_some(), "{kind} needs reason");
+            assert!(
+                req.messages[1].content.contains(needle),
+                "{kind} prompt missing {needle:?}: {}",
+                req.messages[1].content
+            );
+        }
+
         let trim = request(TEXT, "trim", None).unwrap();
         let schema = trim.schema.unwrap();
         assert!(schema["properties"]["sentences"].is_object());
         assert!(trim.messages[1].content.contains("[1] I kind of think"));
+
         let typos = request(TEXT, "typos", None).unwrap();
         assert_eq!(typos.effort.as_deref(), Some("low"));
+        assert!(
+            typos.messages[1]
+                .content
+                .contains("Leave reason empty (\"\")")
+        );
     }
 
     #[test]

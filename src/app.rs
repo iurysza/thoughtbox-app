@@ -901,6 +901,7 @@ pub fn run_cli() {
     let initial_scroll_y = opts.scroll_y;
     let initial_sidebar_scroll_y = opts.sidebar_scroll_y;
     let initial_walk = opts.lab_walk;
+    let initial_lab_hover = opts.lab_hover;
     let initial_caret = !opts.no_caret;
     let bg_appearance = if loaded_prefs.translucent {
         WindowBackgroundAppearance::Blurred
@@ -1077,6 +1078,9 @@ pub fn run_cli() {
                 })
             {
                 eprintln!("seed scan reveal failed: {err}");
+            }
+            if let Some(hover_idx) = initial_lab_hover {
+                crate::window_lab::seed_smoke_lab_hover(handle, hover_idx, cx);
             }
             if let Some(preview) = theme_preview_target {
                 crate::theme_transition::seed_smoke_preview(

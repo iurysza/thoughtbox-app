@@ -992,19 +992,9 @@ fn choose_cuts<'a>(
 // ---------------------------------------------------------------------------------------
 // Trim: suggestions
 
-fn gone_reason(need: u8) -> &'static str {
-    match need {
-        1 => "The piece is better without this sentence.",
-        2 => "Little would be lost without this sentence.",
-        3 => "Adds something, but the piece stands without it.",
-        4 => "The piece would be poorer without it; cut only to go deeper.",
-        _ => "Essential sentence, cut only to halve the piece.",
-    }
-}
-
 /// A cut of `run` in a paragraph as one suggestion, taking the space around it the way the
 /// original joins text across a cut, and making any case fix that hangs on it.
-fn removal(para: &Para, run: Range<usize>, fixes: &[&CaseFix], reason: &str) -> Suggestion {
+fn removal(para: &Para, run: Range<usize>, fixes: &[&CaseFix]) -> Suggestion {
     let t = para.text;
     let (mut a, mut b) = (run.start, run.end);
     let (left, right) = (&t[..a], &t[b..]);
@@ -1027,7 +1017,7 @@ fn removal(para: &Para, run: Range<usize>, fixes: &[&CaseFix], reason: &str) -> 
     Suggestion {
         range: para.start + a..para.start + end,
         replacement,
-        reason: reason.to_string(),
+        reason: String::new(),
     }
 }
 
@@ -1079,12 +1069,7 @@ pub fn trim_with_answer(
     for (item, fate) in choose_cuts(&paras, &checked.items, percent, &lighter, of) {
         let para = by_n[&item.n];
         match fate {
-            Fate::Gone => out.push(removal(
-                para,
-                item.start..item.end,
-                &[],
-                gone_reason(item.need),
-            )),
+            Fate::Gone => out.push(removal(para, item.start..item.end, &[])),
             Fate::Tight => {
                 for (index, run) in item.cuts.runs.iter().enumerate() {
                     let fixes: Vec<&CaseFix> = item
@@ -1093,12 +1078,7 @@ pub fn trim_with_answer(
                         .iter()
                         .filter(|f| f.run == index)
                         .collect();
-                    out.push(removal(
-                        para,
-                        run.clone(),
-                        &fixes,
-                        "Padding this sentence can lose.",
-                    ));
+                    out.push(removal(para, run.clone(), &fixes));
                 }
             }
         }
@@ -1324,15 +1304,10 @@ pub fn typos_with_answer(
         .into_iter()
         .map(|m| {
             let at = starts[&m.n];
-            let reason = if m.reason.is_empty() {
-                "Typo.".to_string()
-            } else {
-                m.reason
-            };
             Suggestion {
                 range: at + m.range.start..at + m.range.end,
                 replacement: m.replace,
-                reason,
+                reason: m.reason,
             }
         })
         .collect();
@@ -2105,12 +2080,12 @@ fn mock_typo_answer(paras: &[Para]) -> Vec<LabFix> {
                     (Some((_, " ")), Some((_, next))) if is_word_token(next) && next.to_lowercase() == lower && lower != "had" && lower != "that"
                 );
                 if doubled {
-                    out.push(fix(i, i + 3, token.to_string(), "Doubled word."));
+                    out.push(fix(i, i + 3, token.to_string(), ""));
                     i += 3;
                     continue;
                 }
                 if let Some((_, right)) = MISSPELLINGS.iter().find(|(wrong, _)| *wrong == lower) {
-                    out.push(fix(i, i + 1, match_case(token, right), "Misspelled."));
+                    out.push(fix(i, i + 1, match_case(token, right), ""));
                 } else if token == "i"
                     && tokens
                         .get(i + 1)
@@ -2303,9 +2278,12 @@ const TONE_OUTLIERS: &[(&str, &str)] = &[
     ("utilize", "More formal than surrounding prose; try 'use'."),
     ("leverage", "Corporate jargon; clashes with plain prose."),
     ("synergy", "Corporate jargon; clashes with plain prose."),
-    ("paradigm", "Academic/corporate register clash."),
-    ("henceforth", "Archaic formal register."),
-    ("aforementioned", "Legalistic register."),
+    ("paradigm", "Academic jargon; try 'model' or 'pattern'."),
+    ("henceforth", "Archaic formal word; try 'from now on'."),
+    (
+        "aforementioned",
+        "Legalistic phrasing; name the thing directly.",
+    ),
     ("endeavor", "Formal register; try 'try'."),
     ("moreover", "Formal transition; try 'also' or split."),
     ("furthermore", "Formal transition; try 'also' or split."),
@@ -2363,7 +2341,7 @@ pub fn mark_filler(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestio
                 out.push(Suggestion {
                     range: abs,
                     replacement: String::new(),
-                    reason: format!("Filler / hedge: \"{}\"", &p.text[r]),
+                    reason: String::new(),
                 });
             }
         }
@@ -2386,7 +2364,7 @@ pub fn mark_long(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion>
                 out.push(Suggestion {
                     range: p.start + r.start..p.start + r.end,
                     replacement: s.to_string(),
-                    reason: format!("Long sentence ({words} words); consider splitting."),
+                    reason: String::new(),
                 });
             }
         }
@@ -2405,16 +2383,26 @@ pub fn mark_convoluted(text: &str, selection: Option<Range<usize>>) -> Vec<Sugge
             let commas = s.chars().filter(|&c| c == ',').count();
             let semis = s.chars().filter(|&c| c == ';').count();
             let parens = s.chars().filter(|&c| c == '(').count();
-            let has_jargon = CONVOLUTED_PHRASES
+            let jargon = CONVOLUTED_PHRASES
                 .iter()
-                .any(|ph| !find_word_phrase(s, ph).is_empty());
-            if has_jargon || commas >= 3 || semis >= 1 || parens >= 1 {
-                out.push(Suggestion {
-                    range: p.start + r.start..p.start + r.end,
-                    replacement: s.to_string(),
-                    reason: "Convoluted phrasing; untangle into direct clauses.".into(),
-                });
-            }
+                .copied()
+                .find(|ph| !find_word_phrase(s, ph).is_empty());
+            let reason = if let Some(ph) = jargon {
+                format!("Wordy phrase \"{ph}\"; rewrite directly.")
+            } else if parens >= 1 {
+                "Parenthetical aside interrupts the main clause.".into()
+            } else if semis >= 1 {
+                "Semicolon chains two thoughts; split into separate sentences.".into()
+            } else if commas >= 3 {
+                format!("{commas} commas nest multiple clauses; split or flatten.")
+            } else {
+                continue;
+            };
+            out.push(Suggestion {
+                range: p.start + r.start..p.start + r.end,
+                replacement: s.to_string(),
+                reason,
+            });
         }
     }
     out
@@ -2423,42 +2411,38 @@ pub fn mark_convoluted(text: &str, selection: Option<Range<usize>>) -> Vec<Sugge
 /// Marks weak, hedged, or repetitive sentences.
 pub fn mark_weak(text: &str, selection: Option<Range<usize>>) -> Vec<Suggestion> {
     let scope = lab_scope(text, selection);
-    let paras = offered(text, scope.as_ref());
     let mut out = Vec::new();
     let mut prev_words: HashSet<String> = HashSet::new();
-    for p in paras {
+    for p in offered(text, scope.as_ref()) {
         for r in sentences(p.text) {
             let s = &p.text[r.clone()];
             let lower = s.to_ascii_lowercase();
             let words: Vec<String> = bare_words(s).into_iter().filter(|w| w.len() > 3).collect();
-            let filler_hits = FILLER_PHRASES
+            let overlap = words.iter().filter(|w| prev_words.contains(*w)).count();
+            let repetitive = words.len() >= 4 && overlap * 2 >= words.len();
+            let opener = ["there is ", "there are ", "it is important", "this is "]
+                .into_iter()
+                .find(|p| lower.starts_with(p))
+                .map(|p| s.get(..p.trim_end().len()).unwrap_or(p.trim_end()));
+            let mut fillers = FILLER_PHRASES
                 .iter()
-                .filter(|ph| !find_word_phrase(s, ph).is_empty())
-                .count();
-            let generic_lead = lower.starts_with("there is ")
-                || lower.starts_with("there are ")
-                || lower.starts_with("it is important")
-                || lower.starts_with("this is ");
-            let overlap = if words.is_empty() || prev_words.is_empty() {
-                0
+                .copied()
+                .filter(|ph| !find_word_phrase(s, ph).is_empty());
+            let reason = if repetitive {
+                format!("Repeats {overlap} key words from the previous sentence.")
+            } else if let Some(lead) = opener {
+                format!("Opens with \"{lead}\"; lead with the real subject.")
+            } else if let (Some(a), Some(b)) = (fillers.next(), fillers.next()) {
+                format!("Stacked hedges (\"{a}\", \"{b}\") soften the claim.")
             } else {
-                words.iter().filter(|w| prev_words.contains(*w)).count()
+                prev_words = words.into_iter().collect();
+                continue;
             };
-            let repetitive = !words.is_empty() && overlap * 2 >= words.len() && words.len() >= 4;
-            if filler_hits >= 2 || generic_lead || repetitive {
-                let reason = if repetitive {
-                    "Repeats earlier sentence; consider cutting."
-                } else if generic_lead {
-                    "Weak opener; lead with the real subject."
-                } else {
-                    "Hedged sentence; tighten or cut."
-                };
-                out.push(Suggestion {
-                    range: p.start + r.start..p.start + r.end,
-                    replacement: s.to_string(),
-                    reason: reason.into(),
-                });
-            }
+            out.push(Suggestion {
+                range: p.start + r.start..p.start + r.end,
+                replacement: s.to_string(),
+                reason,
+            });
             prev_words = words.into_iter().collect();
         }
     }
@@ -2796,7 +2780,7 @@ mod tests {
         let list = scoped_suggestions(&doc, "typos", sel.clone());
         assert_eq!(quotes(&doc, &list), ["teh"]);
         assert_eq!(list[0].replacement, "the");
-        assert_eq!(list[0].reason, "Misspelled.");
+        assert!(list[0].reason.is_empty());
         let after = applied(&doc, &list);
         assert_eq!(
             after,
@@ -3198,20 +3182,27 @@ mod tests {
         let fillers = suggestions(doc, "filler");
         assert!(fillers.iter().any(|s| &doc[s.range.clone()] == "really"));
         assert!(fillers.iter().any(|s| &doc[s.range.clone()] == "kind of"));
+        assert!(fillers.iter().all(|s| s.reason.is_empty()));
 
         let longs = suggestions(doc, "long");
         assert_eq!(longs.len(), 1);
         assert!(doc[longs[0].range.clone()].contains("loses the thread"));
+        assert!(longs[0].reason.is_empty());
 
         let conv = suggestions(doc, "convoluted");
         assert!(!conv.is_empty());
+        assert!(conv.iter().any(|s| s.reason.contains("in terms of")));
 
         let weak = suggestions(doc, "weak");
         assert!(!weak.is_empty());
         assert!(doc[weak[0].range.clone()].starts_with("There is"));
+        assert!(weak[0].reason.contains("There is"));
 
         let tone = suggestions(doc, "tone");
         let tone_words: Vec<&str> = tone.iter().map(|s| &doc[s.range.clone()]).collect();
         assert_eq!(tone_words, vec!["utilize", "synergy"]);
+
+        let trims = suggestions(doc, "trim");
+        assert!(trims.iter().all(|s| s.reason.is_empty()));
     }
 }

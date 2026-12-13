@@ -117,6 +117,7 @@ pub(super) struct LaunchOptions {
     pub scan_reveal: Option<f32>,
     pub scan_style: Option<prefs::ScanStyle>,
     pub lab_walk: bool,
+    pub lab_hover: Option<usize>,
     pub no_caret: bool,
     pub sample_reviews: bool,
     pub sound_on: bool,
@@ -158,6 +159,7 @@ impl Default for LaunchOptions {
             scan_reveal: None,
             scan_style: None,
             lab_walk: false,
+            lab_hover: None,
             no_caret: false,
             sample_reviews: false,
             sound_on: false,
@@ -284,6 +286,14 @@ pub(super) fn parse_args() -> LaunchOptions {
                 opts.scan_style = Some(style);
             }
             "--walk" => opts.lab_walk = true,
+            "--lab-hover" => {
+                let raw = next_arg(&mut args, "--lab-hover");
+                let Ok(idx) = raw.parse::<usize>() else {
+                    eprintln!("Invalid --lab-hover index: {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.lab_hover = Some(idx);
+            }
             "--no-caret" => opts.no_caret = true,
             "--sample-reviews" => opts.sample_reviews = true,
             "--sound" => opts.sound_on = true,
