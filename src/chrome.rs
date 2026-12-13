@@ -253,6 +253,56 @@ impl ThemePalette {
         hsla_hex(self.bg)
     }
 
+    /// Background color with WCAG-contrast-preserving translucency matching
+    /// `web/src/theme.ts:groundAt`. When `translucent` is false, returns the
+    /// opaque ground color; when true, `strength` in `0.0..=100.0` interpolates
+    /// from solid (`1.0`) down to the thinnest readable alpha (`>= 0.5`).
+    pub fn bg_hsla_translucent(&self, translucent: bool, strength: f32) -> Hsla {
+        if !translucent {
+            return self.bg_hsla();
+        }
+        hsla_hex_alpha(self.bg, self.translucent_ground_alpha(strength))
+    }
+
+    /// How solid the ground of a translucent window stays (`0.5..=1.0`) at
+    /// `strength` in `0.0..=100.0`, keeping text at >= 4.5:1 WCAG contrast
+    /// even over white (dark theme) or black (light theme).
+    pub fn translucent_ground_alpha(&self, strength: f32) -> f32 {
+        const READABLE: f32 = 4.5;
+        const LEAST_GROUND: f32 = 0.5;
+
+        let behind = if self.dark {
+            [255.0_f32, 255.0, 255.0]
+        } else {
+            [0.0_f32, 0.0, 0.0]
+        };
+        let bg = rgb_channels(self.bg);
+        let text = rgb_channels(self.text);
+        let target = READABLE.min(wcag_contrast(text, bg));
+        let readable = |alpha: f32| wcag_contrast(text, mix_rgb(behind, bg, alpha)) >= target;
+
+        let mut thin = LEAST_GROUND;
+        if !readable(thin) {
+            let mut solid = 1.0_f32;
+            for _ in 0..24 {
+                let middle = (thin + solid) * 0.5;
+                if readable(middle) {
+                    solid = middle;
+                } else {
+                    thin = middle;
+                }
+            }
+            thin = solid;
+        }
+
+        let share = if strength.is_finite() {
+            strength.clamp(0.0, 100.0) / 100.0
+        } else {
+            0.0
+        };
+        ((1.0 - (1.0 - thin) * share) * 1000.0).round() / 1000.0
+    }
+
     pub fn text_hsla(&self) -> Hsla {
         hsla_hex(self.text)
     }
@@ -261,8 +311,33 @@ impl ThemePalette {
         hsla_hex(self.accent)
     }
 
+    pub fn panel_hsla(&self) -> Hsla {
+        hsla_hex(self.panel)
+    }
+
+    /// `--panel-glass`: `rgba(var(--panel-rgb), 0.84)`.
+    pub fn panel_glass_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.panel, 0.84)
+    }
+
+    pub fn popover_hsla(&self) -> Hsla {
+        hsla_hex(self.popover)
+    }
+
+    pub fn popover_edge_hsla(&self) -> Hsla {
+        hsla_hex(self.popover_edge)
+    }
+
+    pub fn edge_hsla(&self) -> Hsla {
+        hsla_hex(self.edge)
+    }
+
     pub fn dim_icon_hsla(&self) -> Hsla {
         hsla_hex(self.dim_icon)
+    }
+
+    pub fn dim_text_hsla(&self) -> Hsla {
+        hsla_hex(self.dim_text)
     }
 
     pub fn lit_icon_hsla(&self) -> Hsla {
@@ -277,6 +352,14 @@ impl ThemePalette {
         hsla_hex(self.faint_lit)
     }
 
+    pub fn tip_hsla(&self) -> Hsla {
+        hsla_hex(self.tip)
+    }
+
+    pub fn lab_hsla(&self) -> Hsla {
+        hsla_hex(self.lab)
+    }
+
     pub fn lab_label_hsla(&self) -> Hsla {
         hsla_hex(self.lab_label)
     }
@@ -289,6 +372,45 @@ impl ThemePalette {
         hsla_hex(self.review)
     }
 
+    pub fn review_ins_hsla(&self) -> Hsla {
+        hsla_hex(self.review_ins)
+    }
+
+    /// `--row-lit`: `rgba(var(--text-rgb), 0.09)`.
+    pub fn row_lit_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.text, 0.09)
+    }
+
+    /// `--card-surface`: `rgba(var(--text-rgb), 0.035)`.
+    pub fn card_surface_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.text, 0.035)
+    }
+
+    /// `--card-divider`: `rgba(var(--text-rgb), 0.08)`.
+    pub fn card_divider_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.text, 0.08)
+    }
+
+    /// `--keycap-bg`: `rgba(var(--text-rgb), 0.06)`.
+    pub fn keycap_bg_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.text, 0.06)
+    }
+
+    /// `--keycap-edge`: `rgba(var(--text-rgb), 0.15)`.
+    pub fn keycap_edge_hsla(&self) -> Hsla {
+        hsla_hex_alpha(self.text, 0.15)
+    }
+
+    /// `--shadow-deep`: `rgba(0,0,0,0.45)` on dark themes, `0.16` on light.
+    pub fn shadow_deep_hsla(&self) -> Hsla {
+        hsla_hex_alpha(0x000000, if self.dark { 0.45 } else { 0.16 })
+    }
+
+    /// `--shadow`: `rgba(0,0,0,0.40)` on dark themes, `0.13` on light.
+    pub fn shadow_hsla(&self) -> Hsla {
+        hsla_hex_alpha(0x000000, if self.dark { 0.40 } else { 0.13 })
+    }
+
     /// `--heading-color`: `color-mix(in srgb, var(--text) 82%, var(--accent) 18%)`.
     pub fn heading_hsla(&self) -> Hsla {
         hsla_hex(mix_hex(self.text, self.accent, 0.18))
@@ -298,6 +420,42 @@ impl ThemePalette {
     pub fn selection_hsla(&self) -> Hsla {
         hsla_hex_alpha(self.accent, 0.28)
     }
+}
+
+fn rgb_channels(hex: u32) -> [f32; 3] {
+    [
+        ((hex >> 16) & 0xff) as f32,
+        ((hex >> 8) & 0xff) as f32,
+        (hex & 0xff) as f32,
+    ]
+}
+
+fn mix_rgb(under: [f32; 3], over: [f32; 3], amount: f32) -> [f32; 3] {
+    [
+        under[0] + (over[0] - under[0]) * amount,
+        under[1] + (over[1] - under[1]) * amount,
+        under[2] + (over[2] - under[2]) * amount,
+    ]
+}
+
+fn wcag_luminance(rgb: [f32; 3]) -> f32 {
+    let lin = |part: f32| {
+        let share = (part / 255.0).clamp(0.0, 1.0);
+        if share <= 0.03928 {
+            share / 12.92
+        } else {
+            ((share + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+}
+
+fn wcag_contrast(one: [f32; 3], other: [f32; 3]) -> f32 {
+    let first = wcag_luminance(one);
+    let second = wcag_luminance(other);
+    let light = first.max(second);
+    let dark = first.min(second);
+    (light + 0.05) / (dark + 0.05)
 }
 
 /// Linearly mixes two 24-bit sRGB colors matching `web/src/theme.ts:mix` + `Math.round`.
@@ -600,8 +758,7 @@ fn lab_button(label_color: Hsla, dash_color: Hsla) -> Div {
                 .items_center()
                 .justify_center()
                 .gap(px(1.74))
-                .pl(px(1.74))
-                .pt(px(1.0))
+                .pt(px(0.5))
                 .font_family(MONO_FONT)
                 .text_size(px(10.0))
                 .line_height(px(12.0))
@@ -996,5 +1153,19 @@ mod tests {
         let _dark_edit: Div = toolbar(true, false, 175);
         let _light_read: Div = toolbar(false, true, 43);
         let _light_edit: Div = toolbar(false, false, 43);
+    }
+
+    #[test]
+    fn translucent_ground_alpha_preserves_readability() {
+        let dark = theme(true);
+        let light = theme(false);
+        assert_eq!(dark.translucent_ground_alpha(0.0), 1.0);
+        assert_eq!(light.translucent_ground_alpha(0.0), 1.0);
+        let d50 = dark.translucent_ground_alpha(50.0);
+        let d100 = dark.translucent_ground_alpha(100.0);
+        assert!(d50 > d100 && d100 >= 0.5 && d50 < 1.0);
+        assert_eq!(dark.bg_hsla_translucent(false, 50.0).a, 1.0);
+        assert!(dark.bg_hsla_translucent(true, 50.0).a < 1.0);
+        assert_eq!(dark.translucent_ground_alpha(f32::NAN), 1.0);
     }
 }
