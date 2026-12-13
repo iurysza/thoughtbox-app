@@ -16,8 +16,9 @@ USAGE
 
 COMMANDS
   build [--release]        Build every binary (thoughtbox, writeon, writeon-host)
-  check [--only fmt|arch|dead-code|clippy] [--strict]
-                           Static checks: rustfmt, arch boundaries, dead_code ratchet, clippy
+  check [--only fmt|arch|dead-code|quiet-md|clippy] [--strict]
+                           Static checks: rustfmt, arch boundaries, dead_code ratchet,
+                           refs/quiet-md == base + patches/quiet-md, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
   test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
@@ -223,7 +224,7 @@ run_test_target() {
 
 run_check() {
   local only=${1:-} strict=${2:-0}
-  case "$only" in ""|fmt|arch|dead-code|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|clippy)" ;; esac
+  case "$only" in ""|fmt|arch|dead-code|quiet-md|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|quiet-md|clippy)" ;; esac
   if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -p thoughtbox -p editor -- --check; fi
   if [ -z "$only" ] || [ "$only" = arch ]; then
     if [ "$strict" = 1 ]; then
@@ -238,6 +239,11 @@ run_check() {
     else
       step dead-code python3 "$ROOT/scripts/check_arch.py" --dead-code-only
     fi
+  fi
+  if [ -z "$only" ] || [ "$only" = quiet-md ]; then
+    # The vendored GPUI/Metal edits live only in patches/quiet-md; refs/quiet-md must match them.
+    step quiet-md-patches python3 "$ROOT/scripts/check_quiet_md_patches.py"
+    step quiet-md-selftest python3 "$ROOT/scripts/test_check_quiet_md_patches.py"
   fi
   if [ -z "$only" ] || [ "$only" = clippy ]; then
     # Lint both the default build and the test-support build, so feature-gated code and
@@ -387,6 +393,7 @@ cmd_doctor() {
   check_item "perl (step timing)" perl -e 1
   check_item "Cargo.toml" test -f "$ROOT/Cargo.toml"
   check_item "refs/quiet-md (GPUI source)" test -d "$ROOT/refs/quiet-md/vendor/zed/crates/gpui"
+  check_item "refs/quiet-md matches patches/quiet-md" python3 "$ROOT/scripts/check_quiet_md_patches.py"
   check_item "crates/editor" test -f "$ROOT/crates/editor/Cargo.toml"
   local stale=0 bin
   for bin in thoughtbox writeon writeon-host; do

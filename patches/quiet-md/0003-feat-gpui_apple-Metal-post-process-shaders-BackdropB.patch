@@ -1,0 +1,2186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iury souza <iurysza@gmail.com>
+Date: Mon, 14 Dec 2026 00:14:55 +0100
+Subject: [PATCH 3/3] feat(gpui_apple): Metal post-process shaders
+ (BackdropBlur, ScanShader, VerticalFade, ThemeTransition)
+
+---
+ vendor/zed/crates/gpui/src/platform.rs        |  10 +
+ vendor/zed/crates/gpui/src/scene.rs           | 235 +++++
+ vendor/zed/crates/gpui/src/window.rs          | 171 ++++
+ vendor/zed/crates/gpui_apple/build.rs         |  10 +
+ .../crates/gpui_apple/src/metal_renderer.rs   | 820 +++++++++++++++++-
+ .../zed/crates/gpui_apple/src/shaders.metal   | 543 +++++++++++-
+ vendor/zed/crates/gpui_macos/src/window.rs    |  16 +
+ .../zed/crates/gpui_wgpu/src/wgpu_renderer.rs |  10 +-
+ .../gpui_windows/src/directx_renderer.rs      |   4 +
+ 9 files changed, 1787 insertions(+), 32 deletions(-)
+
+diff --git a/vendor/zed/crates/gpui/src/platform.rs b/vendor/zed/crates/gpui/src/platform.rs
+index 18c0da2b6dfdd9d062b07872ec1184467d3e4ed2..6577124482014e0c9c7fe06bf7e7841176a4795d 100644
+--- a/vendor/zed/crates/gpui/src/platform.rs
++++ b/vendor/zed/crates/gpui/src/platform.rs
+@@ -1535,6 +1535,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
++
++    /// Captures the given scene into a private GPU snapshot texture for the
++    /// next [`ThemeTransition`] post-process pass. Returns `true` when the
++    /// backend supports native snapshot capture and succeeded.
++    fn capture_theme_snapshot(&self, _scene: &Scene) -> bool {
++        false
++    }
++
++    /// Releases any GPU snapshot texture retained for [`ThemeTransition`].
++    fn release_theme_snapshot(&self) {}
+ }
+ 
+ /// A renderer for headless windows that can produce real rendered output.
+diff --git a/vendor/zed/crates/gpui/src/scene.rs b/vendor/zed/crates/gpui/src/scene.rs
+index 71d3bc06a4b48f56d51797f8035f7ea866ce3556..b0b04847b4954d54215cfe03be3881d44d81a81a 100644
+--- a/vendor/zed/crates/gpui/src/scene.rs
++++ b/vendor/zed/crates/gpui/src/scene.rs
+@@ -60,6 +60,10 @@ pub struct Scene {
+     pub subpixel_sprites: Vec<SubpixelSprite>,
+     pub polychrome_sprites: Vec<PolychromeSprite>,
+     pub surfaces: Vec<PaintSurface>,
++    pub backdrop_blurs: Vec<BackdropBlur>,
++    pub scan_shaders: Vec<ScanShader>,
++    pub vertical_fades: Vec<VerticalFade>,
++    pub theme_transitions: Vec<ThemeTransition>,
+     animations: Vec<SpriteAnimation>,
+ }
+ 
+@@ -78,6 +82,10 @@ impl Scene {
+         self.subpixel_sprites.clear();
+         self.polychrome_sprites.clear();
+         self.surfaces.clear();
++        self.backdrop_blurs.clear();
++        self.scan_shaders.clear();
++        self.vertical_fades.clear();
++        self.theme_transitions.clear();
+         self.animations.clear();
+     }
+ 
+@@ -221,6 +229,16 @@ impl Scene {
+                 surface.order = order;
+                 self.surfaces.push(surface);
+             }
++            Primitive::BackdropBlur(blur) => {
++                self.backdrop_blurs.push(BackdropBlur { order, ..blur })
++            }
++            Primitive::ScanShader(scan) => self.scan_shaders.push(ScanShader { order, ..scan }),
++            Primitive::VerticalFade(fade) => {
++                self.vertical_fades.push(VerticalFade { order, ..fade })
++            }
++            Primitive::ThemeTransition(tr) => {
++                self.theme_transitions.push(ThemeTransition { order, ..tr })
++            }
+         }
+     }
+ 
+@@ -261,6 +279,10 @@ impl Scene {
+             (sprite.order, sprite.tile.texture_id.index)
+         });
+         self.surfaces.sort_by_key(|surface| surface.order);
++        sort_in_place(&mut self.backdrop_blurs, keys, |blur| (blur.order, 0));
++        sort_in_place(&mut self.scan_shaders, keys, |scan| (scan.order, 0));
++        sort_in_place(&mut self.vertical_fades, keys, |fade| (fade.order, 0));
++        sort_in_place(&mut self.theme_transitions, keys, |tr| (tr.order, 0));
+ 
+         // Sorting moved the sprites, so animations learn where theirs ended up.
+         if !self.animations.is_empty() {
+@@ -297,6 +319,14 @@ impl Scene {
+             polychrome_sprites_iter: self.polychrome_sprites.iter().peekable(),
+             surfaces_start: 0,
+             surfaces_iter: self.surfaces.iter().peekable(),
++            backdrop_blurs_start: 0,
++            backdrop_blurs_iter: self.backdrop_blurs.iter().peekable(),
++            scan_shaders_start: 0,
++            scan_shaders_iter: self.scan_shaders.iter().peekable(),
++            vertical_fades_start: 0,
++            vertical_fades_iter: self.vertical_fades.iter().peekable(),
++            theme_transitions_start: 0,
++            theme_transitions_iter: self.theme_transitions.iter().peekable(),
+         }
+     }
+ }
+@@ -370,6 +400,10 @@ pub(crate) enum PrimitiveKind {
+     SubpixelSprite,
+     PolychromeSprite,
+     Surface,
++    BackdropBlur,
++    ScanShader,
++    VerticalFade,
++    ThemeTransition,
+ }
+ 
+ impl PrimitiveKind {
+@@ -384,6 +418,10 @@ impl PrimitiveKind {
+             Self::MonochromeSprite => Self::Underline,
+             Self::SubpixelSprite => Self::MonochromeSprite,
+             Self::PolychromeSprite => Self::SubpixelSprite,
++            Self::BackdropBlur => Self::Surface,
++            Self::ScanShader => Self::BackdropBlur,
++            Self::VerticalFade => Self::ScanShader,
++            Self::ThemeTransition => Self::VerticalFade,
+             kind => kind,
+         }
+     }
+@@ -406,6 +444,10 @@ pub enum Primitive {
+     SubpixelSprite(SubpixelSprite),
+     PolychromeSprite(PolychromeSprite),
+     Surface(PaintSurface),
++    BackdropBlur(BackdropBlur),
++    ScanShader(ScanShader),
++    VerticalFade(VerticalFade),
++    ThemeTransition(ThemeTransition),
+ }
+ 
+ #[expect(missing_docs)]
+@@ -420,6 +462,10 @@ impl Primitive {
+             Primitive::SubpixelSprite(_) => PrimitiveKind::SubpixelSprite,
+             Primitive::PolychromeSprite(_) => PrimitiveKind::PolychromeSprite,
+             Primitive::Surface(_) => PrimitiveKind::Surface,
++            Primitive::BackdropBlur(_) => PrimitiveKind::BackdropBlur,
++            Primitive::ScanShader(_) => PrimitiveKind::ScanShader,
++            Primitive::VerticalFade(_) => PrimitiveKind::VerticalFade,
++            Primitive::ThemeTransition(_) => PrimitiveKind::ThemeTransition,
+         }
+     }
+ 
+@@ -433,6 +479,10 @@ impl Primitive {
+             Primitive::SubpixelSprite(sprite) => &sprite.bounds,
+             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
+             Primitive::Surface(surface) => &surface.bounds,
++            Primitive::BackdropBlur(blur) => &blur.bounds,
++            Primitive::ScanShader(scan) => &scan.bounds,
++            Primitive::VerticalFade(fade) => &fade.bounds,
++            Primitive::ThemeTransition(tr) => &tr.bounds,
+         }
+     }
+ 
+@@ -460,6 +510,10 @@ impl Primitive {
+             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
+             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
+             Primitive::Surface(surface) => &surface.content_mask,
++            Primitive::BackdropBlur(blur) => &blur.content_mask,
++            Primitive::ScanShader(scan) => &scan.content_mask,
++            Primitive::VerticalFade(fade) => &fade.content_mask,
++            Primitive::ThemeTransition(tr) => &tr.content_mask,
+         }
+     }
+ }
+@@ -488,6 +542,14 @@ struct BatchIterator<'a> {
+     polychrome_sprites_iter: Peekable<slice::Iter<'a, PolychromeSprite>>,
+     surfaces_start: usize,
+     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
++    backdrop_blurs_start: usize,
++    backdrop_blurs_iter: Peekable<slice::Iter<'a, BackdropBlur>>,
++    scan_shaders_start: usize,
++    scan_shaders_iter: Peekable<slice::Iter<'a, ScanShader>>,
++    vertical_fades_start: usize,
++    vertical_fades_iter: Peekable<slice::Iter<'a, VerticalFade>>,
++    theme_transitions_start: usize,
++    theme_transitions_iter: Peekable<slice::Iter<'a, ThemeTransition>>,
+ }
+ 
+ impl<'a> Iterator for BatchIterator<'a> {
+@@ -524,6 +586,22 @@ impl<'a> Iterator for BatchIterator<'a> {
+                 self.surfaces_iter.peek().map(|s| s.order),
+                 PrimitiveKind::Surface,
+             ),
++            (
++                self.backdrop_blurs_iter.peek().map(|b| b.order),
++                PrimitiveKind::BackdropBlur,
++            ),
++            (
++                self.scan_shaders_iter.peek().map(|s| s.order),
++                PrimitiveKind::ScanShader,
++            ),
++            (
++                self.vertical_fades_iter.peek().map(|f| f.order),
++                PrimitiveKind::VerticalFade,
++            ),
++            (
++                self.theme_transitions_iter.peek().map(|t| t.order),
++                PrimitiveKind::ThemeTransition,
++            ),
+         ];
+         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
+ 
+@@ -669,6 +747,62 @@ impl<'a> Iterator for BatchIterator<'a> {
+                 self.surfaces_start = surfaces_end;
+                 Some(PrimitiveBatch::Surfaces(surfaces_start..surfaces_end))
+             }
++            PrimitiveKind::BackdropBlur => {
++                let start = self.backdrop_blurs_start;
++                let mut end = start + 1;
++                self.backdrop_blurs_iter.next();
++                while self
++                    .backdrop_blurs_iter
++                    .next_if(|blur| (blur.order, batch_kind) < max_order_and_kind)
++                    .is_some()
++                {
++                    end += 1;
++                }
++                self.backdrop_blurs_start = end;
++                Some(PrimitiveBatch::BackdropBlurs(start..end))
++            }
++            PrimitiveKind::ScanShader => {
++                let start = self.scan_shaders_start;
++                let mut end = start + 1;
++                self.scan_shaders_iter.next();
++                while self
++                    .scan_shaders_iter
++                    .next_if(|scan| (scan.order, batch_kind) < max_order_and_kind)
++                    .is_some()
++                {
++                    end += 1;
++                }
++                self.scan_shaders_start = end;
++                Some(PrimitiveBatch::ScanShaders(start..end))
++            }
++            PrimitiveKind::VerticalFade => {
++                let start = self.vertical_fades_start;
++                let mut end = start + 1;
++                self.vertical_fades_iter.next();
++                while self
++                    .vertical_fades_iter
++                    .next_if(|fade| (fade.order, batch_kind) < max_order_and_kind)
++                    .is_some()
++                {
++                    end += 1;
++                }
++                self.vertical_fades_start = end;
++                Some(PrimitiveBatch::VerticalFades(start..end))
++            }
++            PrimitiveKind::ThemeTransition => {
++                let start = self.theme_transitions_start;
++                let mut end = start + 1;
++                self.theme_transitions_iter.next();
++                while self
++                    .theme_transitions_iter
++                    .next_if(|tr| (tr.order, batch_kind) < max_order_and_kind)
++                    .is_some()
++                {
++                    end += 1;
++                }
++                self.theme_transitions_start = end;
++                Some(PrimitiveBatch::ThemeTransitions(start..end))
++            }
+         }
+     }
+ }
+@@ -701,6 +835,10 @@ pub enum PrimitiveBatch {
+         range: Range<usize>,
+     },
+     Surfaces(Range<usize>),
++    BackdropBlurs(Range<usize>),
++    ScanShaders(Range<usize>),
++    VerticalFades(Range<usize>),
++    ThemeTransitions(Range<usize>),
+ }
+ 
+ impl PrimitiveBatch {
+@@ -733,6 +871,10 @@ impl PrimitiveBatch {
+                 )
+             }
+             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
++            Self::BackdropBlurs(range) => format!("backdrop blurs ({})", range.len()),
++            Self::ScanShaders(range) => format!("scan shaders ({})", range.len()),
++            Self::VerticalFades(range) => format!("vertical fades ({})", range.len()),
++            Self::ThemeTransitions(range) => format!("theme transitions ({})", range.len()),
+         }
+     }
+ }
+@@ -1057,6 +1199,99 @@ impl From<PaintSurface> for Primitive {
+     }
+ }
+ 
++#[derive(Debug, Copy, Clone)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct BackdropBlur {
++    pub order: DrawOrder,
++    pub blur_radius: ScaledPixels,
++    pub saturation: f32,
++    pub pad: u32,
++    pub bounds: Bounds<ScaledPixels>,
++    pub corner_radii: Corners<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++    pub tint: Hsla,
++}
++
++impl From<BackdropBlur> for Primitive {
++    fn from(blur: BackdropBlur) -> Self {
++        Primitive::BackdropBlur(blur)
++    }
++}
++
++#[derive(Debug, Copy, Clone)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct ScanShader {
++    pub order: DrawOrder,
++    pub style: u32,
++    pub is_light: PaddedBool32,
++    pub is_translucent: PaddedBool32,
++    pub bounds: Bounds<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++    pub beam_y: ScaledPixels,
++    pub strip_half: ScaledPixels,
++    pub time: f32,
++    pub strength: f32,
++    pub scale_factor: f32,
++    pub lab_rgb: [f32; 3],
++    pub accent_rgb: [f32; 3],
++    pub alpha: f32,
++    pub dir: f32,
++    pub vel_norm: f32,
++    pub bloom_boost: f32,
++    pub text_left: ScaledPixels,
++    pub text_right: ScaledPixels,
++    pub pad: [u32; 3],
++}
++
++impl From<ScanShader> for Primitive {
++    fn from(scan: ScanShader) -> Self {
++        Primitive::ScanShader(scan)
++    }
++}
++
++#[derive(Debug, Copy, Clone)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct VerticalFade {
++    pub order: DrawOrder,
++    pub top_solid: ScaledPixels,
++    pub top_end: ScaledPixels,
++    pub bottom_solid: ScaledPixels,
++    pub bottom_end: ScaledPixels,
++    pub pad: [u32; 3],
++    pub bounds: Bounds<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++    pub background: Hsla,
++}
++
++impl From<VerticalFade> for Primitive {
++    fn from(fade: VerticalFade) -> Self {
++        Primitive::VerticalFade(fade)
++    }
++}
++
++#[derive(Debug, Copy, Clone)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct ThemeTransition {
++    pub order: DrawOrder,
++    pub progress: f32,
++    pub origin_x: f32,
++    pub origin_y: f32,
++    pub accent_rgb: [f32; 3],
++    pub dark_to_light: f32,
++    pub bounds: Bounds<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++}
++
++impl From<ThemeTransition> for Primitive {
++    fn from(tr: ThemeTransition) -> Self {
++        Primitive::ThemeTransition(tr)
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+diff --git a/vendor/zed/crates/gpui/src/window.rs b/vendor/zed/crates/gpui/src/window.rs
+index 6978afe03c10961bff7eeaa039d9f767e0725aa9..a12090ef69be8febe579d142f15cd4586f8ecdeb 100644
+--- a/vendor/zed/crates/gpui/src/window.rs
++++ b/vendor/zed/crates/gpui/src/window.rs
+@@ -5752,6 +5752,177 @@ impl Window {
+         });
+     }
+ 
++    /// Paint a frosted-glass backdrop blur into the scene for the next frame.
++    ///
++    /// Samples and blurs the already-rendered frame behind `bounds`, applies `saturation`
++    /// (`1.0` = unchanged), and composites `tint` over the result.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_backdrop_blur(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        blur_radius: Pixels,
++        saturation: f32,
++        tint: Hsla,
++    ) {
++        self.invalidator.debug_assert_paint();
++
++        let scale_factor = self.scale_factor();
++        let opacity = self.element_opacity();
++        let bounds = self.snap_bounds(bounds);
++        let content_mask = self.snapped_content_mask();
++        self.next_frame.scene.insert_primitive(crate::BackdropBlur {
++            order: 0,
++            blur_radius: blur_radius.scale(scale_factor),
++            saturation,
++            pad: 0,
++            bounds,
++            corner_radii: corner_radii.scale(scale_factor),
++            content_mask,
++            tint: tint.opacity(opacity),
++        });
++    }
++
++    /// Paint a native Lab scan optical refraction shader into the scene for the next frame.
++    ///
++    /// Samples the already-rendered frame behind `bounds` and applies the optical scan
++    /// effect (`style`: `0` = Beam, `1` = Liquid, `2` = Prism, `3` = Comet) centered at `beam_y`
++    /// with half-height `strip_half`. Intensity stays at 100% across `[text_left, text_right]`
++    /// and tapers softly only in the outer horizontal margins of `bounds`.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    #[allow(clippy::too_many_arguments)]
++    pub fn paint_scan_shader(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        text_left: Pixels,
++        text_right: Pixels,
++        beam_y: Pixels,
++        strip_half: Pixels,
++        time: f32,
++        style: u32,
++        strength: f32,
++        alpha: f32,
++        dir: f32,
++        vel_norm: f32,
++        bloom_boost: f32,
++        lab_rgb: [f32; 3],
++        accent_rgb: [f32; 3],
++        is_light: bool,
++        is_translucent: bool,
++    ) {
++        self.invalidator.debug_assert_paint();
++
++        let scale_factor = self.scale_factor();
++        let bounds = self.snap_bounds(bounds);
++        let content_mask = self.snapped_content_mask();
++        self.next_frame.scene.insert_primitive(crate::ScanShader {
++            order: 0,
++            style,
++            is_light: is_light.into(),
++            is_translucent: is_translucent.into(),
++            bounds,
++            content_mask,
++            beam_y: beam_y.scale(scale_factor),
++            strip_half: strip_half.scale(scale_factor),
++            time,
++            strength,
++            scale_factor,
++            lab_rgb,
++            accent_rgb,
++            alpha: alpha.clamp(0.0, 1.0),
++            dir,
++            vel_norm: vel_norm.clamp(0.0, 1.0),
++            bloom_boost: bloom_boost.clamp(0.0, 1.0),
++            text_left: text_left.scale(scale_factor),
++            text_right: text_right.scale(scale_factor),
++            pad: [0; 3],
++        });
++    }
++
++    /// Paint a top-and-bottom vertical edge fade that dissolves already-rendered content
++    /// smoothly into `background` (preserving exact premultiplied alpha for translucent windows).
++    ///
++    /// `top_solid`..`top_end` defines the top solid+gradient band measured downward from
++    /// `bounds.top()`, and `bottom_solid`..`bottom_end` defines the bottom solid+gradient band
++    /// measured upward from `bounds.bottom()`.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_vertical_fade(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        background: Hsla,
++        top_solid: Pixels,
++        top_end: Pixels,
++        bottom_solid: Pixels,
++        bottom_end: Pixels,
++    ) {
++        self.invalidator.debug_assert_paint();
++
++        let scale_factor = self.scale_factor();
++        let bounds = self.snap_bounds(bounds);
++        let content_mask = self.snapped_content_mask();
++        self.next_frame.scene.insert_primitive(crate::VerticalFade {
++            order: 0,
++            top_solid: top_solid.scale(scale_factor),
++            top_end: top_end.scale(scale_factor),
++            bottom_solid: bottom_solid.scale(scale_factor),
++            bottom_end: bottom_end.scale(scale_factor),
++            pad: [0; 3],
++            bounds,
++            content_mask,
++            background,
++        });
++    }
++
++    /// Captures the most recently rendered frame into a private GPU snapshot
++    /// texture so subsequent frames can blend from it via [`Self::paint_theme_transition`].
++    ///
++    /// Returns `true` if a non-empty previous frame was captured on the GPU.
++    pub fn capture_theme_snapshot(&self) -> bool {
++        if self.rendered_frame.scene.len() == 0 {
++            return false;
++        }
++        self.platform_window
++            .capture_theme_snapshot(&self.rendered_frame.scene)
++    }
++
++    /// Releases any private GPU snapshot texture retained for [`Self::paint_theme_transition`].
++    pub fn release_theme_snapshot(&self) {
++        self.platform_window.release_theme_snapshot();
++    }
++
++    /// Paints a native Radial Iris Bloom theme transition over `bounds`, blending
++    /// the previously captured GPU snapshot texture into the newly rendered frame.
++    ///
++    /// This method should only be called as part of the paint phase of element drawing.
++    pub fn paint_theme_transition(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        progress: f32,
++        origin_uv: [f32; 2],
++        accent_rgb: [f32; 3],
++        dark_to_light: f32,
++    ) {
++        self.invalidator.debug_assert_paint();
++
++        let bounds = self.snap_bounds(bounds);
++        let content_mask = self.snapped_content_mask();
++        self.next_frame
++            .scene
++            .insert_primitive(crate::ThemeTransition {
++                order: 0,
++                progress: progress.clamp(0.0, 1.0),
++                origin_x: origin_uv[0].clamp(0.0, 1.0),
++                origin_y: origin_uv[1].clamp(0.0, 1.0),
++                accent_rgb,
++                dark_to_light: dark_to_light.clamp(0.0, 1.0),
++                bounds,
++                content_mask,
++            });
++    }
++
+     /// Removes an image from the sprite atlas.
+     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
+         for frame_index in 0..data.frame_count() {
+diff --git a/vendor/zed/crates/gpui_apple/build.rs b/vendor/zed/crates/gpui_apple/build.rs
+index 47c0e41fb25f3064bd3f5cdd6567c0ec31f30eec..f06e4b7122462439ceb60bc2170729dc4494e9f9 100644
+--- a/vendor/zed/crates/gpui_apple/build.rs
++++ b/vendor/zed/crates/gpui_apple/build.rs
+@@ -63,6 +63,16 @@ mod apple_build {
+             "PolychromeSprite".into(),
+             "SurfaceInputIndex".into(),
+             "SurfaceBounds".into(),
++            "BackdropBlur".into(),
++            "BackdropBlurInputIndex".into(),
++            "BlurPassParams".into(),
++            "BlurPassInputIndex".into(),
++            "ScanShader".into(),
++            "ScanShaderInputIndex".into(),
++            "VerticalFade".into(),
++            "VerticalFadeInputIndex".into(),
++            "ThemeTransition".into(),
++            "ThemeTransitionInputIndex".into(),
+             "TransformationMatrix".into(),
+         ]);
+         config.no_includes = true;
+diff --git a/vendor/zed/crates/gpui_apple/src/metal_renderer.rs b/vendor/zed/crates/gpui_apple/src/metal_renderer.rs
+index 69de435fc3b53b5fe84cd50f118c82fd4c25007a..8e9c9a34360fd7349f1aa3f84b1d93aa73cd9130 100644
+--- a/vendor/zed/crates/gpui_apple/src/metal_renderer.rs
++++ b/vendor/zed/crates/gpui_apple/src/metal_renderer.rs
+@@ -136,9 +136,21 @@ pub struct MetalRenderer {
+     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    blur_downsample_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    blur_gaussian_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    backdrop_blurs_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    scan_shaders_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    vertical_fades_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    theme_transitions_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
++    depth_always_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    scratch_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    theme_snapshot_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    blur_half_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    blur_quarter_a_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    blur_quarter_b_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+     sprite_atlas: Arc<MetalAtlas>,
+     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
+@@ -196,10 +208,8 @@ impl MetalRenderer {
+         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos
+         layer.setOpaque(!transparent);
+         layer.setMaximumDrawableCount(3);
+-        // Allow texture reading for visual tests and UI automation screenshots
+-        // (captures without ScreenCaptureKit). Only debug builds pay the
+-        // presentation cost, even when `test-support` is compiled in.
+-        #[cfg(all(feature = "test-support", debug_assertions))]
++        // Allow blitting from drawable textures for post-process shaders (BackdropBlur,
++        // ScanShader) and visual test captures.
+         layer.setFramebufferOnly(false);
+         layer.setAllowsNextDrawableTimeout(false);
+         layer.setNeedsDisplayOnBoundsChange(true);
+@@ -352,9 +362,58 @@ impl MetalRenderer {
+             MTLPixelFormat::BGRA8Unorm,
+             true,
+         )?;
++        let blur_downsample_pipeline_state = build_post_process_pipeline_state(
++            &device,
++            &library,
++            "blur_downsample",
++            "fullscreen_quad_vertex",
++            "blur_downsample_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++        )?;
++        let blur_gaussian_pipeline_state = build_post_process_pipeline_state(
++            &device,
++            &library,
++            "blur_gaussian",
++            "fullscreen_quad_vertex",
++            "blur_gaussian_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++        )?;
++        let backdrop_blurs_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "backdrop_blurs",
++            "backdrop_blur_vertex",
++            "backdrop_blur_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            false,
++        )?;
++        let scan_shaders_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "scan_shaders",
++            "scan_shader_vertex",
++            "scan_shader_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            false,
++        )?;
++        let vertical_fades_pipeline_state =
++            build_vertical_fade_pipeline_state(&device, &library, MTLPixelFormat::BGRA8Unorm)?;
++        let theme_transitions_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "theme_transitions",
++            "theme_transition_vertex",
++            "theme_transition_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            false,
++        )?;
+ 
+-        let depth_write_state = build_depth_stencil_state(&device, true)?;
+-        let depth_test_state = build_depth_stencil_state(&device, false)?;
++        let depth_write_state =
++            build_depth_stencil_state(&device, MTLCompareFunction::Greater, true)?;
++        let depth_test_state =
++            build_depth_stencil_state(&device, MTLCompareFunction::Greater, false)?;
++        let depth_always_state =
++            build_depth_stencil_state(&device, MTLCompareFunction::Always, false)?;
+ 
+         let command_queue = device.newCommandQueue().context("creating command queue")?;
+         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
+@@ -393,9 +452,21 @@ impl MetalRenderer {
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+             surfaces_pipeline_state,
++            blur_downsample_pipeline_state,
++            blur_gaussian_pipeline_state,
++            backdrop_blurs_pipeline_state,
++            scan_shaders_pipeline_state,
++            vertical_fades_pipeline_state,
++            theme_transitions_pipeline_state,
+             depth_write_state,
+             depth_test_state,
++            depth_always_state,
+             depth_texture: None,
++            scratch_texture: None,
++            theme_snapshot_texture: None,
++            blur_half_texture: None,
++            blur_quarter_a_texture: None,
++            blur_quarter_b_texture: None,
+             instance_buffer_pool,
+             sprite_atlas,
+             core_video_texture_cache,
+@@ -617,6 +688,56 @@ impl MetalRenderer {
+         self.render_offscreen(scene, viewport_size)
+     }
+ 
++    /// Captures `scene` (the previously rendered frame) into a private GPU snapshot
++    /// texture for `ThemeTransition` post-process blending. Allocates a fresh texture
++    /// so rapid mid-transition retargets can safely sample the previous snapshot while
++    /// writing the composited mid-transition frame.
++    pub fn capture_theme_snapshot(&mut self, scene: &Scene) -> Result<bool> {
++        let Some(layer) = self.layer.clone() else {
++            return Ok(false);
++        };
++        let drawable_size = layer.drawableSize();
++        let viewport_size: Size<DevicePixels> = size(
++            (drawable_size.width.ceil() as i32).into(),
++            (drawable_size.height.ceil() as i32).into(),
++        );
++        self.capture_theme_snapshot_with_size(scene, viewport_size)
++    }
++
++    /// Captures `scene` into a private GPU snapshot texture of `viewport_size`.
++    pub fn capture_theme_snapshot_with_size(
++        &mut self,
++        scene: &Scene,
++        viewport_size: Size<DevicePixels>,
++    ) -> Result<bool> {
++        if viewport_size.width.0 <= 0 || viewport_size.height.0 <= 0 {
++            return Ok(false);
++        }
++        let descriptor = MTLTextureDescriptor::new();
++        // SAFETY: Dimensions are positive and match the active render target.
++        unsafe {
++            descriptor.setWidth(viewport_size.width.0 as usize);
++            descriptor.setHeight(viewport_size.height.0 as usize);
++        }
++        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++        descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++        descriptor.setStorageMode(MTLStorageMode::Private);
++        let snapshot_texture = self
++            .device
++            .newTextureWithDescriptor(&descriptor)
++            .context("allocating theme transition snapshot texture")?;
++
++        let command_buffer = self.render_frame(scene, &snapshot_texture, viewport_size)?;
++        command_buffer.commit();
++        self.theme_snapshot_texture = Some(snapshot_texture);
++        Ok(true)
++    }
++
++    /// Releases the private GPU snapshot texture retained for theme transitions.
++    pub fn release_theme_snapshot(&mut self) {
++        self.theme_snapshot_texture = None;
++    }
++
+     /// Renders a scene to an image without requiring a window or CAMetalLayer.
+     ///
+     /// This is the primary method for headless rendering. It creates an offscreen
+@@ -746,11 +867,21 @@ impl MetalRenderer {
+         let alpha = if self.opaque { 1. } else { 0. };
+         let depth_texture = self.depth_texture_matching(texture)?;
+ 
+-        let command_encoder = new_command_encoder_for_texture(
++        let has_post_process = !scene.backdrop_blurs.is_empty()
++            || !scene.scan_shaders.is_empty()
++            || !scene.theme_transitions.is_empty();
++        let depth_scale = if has_post_process {
++            0.0
++        } else {
++            quad_depth_scale(scene.quads.len())
++        };
++
++        let mut command_encoder = new_command_encoder_for_texture(
+             &command_buffer,
+             texture,
+             &depth_texture,
+             viewport_size,
++            MTLLoadAction::Clear,
+             MTLClearColor {
+                 red: 0.,
+                 green: 0.,
+@@ -758,31 +889,21 @@ impl MetalRenderer {
+                 alpha,
+             },
+         )?;
+-        let depth_scale = quad_depth_scale(scene.quads.len());
+-        // SAFETY: Metal copies both values, which match every vertex shader's
+-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+-        unsafe {
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&viewport_size).cast(),
+-                mem::size_of_val(&viewport_size),
+-                GlobalInputIndex::ViewportSize as usize,
+-            );
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&depth_scale).cast(),
+-                mem::size_of_val(&depth_scale),
+-                GlobalInputIndex::DepthScale as usize,
+-            );
+-        }
++        bind_global_uniforms(&command_encoder, viewport_size, depth_scale);
+ 
+-        self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
+-        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++        if has_post_process {
++            command_encoder.setDepthStencilState(Some(&self.depth_always_state));
++        } else {
++            self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
++            command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++        }
+ 
+         let mut quad_cursor: u32 = 0;
+         let mut path_tile_cursor = 0;
+         for batch in scene.batches() {
+             // Quad shaders assign each quad its own depth.
+             // In every other batch type, the depth is fixed to the position of the quad cursor.
+-            let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
++            let (znear, zfar) = if has_post_process || matches!(&batch, PrimitiveBatch::Quads(_)) {
+                 (0.0, 1.0)
+             } else {
+                 let depth = quad_depth(quad_cursor, depth_scale) as f64;
+@@ -846,6 +967,92 @@ impl MetalRenderer {
+                         return Err(error);
+                     }
+                 }
++                PrimitiveBatch::BackdropBlurs(range) => {
++                    command_encoder.endEncoding();
++                    let scratch = self.blit_to_scratch(&command_buffer, texture)?;
++                    let max_blur_radius = scene.backdrop_blurs[range.clone()]
++                        .iter()
++                        .map(|blur| blur.blur_radius.0)
++                        .fold(0.0_f32, f32::max);
++                    let blurred = if max_blur_radius > 0.5 {
++                        self.encode_separable_blur(&command_buffer, &scratch, max_blur_radius)?
++                    } else {
++                        scratch.clone()
++                    };
++                    command_encoder = new_command_encoder_for_texture(
++                        &command_buffer,
++                        texture,
++                        &depth_texture,
++                        viewport_size,
++                        MTLLoadAction::Load,
++                        MTLClearColor {
++                            red: 0.,
++                            green: 0.,
++                            blue: 0.,
++                            alpha,
++                        },
++                    )?;
++                    bind_global_uniforms(&command_encoder, viewport_size, depth_scale);
++                    command_encoder.setDepthStencilState(Some(&self.depth_always_state));
++                    self.draw_backdrop_blurs(
++                        range,
++                        instance_bindings,
++                        &blurred,
++                        &scratch,
++                        &command_encoder,
++                    );
++                }
++                PrimitiveBatch::ScanShaders(range) => {
++                    command_encoder.endEncoding();
++                    let scratch = self.blit_to_scratch(&command_buffer, texture)?;
++                    command_encoder = new_command_encoder_for_texture(
++                        &command_buffer,
++                        texture,
++                        &depth_texture,
++                        viewport_size,
++                        MTLLoadAction::Load,
++                        MTLClearColor {
++                            red: 0.,
++                            green: 0.,
++                            blue: 0.,
++                            alpha,
++                        },
++                    )?;
++                    bind_global_uniforms(&command_encoder, viewport_size, depth_scale);
++                    command_encoder.setDepthStencilState(Some(&self.depth_always_state));
++                    self.draw_scan_shaders(range, instance_bindings, &scratch, &command_encoder);
++                }
++                PrimitiveBatch::VerticalFades(range) => {
++                    self.draw_vertical_fades(range, instance_bindings, &command_encoder)
++                }
++                PrimitiveBatch::ThemeTransitions(range) => {
++                    if let Some(old_texture) = self.theme_snapshot_texture.clone() {
++                        command_encoder.endEncoding();
++                        let scratch = self.blit_to_scratch(&command_buffer, texture)?;
++                        command_encoder = new_command_encoder_for_texture(
++                            &command_buffer,
++                            texture,
++                            &depth_texture,
++                            viewport_size,
++                            MTLLoadAction::Load,
++                            MTLClearColor {
++                                red: 0.,
++                                green: 0.,
++                                blue: 0.,
++                                alpha,
++                            },
++                        )?;
++                        bind_global_uniforms(&command_encoder, viewport_size, depth_scale);
++                        command_encoder.setDepthStencilState(Some(&self.depth_always_state));
++                        self.draw_theme_transitions(
++                            range,
++                            instance_bindings,
++                            &old_texture,
++                            &scratch,
++                            &command_encoder,
++                        );
++                    }
++                }
+                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+             }
+         }
+@@ -888,6 +1095,318 @@ impl MetalRenderer {
+         Ok(depth_texture)
+     }
+ 
++    fn ensure_private_texture(
++        device: &ProtocolObject<dyn MTLDevice>,
++        slot: &mut Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++        width: usize,
++        height: usize,
++        label: &str,
++    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
++        let width = width.max(1);
++        let height = height.max(1);
++        if let Some(existing) = slot.as_ref()
++            && existing.width() == width
++            && existing.height() == height
++        {
++            return Ok(existing.clone());
++        }
++        let descriptor = MTLTextureDescriptor::new();
++        // SAFETY: `width` and `height` are positive and derived from the active render target.
++        unsafe {
++            descriptor.setWidth(width);
++            descriptor.setHeight(height);
++        }
++        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++        descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++        descriptor.setStorageMode(MTLStorageMode::Private);
++        let texture = device
++            .newTextureWithDescriptor(&descriptor)
++            .with_context(|| format!("allocating {label} texture ({width}x{height})"))?;
++        *slot = Some(texture.clone());
++        Ok(texture)
++    }
++
++    fn blit_to_scratch(
++        &mut self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        source: &ProtocolObject<dyn MTLTexture>,
++    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
++        let scratch = Self::ensure_private_texture(
++            &self.device,
++            &mut self.scratch_texture,
++            source.width(),
++            source.height(),
++            "post-process scratch",
++        )?;
++        let blit = command_buffer
++            .blitCommandEncoder()
++            .context("creating blit command encoder for post-process scratch")?;
++        // SAFETY: Both textures are valid BGRA8Unorm 2D textures with matching dimensions.
++        unsafe {
++            blit.copyFromTexture_toTexture(source, &scratch);
++        }
++        blit.endEncoding();
++        Ok(scratch)
++    }
++
++    fn encode_separable_blur(
++        &mut self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        scratch: &ProtocolObject<dyn MTLTexture>,
++        blur_radius_px: f32,
++    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
++        let w = scratch.width().max(1);
++        let h = scratch.height().max(1);
++        let half_w = w.div_ceil(2).max(1);
++        let half_h = h.div_ceil(2).max(1);
++        let quarter_w = half_w.div_ceil(2).max(1);
++        let quarter_h = half_h.div_ceil(2).max(1);
++
++        let half_tex = Self::ensure_private_texture(
++            &self.device,
++            &mut self.blur_half_texture,
++            half_w,
++            half_h,
++            "blur half",
++        )?;
++        let quarter_a = Self::ensure_private_texture(
++            &self.device,
++            &mut self.blur_quarter_a_texture,
++            quarter_w,
++            quarter_h,
++            "blur quarter A",
++        )?;
++        let quarter_b = Self::ensure_private_texture(
++            &self.device,
++            &mut self.blur_quarter_b_texture,
++            quarter_w,
++            quarter_h,
++            "blur quarter B",
++        )?;
++
++        // Pass 1: Full -> Half 4-tap box downsample.
++        self.encode_downsample_pass(command_buffer, scratch, &half_tex)?;
++        // Pass 2: Half -> Quarter 4-tap box downsample.
++        self.encode_downsample_pass(command_buffer, &half_tex, &quarter_a)?;
++
++        // Pass 3 & 4: Separable 1D Gaussian (H then V) in quarter-res texel space.
++        let sigma_q = (blur_radius_px * 0.55 / 4.0).max(0.5);
++        let horiz_params = BlurPassParams {
++            direction_x: 1.0 / quarter_w as f32,
++            direction_y: 0.0,
++            sigma: sigma_q,
++            pad: 0,
++        };
++        let vert_params = BlurPassParams {
++            direction_x: 0.0,
++            direction_y: 1.0 / quarter_h as f32,
++            sigma: sigma_q,
++            pad: 0,
++        };
++        self.encode_gaussian_pass(command_buffer, &quarter_a, &quarter_b, &horiz_params)?;
++        self.encode_gaussian_pass(command_buffer, &quarter_b, &quarter_a, &vert_params)?;
++        Ok(quarter_a)
++    }
++
++    fn encode_downsample_pass(
++        &self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        source: &ProtocolObject<dyn MTLTexture>,
++        dest: &ProtocolObject<dyn MTLTexture>,
++    ) -> Result<()> {
++        let encoder = new_offscreen_post_encoder(command_buffer, dest)?;
++        encoder.setRenderPipelineState(&self.blur_downsample_pipeline_state);
++        // SAFETY: `source` is retained by the command buffer and matches slot `SourceTexture`.
++        unsafe {
++            encoder.setFragmentTexture_atIndex(
++                Some(source),
++                BlurPassInputIndex::SourceTexture as usize,
++            );
++            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
++        }
++        encoder.endEncoding();
++        Ok(())
++    }
++
++    fn encode_gaussian_pass(
++        &self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        source: &ProtocolObject<dyn MTLTexture>,
++        dest: &ProtocolObject<dyn MTLTexture>,
++        params: &BlurPassParams,
++    ) -> Result<()> {
++        let encoder = new_offscreen_post_encoder(command_buffer, dest)?;
++        encoder.setRenderPipelineState(&self.blur_gaussian_pipeline_state);
++        // SAFETY: `params` is copied by Metal and `source` matches `SourceTexture`.
++        unsafe {
++            encoder.setFragmentBytes_length_atIndex(
++                ptr::NonNull::from(params).cast(),
++                mem::size_of_val(params),
++                BlurPassInputIndex::Params as usize,
++            );
++            encoder.setFragmentTexture_atIndex(
++                Some(source),
++                BlurPassInputIndex::SourceTexture as usize,
++            );
++            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
++        }
++        encoder.endEncoding();
++        Ok(())
++    }
++
++    fn draw_backdrop_blurs(
++        &self,
++        blurs: Range<usize>,
++        instance_bindings: &InstanceBindings,
++        blurred_texture: &ProtocolObject<dyn MTLTexture>,
++        scratch_texture: &ProtocolObject<dyn MTLTexture>,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) {
++        if blurs.is_empty() {
++            return;
++        }
++        command_encoder.setRenderPipelineState(&self.backdrop_blurs_pipeline_state);
++        // SAFETY: Buffer offsets and texture slots match `BackdropBlurInputIndex`.
++        unsafe {
++            command_encoder.setVertexBuffer_offset_atIndex(
++                Some(&instance_bindings.backdrop_blurs.buffer),
++                instance_bindings.backdrop_blurs.offset,
++                BackdropBlurInputIndex::Blurs as usize,
++            );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&instance_bindings.backdrop_blurs.buffer),
++                instance_bindings.backdrop_blurs.offset,
++                BackdropBlurInputIndex::Blurs as usize,
++            );
++            command_encoder.setFragmentTexture_atIndex(
++                Some(blurred_texture),
++                BackdropBlurInputIndex::BlurredTexture as usize,
++            );
++            command_encoder.setFragmentTexture_atIndex(
++                Some(scratch_texture),
++                BackdropBlurInputIndex::ScratchTexture as usize,
++            );
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
++                MTLPrimitiveType::TriangleStrip,
++                0,
++                4,
++                blurs.len(),
++                blurs.start,
++            );
++        }
++    }
++
++    fn draw_scan_shaders(
++        &self,
++        scans: Range<usize>,
++        instance_bindings: &InstanceBindings,
++        scratch_texture: &ProtocolObject<dyn MTLTexture>,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) {
++        if scans.is_empty() {
++            return;
++        }
++        command_encoder.setRenderPipelineState(&self.scan_shaders_pipeline_state);
++        // SAFETY: Buffer offsets and texture slots match `ScanShaderInputIndex`.
++        unsafe {
++            command_encoder.setVertexBuffer_offset_atIndex(
++                Some(&instance_bindings.scan_shaders.buffer),
++                instance_bindings.scan_shaders.offset,
++                ScanShaderInputIndex::Scans as usize,
++            );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&instance_bindings.scan_shaders.buffer),
++                instance_bindings.scan_shaders.offset,
++                ScanShaderInputIndex::Scans as usize,
++            );
++            command_encoder.setFragmentTexture_atIndex(
++                Some(scratch_texture),
++                ScanShaderInputIndex::ScratchTexture as usize,
++            );
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
++                MTLPrimitiveType::TriangleStrip,
++                0,
++                4,
++                scans.len(),
++                scans.start,
++            );
++        }
++    }
++
++    fn draw_vertical_fades(
++        &self,
++        fades: Range<usize>,
++        instance_bindings: &InstanceBindings,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) {
++        if fades.is_empty() {
++            return;
++        }
++        command_encoder.setRenderPipelineState(&self.vertical_fades_pipeline_state);
++        // SAFETY: Buffer offsets match `VerticalFadeInputIndex`.
++        unsafe {
++            command_encoder.setVertexBuffer_offset_atIndex(
++                Some(&instance_bindings.vertical_fades.buffer),
++                instance_bindings.vertical_fades.offset,
++                VerticalFadeInputIndex::Fades as usize,
++            );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&instance_bindings.vertical_fades.buffer),
++                instance_bindings.vertical_fades.offset,
++                VerticalFadeInputIndex::Fades as usize,
++            );
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
++                MTLPrimitiveType::TriangleStrip,
++                0,
++                4,
++                fades.len(),
++                fades.start,
++            );
++        }
++    }
++
++    fn draw_theme_transitions(
++        &self,
++        transitions: Range<usize>,
++        instance_bindings: &InstanceBindings,
++        old_texture: &ProtocolObject<dyn MTLTexture>,
++        new_texture: &ProtocolObject<dyn MTLTexture>,
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) {
++        if transitions.is_empty() {
++            return;
++        }
++        command_encoder.setRenderPipelineState(&self.theme_transitions_pipeline_state);
++        // SAFETY: Buffer offsets and texture slots match `ThemeTransitionInputIndex`.
++        unsafe {
++            command_encoder.setVertexBuffer_offset_atIndex(
++                Some(&instance_bindings.theme_transitions.buffer),
++                instance_bindings.theme_transitions.offset,
++                ThemeTransitionInputIndex::Transitions as usize,
++            );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&instance_bindings.theme_transitions.buffer),
++                instance_bindings.theme_transitions.offset,
++                ThemeTransitionInputIndex::Transitions as usize,
++            );
++            command_encoder.setFragmentTexture_atIndex(
++                Some(old_texture),
++                ThemeTransitionInputIndex::OldTexture as usize,
++            );
++            command_encoder.setFragmentTexture_atIndex(
++                Some(new_texture),
++                ThemeTransitionInputIndex::NewTexture as usize,
++            );
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
++                MTLPrimitiveType::TriangleStrip,
++                0,
++                4,
++                transitions.len(),
++                transitions.start,
++            );
++        }
++    }
++
+     fn draw_opaque_quads(
+         &self,
+         quad_count: usize,
+@@ -1281,11 +1800,62 @@ impl MetalRenderer {
+     }
+ }
+ 
++fn bind_global_uniforms(
++    command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    viewport_size: Size<DevicePixels>,
++    depth_scale: f32,
++) {
++    // SAFETY: Metal copies both values, which match every vertex shader's
++    // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
++    unsafe {
++        command_encoder.setVertexBytes_length_atIndex(
++            ptr::NonNull::from(&viewport_size).cast(),
++            mem::size_of_val(&viewport_size),
++            GlobalInputIndex::ViewportSize as usize,
++        );
++        command_encoder.setVertexBytes_length_atIndex(
++            ptr::NonNull::from(&depth_scale).cast(),
++            mem::size_of_val(&depth_scale),
++            GlobalInputIndex::DepthScale as usize,
++        );
++    }
++}
++
++fn new_offscreen_post_encoder(
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++    texture: &ProtocolObject<dyn MTLTexture>,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
++    let render_pass_descriptor = MTLRenderPassDescriptor::new();
++    // SAFETY: Index zero is within the render pass's color attachment array.
++    let color_attachment = unsafe {
++        render_pass_descriptor
++            .colorAttachments()
++            .objectAtIndexedSubscript(0)
++    };
++    color_attachment.setTexture(Some(texture));
++    color_attachment.setLoadAction(MTLLoadAction::DontCare);
++    color_attachment.setStoreAction(MTLStoreAction::Store);
++
++    let encoder = command_buffer
++        .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
++        .context("creating offscreen post-process render encoder")?;
++    encoder.setViewport(MTLViewport {
++        originX: 0.0,
++        originY: 0.0,
++        width: texture.width() as f64,
++        height: texture.height() as f64,
++        znear: 0.0,
++        zfar: 1.0,
++    });
++    Ok(encoder)
++}
++
+ fn new_command_encoder_for_texture(
+     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+     texture: &ProtocolObject<dyn MTLTexture>,
+     depth_texture: &ProtocolObject<dyn MTLTexture>,
+     viewport_size: Size<DevicePixels>,
++    load_action: MTLLoadAction,
+     clear_color: MTLClearColor,
+ ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
+     let render_pass_descriptor = MTLRenderPassDescriptor::new();
+@@ -1297,8 +1867,10 @@ fn new_command_encoder_for_texture(
+     };
+     color_attachment.setTexture(Some(texture));
+     color_attachment.setStoreAction(MTLStoreAction::Store);
+-    color_attachment.setLoadAction(MTLLoadAction::Clear);
+-    color_attachment.setClearColor(clear_color);
++    color_attachment.setLoadAction(load_action);
++    if load_action == MTLLoadAction::Clear {
++        color_attachment.setClearColor(clear_color);
++    }
+ 
+     let depth_attachment = render_pass_descriptor.depthAttachment();
+     depth_attachment.setTexture(Some(depth_texture));
+@@ -1389,12 +1961,75 @@ fn build_pipeline_state(
+         .with_context(|| format!("creating {label} render pipeline"))
+ }
+ 
++fn build_vertical_fade_pipeline_state(
++    device: &ProtocolObject<dyn MTLDevice>,
++    library: &ProtocolObject<dyn MTLLibrary>,
++    pixel_format: MTLPixelFormat,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
++    let vertex_fn = library
++        .newFunctionWithName(&NSString::from_str("vertical_fade_vertex"))
++        .context("locating vertex function vertical_fade_vertex")?;
++    let fragment_fn = library
++        .newFunctionWithName(&NSString::from_str("vertical_fade_fragment"))
++        .context("locating fragment function vertical_fade_fragment")?;
++
++    let descriptor = MTLRenderPipelineDescriptor::new();
++    descriptor.setLabel(Some(&NSString::from_str("vertical_fades")));
++    descriptor.setVertexFunction(Some(vertex_fn.as_ref()));
++    descriptor.setFragmentFunction(Some(fragment_fn.as_ref()));
++    // SAFETY: Index zero is within the pipeline's color attachment array.
++    let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++    color_attachment.setPixelFormat(pixel_format);
++    color_attachment.setBlendingEnabled(true);
++    color_attachment.setRgbBlendOperation(MTLBlendOperation::Add);
++    color_attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
++    color_attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
++    color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
++    color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSource1Alpha);
++    color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSource1Alpha);
++    descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
++
++    device
++        .newRenderPipelineStateWithDescriptor_error(&descriptor)
++        .context("creating vertical_fades render pipeline")
++}
++
++fn build_post_process_pipeline_state(
++    device: &ProtocolObject<dyn MTLDevice>,
++    library: &ProtocolObject<dyn MTLLibrary>,
++    label: &str,
++    vertex_fn_name: &str,
++    fragment_fn_name: &str,
++    pixel_format: MTLPixelFormat,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
++    let vertex_fn = library
++        .newFunctionWithName(&NSString::from_str(vertex_fn_name))
++        .with_context(|| format!("locating vertex function {vertex_fn_name}"))?;
++    let fragment_fn = library
++        .newFunctionWithName(&NSString::from_str(fragment_fn_name))
++        .with_context(|| format!("locating fragment function {fragment_fn_name}"))?;
++
++    let descriptor = MTLRenderPipelineDescriptor::new();
++    descriptor.setLabel(Some(&NSString::from_str(label)));
++    descriptor.setVertexFunction(Some(vertex_fn.as_ref()));
++    descriptor.setFragmentFunction(Some(fragment_fn.as_ref()));
++    // SAFETY: Index zero is within the pipeline's color attachment array.
++    let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++    color_attachment.setPixelFormat(pixel_format);
++    color_attachment.setBlendingEnabled(false);
++
++    device
++        .newRenderPipelineStateWithDescriptor_error(&descriptor)
++        .with_context(|| format!("creating {label} post-process pipeline"))
++}
++
+ fn build_depth_stencil_state(
+     device: &ProtocolObject<dyn MTLDevice>,
++    compare: MTLCompareFunction,
+     write_depth: bool,
+ ) -> Result<Retained<ProtocolObject<dyn MTLDepthStencilState>>> {
+     let descriptor = MTLDepthStencilDescriptor::new();
+-    descriptor.setDepthCompareFunction(MTLCompareFunction::Greater);
++    descriptor.setDepthCompareFunction(compare);
+     descriptor.setDepthWriteEnabled(write_depth);
+     device
+         .newDepthStencilStateWithDescriptor(&descriptor)
+@@ -1417,6 +2052,10 @@ struct InstanceBindings {
+     monochrome_sprites: InstanceBinding,
+     polychrome_sprites: InstanceBinding,
+     surfaces: InstanceBinding,
++    backdrop_blurs: InstanceBinding,
++    scan_shaders: InstanceBinding,
++    vertical_fades: InstanceBinding,
++    theme_transitions: InstanceBinding,
+ }
+ 
+ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
+@@ -1439,6 +2078,10 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
+             bounds: surface.bounds,
+             content_mask: surface.content_mask,
+         }))?,
++        backdrop_blurs: writer.write(&scene.backdrop_blurs)?,
++        scan_shaders: writer.write(&scene.scan_shaders)?,
++        vertical_fades: writer.write(&scene.vertical_fades)?,
++        theme_transitions: writer.write(&scene.theme_transitions)?,
+     })
+ }
+ 
+@@ -1625,6 +2268,46 @@ enum PathTileInputIndex {
+     Paints = 4,
+ }
+ 
++#[repr(C)]
++enum BackdropBlurInputIndex {
++    Blurs = 2,
++    BlurredTexture = 3,
++    ScratchTexture = 4,
++}
++
++#[repr(C)]
++enum BlurPassInputIndex {
++    Params = 0,
++    SourceTexture = 1,
++}
++
++#[derive(Clone, Copy, Debug)]
++#[repr(C)]
++pub struct BlurPassParams {
++    pub direction_x: f32,
++    pub direction_y: f32,
++    pub sigma: f32,
++    pub pad: u32,
++}
++
++#[repr(C)]
++enum ScanShaderInputIndex {
++    Scans = 2,
++    ScratchTexture = 3,
++}
++
++#[repr(C)]
++enum VerticalFadeInputIndex {
++    Fades = 2,
++}
++
++#[repr(C)]
++enum ThemeTransitionInputIndex {
++    Transitions = 2,
++    OldTexture = 3,
++    NewTexture = 4,
++}
++
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ #[repr(C)]
+ pub struct SurfaceBounds {
+@@ -1835,4 +2518,85 @@ mod tests {
+         assert_eq!(command_buffer.status(), MTLCommandBufferStatus::Completed);
+         assert_eq!(read_texture_to_image(&target_texture).unwrap(), image);
+     }
++
++    #[test]
++    fn render_translucent_vertical_fade() {
++        use gpui::{Background, Hsla, Quad, VerticalFade, point};
++
++        let w = 64.0_f32;
++        let h = 240.0_f32;
++        let full = Bounds {
++            origin: point(ScaledPixels(0.0), ScaledPixels(0.0)),
++            size: size(ScaledPixels(w), ScaledPixels(h)),
++        };
++        let fg_col = Bounds {
++            origin: point(ScaledPixels(16.0), ScaledPixels(0.0)),
++            size: size(ScaledPixels(32.0), ScaledPixels(h)),
++        };
++        let bg = Hsla {
++            h: 0.62,
++            s: 0.4,
++            l: 0.14,
++            a: 0.72,
++        };
++        let fg = Hsla {
++            h: 0.08,
++            s: 0.6,
++            l: 0.9,
++            a: 1.0,
++        };
++
++        let mut scene = Scene::default();
++        scene.insert_primitive(Quad {
++            bounds: full,
++            content_mask: ContentMask { bounds: full },
++            background: Background::from(bg),
++            ..Default::default()
++        });
++        scene.insert_primitive(Quad {
++            bounds: fg_col,
++            content_mask: ContentMask { bounds: full },
++            background: Background::from(fg),
++            ..Default::default()
++        });
++        scene.insert_primitive(VerticalFade {
++            order: 0,
++            top_solid: ScaledPixels(40.0),
++            top_end: ScaledPixels(80.0),
++            bottom_solid: ScaledPixels(40.0),
++            bottom_end: ScaledPixels(80.0),
++            pad: [0; 3],
++            bounds: full,
++            content_mask: ContentMask { bounds: full },
++            background: bg,
++        });
++        scene.finish();
++
++        let mut renderer =
++            MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))
++                .unwrap();
++        renderer.update_transparency(true);
++        let image = renderer
++            .render_scene_to_image(&scene, size(DevicePixels(w as i32), DevicePixels(h as i32)))
++            .unwrap();
++
++        let bg_mid = *image.get_pixel(4, 120);
++        let bg_top = *image.get_pixel(4, 10);
++        let bg_bot = *image.get_pixel(4, 230);
++        assert!(bg_mid[3] < 200 && bg_mid[3] > 160, "bg_mid={bg_mid:?}");
++        assert_eq!(bg_top, bg_mid, "top background seam");
++        assert_eq!(bg_bot, bg_mid, "bottom background seam");
++
++        // Foreground dissolved 100% into bg_premul in top & bottom solid bands.
++        assert_eq!(*image.get_pixel(32, 10), bg_mid);
++        assert_eq!(*image.get_pixel(32, 230), bg_mid);
++        // Foreground 100% opaque in clear middle.
++        let fg_mid = *image.get_pixel(32, 120);
++        assert_eq!(fg_mid[3], 255);
++        // Mid-ramp alpha strictly between translucent background and solid foreground.
++        let top_ramp = *image.get_pixel(32, 60);
++        let bot_ramp = *image.get_pixel(32, 180);
++        assert!(top_ramp[3] > bg_mid[3] + 15 && top_ramp[3] < 245, "top_ramp={top_ramp:?}");
++        assert!(bot_ramp[3] > bg_mid[3] + 15 && bot_ramp[3] < 245, "bot_ramp={bot_ramp:?}");
++    }
+ }
+diff --git a/vendor/zed/crates/gpui_apple/src/shaders.metal b/vendor/zed/crates/gpui_apple/src/shaders.metal
+index a8e6b79730a8ed3d51ae46716521d5214aabfcb5..c15214ab6b9c2e76dad5ed3e647730860e0ae86c 100644
+--- a/vendor/zed/crates/gpui_apple/src/shaders.metal
++++ b/vendor/zed/crates/gpui_apple/src/shaders.metal
+@@ -84,7 +84,7 @@ vertex QuadFragmentInput quad_vertex(
+     [[buffer(GlobalInputIndex_ViewportSize)]],
+     constant float *depth_scale [[buffer(GlobalInputIndex_DepthScale)]]) {
+   Quad quad = quads[quad_id];
+-  if (is_opaque_rectangle(quad)) {
++  if (*depth_scale > 0.0 && is_opaque_rectangle(quad)) {
+     QuadFragmentInput culled = {};
+     culled.position = CULLED_POSITION;
+     return culled;
+@@ -981,6 +981,547 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+   return ycbcrToRGBTransform * ycbcr;
+ }
+ 
++// ---------------------------------------------------------------------------
++// Native post-process shaders: BackdropBlur & ScanShader
++// ---------------------------------------------------------------------------
++
++struct FullscreenQuadVertexOutput {
++  float4 position [[position]];
++  float2 uv;
++};
++
++vertex FullscreenQuadVertexOutput fullscreen_quad_vertex(uint vertex_id [[vertex_id]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  float2 clip_pos = unit_vertex * float2(2.0, -2.0) + float2(-1.0, 1.0);
++  return FullscreenQuadVertexOutput{float4(clip_pos, 0.0, 1.0), unit_vertex};
++}
++
++// 4-tap bilinear box downsample (Full -> Half -> Quarter) for artifact-free frosted glass.
++fragment float4 blur_downsample_fragment(
++    FullscreenQuadVertexOutput input [[stage_in]],
++    texture2d<float> source_texture [[texture(BlurPassInputIndex_SourceTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++  float2 texel = float2(1.0) / float2(source_texture.get_width(),
++                                      source_texture.get_height());
++  float2 offset = texel * 0.5;
++  float4 acc = source_texture.sample(linear_sampler, input.uv + float2(-offset.x, -offset.y));
++  acc += source_texture.sample(linear_sampler, input.uv + float2( offset.x, -offset.y));
++  acc += source_texture.sample(linear_sampler, input.uv + float2(-offset.x,  offset.y));
++  acc += source_texture.sample(linear_sampler, input.uv + float2( offset.x,  offset.y));
++  return acc * 0.25;
++}
++
++// Separable 1D Gaussian blur pass on the quarter-res scratch texture.
++fragment float4 blur_gaussian_fragment(
++    FullscreenQuadVertexOutput input [[stage_in]],
++    constant BlurPassParams *params [[buffer(BlurPassInputIndex_Params)]],
++    texture2d<float> source_texture [[texture(BlurPassInputIndex_SourceTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++  float2 dir = float2(params->direction_x, params->direction_y);
++  float sigma = max(params->sigma, 0.5);
++  float step_px = max(1.0, (sigma * 2.6) / 16.0);
++  float inv_2sigma2 = 0.5 / (sigma * sigma);
++
++  float4 acc = source_texture.sample(linear_sampler, input.uv);
++  float weight_sum = 1.0;
++
++  for (int i = 1; i <= 16; i++) {
++    float dist = float(i) * step_px;
++    float w = exp(-dist * dist * inv_2sigma2);
++    float2 off = dir * dist;
++    acc += (source_texture.sample(linear_sampler, input.uv + off) +
++            source_texture.sample(linear_sampler, input.uv - off)) * w;
++    weight_sum += 2.0 * w;
++  }
++
++  return acc / weight_sum;
++}
++
++struct BackdropBlurFragmentInput {
++  float4 position [[position]];
++  float4 tint [[flat]];
++  uint blur_id [[flat]];
++};
++
++vertex BackdropBlurFragmentInput backdrop_blur_vertex(
++    uint vertex_id [[vertex_id]], uint blur_id [[instance_id]],
++    constant BackdropBlur *blurs [[buffer(BackdropBlurInputIndex_Blurs)]],
++    constant Size_DevicePixels *viewport_size
++    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  BackdropBlur blur = blurs[blur_id];
++  ClippedVertex clipped =
++      clip_to_mask(unit_vertex, blur.bounds, blur.content_mask.bounds);
++  float4 device_position =
++      to_device_position_impl(clipped.position, viewport_size);
++  float4 tint = hsla_to_rgba(blur.tint);
++  return BackdropBlurFragmentInput{device_position, tint, blur_id};
++}
++
++fragment float4 backdrop_blur_fragment(
++    BackdropBlurFragmentInput input [[stage_in]],
++    constant BackdropBlur *blurs [[buffer(BackdropBlurInputIndex_Blurs)]],
++    texture2d<float> blurred_texture [[texture(BackdropBlurInputIndex_BlurredTexture)]],
++    texture2d<float> scratch_texture [[texture(BackdropBlurInputIndex_ScratchTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++  BackdropBlur blur = blurs[input.blur_id];
++
++  float cov = 1.0;
++  if (has_rounded_corners(blur.corner_radii)) {
++    float distance = quad_sdf(input.position.xy, blur.bounds, blur.corner_radii);
++    cov = saturate(0.5 - distance);
++    if (cov <= 0.0) {
++      discard_fragment();
++    }
++  }
++
++  float2 vp = float2(scratch_texture.get_width(), scratch_texture.get_height());
++  float2 uv = input.position.xy / vp;
++
++  float4 sampled = blur.blur_radius > 0.5
++                       ? blurred_texture.sample(linear_sampler, uv)
++                       : scratch_texture.sample(linear_sampler, uv);
++
++  // Apply CSS-equivalent saturate() in straight RGB, then re-premultiply.
++  float3 rgb = sampled.a > 1e-4 ? sampled.rgb / sampled.a : float3(0.0);
++  float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
++  rgb = clamp(mix(float3(luma), rgb, blur.saturation), 0.0, 1.0);
++  float3 sat_premul = rgb * sampled.a;
++
++  // Porter-Duff source-over of straight-alpha tint over premultiplied backdrop.
++  float4 tint = input.tint;
++  float3 out_premul = tint.rgb * tint.a + sat_premul * (1.0 - tint.a);
++  float out_a = tint.a + sampled.a * (1.0 - tint.a);
++  float4 result = float4(clamp(out_premul, 0.0, 1.0), clamp(out_a, 0.0, 1.0));
++
++  if (cov < 0.999) {
++    float4 under = scratch_texture.sample(linear_sampler, uv);
++    result = mix(under, result, cov);
++  }
++  return result;
++}
++
++// 1:1 Metal port of web/src/fx/scan-shader.ts (Beam = 0, Liquid = 1, Prism = 2).
++float4 scan_sample_snap(texture2d<float> tex, sampler s, float2 uv,
++                        float2 uv_min, float2 uv_max) {
++  return tex.sample(s, clamp(uv, uv_min, uv_max));
++}
++
++float4 scan_sample_blur(texture2d<float> tex, sampler s, float2 uv,
++                        float radius_css, float2 css_texel,
++                        float2 uv_min, float2 uv_max) {
++  if (radius_css <= 0.08) {
++    return scan_sample_snap(tex, s, uv, uv_min, uv_max);
++  }
++  float2 r = radius_css * css_texel;
++  float2 d = r * 0.72;
++  float4 acc = scan_sample_snap(tex, s, uv, uv_min, uv_max) * 0.24;
++  acc += scan_sample_snap(tex, s, uv + float2( r.x,  0.0), uv_min, uv_max) * 0.11;
++  acc += scan_sample_snap(tex, s, uv + float2(-r.x,  0.0), uv_min, uv_max) * 0.11;
++  acc += scan_sample_snap(tex, s, uv + float2( 0.0,  r.y), uv_min, uv_max) * 0.11;
++  acc += scan_sample_snap(tex, s, uv + float2( 0.0, -r.y), uv_min, uv_max) * 0.11;
++  acc += scan_sample_snap(tex, s, uv + float2( d.x,  d.y), uv_min, uv_max) * 0.08;
++  acc += scan_sample_snap(tex, s, uv + float2(-d.x,  d.y), uv_min, uv_max) * 0.08;
++  acc += scan_sample_snap(tex, s, uv + float2( d.x, -d.y), uv_min, uv_max) * 0.08;
++  acc += scan_sample_snap(tex, s, uv + float2(-d.x, -d.y), uv_min, uv_max) * 0.08;
++  return acc;
++}
++
++struct ScanShaderFragmentInput {
++  float4 position [[position]];
++  uint scan_id [[flat]];
++};
++
++vertex ScanShaderFragmentInput scan_shader_vertex(
++    uint vertex_id [[vertex_id]], uint scan_id [[instance_id]],
++    constant ScanShader *scans [[buffer(ScanShaderInputIndex_Scans)]],
++    constant Size_DevicePixels *viewport_size
++    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  ScanShader scan = scans[scan_id];
++  // Restrict rasterized quad to the active horizontal band around beam_y.
++  float band_top = scan.beam_y - scan.strip_half - 2.0;
++  float band_height = (scan.strip_half + 2.0) * 2.0;
++  Bounds_ScaledPixels band_bounds = scan.bounds;
++  float b_top = max(band_bounds.origin.y, band_top);
++  float b_bot = min(band_bounds.origin.y + band_bounds.size.height, band_top + band_height);
++  band_bounds.origin.y = b_top;
++  band_bounds.size.height = max(0.0, b_bot - b_top);
++
++  ClippedVertex clipped =
++      clip_to_mask(unit_vertex, band_bounds, scan.content_mask.bounds);
++  float4 device_position =
++      to_device_position_impl(clipped.position, viewport_size);
++  return ScanShaderFragmentInput{device_position, scan_id};
++}
++
++fragment float4 scan_shader_fragment(
++    ScanShaderFragmentInput input [[stage_in]],
++    constant ScanShader *scans [[buffer(ScanShaderInputIndex_Scans)]],
++    texture2d<float> scratch_texture [[texture(ScanShaderInputIndex_ScratchTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++  ScanShader scan = scans[input.scan_id];
++
++  float alpha = saturate(scan.alpha);
++  if (alpha <= 0.001) {
++    discard_fragment();
++  }
++
++  float frag_y = input.position.y;
++  float signed_y = (scan.beam_y - frag_y) / max(1.0, scan.strip_half);
++  float dist = abs(signed_y);
++  if (dist >= 1.0) {
++    discard_fragment();
++  }
++
++  float frag_x = input.position.x;
++  float left_bound = scan.bounds.origin.x;
++  float right_bound = scan.bounds.origin.x + scan.bounds.size.width;
++  float vx = saturate((frag_x - left_bound) / max(1.0, scan.bounds.size.width));
++  // Keep 100% full intensity across the entire text column [text_left, text_right],
++  // tapering softly only inside the outer left/right margins past the text edges.
++  float left_t = saturate((frag_x - left_bound) / max(1.0, scan.text_left - left_bound));
++  float right_t = saturate((right_bound - frag_x) / max(1.0, right_bound - scan.text_right));
++  float edge_x = smoothstep(0.0, 1.0, left_t) * smoothstep(0.0, 1.0, right_t);
++  float warp_edge_x = smoothstep(0.0, 0.55, left_t) * smoothstep(0.0, 0.55, right_t);
++
++  float u_time = scan.time;
++  float u_strength = scan.strength * (1.0 + saturate(scan.bloom_boost) * 0.35);
++  float u_light = scan.is_light != 0u ? 1.0 : 0.0;
++  float u_translucent = scan.is_translucent != 0u ? 1.0 : 0.0;
++  float3 u_lab = float3(scan.lab_rgb[0], scan.lab_rgb[1], scan.lab_rgb[2]);
++  float3 u_accent = float3(scan.accent_rgb[0], scan.accent_rgb[1], scan.accent_rgb[2]);
++
++  float decay = mix(3.2, 2.1, clamp((u_strength - 0.45) / 1.1, 0.0, 1.0));
++  float trail = pow(max(0.0, 1.0 - dist), decay);
++  float core = exp(-dist * 14.0);
++
++  float3 glow_color = u_lab;
++  float glow_intensity = 0.0;
++  float glint = 0.0;
++  float wA = 0.0;
++  float wB = 0.0;
++  float wC = 0.0;
++  float comet_hairline = 0.0;
++  float comet_wake = 0.0;
++  float comet_ahead = 0.0;
++
++  if (scan.style == 0u) {
++    // 0: Beam — liquid-light caustics with lab-to-accent split.
++    float w1 = sin(vx * 13.0 + u_time * 2.1 + dist * 3.5);
++    float w2 = cos(vx * 21.0 - u_time * 1.45 - dist * 5.0);
++    float w3 = sin(vx * 7.5 - u_time * 0.95 + w1 * 0.6);
++    float caustic = 0.62 + 0.38 * (0.5 + 0.5 * (w1 * 0.5 + w2 * 0.3 + w3 * 0.2));
++    float accent_mix = smoothstep(0.02, 0.42, dist) * (0.35 + 0.25 * (0.5 + 0.5 * w2));
++    float3 tint = mix(u_lab, u_accent, accent_mix);
++    glow_color = mix(tint, float3(1.0),
++                     0.30 * core * (1.0 - 0.55 * u_light) * min(1.3, u_strength));
++    glow_intensity = (trail * 0.44 * caustic + core * 0.52) * edge_x * u_strength;
++  } else if (scan.style == 1u) {
++    // 1: Liquid — flowing water-glass waves + iridescent caustic shimmer.
++    wA = sin(vx * 14.5 + u_time * 3.1 + signed_y * 4.2);
++    wB = cos(vx * 23.0 - u_time * 2.35 - signed_y * 5.4);
++    wC = sin(vx * 8.5 - u_time * 1.55 + wA * 0.85);
++    float crest = pow(max(0.0, 0.5 + 0.5 * (wA * 0.55 + wB * 0.45)), 2.2);
++    float3 cool = mix(u_accent, float3(0.45, 0.88, 0.98), 0.42);
++    float3 warm = mix(u_lab, float3(1.0, 0.72, 0.78), 0.24);
++    float blend = clamp(0.5 + 0.5 * sin(vx * 5.0 - u_time * 1.2 + signed_y * 3.2), 0.0, 1.0);
++    glow_color = mix(warm, cool, blend * 0.72 + crest * 0.28);
++    glow_color = mix(glow_color, float3(1.0),
++                     (0.28 * core + 0.26 * crest * trail) * (1.0 - 0.5 * u_light));
++    glow_intensity = (trail * (0.36 + 0.48 * crest) + core * 0.42) * edge_x * u_strength;
++  } else if (scan.style == 2u) {
++    // 2: Prism — optical diffraction bands + travelling specular glint.
++    float glint_pos = fract(u_time * 0.52);
++    glint = exp(-pow((vx - glint_pos) * 7.2, 2.0));
++    float glint2 = exp(-pow((vx - fract(glint_pos + 0.5)) * 9.5, 2.0)) * 0.45;
++    float bands = 0.5 + 0.5 * sin(vx * 40.0 - u_time * 3.0 + dist * 9.0);
++    float3 spectrum = mix(u_lab, u_accent, smoothstep(0.0, 0.55, dist));
++    float3 fringe = float3(
++      exp(-abs(dist - 0.06) * 18.0),
++      exp(-abs(dist - 0.14) * 15.0),
++      exp(-abs(dist - 0.24) * 12.0)
++    );
++    glow_color = mix(spectrum, mix(spectrum, fringe * 0.85 + 0.15, 0.45), 0.52);
++    glow_color = mix(glow_color, float3(1.0),
++                     clamp((glint + glint2) * 0.65 * (0.4 + 0.6 * core), 0.0, 0.85) *
++                     (1.0 - 0.45 * u_light));
++    glow_intensity = (trail * (0.34 + 0.26 * bands + 0.52 * (glint + glint2)) +
++                      core * (0.48 + 0.42 * glint)) * edge_x * u_strength;
++  } else {
++    // 3: Comet — razor-sharp glowing laser hairline + directional velocity wake + optical glint.
++    float dir = scan.dir >= 0.0 ? 1.0 : -1.0;
++    float behind = signed_y * dir; // > 0 behind motion, < 0 ahead of motion
++    float px_from_line = abs(scan.beam_y - frag_y) / max(scan.scale_factor, 1.0);
++    float strip_css = max(1.5, scan.strip_half / max(scan.scale_factor, 1.0));
++    float line_width = min(1.35, max(0.85, strip_css * 0.45));
++    comet_hairline = exp(-pow(px_from_line / line_width, 2.0));
++    float wake_len = mix(0.45, 0.96, clamp(scan.vel_norm, 0.2, 1.0));
++    comet_wake = smoothstep(-0.02, 0.04, behind) *
++                 pow(max(0.0, 1.0 - behind / wake_len), 2.15);
++    comet_ahead = smoothstep(0.14, 0.0, max(0.0, -behind)) * 0.14;
++    float shimmer = 0.82 + 0.18 * sin(vx * 18.0 - u_time * 3.6 + behind * 8.0);
++    float glint_pos = fract(u_time * 0.44);
++    glint = exp(-pow((vx - glint_pos) * 8.5, 2.0)) * 0.55;
++    float3 wake_col = mix(u_lab, u_accent, clamp(behind * 1.15, 0.0, 1.0));
++    glow_color = mix(wake_col, float3(1.0),
++                     clamp(comet_hairline * (0.78 + 0.18 * glint), 0.0, 0.95) *
++                     (1.0 - 0.5 * u_light));
++    glow_intensity = (comet_hairline * (0.92 + 0.28 * glint) +
++                      comet_wake * 0.48 * shimmer + comet_ahead) *
++                     edge_x * u_strength;
++  }
++
++  float2 vp = float2(scratch_texture.get_width(), scratch_texture.get_height());
++  float2 css_texel = float2(max(scan.scale_factor, 1.0)) / vp;
++  float2 uv_min = float2(0.5) / vp;
++  float2 uv_max = float2(1.0) - uv_min;
++  float2 base_uv = input.position.xy / vp;
++
++  float warp_env = pow(1.0 - smoothstep(0.12, 1.0, dist), 1.35) * warp_edge_x * alpha;
++  float replace_mask = (1.0 - smoothstep(0.22, 1.0, dist)) * warp_edge_x * alpha;
++
++  float4 tx;
++  if (scan.style == 0u) {
++    // 0: Beam — cylindrical glass-rod refraction (vertical swell at core + soft shoulder blur).
++    float refract_y = -signed_y * exp(-dist * dist * 4.2) * 4.0 * u_strength * warp_env * css_texel.y;
++    float blur_r = (1.1 + 2.4 * smoothstep(0.0, 0.48, dist)) * u_strength * warp_env;
++    tx = scan_sample_blur(scratch_texture, linear_sampler,
++                          base_uv + float2(0.0, refract_y), blur_r, css_texel, uv_min, uv_max);
++  } else if (scan.style == 1u) {
++    // 1: Liquid — organic 2D water-glass refraction + frosted bokeh blur + subtle glass dispersion.
++    float2 disp = float2(
++      wA * 3.8 + wC * 2.1,
++      wB * 3.4 - wA * 1.6
++    ) * u_strength * warp_env * css_texel;
++    float blur_r = (1.6 + 1.45 * (0.5 + 0.5 * wA)) * u_strength * warp_env;
++    float2 rim_chroma = float2(1.15, 0.35) * u_strength * warp_env * css_texel;
++    float2 warped = base_uv + disp;
++    float4 r = scan_sample_blur(scratch_texture, linear_sampler,
++                                warped - rim_chroma, blur_r, css_texel, uv_min, uv_max);
++    float4 g = scan_sample_blur(scratch_texture, linear_sampler,
++                                warped, blur_r, css_texel, uv_min, uv_max);
++    float4 b = scan_sample_blur(scratch_texture, linear_sampler,
++                                warped + rim_chroma, blur_r, css_texel, uv_min, uv_max);
++    tx = float4(r.r, g.g, b.b, max(r.a, max(g.a, b.a)));
++  } else if (scan.style == 2u) {
++    // 2: Prism — true RGB chromatic aberration split across the letters + glint boost.
++    float split = (2.8 + 3.2 * glint) * u_strength * warp_env;
++    float2 chroma_off = float2(split, split * 0.28) * css_texel;
++    float blur_r = (0.85 + 1.35 * glint) * u_strength * warp_env;
++    float4 r = scan_sample_blur(scratch_texture, linear_sampler,
++                                base_uv - chroma_off, blur_r, css_texel, uv_min, uv_max);
++    float4 g = scan_sample_blur(scratch_texture, linear_sampler,
++                                base_uv, blur_r * 0.75, css_texel, uv_min, uv_max);
++    float4 b = scan_sample_blur(scratch_texture, linear_sampler,
++                                base_uv + chroma_off, blur_r, css_texel, uv_min, uv_max);
++    tx = float4(r.r, g.g, b.b, max(r.a, max(g.a, b.a)));
++  } else {
++    // 3: Comet — crisp micro-refraction right on the hairline + soft directional blur in the wake.
++    float micro_y = -signed_y * comet_hairline * 2.2 * u_strength * warp_edge_x * alpha * css_texel.y;
++    float blur_r = (comet_wake * 1.85 + comet_hairline * 0.45) * u_strength * warp_edge_x * alpha;
++    tx = scan_sample_blur(scratch_texture, linear_sampler,
++                          base_uv + float2(0.0, micro_y), blur_r, css_texel, uv_min, uv_max);
++    float comet_edge_y = 1.0 - smoothstep(0.82, 1.0, dist);
++    replace_mask = clamp(comet_hairline + comet_wake * 0.9 + comet_ahead, 0.0, 1.0) *
++                   comet_edge_y * warp_edge_x * alpha;
++  }
++
++  float4 under = scan_sample_snap(scratch_texture, linear_sampler, base_uv, uv_min, uv_max);
++
++  if (u_translucent > 0.5) {
++    float glow_a = clamp(glow_intensity * (u_light > 0.5 ? 0.42 : 0.68), 0.0, 0.88);
++    float3 out_rgb;
++    if (u_light > 0.5) {
++      float tint_mix = clamp(glow_intensity * 0.36, 0.0, 0.44);
++      float3 lit_rgb = mix(tx.rgb, glow_color * tx.a, tint_mix) +
++                       float3(0.08 * glint * core * u_strength) * tx.a;
++      out_rgb = lit_rgb + glow_color * glow_a * (1.0 - tx.a);
++    } else {
++      out_rgb = tx.rgb + glow_color * glow_a;
++    }
++    float out_a = clamp(tx.a + glow_a * (1.0 - tx.a), 0.0, 1.0);
++    return mix(under, float4(clamp(out_rgb, 0.0, 1.0), out_a), replace_mask);
++  }
++
++  float3 lit;
++  if (u_light > 0.5) {
++    // Light mode: tint refracted ink/paper gently instead of washing out to white.
++    float tint_mix = clamp(glow_intensity * 0.36, 0.0, 0.44);
++    lit = mix(tx.rgb, glow_color, tint_mix) + float3(0.08 * glint * core * u_strength);
++  } else {
++    // Dark mode: additive optical glow lifts the refracted text cleanly.
++    lit = tx.rgb + glow_color * glow_intensity * 0.68;
++  }
++
++  return float4(mix(under.rgb, clamp(lit, 0.0, 1.0), replace_mask), 1.0);
++}
++
++struct VerticalFadeFragmentInput {
++  float4 position [[position]];
++  float4 bg_premul [[flat]];
++  uint fade_id [[flat]];
++};
++
++struct VerticalFadeFragmentOutput {
++  float4 color0 [[color(0), index(0)]];
++  float4 color1 [[color(0), index(1)]];
++};
++
++vertex VerticalFadeFragmentInput vertical_fade_vertex(
++    uint vertex_id [[vertex_id]], uint fade_id [[instance_id]],
++    constant VerticalFade *fades [[buffer(VerticalFadeInputIndex_Fades)]],
++    constant Size_DevicePixels *viewport_size
++    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  VerticalFade fade = fades[fade_id];
++  ClippedVertex clipped =
++      clip_to_mask(unit_vertex, fade.bounds, fade.content_mask.bounds);
++  float4 device_position =
++      to_device_position_impl(clipped.position, viewport_size);
++  float4 bg_rgba = hsla_to_rgba(fade.background);
++  float4 bg_premul = float4(bg_rgba.rgb * bg_rgba.a, bg_rgba.a);
++  return VerticalFadeFragmentInput{device_position, bg_premul, fade_id};
++}
++
++fragment VerticalFadeFragmentOutput vertical_fade_fragment(
++    VerticalFadeFragmentInput input [[stage_in]],
++    constant VerticalFade *fades [[buffer(VerticalFadeInputIndex_Fades)]]) {
++  VerticalFade f = fades[input.fade_id];
++  float top_y = f.bounds.origin.y;
++  float bot_y = f.bounds.origin.y + f.bounds.size.height;
++  float y = input.position.y;
++
++  float top_dist = y - top_y;
++  float bot_dist = bot_y - y;
++
++  float top_fade = 0.0;
++  if (f.top_end > 0.0 && top_dist < f.top_end) {
++    if (top_dist <= f.top_solid || f.top_end <= f.top_solid) {
++      top_fade = 1.0;
++    } else {
++      float t = saturate((top_dist - f.top_solid) / (f.top_end - f.top_solid));
++      top_fade = 1.0 - smoothstep(0.0, 1.0, t);
++    }
++  }
++
++  float bot_fade = 0.0;
++  if (f.bottom_end > 0.0 && bot_dist < f.bottom_end) {
++    if (bot_dist <= f.bottom_solid || f.bottom_end <= f.bottom_solid) {
++      bot_fade = 1.0;
++    } else {
++      float t = saturate((bot_dist - f.bottom_solid) / (f.bottom_end - f.bottom_solid));
++      bot_fade = 1.0 - smoothstep(0.0, 1.0, t);
++    }
++  }
++
++  float fade = max(top_fade, bot_fade);
++  if (fade <= 0.0) {
++    discard_fragment();
++  }
++
++  // Dual-source blend: out = color0 * 1 + dst * (1 - color1.a)
++  //                        = bg_premul * fade + dst * (1 - fade)
++  //                        = mix(dst, bg_premul, fade)
++  VerticalFadeFragmentOutput out;
++  out.color0 = input.bg_premul * fade;
++  out.color1 = float4(0.0, 0.0, 0.0, fade);
++  return out;
++}
++
++// Radial Iris Bloom theme transition (340 ms, expo-out deceleration from trigger origin,
++// adaptive feather 0.28 -> 0.44, soft luminous halo sheen, premultiplied-alpha safe).
++struct ThemeTransitionFragmentInput {
++  float4 position [[position]];
++  uint transition_id [[flat]];
++};
++
++vertex ThemeTransitionFragmentInput theme_transition_vertex(
++    uint vertex_id [[vertex_id]], uint transition_id [[instance_id]],
++    constant ThemeTransition *transitions
++    [[buffer(ThemeTransitionInputIndex_Transitions)]],
++    constant Size_DevicePixels *viewport_size
++    [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  ThemeTransition tr = transitions[transition_id];
++  ClippedVertex clipped =
++      clip_to_mask(unit_vertex, tr.bounds, tr.content_mask.bounds);
++  float4 device_position =
++      to_device_position_impl(clipped.position, viewport_size);
++  return ThemeTransitionFragmentInput{device_position, transition_id};
++}
++
++fragment float4 theme_transition_fragment(
++    ThemeTransitionFragmentInput input [[stage_in]],
++    constant ThemeTransition *transitions
++    [[buffer(ThemeTransitionInputIndex_Transitions)]],
++    texture2d<float> old_texture
++    [[texture(ThemeTransitionInputIndex_OldTexture)]],
++    texture2d<float> new_texture
++    [[texture(ThemeTransitionInputIndex_NewTexture)]]) {
++  constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++  ThemeTransition tr = transitions[input.transition_id];
++
++  float2 vp = float2(new_texture.get_width(), new_texture.get_height());
++  float2 uv =
++      clamp(input.position.xy / max(vp, float2(1.0)), float2(0.0), float2(1.0));
++
++  float4 colA = old_texture.sample(linear_sampler, uv);
++  float4 colB = new_texture.sample(linear_sampler, uv);
++
++  float progress = saturate(tr.progress);
++  if (progress <= 0.0001) {
++    return colA;
++  }
++  if (progress >= 0.9999) {
++    return colB;
++  }
++
++  float2 p = uv;
++  float aspect = vp.x / max(vp.y, 1.0);
++
++  // Silky ease-out so the bloom reads clearly across the page before feathering out.
++  float s = smoothstep(0.0, 1.0, progress);
++  float t = mix(s, 1.0 - pow(1.0 - progress, 2.35), 0.62);
++
++  float2 origin = float2(tr.origin_x, tr.origin_y);
++  float2 delta = (p - origin) * float2(aspect, 1.0);
++  float dist = length(delta);
++
++  // Max distance to farthest corner from origin.
++  float maxX = max(origin.x, 1.0 - origin.x) * aspect;
++  float maxY = max(origin.y, 1.0 - origin.y);
++  float maxDist = length(float2(maxX, maxY));
++  float normDist = dist / max(maxDist, 0.001);
++
++  float feather = mix(0.28, 0.44, t);
++  float frontier = mix(-feather * 0.45, 1.0 + feather * 0.55, t);
++  // Metal `smoothstep` requires edge0 < edge1, so invert `smoothstep(lo, hi, x)`.
++  float mask =
++      1.0 - smoothstep(frontier - feather * 0.5, frontier + feather * 0.5, normDist);
++
++  // Blend in premultiplied RGBA space so translucent glass windows stay fringe-free.
++  float4 col = mix(colA, colB, mask);
++
++  // Whisper-soft iris halo without any crisp rim.
++  const float PI = 3.14159265359;
++  float env = sin(progress * PI);
++  float band = (normDist - frontier) / max(feather * 0.45, 0.001);
++  float halo = exp(-band * band) * env;
++  float3 accentB = float3(tr.accent_rgb[0], tr.accent_rgb[1], tr.accent_rgb[2]);
++  float3 haloTint = mix(accentB, float3(0.96, 0.97, 1.0), 0.48);
++  float haloAmt = halo * mix(0.095, 0.06, tr.dark_to_light);
++  col.rgb = mix(col.rgb, haloTint * col.a, haloAmt);
++
++  float out_a = saturate(col.a);
++  return float4(clamp(col.rgb, float3(0.0), float3(out_a)), out_a);
++}
++
+ float4 hsla_to_rgba(Hsla hsla) {
+   float h = hsla.h * 6.0; // Now, it's an angle but scaled in [0, 6) range
+   float s = hsla.s;
+diff --git a/vendor/zed/crates/gpui_macos/src/window.rs b/vendor/zed/crates/gpui_macos/src/window.rs
+index 1cb5d67f937fbef114759feeef775c0182494816..2a2143b222b205095706aa667414ea69461fbdc5 100644
+--- a/vendor/zed/crates/gpui_macos/src/window.rs
++++ b/vendor/zed/crates/gpui_macos/src/window.rs
+@@ -2568,6 +2568,22 @@ impl PlatformWindow for MacWindow {
+         this.renderer.render_to_image(scene)
+     }
+ 
++    fn capture_theme_snapshot(&self, scene: &gpui::Scene) -> bool {
++        let mut this = self.0.lock();
++        match this.renderer.capture_theme_snapshot(scene) {
++            Ok(captured) => captured,
++            Err(err) => {
++                log::error!("capture_theme_snapshot failed: {err:#}");
++                false
++            }
++        }
++    }
++
++    fn release_theme_snapshot(&self) {
++        let mut this = self.0.lock();
++        this.renderer.release_theme_snapshot();
++    }
++
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+         let mut lock = self.0.lock();
+ 
+diff --git a/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs b/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
+index 6a62a16b5279b37a03f160d9f5d49a6963c016e4..fc7aa6ceed795985473c324fa811f1f3c83b6f6a 100644
+--- a/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
++++ b/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
+@@ -1541,9 +1541,13 @@ impl WgpuRendererCore {
+                             &mut pass,
+                         )?;
+                     }
+-                    // Surfaces are macOS-only for video playback and are not
+-                    // implemented by the WGPU renderer.
+-                    PrimitiveBatch::Surfaces(_surfaces) => {}
++                    // Surfaces and Metal post-process shaders are macOS/iOS-only
++                    // and not implemented by the WGPU renderer.
++                    PrimitiveBatch::Surfaces(_surfaces)
++                    | PrimitiveBatch::BackdropBlurs(_)
++                    | PrimitiveBatch::ScanShaders(_)
++                    | PrimitiveBatch::VerticalFades(_)
++                    | PrimitiveBatch::ThemeTransitions(_) => {}
+                 }
+             }
+         }
+diff --git a/vendor/zed/crates/gpui_windows/src/directx_renderer.rs b/vendor/zed/crates/gpui_windows/src/directx_renderer.rs
+index f436a137846855ca404ed865aacc4e73e3e3ea22..acbb1fe3869a2b7ddc0b7f686104adf549ef24e4 100644
+--- a/vendor/zed/crates/gpui_windows/src/directx_renderer.rs
++++ b/vendor/zed/crates/gpui_windows/src/directx_renderer.rs
+@@ -454,6 +454,10 @@ impl DirectXRenderer {
+                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
+                 }
+                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
++                PrimitiveBatch::BackdropBlurs(_)
++                | PrimitiveBatch::ScanShaders(_)
++                | PrimitiveBatch::VerticalFades(_)
++                | PrimitiveBatch::ThemeTransitions(_) => Ok(()),
+             }
+             .with_context(|| {
+                 format!(

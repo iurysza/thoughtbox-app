@@ -1,0 +1,3912 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iury souza <iurysza@gmail.com>
+Date: Mon, 14 Dec 2026 00:14:55 +0100
+Subject: [PATCH 1/3] style(gpui): rustfmt vendored zed gpui crates
+
+---
+ vendor/zed/crates/gpui/src/arena.rs           |  16 +-
+ .../crates/gpui/src/elements/image_cache.rs   |   7 +-
+ vendor/zed/crates/gpui/src/elements/list.rs   |   9 +-
+ vendor/zed/crates/gpui/src/path_builder.rs    |  46 ++-
+ vendor/zed/crates/gpui/src/platform.rs        |  15 +-
+ vendor/zed/crates/gpui/src/svg_renderer.rs    |  23 +-
+ vendor/zed/crates/gpui/src/tab_stop.rs        |  12 +-
+ vendor/zed/crates/gpui/src/text_system.rs     |  97 ++++-
+ .../zed/crates/gpui/src/text_system/line.rs   |  13 +-
+ .../gpui/src/text_system/line_layout.rs       | 127 +++++--
+ .../gpui/src/text_system/line_wrapper.rs      |  21 +-
+ vendor/zed/crates/gpui/src/util.rs            |  17 +-
+ vendor/zed/crates/gpui/src/window.rs          | 178 +++++++--
+ vendor/zed/crates/gpui_apple/src/open_type.rs |   3 +-
+ .../zed/crates/gpui_apple/src/text_system.rs  | 144 ++++++--
+ vendor/zed/crates/gpui_ios/src/ios.rs         |   5 +-
+ .../crates/gpui_ios/src/ios/application.rs    |   3 +-
+ .../zed/crates/gpui_ios/src/ios/platform.rs   |  13 +-
+ vendor/zed/crates/gpui_ios/src/ios/system.rs  |  85 ++++-
+ .../zed/crates/gpui_ios/src/ios/text_input.rs | 186 +++++++---
+ vendor/zed/crates/gpui_ios/src/ios/window.rs  |  27 +-
+ .../zed/crates/gpui_linux/src/gpui_linux.rs   |   2 +-
+ vendor/zed/crates/gpui_linux/src/linux.rs     |   4 +-
+ .../crates/gpui_linux/src/linux/platform.rs   |  18 +-
+ .../gpui_linux/src/linux/text_system.rs       |  11 +-
+ .../gpui_linux/src/linux/wayland/clipboard.rs |  10 +-
+ .../crates/gpui_linux/src/linux/x11/client.rs |  14 +-
+ .../gpui_linux/src/linux/x11/clipboard.rs     |  15 +-
+ .../zed/crates/gpui_macos/src/pasteboard.rs   |  45 ++-
+ vendor/zed/crates/gpui_macos/src/platform.rs  |   3 +-
+ vendor/zed/crates/gpui_macos/src/window.rs    |  17 +-
+ vendor/zed/crates/gpui_web/src/events.rs      | 126 +++++--
+ vendor/zed/crates/gpui_web/src/files.rs       |  42 ++-
+ vendor/zed/crates/gpui_web/src/ime_mirror.rs  |  27 +-
+ vendor/zed/crates/gpui_web/src/platform.rs    |  11 +-
+ vendor/zed/crates/gpui_web/src/text_system.rs |   6 +-
+ vendor/zed/crates/gpui_web/src/window.rs      |  26 +-
+ .../gpui_wgpu/src/cosmic_text_system.rs       |  36 +-
+ .../zed/crates/gpui_wgpu/src/wgpu_context.rs  |  15 +-
+ .../zed/crates/gpui_windows/src/clipboard.rs  |  75 ++--
+ .../crates/gpui_windows/src/direct_write.rs   | 338 ++++++++++++++----
+ vendor/zed/crates/gpui_windows/src/events.rs  |  16 +-
+ .../crates/gpui_windows/src/gpui_windows.rs   |   2 +-
+ .../zed/crates/gpui_windows/src/platform.rs   |  96 +++--
+ vendor/zed/crates/gpui_windows/src/util.rs    |  55 ++-
+ vendor/zed/crates/gpui_windows/src/vsync.rs   |   4 +-
+ vendor/zed/crates/gpui_windows/src/window.rs  |  30 +-
+ 47 files changed, 1658 insertions(+), 433 deletions(-)
+
+diff --git a/vendor/zed/crates/gpui/src/arena.rs b/vendor/zed/crates/gpui/src/arena.rs
+index 65c78f83be1e2686f38f615bf0a2d937ecac8cce..00a29c44bc3e7ccff0d75f70cf88eb21865a4a74 100644
+--- a/vendor/zed/crates/gpui/src/arena.rs
++++ b/vendor/zed/crates/gpui/src/arena.rs
+@@ -332,23 +332,31 @@ mod tests {
+     fn test_arena_trims_after_a_big_frame() {
+         let mut arena = Arena::new(8);
+         // One big frame: 100 chunks.
+-        for i in 0..100 { arena.alloc(|| i as u64); }
++        for i in 0..100 {
++            arena.alloc(|| i as u64);
++        }
+         arena.clear();
+         assert_eq!(arena.capacity(), 800);
+         // Then small frames of 3 chunks: the rest goes at the end of the round.
+         for _ in 1..TRIM_EVERY {
+-            for i in 0..3 { arena.alloc(|| i as u64); }
++            for i in 0..3 {
++                arena.alloc(|| i as u64);
++            }
+             arena.clear();
+         }
+         assert_eq!(arena.capacity(), 800);
+         for _ in 0..TRIM_EVERY {
+-            for i in 0..3 { arena.alloc(|| i as u64); }
++            for i in 0..3 {
++                arena.alloc(|| i as u64);
++            }
+             arena.clear();
+         }
+         assert_eq!(arena.capacity(), 24);
+         // A steady size keeps its chunks.
+         for _ in 0..3 * TRIM_EVERY {
+-            for i in 0..3 { arena.alloc(|| i as u64); }
++            for i in 0..3 {
++                arena.alloc(|| i as u64);
++            }
+             arena.clear();
+             assert_eq!(arena.capacity(), 24);
+         }
+diff --git a/vendor/zed/crates/gpui/src/elements/image_cache.rs b/vendor/zed/crates/gpui/src/elements/image_cache.rs
+index 566a6d64c56a8c70a1d656e4d0acda6534683f13..4102a7006c79dfe1ad932abc3529e6819620a049 100644
+--- a/vendor/zed/crates/gpui/src/elements/image_cache.rs
++++ b/vendor/zed/crates/gpui/src/elements/image_cache.rs
+@@ -72,7 +72,12 @@ mod any_image_cache {
+         resource: &Resource,
+         cx: &App,
+     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+-        cache.clone().downcast::<I>().unwrap().read(cx).peek(resource)
++        cache
++            .clone()
++            .downcast::<I>()
++            .unwrap()
++            .read(cx)
++            .peek(resource)
+     }
+ 
+     pub(crate) fn load<I: 'static + ImageCache>(
+diff --git a/vendor/zed/crates/gpui/src/elements/list.rs b/vendor/zed/crates/gpui/src/elements/list.rs
+index 1437668ab6f384cccadf1de5fb001d5a2cf5d0ca..973d03d5f8e42cdb84a24bfb4556e1996af8032b 100644
+--- a/vendor/zed/crates/gpui/src/elements/list.rs
++++ b/vendor/zed/crates/gpui/src/elements/list.rs
+@@ -1149,7 +1149,9 @@ impl StateInner {
+             && ix < self.items.summary().count
+         {
+             let mut height = |i: usize, window: &mut Window, cx: &mut App| {
+-                render_item(i, window, cx).layout_as_root(available_item_space, window, cx).height
++                render_item(i, window, cx)
++                    .layout_as_root(available_item_space, window, cx)
++                    .height
+             };
+             let room = y - height(ix, window, cx) * share - padding.top;
+             let (mut k, mut above) = (ix, px(0.));
+@@ -1157,7 +1159,10 @@ impl StateInner {
+                 k -= 1;
+                 above += height(k, window, cx);
+             }
+-            scroll_top = ListOffset { item_ix: k, offset_in_item: (above - room).max(px(0.)) };
++            scroll_top = ListOffset {
++                item_ix: k,
++                offset_in_item: (above - room).max(px(0.)),
++            };
+             self.set_scroll_anchor(Some(scroll_top));
+         }
+ 
+diff --git a/vendor/zed/crates/gpui/src/path_builder.rs b/vendor/zed/crates/gpui/src/path_builder.rs
+index 0b06bbedfc346e4efc6e67f8ef7154b119753906..5b53a469f964d7bfabc2f8f95259f0d22502eff2 100644
+--- a/vendor/zed/crates/gpui/src/path_builder.rs
++++ b/vendor/zed/crates/gpui/src/path_builder.rs
+@@ -382,7 +382,11 @@ impl PathBuilder {
+             self.raw.build()
+         };
+         let mut polys: Vec<Vec<Point<f32>>> = Vec::new();
+-        let mut flat = Flattener { tolerance, polys: &mut polys, current: point(0.0, 0.0) };
++        let mut flat = Flattener {
++            tolerance,
++            polys: &mut polys,
++            current: point(0.0, 0.0),
++        };
+         let rule = match self.style {
+             PathStyle::Stroke(options) => {
+                 if let Some(outline) = Self::stroked(&path, &options, self.dash_array.as_deref()) {
+@@ -392,7 +396,9 @@ impl PathBuilder {
+                             tiny_skia_path::PathSegment::MoveTo(p) => flat.move_to(at(p)),
+                             tiny_skia_path::PathSegment::LineTo(p) => flat.line_to(at(p)),
+                             tiny_skia_path::PathSegment::QuadTo(c, p) => flat.quad_to(at(c), at(p)),
+-                            tiny_skia_path::PathSegment::CubicTo(c1, c2, p) => flat.cubic_to(at(c1), at(c2), at(p)),
++                            tiny_skia_path::PathSegment::CubicTo(c1, c2, p) => {
++                                flat.cubic_to(at(c1), at(c2), at(p))
++                            }
+                             tiny_skia_path::PathSegment::Close => {}
+                         }
+                     }
+@@ -406,7 +412,9 @@ impl PathBuilder {
+                         Event::Begin { at: p } => flat.move_to(at(p)),
+                         Event::Line { to, .. } => flat.line_to(at(to)),
+                         Event::Quadratic { ctrl, to, .. } => flat.quad_to(at(ctrl), at(to)),
+-                        Event::Cubic { ctrl1, ctrl2, to, .. } => flat.cubic_to(at(ctrl1), at(ctrl2), at(to)),
++                        Event::Cubic {
++                            ctrl1, ctrl2, to, ..
++                        } => flat.cubic_to(at(ctrl1), at(ctrl2), at(to)),
+                         Event::End { .. } => {}
+                     }
+                 }
+@@ -414,7 +422,11 @@ impl PathBuilder {
+             }
+         };
+         polys.retain(|p| p.len() >= 3);
+-        if polys.iter().flatten().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
++        if polys
++            .iter()
++            .flatten()
++            .any(|p| !p.x.is_finite() || !p.y.is_finite())
++        {
+             bail!("path has a non-finite point");
+         }
+         Ok((polys, rule))
+@@ -494,7 +506,10 @@ impl Path {
+                 pad: [0; 3],
+             })
+             .collect();
+-        Self { curves: curves.into(), even_odd: self.even_odd }
++        Self {
++            curves: curves.into(),
++            even_odd: self.even_odd,
++        }
+     }
+ 
+     /// Whether the path paints nothing.
+@@ -532,14 +547,27 @@ impl Flattener<'_> {
+     }
+     fn quad_to(&mut self, ctrl: Point<f32>, to: Point<f32>) {
+         let l = |p: Point<f32>| lyon_path::math::point(p.x, p.y);
+-        let segment = QuadraticBezierSegment { from: l(self.current), ctrl: l(ctrl), to: l(to) };
+-        segment.for_each_flattened(self.tolerance, &mut |line| self.line_to(point(line.to.x, line.to.y)));
++        let segment = QuadraticBezierSegment {
++            from: l(self.current),
++            ctrl: l(ctrl),
++            to: l(to),
++        };
++        segment.for_each_flattened(self.tolerance, &mut |line| {
++            self.line_to(point(line.to.x, line.to.y))
++        });
+         self.current = to;
+     }
+     fn cubic_to(&mut self, ctrl1: Point<f32>, ctrl2: Point<f32>, to: Point<f32>) {
+         let l = |p: Point<f32>| lyon_path::math::point(p.x, p.y);
+-        let segment = CubicBezierSegment { from: l(self.current), ctrl1: l(ctrl1), ctrl2: l(ctrl2), to: l(to) };
+-        segment.for_each_flattened(self.tolerance, &mut |line| self.line_to(point(line.to.x, line.to.y)));
++        let segment = CubicBezierSegment {
++            from: l(self.current),
++            ctrl1: l(ctrl1),
++            ctrl2: l(ctrl2),
++            to: l(to),
++        };
++        segment.for_each_flattened(self.tolerance, &mut |line| {
++            self.line_to(point(line.to.x, line.to.y))
++        });
+         self.current = to;
+     }
+ }
+diff --git a/vendor/zed/crates/gpui/src/platform.rs b/vendor/zed/crates/gpui/src/platform.rs
+index 199dd0a30b921e095700418172f434d9110feb4f..18c0da2b6dfdd9d062b07872ec1184467d3e4ed2 100644
+--- a/vendor/zed/crates/gpui/src/platform.rs
++++ b/vendor/zed/crates/gpui/src/platform.rs
+@@ -1468,7 +1468,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// without choosing. An item marked `paste` is the system's own 粘贴, which reads the
+     /// clipboard without asking (iOS asks "允许粘贴" for a read that isn't one); choosing it
+     /// sends ⌘V instead of `pick`. `false` where there is none (the app draws its own).
+-    fn show_edit_menu(&self, _position: Point<Pixels>, _items: Vec<EditMenuItem>, _pick: Box<dyn Fn(Option<usize>)>) -> bool { false }
++    fn show_edit_menu(
++        &self,
++        _position: Point<Pixels>,
++        _items: Vec<EditMenuItem>,
++        _pick: Box<dyn Fn(Option<usize>)>,
++    ) -> bool {
++        false
++    }
+ 
+     /// quiet.md: puts away the edit menu `show_edit_menu` showed (no `pick` for it).
+     fn hide_edit_menu(&self) {}
+@@ -1638,7 +1645,11 @@ pub trait PlatformTextSystem: Send + Sync {
+     /// quiet.md: a glyph's outline in font units, y up, for drawing text with
+     /// another rasterizer (the board's CPU renderer). None for bitmap glyphs
+     /// and where a platform can't tell.
+-    fn glyph_outline(&self, _font_id: FontId, _glyph_id: GlyphId) -> Option<Vec<crate::GlyphOutlineCmd>> {
++    fn glyph_outline(
++        &self,
++        _font_id: FontId,
++        _glyph_id: GlyphId,
++    ) -> Option<Vec<crate::GlyphOutlineCmd>> {
+         None
+     }
+     /// Rasterize a glyph.
+diff --git a/vendor/zed/crates/gpui/src/svg_renderer.rs b/vendor/zed/crates/gpui/src/svg_renderer.rs
+index b7619916702de0b156e9339029a893d63cf5a881..abeed92d53a402d7fef799acdf39c20ab33a1cc8 100644
+--- a/vendor/zed/crates/gpui/src/svg_renderer.rs
++++ b/vendor/zed/crates/gpui/src/svg_renderer.rs
+@@ -100,7 +100,8 @@ pub struct SvgRenderer {
+ }
+ 
+ /// quiet.md: fonts `add_fonts` was given, for a database built after it.
+-static ADDED_FONTS: std::sync::Mutex<Vec<Arc<dyn AsRef<[u8]> + Send + Sync>>> = std::sync::Mutex::new(Vec::new());
++static ADDED_FONTS: std::sync::Mutex<Vec<Arc<dyn AsRef<[u8]> + Send + Sync>>> =
++    std::sync::Mutex::new(Vec::new());
+ 
+ /// A parsed SVG document that can be rasterized at any scale.
+ ///
+@@ -209,7 +210,11 @@ impl SvgRenderer {
+                     // drew every later character (CJK included) as a box too. With
+                     // it skipped, a character no font has is one box from the base font.
+                     let mut skip = fonts.to_vec();
+-                    skip.extend(db.faces().filter(|f| f.families.iter().any(|(n, _)| n == ".LastResort")).map(|f| f.id));
++                    skip.extend(
++                        db.faces()
++                            .filter(|f| f.families.iter().any(|(n, _)| n == ".LastResort"))
++                            .map(|f| f.id),
++                    );
+                     default_fallback_selection(ch, &skip, db)
+                 };
+                 let Some(fontdb) = enriched_fontdb.get() else {
+@@ -242,12 +247,20 @@ impl SvgRenderer {
+     /// renderer. A browser has no system fonts to load, so without the page's own fonts
+     /// SVG text (a Mermaid diagram's labels) was measured as nothing and not drawn.
+     pub fn add_fonts(&self, fonts: impl IntoIterator<Item = std::borrow::Cow<'static, [u8]>>) {
+-        let fonts: Vec<Arc<dyn AsRef<[u8]> + Send + Sync>> = fonts.into_iter().map(|f| Arc::new(f) as Arc<dyn AsRef<[u8]> + Send + Sync>).collect();
+-        ADDED_FONTS.lock().unwrap_or_else(|e| e.into_inner()).extend(fonts.iter().cloned());
++        let fonts: Vec<Arc<dyn AsRef<[u8]> + Send + Sync>> = fonts
++            .into_iter()
++            .map(|f| Arc::new(f) as Arc<dyn AsRef<[u8]> + Send + Sync>)
++            .collect();
++        ADDED_FONTS
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .extend(fonts.iter().cloned());
+         if let Some(db) = self.fontdb.get() {
+             let mut db = db.lock();
+             let d = Arc::make_mut(&mut db.database);
+-            for font in fonts { d.load_font_source(usvg::fontdb::Source::Binary(font)); }
++            for font in fonts {
++                d.load_font_source(usvg::fontdb::Source::Binary(font));
++            }
+             fix_generic_font_families(d);
+             db.fallback_faces.clear();
+         }
+diff --git a/vendor/zed/crates/gpui/src/tab_stop.rs b/vendor/zed/crates/gpui/src/tab_stop.rs
+index 035381cb9c4a7d0dd30dcadd6aeb1efd520be192..d37c7ef07bea87f6b6ed5f6d4f6ac54c5c467686 100644
+--- a/vendor/zed/crates/gpui/src/tab_stop.rs
++++ b/vendor/zed/crates/gpui/src/tab_stop.rs
+@@ -156,9 +156,15 @@ impl TabStopMap {
+         self.ensure_sorted();
+         let mut out = Vec::new();
+         for (position, node) in self.nodes.iter().enumerate() {
+-            if !node.tab_stop { continue; }
+-            let Some(handle) = self.focus_handle_for_order(node) else { continue };
+-            if self.by_id.get(&handle.id) == Some(&position) { out.push(handle); }
++            if !node.tab_stop {
++                continue;
++            }
++            let Some(handle) = self.focus_handle_for_order(node) else {
++                continue;
++            };
++            if self.by_id.get(&handle.id) == Some(&position) {
++                out.push(handle);
++            }
+         }
+         out
+     }
+diff --git a/vendor/zed/crates/gpui/src/text_system.rs b/vendor/zed/crates/gpui/src/text_system.rs
+index aca0a4adaafcf1235d85865c61736a9bee04e2a4..eff854e08ebb7b607edacbd6d2c5347f9c2d7c76 100644
+--- a/vendor/zed/crates/gpui/src/text_system.rs
++++ b/vendor/zed/crates/gpui/src/text_system.rs
+@@ -266,7 +266,9 @@ pub(crate) type SharedBitmapEmoji = Arc<RwLock<Option<Arc<BitmapEmojiState>>>>;
+ 
+ /// Apple Color Emoji's optical size, which the pictures keep everywhere: 1.25em up to 16pt,
+ /// down to 1em at 24pt (CoreText's advances and bounds, measured 2026-12).
+-fn bitmap_emoji_scale(size: f32) -> f32 { 1.25 - 0.25 * ((size - 16.) / 8.).clamp(0., 1.) }
++fn bitmap_emoji_scale(size: f32) -> f32 {
++    1.25 - 0.25 * ((size - 16.) / 8.).clamp(0., 1.)
++}
+ 
+ /// How far a picture advances, in em: Apple's 1.05 of its scale, 1 from 30pt.
+ pub(crate) fn bitmap_emoji_advance(size: Pixels) -> f32 {
+@@ -281,29 +283,56 @@ fn bitmap_emoji_bounds(params: &RenderGlyphParams) -> Bounds<DevicePixels> {
+     let (s, k) = (size * params.scale_factor, bitmap_emoji_scale(size));
+     let side = (s * k * 1.04).round().max(1.);
+     let x = ((s * bitmap_emoji_advance(params.font_size) - side) / 2.).round();
+-    let foot = (s * k * (0.2 - 0.075 * ((size - 16.) / 8.).clamp(0., 1.)) - (s * k - side) / 2.).round();
+-    Bounds { origin: crate::point(DevicePixels(x as i32), DevicePixels((foot - side) as i32)), size: crate::size(DevicePixels(side as i32), DevicePixels(side as i32)) }
++    let foot =
++        (s * k * (0.2 - 0.075 * ((size - 16.) / 8.).clamp(0., 1.)) - (s * k - side) / 2.).round();
++    Bounds {
++        origin: crate::point(DevicePixels(x as i32), DevicePixels((foot - side) as i32)),
++        size: crate::size(DevicePixels(side as i32), DevicePixels(side as i32)),
++    }
+ }
+ 
+ /// The runs with each covered emoji (whole inside one run) given to the shaping font.
+-pub(crate) fn split_bitmap_emoji(text: &str, runs: &[FontRun], state: &BitmapEmojiState) -> Option<Vec<FontRun>> {
++pub(crate) fn split_bitmap_emoji(
++    text: &str,
++    runs: &[FontRun],
++    state: &BitmapEmojiState,
++) -> Option<Vec<FontRun>> {
+     let mut clusters = Vec::new();
+     (state.emoji.clusters)(text, &mut clusters);
+-    if clusters.is_empty() { return None }
++    if clusters.is_empty() {
++        return None;
++    }
+     let mut out = Vec::with_capacity(runs.len() + 2 * clusters.len());
+     let (mut start, mut c) = (0, clusters.iter().peekable());
+     for run in runs {
+         let end = start + run.len;
+         let mut at = start;
+         while let Some(r) = c.peek() {
+-            if r.start >= end { break }
++            if r.start >= end {
++                break;
++            }
+             let r = c.next().unwrap();
+-            if r.start < at || r.end > end || run.font_id == state.font_id { continue }
+-            if r.start > at { out.push(FontRun { len: r.start - at, font_id: run.font_id }) }
+-            out.push(FontRun { len: r.len(), font_id: state.font_id });
++            if r.start < at || r.end > end || run.font_id == state.font_id {
++                continue;
++            }
++            if r.start > at {
++                out.push(FontRun {
++                    len: r.start - at,
++                    font_id: run.font_id,
++                })
++            }
++            out.push(FontRun {
++                len: r.len(),
++                font_id: state.font_id,
++            });
+             at = r.end;
+         }
+-        if end > at { out.push(FontRun { len: end - at, font_id: run.font_id }) }
++        if end > at {
++            out.push(FontRun {
++                len: end - at,
++                font_id: run.font_id,
++            })
++        }
+         start = end;
+     }
+     Some(out)
+@@ -358,7 +387,12 @@ impl TextSystem {
+     /// does again (`None`). Laid-out lines and glyph bounds are measured anew.
+     pub fn set_bitmap_emoji(&self, emoji: Option<BitmapEmoji>) -> Result<()> {
+         let state = match emoji {
+-            Some(emoji) => Some(Arc::new(BitmapEmojiState { font_id: self.platform_text_system.font_id(&font(emoji.family.clone()))?, emoji })),
++            Some(emoji) => Some(Arc::new(BitmapEmojiState {
++                font_id: self
++                    .platform_text_system
++                    .font_id(&font(emoji.family.clone()))?,
++                emoji,
++            })),
+             None => None,
+         };
+         *self.bitmap_emoji.write() = state;
+@@ -368,7 +402,11 @@ impl TextSystem {
+     }
+ 
+     fn bitmap_emoji_for(&self, font_id: FontId) -> Option<Arc<BitmapEmojiState>> {
+-        self.bitmap_emoji.read().as_ref().filter(|s| s.font_id == font_id).cloned()
++        self.bitmap_emoji
++            .read()
++            .as_ref()
++            .filter(|s| s.font_id == font_id)
++            .cloned()
+     }
+ 
+     /// Get sorted, unique font family names available to the platform text system.
+@@ -618,7 +656,11 @@ impl TextSystem {
+     /// Get the rasterized size and location of a specific, rendered glyph.
+     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
+         if let Some(state) = self.bitmap_emoji_for(params.font_id) {
+-            return Ok(if (state.emoji.pictured)(params.glyph_id) { bitmap_emoji_bounds(params) } else { Bounds::default() });
++            return Ok(if (state.emoji.pictured)(params.glyph_id) {
++                bitmap_emoji_bounds(params)
++            } else {
++                Bounds::default()
++            });
+         }
+         let raster_bounds = self.raster_bounds.upgradable_read();
+         if let Some(bounds) = raster_bounds.get(params) {
+@@ -638,10 +680,16 @@ impl TextSystem {
+         let raster_bounds = self.raster_bounds(params)?;
+         if let Some(state) = self.bitmap_emoji_for(params.font_id) {
+             let side = raster_bounds.size.width.0.max(1) as u32;
+-            let mut px = (state.emoji.image)(params.glyph_id, side).context("no picture for this emoji")?;
+-            anyhow::ensure!(px.len() == (side * side * 4) as usize, "an emoji picture of the wrong size");
++            let mut px =
++                (state.emoji.image)(params.glyph_id, side).context("no picture for this emoji")?;
++            anyhow::ensure!(
++                px.len() == (side * side * 4) as usize,
++                "an emoji picture of the wrong size"
++            );
+             // straight BGRA, as the platforms hand back their colour glyphs
+-            for p in px.chunks_exact_mut(4) { p.swap(0, 2) }
++            for p in px.chunks_exact_mut(4) {
++                p.swap(0, 2)
++            }
+             return Ok((raster_bounds.size, px));
+         }
+         self.platform_text_system
+@@ -710,7 +758,12 @@ impl TextSystem {
+                     let mut names = self.platform_text_system.all_font_names();
+                     names.sort();
+                     font_id = names.into_iter().find_map(|name| {
+-                        let candidate = Font { family: name.into(), features: FontFeatures::default(), fallbacks: None, ..font.clone() };
++                        let candidate = Font {
++                            family: name.into(),
++                            features: FontFeatures::default(),
++                            fallbacks: None,
++                            ..font.clone()
++                        };
+                         lookup_font(&candidate)
+                     });
+                 }
+@@ -762,8 +815,14 @@ pub struct WindowTextSystem {
+ impl WindowTextSystem {
+     /// quiet.md: a glyph's outline in font units, y up, for drawing text with
+     /// another rasterizer (the board's CPU renderer).
+-    pub fn glyph_outline(&self, font_id: FontId, glyph_id: GlyphId) -> Option<Vec<GlyphOutlineCmd>> {
+-        self.text_system.platform_text_system.glyph_outline(font_id, glyph_id)
++    pub fn glyph_outline(
++        &self,
++        font_id: FontId,
++        glyph_id: GlyphId,
++    ) -> Option<Vec<GlyphOutlineCmd>> {
++        self.text_system
++            .platform_text_system
++            .glyph_outline(font_id, glyph_id)
+     }
+ 
+     /// Create a new WindowTextSystem with the given TextSystem.
+diff --git a/vendor/zed/crates/gpui/src/text_system/line.rs b/vendor/zed/crates/gpui/src/text_system/line.rs
+index b7a4e052e0aefddef3c75947d588ad9e87a4a2e6..896171a0b3c5dfdbcbcfa186eaf1418e6985bdc1 100644
+--- a/vendor/zed/crates/gpui/src/text_system/line.rs
++++ b/vendor/zed/crates/gpui/src/text_system/line.rs
+@@ -464,8 +464,17 @@ impl WrappedLine {
+     /// sits against the right edge, as those scripts read. Only the default
+     /// (left) alignment changes; single rows and `paint_rows` keep theirs.
+     fn rtl_align(&self, align: TextAlign) -> TextAlign {
+-        let rtl = || self.text.chars().find(|c| c.is_alphabetic()).is_some_and(super::line_layout::is_rtl);
+-        if matches!(align, TextAlign::Left) && !self.wrap_boundaries.is_empty() && rtl() { TextAlign::Right } else { align }
++        let rtl = || {
++            self.text
++                .chars()
++                .find(|c| c.is_alphabetic())
++                .is_some_and(super::line_layout::is_rtl)
++        };
++        if matches!(align, TextAlign::Left) && !self.wrap_boundaries.is_empty() && rtl() {
++            TextAlign::Right
++        } else {
++            align
++        }
+     }
+ 
+     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
+diff --git a/vendor/zed/crates/gpui/src/text_system/line_layout.rs b/vendor/zed/crates/gpui/src/text_system/line_layout.rs
+index 08c070389bcb13aa8697dbe63d070f3a2f558d14..ed4a7f24cb77ae8e2e02aabce0b695f396b3d89f 100644
+--- a/vendor/zed/crates/gpui/src/text_system/line_layout.rs
++++ b/vendor/zed/crates/gpui/src/text_system/line_layout.rs
+@@ -704,30 +704,71 @@ impl LineLayoutCache {
+         max_lines: Option<usize>,
+     ) -> Option<(Arc<LineLayout>, SmallVec<[WrapBoundary; 1]>)> {
+         // Advances in visual order, then the glyphs in logical order.
+-        let mut glyphs: Vec<(usize, Pixels)> = visual.runs.iter().flat_map(|r| r.glyphs.iter()).map(|g| (g.index, g.position.x)).collect();
++        let mut glyphs: Vec<(usize, Pixels)> = visual
++            .runs
++            .iter()
++            .flat_map(|r| r.glyphs.iter())
++            .map(|g| (g.index, g.position.x))
++            .collect();
+         glyphs.sort_by(|a, b| f32::from(a.1).total_cmp(&f32::from(b.1)));
+-        let mut advances: Vec<(usize, Pixels)> = (0..glyphs.len()).map(|i| (glyphs[i].0, glyphs.get(i + 1).map_or(visual.width, |g| g.1) - glyphs[i].1)).collect();
++        let mut advances: Vec<(usize, Pixels)> = (0..glyphs.len())
++            .map(|i| {
++                (
++                    glyphs[i].0,
++                    glyphs.get(i + 1).map_or(visual.width, |g| g.1) - glyphs[i].1,
++                )
++            })
++            .collect();
+         advances.sort_by_key(|a| a.0);
+         let mut x = px(0.);
+-        let logical_glyphs = advances.iter().map(|&(index, advance)| {
+-            let glyph = ShapedGlyph { id: GlyphId(0), position: point(x, px(0.)), index, is_emoji: false };
+-            x += advance;
+-            glyph
+-        }).collect();
++        let logical_glyphs = advances
++            .iter()
++            .map(|&(index, advance)| {
++                let glyph = ShapedGlyph {
++                    id: GlyphId(0),
++                    position: point(x, px(0.)),
++                    index,
++                    is_emoji: false,
++                };
++                x += advance;
++                glyph
++            })
++            .collect();
+         let font_id = visual.runs.first()?.font_id;
+-        let logical = LineLayout { font_size, width: x, ascent: visual.ascent, descent: visual.descent, runs: vec![ShapedRun { font_id, glyphs: logical_glyphs }], len: visual.len };
++        let logical = LineLayout {
++            font_size,
++            width: x,
++            ascent: visual.ascent,
++            descent: visual.descent,
++            runs: vec![ShapedRun {
++                font_id,
++                glyphs: logical_glyphs,
++            }],
++            len: visual.len,
++        };
+         let breaks: Vec<usize> = logical
+-            .compute_wrap_boundaries(text, wrap_width, max_lines, &mut self.wrap_scratch.borrow_mut())
++            .compute_wrap_boundaries(
++                text,
++                wrap_width,
++                max_lines,
++                &mut self.wrap_scratch.borrow_mut(),
++            )
+             .iter()
+             .map(|b| logical.runs[0].glyphs[b.glyph_ix].index)
+             .collect();
+         let mut rows = Vec::with_capacity(breaks.len() + 1);
+         let mut start = 0;
+         for end in breaks.into_iter().chain([text.len()]) {
+-            if end > start { rows.push(start..end); }
++            if end > start {
++                rows.push(start..end);
++            }
+             start = end;
+         }
+-        let mut out = LineLayout { font_size, len: text.len(), ..Default::default() };
++        let mut out = LineLayout {
++            font_size,
++            len: text.len(),
++            ..Default::default()
++        };
+         let mut boundaries = SmallVec::new();
+         for row in rows {
+             // A row's trailing spaces would sit at its visual start in a
+@@ -739,18 +780,38 @@ impl LineLayoutCache {
+             let mut at = 0;
+             for run in runs {
+                 let (lo, hi) = (at.max(row.start), (at + run.len).min(row.end));
+-                if lo < hi { row_runs.push(FontRun { len: hi - lo, font_id: run.font_id }); }
++                if lo < hi {
++                    row_runs.push(FontRun {
++                        len: hi - lo,
++                        font_id: run.font_id,
++                    });
++                }
+                 at += run.len;
+             }
+-            let layout = self.layout_line(text[row.clone()].to_string(), font_size, &row_runs, None);
++            let layout =
++                self.layout_line(text[row.clone()].to_string(), font_size, &row_runs, None);
+             let offset = out.width;
+             if offset > px(0.) {
+                 let skip = layout.runs.iter().position(|r| !r.glyphs.is_empty())?;
+-                boundaries.push(WrapBoundary { run_ix: out.runs.len() + skip, glyph_ix: 0 });
++                boundaries.push(WrapBoundary {
++                    run_ix: out.runs.len() + skip,
++                    glyph_ix: 0,
++                });
+             }
+             for run in &layout.runs {
+-                let glyphs = run.glyphs.iter().map(|g| ShapedGlyph { position: point(g.position.x + offset, g.position.y), index: g.index + row.start, ..g.clone() }).collect();
+-                out.runs.push(ShapedRun { font_id: run.font_id, glyphs });
++                let glyphs = run
++                    .glyphs
++                    .iter()
++                    .map(|g| ShapedGlyph {
++                        position: point(g.position.x + offset, g.position.y),
++                        index: g.index + row.start,
++                        ..g.clone()
++                    })
++                    .collect();
++                out.runs.push(ShapedRun {
++                    font_id: run.font_id,
++                    glyphs,
++                });
+             }
+             out.width += layout.width;
+             out.ascent = out.ascent.max(layout.ascent);
+@@ -798,24 +859,44 @@ impl LineLayoutCache {
+             let text = SharedString::from(text);
+             // quiet.md: covered emoji are shaped in the picture font and drawn as colour glyphs
+             let emoji = self.bitmap_emoji.read().clone();
+-            let split = emoji.as_ref().and_then(|e| super::split_bitmap_emoji(&text, runs, e));
+-            let mut layout = self
+-                .platform_text_system
+-                .layout_line(&text, font_size, split.as_deref().unwrap_or(runs));
++            let split = emoji
++                .as_ref()
++                .and_then(|e| super::split_bitmap_emoji(&text, runs, e));
++            let mut layout = self.platform_text_system.layout_line(
++                &text,
++                font_size,
++                split.as_deref().unwrap_or(runs),
++            );
+             if let Some(e) = emoji.filter(|_| split.is_some()) {
+                 for run in layout.runs.iter_mut().filter(|r| r.font_id == e.font_id) {
+-                    for g in run.glyphs.iter_mut() { g.is_emoji = true }
++                    for g in run.glyphs.iter_mut() {
++                        g.is_emoji = true
++                    }
+                 }
+                 // the font advances 1em; Apple's optical size is wider below 30pt: what follows each
+                 // picture moves along, in the order the glyphs stand
+                 let extra = font_size * (super::bitmap_emoji_advance(font_size) - 1.);
+                 if extra > px(0.) {
+-                    let mut order: Vec<(Pixels, usize, usize)> = layout.runs.iter().enumerate().flat_map(|(r, run)| run.glyphs.iter().enumerate().map(move |(g, glyph)| (glyph.position.x, r, g))).collect();
++                    let mut order: Vec<(Pixels, usize, usize)> = layout
++                        .runs
++                        .iter()
++                        .enumerate()
++                        .flat_map(|(r, run)| {
++                            run.glyphs
++                                .iter()
++                                .enumerate()
++                                .map(move |(g, glyph)| (glyph.position.x, r, g))
++                        })
++                        .collect();
+                     order.sort_by(|a, b| f32::from(a.0).total_cmp(&f32::from(b.0)));
+                     let mut shift = px(0.);
+                     for (_, r, g) in order {
+                         layout.runs[r].glyphs[g].position.x += shift;
+-                        if layout.runs[r].font_id == e.font_id && (e.emoji.pictured)(layout.runs[r].glyphs[g].id) { shift += extra }
++                        if layout.runs[r].font_id == e.font_id
++                            && (e.emoji.pictured)(layout.runs[r].glyphs[g].id)
++                        {
++                            shift += extra
++                        }
+                     }
+                     layout.width += shift;
+                 }
+diff --git a/vendor/zed/crates/gpui/src/text_system/line_wrapper.rs b/vendor/zed/crates/gpui/src/text_system/line_wrapper.rs
+index 848f5ca9518c617fdac34898a46bf3ff6d4300fd..d02111d9ba41ab6084fe8a6329b514420a562c8d 100644
+--- a/vendor/zed/crates/gpui/src/text_system/line_wrapper.rs
++++ b/vendor/zed/crates/gpui/src/text_system/line_wrapper.rs
+@@ -558,9 +558,12 @@ impl LineWrapper {
+         }
+         // Letters and digits of alphabetic scripts (below the CJK blocks).
+         fn wordish(c: char) -> bool {
+-            hangul(c) || (c.is_alphanumeric() && (c as u32) < 0x2E80) || matches!(c, '.' | '_' | '-' | '\'')
++            hangul(c)
++                || (c.is_alphanumeric() && (c as u32) < 0x2E80)
++                || matches!(c, '.' | '_' | '-' | '\'')
+         }
+-        let (Some(prev), Some(next)) = (text[..ix].chars().next_back(), text[ix..].chars().next()) else {
++        let (Some(prev), Some(next)) = (text[..ix].chars().next_back(), text[ix..].chars().next())
++        else {
+             return false;
+         };
+         (hangul(prev) || hangul(next)) && wordish(prev) && wordish(next)
+@@ -1133,14 +1136,22 @@ mod tests {
+     #[test]
+     fn test_break_indices_quiet_md() {
+         let breaks = |text: &str| -> Vec<usize> {
+-            LineWrapper::break_indices(text).filter(|&ix| ix > 0 && ix < text.len()).collect()
++            LineWrapper::break_indices(text)
++                .filter(|&ix| ix > 0 && ix < text.len())
++                .collect()
+         };
+-        assert_eq!(breaks("한국어 문서를 편집합니다"), ["한국어 ".len(), "한국어 문서를 ".len()]);
++        assert_eq!(
++            breaks("한국어 문서를 편집합니다"),
++            ["한국어 ".len(), "한국어 문서를 ".len()]
++        );
+         assert_eq!(breaks("Quiet.md를 써요"), ["Quiet.md를 ".len()]);
+         assert_eq!(breaks("ㅋㅋㅋ 좋아요"), ["ㅋㅋㅋ ".len()]);
+         assert_eq!(breaks("你好世界"), [3, 6, 9]);
+         assert_eq!(breaks("中文。한국어"), [3, "中文。".len()]);
+-        assert_eq!(breaks("（注意）你好！"), ["（注".len(), "（注意）".len(), "（注意）你".len()]);
++        assert_eq!(
++            breaks("（注意）你好！"),
++            ["（注".len(), "（注意）".len(), "（注意）你".len()]
++        );
+         assert_eq!(breaks("تحديث البرنامج"), ["تحديث ".len()]);
+         assert_eq!(breaks("שלום עולם"), ["שלום ".len()]);
+     }
+diff --git a/vendor/zed/crates/gpui/src/util.rs b/vendor/zed/crates/gpui/src/util.rs
+index fc6eaad0de5147581acefa5a629bdc87d3a69e15..956922b30edf9ef18ed2cab4d316f53606712ba8 100644
+--- a/vendor/zed/crates/gpui/src/util.rs
++++ b/vendor/zed/crates/gpui/src/util.rs
+@@ -155,7 +155,11 @@ pub(crate) fn round_stroke_to_device_pixel(logical: f32, scale_factor: f32) -> f
+ #[inline]
+ pub(crate) fn round_extent_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
+     let snapped = round_to_device_pixel(logical, scale_factor);
+-    if logical > 0.0 { snapped.max(1.0) } else { snapped }
++    if logical > 0.0 {
++        snapped.max(1.0)
++    } else {
++        snapped
++    }
+ }
+ 
+ /// quiet.md: a span `near..far` already in device pixels, its edges rounded to the nearest pixel.
+@@ -167,7 +171,11 @@ pub(crate) fn snap_device_span(near: f32, far: f32) -> (f32, f32) {
+     let a = round_half_toward_zero(near);
+     let b = round_half_toward_zero(far).max(a);
+     if b == a && far - near > 1e-3 {
+-        if (near + far) * 0.5 >= a { (a, a + 1.0) } else { (a - 1.0, a) }
++        if (near + far) * 0.5 >= a {
++            (a, a + 1.0)
++        } else {
++            (a - 1.0, a)
++        }
+     } else {
+         (a, b)
+     }
+@@ -274,7 +282,10 @@ mod tests {
+         // 0.5pt at 2x is the one pixel it always was
+         for i in 0..200 {
+             let at = i as f32 / 37.;
+-            assert_eq!(snap_device_span(at * 2., (at + 0.5) * 2.), old(at * 2., (at + 0.5) * 2.));
++            assert_eq!(
++                snap_device_span(at * 2., (at + 0.5) * 2.),
++                old(at * 2., (at + 0.5) * 2.)
++            );
+         }
+         assert_eq!(round_extent_to_device_pixel(0.5, 1.), 1.);
+         assert_eq!(round_extent_to_device_pixel(0.5, 2.), 1.);
+diff --git a/vendor/zed/crates/gpui/src/window.rs b/vendor/zed/crates/gpui/src/window.rs
+index 913ee03a5ce3015e2730cb74bf7ebcabc259d342..6978afe03c10961bff7eeaa039d9f767e0725aa9 100644
+--- a/vendor/zed/crates/gpui/src/window.rs
++++ b/vendor/zed/crates/gpui/src/window.rs
+@@ -77,7 +77,8 @@ use self::a11y::A11y;
+ use self::a11y::ROOT_NODE_ID;
+ use crate::util::{
+     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
+-    round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel, snap_device_span,
++    round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
++    snap_device_span,
+ };
+ pub use prompts::*;
+ 
+@@ -2513,17 +2514,30 @@ static WHEEL_GLIDE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
+ 
+ /// Quiet: turns the mouse wheel's glide (`Window::glide_wheel`) on or off; on by default. Off, a
+ /// notch scrolls its lines at once, as GPUI's did (scripts compare the two).
+-pub fn set_wheel_glide(on: bool) { WHEEL_GLIDE_ON.store(on, std::sync::atomic::Ordering::Relaxed) }
++pub fn set_wheel_glide(on: bool) {
++    WHEEL_GLIDE_ON.store(on, std::sync::atomic::Ordering::Relaxed)
++}
+ 
+ /// Quiet: a mouse wheel's glide, in lines: from `from` at `start` to `to`, `done` dispatched so far.
+-struct WheelGlide { modifiers: Modifiers, start: Instant, from: Point<f32>, to: Point<f32>, done: Point<f32> }
++struct WheelGlide {
++    modifiers: Modifiers,
++    start: Instant,
++    from: Point<f32>,
++    to: Point<f32>,
++    done: Point<f32>,
++}
+ 
+ impl WheelGlide {
+     /// Where the glide is at `now`: an ease-out (cubic) from `from` to `to`.
+     fn at(&self, now: Instant) -> Point<f32> {
+-        let t = (now.saturating_duration_since(self.start).as_secs_f32() / WHEEL_GLIDE.as_secs_f32()).min(1.);
++        let t = (now.saturating_duration_since(self.start).as_secs_f32()
++            / WHEEL_GLIDE.as_secs_f32())
++        .min(1.);
+         let e = 1. - (1. - t).powi(3);
+-        point(self.from.x + (self.to.x - self.from.x) * e, self.from.y + (self.to.y - self.from.y) * e)
++        point(
++            self.from.x + (self.to.x - self.from.x) * e,
++            self.from.y + (self.to.y - self.from.y) * e,
++        )
+     }
+ }
+ 
+@@ -3738,10 +3752,14 @@ impl Window {
+     fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         let scale_factor = self.scale_factor();
+         // quiet.md: a non-empty side keeps at least one device pixel (#500)
+-        let (left, right) =
+-            snap_device_span(bounds.left().0 * scale_factor, bounds.right().0 * scale_factor);
+-        let (top, bottom) =
+-            snap_device_span(bounds.top().0 * scale_factor, bounds.bottom().0 * scale_factor);
++        let (left, right) = snap_device_span(
++            bounds.left().0 * scale_factor,
++            bounds.right().0 * scale_factor,
++        );
++        let (top, bottom) = snap_device_span(
++            bounds.top().0 * scale_factor,
++            bounds.bottom().0 * scale_factor,
++        );
+         Bounds::from_corners(
+             point(ScaledPixels(left), ScaledPixels(top)),
+             point(ScaledPixels(right), ScaledPixels(bottom)),
+@@ -4058,7 +4076,8 @@ impl Window {
+         #[cfg(feature = "profiler")]
+         let present_start = Instant::now();
+         if self.present_in_transaction.take() {
+-            self.platform_window.draw_in_transaction(&self.rendered_frame.scene);
++            self.platform_window
++                .draw_in_transaction(&self.rendered_frame.scene);
+         } else {
+             self.platform_window.draw(&self.rendered_frame.scene);
+         }
+@@ -4613,7 +4632,9 @@ impl Window {
+             .rev()
+             .fold_while(None, |style, request| match request.hitbox_id {
+                 None => Done(Some(request.style)),
+-                Some(id) => Continue(style.or_else(|| hovered.contains(&id).then_some(request.style))),
++                Some(id) => {
++                    Continue(style.or_else(|| hovered.contains(&id).then_some(request.style)))
++                }
+             })
+             .into_inner()
+     }
+@@ -5067,7 +5088,8 @@ impl Window {
+                 shape_bounds,
+                 // quiet.md: grow the corners with the spread as CSS does, so a ring drawn by a
+                 // spread shadow (a focus halo) is as wide at the corners as along the sides.
+-                shape_corner_radii: spread_corners(corner_radii, shadow.spread_radius).scale(scale_factor),
++                shape_corner_radii: spread_corners(corner_radii, shadow.spread_radius)
++                    .scale(scale_factor),
+                 inset: false.into(),
+                 pad: 0,
+             });
+@@ -6177,11 +6199,21 @@ impl Window {
+     /// last as a scroll of fractional lines, to whatever is under the pointer then. A trackpad's
+     /// pixels pass through, first landing what is left of a glide. Off with reduced motion and in
+     /// tests. Returns the result when the event was taken.
+-    fn glide_wheel(&mut self, scroll: &crate::ScrollEvent, cx: &mut App) -> Option<DispatchEventResult> {
+-        let lines = match scroll.delta { crate::ScrollDelta::Lines(l) => Some(l), crate::ScrollDelta::Pixels(_) => None };
++    fn glide_wheel(
++        &mut self,
++        scroll: &crate::ScrollEvent,
++        cx: &mut App,
++    ) -> Option<DispatchEventResult> {
++        let lines = match scroll.delta {
++            crate::ScrollDelta::Lines(l) => Some(l),
++            crate::ScrollDelta::Pixels(_) => None,
++        };
+         let m = scroll.modifiers;
+-        let glides = cfg!(not(any(test, feature = "test-support"))) && WHEEL_GLIDE_ON.load(std::sync::atomic::Ordering::Relaxed) && scroll.source == crate::ScrollSource::Pointer
+-            && !(m.control || m.platform || m.alt) && !cx.reduce_motion();
++        let glides = cfg!(not(any(test, feature = "test-support")))
++            && WHEEL_GLIDE_ON.load(std::sync::atomic::Ordering::Relaxed)
++            && scroll.source == crate::ScrollSource::Pointer
++            && !(m.control || m.platform || m.alt)
++            && !cx.reduce_motion();
+         let Some(delta) = lines.filter(|_| glides) else {
+             if let Some(g) = self.wheel_glide.take() {
+                 let rest = g.to - g.done;
+@@ -6196,42 +6228,75 @@ impl Window {
+                 let at = g.at(now);
+                 let ahead = g.to - at;
+                 let turned = |a: f32, d: f32| a != 0. && d != 0. && a.signum() != d.signum();
+-                g.to = point(if turned(ahead.x, delta.x) { at.x } else { g.to.x } + delta.x, if turned(ahead.y, delta.y) { at.y } else { g.to.y } + delta.y);
++                g.to = point(
++                    if turned(ahead.x, delta.x) {
++                        at.x
++                    } else {
++                        g.to.x
++                    } + delta.x,
++                    if turned(ahead.y, delta.y) {
++                        at.y
++                    } else {
++                        g.to.y
++                    } + delta.y,
++                );
+                 g.from = at;
+                 g.start = now;
+                 g.modifiers = m;
+             }
+             None => {
+-                self.wheel_glide = Some(WheelGlide { modifiers: m, start: now, from: point(0., 0.), to: delta, done: point(0., 0.) });
++                self.wheel_glide = Some(WheelGlide {
++                    modifiers: m,
++                    start: now,
++                    from: point(0., 0.),
++                    to: delta,
++                    done: point(0., 0.),
++                });
+                 self.on_next_frame(|window, cx| window.step_wheel_glide(cx));
+             }
+         }
+-        Some(DispatchEventResult { propagate: false, default_prevented: false })
++        Some(DispatchEventResult {
++            propagate: false,
++            default_prevented: false,
++        })
+     }
+ 
+     /// Quiet: one frame of the wheel's glide (`glide_wheel`).
+     fn step_wheel_glide(&mut self, cx: &mut App) {
+         let now = cx.background_executor().now();
+-        let Some(g) = &mut self.wheel_glide else { return };
++        let Some(g) = &mut self.wheel_glide else {
++            return;
++        };
+         let at = g.at(now);
+         let step = at - g.done;
+         g.done = at;
+         let modifiers = g.modifiers;
+-        if now.saturating_duration_since(g.start) >= WHEEL_GLIDE { self.wheel_glide = None } else { self.on_next_frame(|window, cx| window.step_wheel_glide(cx)) }
++        if now.saturating_duration_since(g.start) >= WHEEL_GLIDE {
++            self.wheel_glide = None
++        } else {
++            self.on_next_frame(|window, cx| window.step_wheel_glide(cx))
++        }
+         self.dispatch_glide_step(modifiers, step, cx);
+     }
+ 
+     fn dispatch_glide_step(&mut self, modifiers: Modifiers, step: Point<f32>, cx: &mut App) {
+-        if step.x == 0. && step.y == 0. { return }
++        if step.x == 0. && step.y == 0. {
++            return;
++        }
+         let held = self.modifiers;
+-        let event = crate::ScrollEvent { position: self.mouse_position, delta: crate::ScrollDelta::Lines(step), modifiers, touch_phase: crate::TouchPhase::Moved, source: crate::ScrollSource::Pointer };
++        let event = crate::ScrollEvent {
++            position: self.mouse_position,
++            delta: crate::ScrollDelta::Lines(step),
++            modifiers,
++            touch_phase: crate::TouchPhase::Moved,
++            source: crate::ScrollSource::Pointer,
++        };
+         self.wheel_gliding = true;
+         self.dispatch_event(PlatformInput::Scroll(event), cx);
+         self.wheel_gliding = false;
+         self.modifiers = held;
+     }
+ 
+-
+     /// Dispatch a mouse, keyboard, or touch event on the window.
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+@@ -6253,7 +6318,11 @@ impl Window {
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+             // Quiet: files dragged in come with the pointer (the drop's targets go by hover), not
+             // as mouse moves: right after typing, a drop would otherwise land on nothing.
+-            PlatformInput::FileDrop(FileDropEvent::Entered { .. } | FileDropEvent::Pending { .. } | FileDropEvent::Submit { .. }) => InputModality::Mouse,
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { .. }
++                | FileDropEvent::Pending { .. }
++                | FileDropEvent::Submit { .. },
++            ) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+@@ -7334,15 +7403,30 @@ impl Window {
+     /// quiet.md: the system's edit menu at `position`, or moved there when it already shows the
+     /// same `items` (`PlatformWindow::show_edit_menu`). `pick` runs with the item chosen, `None`
+     /// when it was closed without one. `false` where there is no system menu: draw one instead.
+-    pub fn show_edit_menu(&self, position: Point<Pixels>, items: Vec<crate::EditMenuItem>, pick: impl Fn(Option<usize>, &mut Window, &mut App) + 'static, cx: &App) -> bool {
++    pub fn show_edit_menu(
++        &self,
++        position: Point<Pixels>,
++        items: Vec<crate::EditMenuItem>,
++        pick: impl Fn(Option<usize>, &mut Window, &mut App) + 'static,
++        cx: &App,
++    ) -> bool {
+         let handle = self.handle;
+         let async_cx = cx.to_async();
+         let pick = Rc::new(pick);
+-        self.platform_window.show_edit_menu(position, items, Box::new(move |i| {
+-            let pick = pick.clone();
+-            // later, from GPUI's own loop: UIKit calls this from its menu's touch handling
+-            async_cx.spawn(async move |cx| { cx.update_window(handle, |_, window, cx| pick(i, window, cx)).ok(); }).detach();
+-        }))
++        self.platform_window.show_edit_menu(
++            position,
++            items,
++            Box::new(move |i| {
++                let pick = pick.clone();
++                // later, from GPUI's own loop: UIKit calls this from its menu's touch handling
++                async_cx
++                    .spawn(async move |cx| {
++                        cx.update_window(handle, |_, window, cx| pick(i, window, cx))
++                            .ok();
++                    })
++                    .detach();
++            }),
++        )
+     }
+ 
+     /// quiet.md: puts away the system edit menu `show_edit_menu` showed.
+@@ -10480,10 +10564,18 @@ mod tests {
+         struct Rules;
+         impl Render for Rules {
+             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+-                let rule = || div().flex_none().h(px(0.5)).w(px(40.)).bg(hsla(0., 0., 0., 1.));
++                let rule = || {
++                    div()
++                        .flex_none()
++                        .h(px(0.5))
++                        .w(px(40.))
++                        .bg(hsla(0., 0., 0., 1.))
++                };
+                 let mut col = div().flex().flex_col().size_full();
+                 for i in 0..12 {
+-                    col = col.child(div().flex_none().h(px(4. + i as f32 * 0.37))).child(rule());
++                    col = col
++                        .child(div().flex_none().h(px(4. + i as f32 * 0.37)))
++                        .child(rule());
+                 }
+                 col
+             }
+@@ -10513,7 +10605,10 @@ mod tests {
+                 ));
+                 let bounds = window.next_frame.scene.quads[0].bounds;
+                 let height = bounds.size.height.0;
+-                assert!(height >= 1. && height <= (0.5 * scale).ceil(), "{y} at {scale}x: {height}");
++                assert!(
++                    height >= 1. && height <= (0.5 * scale).ceil(),
++                    "{y} at {scale}x: {height}"
++                );
+                 let top = bounds.origin.y.0;
+                 assert!((top - y * scale).abs() <= 1., "{y} at {scale}x: {top}");
+                 if scale == 2. {
+@@ -11258,10 +11353,19 @@ mod inspector_tests {
+ fn spread_corners(r: Corners<Pixels>, s: Pixels) -> Corners<Pixels> {
+     let grow = |r: Pixels| {
+         let (r, s) = (f32::from(r), f32::from(s));
+-        if s <= 0. { return px((r + s).max(0.)); }
+-        if r >= s { return px(r + s); }
++        if s <= 0. {
++            return px((r + s).max(0.));
++        }
++        if r >= s {
++            return px(r + s);
++        }
+         let t = r / s - 1.;
+         px(r + s * (1. + t * t * t))
+     };
+-    Corners { top_left: grow(r.top_left), top_right: grow(r.top_right), bottom_right: grow(r.bottom_right), bottom_left: grow(r.bottom_left) }
++    Corners {
++        top_left: grow(r.top_left),
++        top_right: grow(r.top_right),
++        bottom_right: grow(r.bottom_right),
++        bottom_left: grow(r.bottom_left),
++    }
+ }
+diff --git a/vendor/zed/crates/gpui_apple/src/open_type.rs b/vendor/zed/crates/gpui_apple/src/open_type.rs
+index 200ce9e5e9b80316b986c882ad4890b1629a337e..15af8cf85a868d988336eea6f0d76567ab86b2fd 100644
+--- a/vendor/zed/crates/gpui_apple/src/open_type.rs
++++ b/vendor/zed/crates/gpui_apple/src/open_type.rs
+@@ -109,7 +109,8 @@ fn generate_fallback_array(fallbacks: &FontFallbacks, font: &mut FontKitFont) ->
+             // outlines the app's CJK text was tuned with (see also
+             // fallback-font-identity).
+             let name = CFString::from(user_fallback.as_str());
+-            let fallback_desc = CTFontDescriptorCreateWithNameAndSize(name.as_concrete_TypeRef(), 0.0);
++            let fallback_desc =
++                CTFontDescriptorCreateWithNameAndSize(name.as_concrete_TypeRef(), 0.0);
+             CFArrayAppendValue(fallback_array, fallback_desc as _);
+             CFRelease(fallback_desc as _);
+         }
+diff --git a/vendor/zed/crates/gpui_apple/src/text_system.rs b/vendor/zed/crates/gpui_apple/src/text_system.rs
+index 75f9456f02914467c0e423b7b82a4439740d298e..9f804c2f4191a21034e2e405955a216e789d2281 100644
+--- a/vendor/zed/crates/gpui_apple/src/text_system.rs
++++ b/vendor/zed/crates/gpui_apple/src/text_system.rs
+@@ -17,7 +17,8 @@ use core_text::{
+     font::CTFont,
+     font_collection::CTFontCollectionRef,
+     font_descriptor::{
+-        CTFontDescriptor, kCTFontDefaultOrientation, kCTFontItalicTrait, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
++        CTFontDescriptor, kCTFontDefaultOrientation, kCTFontItalicTrait, kCTFontSlantTrait,
++        kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
+     },
+     line::CTLine,
+     string_attributes::kCTFontAttributeName,
+@@ -45,11 +46,7 @@ use smallvec::SmallVec;
+ use std::{borrow::Cow, char, convert::TryFrom, sync::Arc};
+ 
+ #[cfg(target_os = "macos")]
+-use {
+-    core_foundation::base::CFType,
+-    gpui::Hsla,
+-    std::sync::OnceLock,
+-};
++use {core_foundation::base::CFType, gpui::Hsla, std::sync::OnceLock};
+ 
+ use crate::open_type::apply_features_and_fallbacks;
+ 
+@@ -153,7 +150,11 @@ impl Default for AppleTextSystem {
+ impl PlatformTextSystem for AppleTextSystem {
+     // quiet.md: outlines for the board's CPU renderer (synthetic italics
+     // sheared like their raster).
+-    fn glyph_outline(&self, font_id: FontId, glyph_id: GlyphId) -> Option<Vec<gpui::GlyphOutlineCmd>> {
++    fn glyph_outline(
++        &self,
++        font_id: FontId,
++        glyph_id: GlyphId,
++    ) -> Option<Vec<gpui::GlyphOutlineCmd>> {
+         use font_kit::{hinting::HintingOptions, outline::OutlineSink};
+         use gpui::GlyphOutlineCmd as C;
+         use pathfinder_geometry::line_segment::LineSegment2F;
+@@ -186,9 +187,14 @@ impl PlatformTextSystem for AppleTextSystem {
+         }
+         let state = self.0.read();
+         let font = state.fonts.get(font_id.0)?;
+-        let skew = if state.oblique.contains(&font_id) { OBLIQUE_SKEW } else { 0. };
++        let skew = if state.oblique.contains(&font_id) {
++            OBLIQUE_SKEW
++        } else {
++            0.
++        };
+         let mut sink = Sink(vec![], skew);
+-        font.outline(glyph_id.0, HintingOptions::None, &mut sink).ok()?;
++        font.outline(glyph_id.0, HintingOptions::None, &mut sink)
++            .ok()?;
+         Some(sink.0)
+     }
+ 
+@@ -268,7 +274,9 @@ impl PlatformTextSystem for AppleTextSystem {
+             if candidate_properties[ix].weight.0 + SYNTHETIC_BOLD_GAP < font.weight.0 {
+                 font_id = lock.bold_twin(font_id);
+             }
+-            if font.style != FontStyle::Normal && candidate_properties[ix].style == FontkitStyle::Normal {
++            if font.style != FontStyle::Normal
++                && candidate_properties[ix].style == FontkitStyle::Normal
++            {
+                 font_id = lock.oblique_twin(font_id);
+             }
+             lock.font_selections.insert(font.clone(), font_id);
+@@ -427,8 +435,17 @@ impl AppleTextSystemState {
+             // quiet.md: font.properties() unwraps four trait numbers. iOS leaves
+             // some out (Helvetica, Arial), so they are read with defaults
+             // (font_properties) instead of skipping the face.
+-            if font.native_font().all_traits().get(unsafe { kCTFontSymbolicTrait }).downcast::<CFNumber>().is_none() {
+-                log::warn!("font {:?} has no symbolic traits; reading defaults", font.full_name());
++            if font
++                .native_font()
++                .all_traits()
++                .get(unsafe { kCTFontSymbolicTrait })
++                .downcast::<CFNumber>()
++                .is_none()
++            {
++                log::warn!(
++                    "font {:?} has no symbolic traits; reading defaults",
++                    font.full_name()
++                );
+             }
+ 
+             let Some(postscript_name) = font.postscript_name() else {
+@@ -483,7 +500,10 @@ impl AppleTextSystemState {
+         if let Some(font_id) = self
+             .font_ids_by_postscript_name
+             .get(&postscript_name)
+-            .and_then(|ids| ids.iter().find(|id| self.fonts[id.0].glyph_count() == glyph_count))
++            .and_then(|ids| {
++                ids.iter()
++                    .find(|id| self.fonts[id.0].glyph_count() == glyph_count)
++            })
+         {
+             *font_id
+         } else {
+@@ -544,7 +564,8 @@ impl AppleTextSystemState {
+     fn is_italic(&self, font_id: FontId) -> bool {
+         // quiet.md: font_properties, not font-kit's properties(): iOS leaves the
+         // slant number out of some fallback faces' traits and properties() unwraps it.
+-        self.oblique.contains(&font_id) || font_properties(&self.fonts[font_id.0]).style != FontkitStyle::Normal
++        self.oblique.contains(&font_id)
++            || font_properties(&self.fonts[font_id.0]).style != FontkitStyle::Normal
+     }
+ 
+     fn is_emoji(&self, font_id: FontId) -> bool {
+@@ -564,26 +585,42 @@ impl AppleTextSystemState {
+         let rect = self.fonts[params.font_id.0]
+             .native_font()
+             .clone_with_font_size(f32::from(params.font_size) as CGFloat)
+-            .get_bounding_rects_for_glyphs(kCTFontDefaultOrientation, &[params.glyph_id.0 as CGGlyph]);
++            .get_bounding_rects_for_glyphs(
++                kCTFontDefaultOrientation,
++                &[params.glyph_id.0 as CGGlyph],
++            );
+         // A sheared glyph reaches further right at the top, left below the baseline.
+         let mut rect = rect;
+         if self.oblique.contains(&params.font_id) {
+             let k = OBLIQUE_SKEW as CGFloat;
+-            let (x0, x1) = (rect.origin.x + k * rect.origin.y, rect.origin.x + rect.size.width + k * (rect.origin.y + rect.size.height));
++            let (x0, x1) = (
++                rect.origin.x + k * rect.origin.y,
++                rect.origin.x + rect.size.width + k * (rect.origin.y + rect.size.height),
++            );
+             rect.origin.x = x0;
+             rect.size.width = x1 - x0;
+         }
+         // A stroked glyph reaches half the stroke further all round.
+         if self.embolden.contains(&params.font_id) {
+             let d = (synthetic_bold_stroke(f32::from(params.font_size)) / 2.) as CGFloat;
+-            rect = core_graphics::geometry::CGRect::new(&CGPoint::new(rect.origin.x - d, rect.origin.y - d), &core_graphics::geometry::CGSize::new(rect.size.width + 2. * d, rect.size.height + 2. * d));
++            rect = core_graphics::geometry::CGRect::new(
++                &CGPoint::new(rect.origin.x - d, rect.origin.y - d),
++                &core_graphics::geometry::CGSize::new(
++                    rect.size.width + 2. * d,
++                    rect.size.height + 2. * d,
++                ),
++            );
+         }
+         // Flip to "origin is top left", as font-kit does.
+         let rect = RectF::new(
+-            Vector2F::new(rect.origin.x as f32, -(rect.origin.y + rect.size.height) as f32),
++            Vector2F::new(
++                rect.origin.x as f32,
++                -(rect.origin.y + rect.size.height) as f32,
++            ),
+             Vector2F::new(rect.size.width as f32, rect.size.height as f32),
+         );
+-        let bounds: Bounds<DevicePixels> = bounds_from_rect_i((rect * params.scale_factor).round_out().to_i32());
++        let bounds: Bounds<DevicePixels> =
++            bounds_from_rect_i((rect * params.scale_factor).round_out().to_i32());
+ 
+         // Expand the bounds by 1 pixel on each side to give CG room for anti-aliasing.
+         Ok(bounds.dilate(DevicePixels(1)))
+@@ -671,7 +708,14 @@ impl AppleTextSystemState {
+                 cx.set_line_join(core_graphics::context::CGLineJoin::CGLineJoinRound);
+             }
+             if self.oblique.contains(&params.font_id) {
+-                cx.concat_ctm(core_graphics::geometry::CGAffineTransform::new(1., 0., OBLIQUE_SKEW as CGFloat, 1., 0., 0.));
++                cx.concat_ctm(core_graphics::geometry::CGAffineTransform::new(
++                    1.,
++                    0.,
++                    OBLIQUE_SKEW as CGFloat,
++                    1.,
++                    0.,
++                    0.,
++                ));
+             }
+             self.fonts[params.font_id.0]
+                 .native_font()
+@@ -748,7 +792,11 @@ impl AppleTextSystemState {
+                 let sized = self
+                     .sized
+                     .entry((run.font_id, f32::from(font_size).to_bits()))
+-                    .or_insert_with(|| fonts[run.font_id.0].native_font().clone_with_font_size(font_size.into()))
++                    .or_insert_with(|| {
++                        fonts[run.font_id.0]
++                            .native_font()
++                            .clone_with_font_size(font_size.into())
++                    })
+                     .clone();
+                 unsafe {
+                     string.set_attribute(cf_range, kCTFontAttributeName, &sized);
+@@ -756,17 +804,36 @@ impl AppleTextSystemState {
+                 let size_bits = f32::from(font_size).to_bits();
+                 // CJK characters the font has no glyph for get the face
+                 // CoreText fell back to before (`cjk_fallbacks`).
+-                if text_run.chars().any(is_cjk_char) && length == text_run.encode_utf16().count() as isize {
++                if text_run.chars().any(is_cjk_char)
++                    && length == text_run.encode_utf16().count() as isize
++                {
+                     let mut at = utf16_start;
+                     let mut pending: Option<(isize, isize, CTFont)> = None;
+                     for ch in text_run.chars() {
+                         let n = ch.len_utf16() as isize;
+-                        let face = if is_cjk_char(ch) { self.cjk_fallbacks.get(&(run.font_id, size_bits, ch)).cloned() } else { None };
++                        let face = if is_cjk_char(ch) {
++                            self.cjk_fallbacks
++                                .get(&(run.font_id, size_bits, ch))
++                                .cloned()
++                        } else {
++                            None
++                        };
+                         match (&mut pending, face) {
+-                            (Some((_, end, f)), Some(face)) if *end == at && f.as_concrete_TypeRef() == face.as_concrete_TypeRef() => *end += n,
++                            (Some((_, end, f)), Some(face))
++                                if *end == at
++                                    && f.as_concrete_TypeRef() == face.as_concrete_TypeRef() =>
++                            {
++                                *end += n
++                            }
+                             (_, face) => {
+                                 if let Some((a, b, f)) = pending.take() {
+-                                    unsafe { string.set_attribute(CFRange::init(a, b - a), kCTFontAttributeName, &f) };
++                                    unsafe {
++                                        string.set_attribute(
++                                            CFRange::init(a, b - a),
++                                            kCTFontAttributeName,
++                                            &f,
++                                        )
++                                    };
+                                 }
+                                 pending = face.map(|f| (at, at + n, f));
+                             }
+@@ -774,7 +841,9 @@ impl AppleTextSystemState {
+                         at += n;
+                     }
+                     if let Some((a, b, f)) = pending {
+-                        unsafe { string.set_attribute(CFRange::init(a, b - a), kCTFontAttributeName, &f) };
++                        unsafe {
++                            string.set_attribute(CFRange::init(a, b - a), kCTFontAttributeName, &f)
++                        };
+                     }
+                 }
+                 sized_ranges.push((utf16_start, utf16_end, run.font_id, size_bits, sized));
+@@ -848,7 +917,9 @@ impl AppleTextSystemState {
+                     && let Some(ch) = text[ix_converter.utf8_ix..].chars().next()
+                     && is_cjk_char(ch)
+                 {
+-                    self.cjk_fallbacks.entry((from, size_bits, ch)).or_insert_with(|| font.clone());
++                    self.cjk_fallbacks
++                        .entry((from, size_bits, ch))
++                        .or_insert_with(|| font.clone());
+                 }
+                 glyphs.push(ShapedGlyph {
+                     id: GlyphId(glyph_id as u32),
+@@ -962,8 +1033,14 @@ fn fontkit_weight(value: FontWeight) -> FontkitWeight {
+ fn font_properties(font: &FontKitFont) -> font_kit::properties::Properties {
+     let ct = font.native_font();
+     let traits = ct.all_traits();
+-    let number = |key| traits.find(key).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64());
+-    let italic = ct.symbolic_traits() & kCTFontItalicTrait != 0 || number(unsafe { kCTFontSlantTrait }).is_some_and(|s| s.abs() > 0.01);
++    let number = |key| {
++        traits
++            .find(key)
++            .and_then(|v| v.downcast::<CFNumber>())
++            .and_then(|n| n.to_f64())
++    };
++    let italic = ct.symbolic_traits() & kCTFontItalicTrait != 0
++        || number(unsafe { kCTFontSlantTrait }).is_some_and(|s| s.abs() > 0.01);
+     // Core Text weights at the CSS hundreds: AppKit's NSFontWeight constants
+     // (ultraLight … black), as WebKit maps them. quiet.md: font-kit's table
+     // (-0.7, -0.5, -0.23, 0, 0.2, 0.3, 0.4, 0.6, 0.8) put SF Medium (0.23) at
+@@ -977,14 +1054,19 @@ fn font_properties(font: &FontKitFont) -> font_kit::properties::Properties {
+         None => 900.0,
+     };
+     font_kit::properties::Properties {
+-        style: if italic { FontkitStyle::Italic } else { FontkitStyle::Normal },
++        style: if italic {
++            FontkitStyle::Italic
++        } else {
++            FontkitStyle::Normal
++        },
+         weight: FontkitWeight(weight as f32),
+         // quiet.md: the width trait, as font-kit reads it. Without it every
+         // face read as normal width and SF's SemiCondensed faces, weighted
+         // like the normal ones, could be picked by collection order.
+         stretch: {
+             const M: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1.0, 1.125, 1.25, 1.5, 2.0];
+-            let x = ((number(unsafe { kCTFontWidthTrait }).unwrap_or(0.0) as f32 + 1.0) * 4.0).clamp(0.0, 8.0);
++            let x = ((number(unsafe { kCTFontWidthTrait }).unwrap_or(0.0) as f32 + 1.0) * 4.0)
++                .clamp(0.0, 8.0);
+             let i = (x as usize).min(7);
+             font_kit::properties::Stretch(M[i] + (M[i + 1] - M[i]) * (x - i as f32))
+         },
+diff --git a/vendor/zed/crates/gpui_ios/src/ios.rs b/vendor/zed/crates/gpui_ios/src/ios.rs
+index 6cb11a420bcf063a010abb7a9a9b346785e1a9d7..ce0112e32751135f3753b13693b3eae4d22b59ee 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios.rs
+@@ -51,7 +51,10 @@ impl<T> CallbackSlot<T> {
+ pub(crate) use display::*;
+ pub use platform::*;
+ // quiet.md: haptics, the status-bar tap, the accessibility settings (system.rs).
+-pub use system::{Haptic, bold_text_enabled, haptic, on_shake, on_status_bar_tap, reduce_motion_enabled, text_scale};
++pub use system::{
++    Haptic, bold_text_enabled, haptic, on_shake, on_status_bar_tap, reduce_motion_enabled,
++    text_scale,
++};
+ pub use window::set_status_bar_style;
+ pub(crate) use window::*;
+ 
+diff --git a/vendor/zed/crates/gpui_ios/src/ios/application.rs b/vendor/zed/crates/gpui_ios/src/ios/application.rs
+index f5841b3150cae4eb6fe7cf8cc5f810b68c600a53..1484b08d14af506a8d37c884557abb6ae3bde637 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios/application.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios/application.rs
+@@ -169,7 +169,8 @@ impl IosApplicationState {
+     fn perform_shortcut(&self, item: &NSObject) {
+         let kind: Option<Retained<NSString>> = unsafe { msg_send![item, type] };
+         let Some(kind) = kind else { return };
+-        self.open_urls.with(|callback| callback(vec![kind.to_string()]));
++        self.open_urls
++            .with(|callback| callback(vec![kind.to_string()]));
+     }
+ 
+     fn continue_user_activity(&self, activity: &NSUserActivity) {
+diff --git a/vendor/zed/crates/gpui_ios/src/ios/platform.rs b/vendor/zed/crates/gpui_ios/src/ios/platform.rs
+index e757d0644e2ed44b565b3e1a5e283416078e6e25..4e2a049164c9bf61f74ac2d1cfb26729e8be5226 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios/platform.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios/platform.rs
+@@ -342,7 +342,11 @@ impl Platform for IosPlatform {
+     // quiet.md: the Files app is iOS's file manager. It opens at a folder
+     // through `shareddocuments:`, the scheme Files registers for it.
+     fn reveal_path(&self, path: &Path) {
+-        let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
++        let folder = if path.is_dir() {
++            path
++        } else {
++            path.parent().unwrap_or(path)
++        };
+         super::system::open_in_files(folder);
+     }
+ 
+@@ -444,7 +448,12 @@ impl Platform for IosPlatform {
+         // quiet.md: what the system's 粘贴 just read (`allow_paste`), while the pasteboard is
+         // unchanged: reading it again here would ask "允许粘贴". changeCount doesn't read.
+         let count = unsafe { pasteboard.changeCount() };
+-        if let Some(text) = ALLOWED_PASTE.with(|p| p.borrow().as_ref().filter(|(c, _)| *c == count).map(|(_, t)| t.clone())) {
++        if let Some(text) = ALLOWED_PASTE.with(|p| {
++            p.borrow()
++                .as_ref()
++                .filter(|(c, _)| *c == count)
++                .map(|(_, t)| t.clone())
++        }) {
+             return Some(ClipboardItem::new_string(text));
+         }
+         Some(ClipboardItem::new_string(
+diff --git a/vendor/zed/crates/gpui_ios/src/ios/system.rs b/vendor/zed/crates/gpui_ios/src/ios/system.rs
+index cff60b643d8d9bfa06b98277029c37dea6be6442..b464c1f0eaf2eea477776672afdb424c4385a960 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios/system.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios/system.rs
+@@ -49,19 +49,33 @@ pub fn haptic(kind: Haptic) {
+     unsafe {
+         match kind {
+             Haptic::Light | Haptic::Medium | Haptic::Heavy => {
+-                let Some(allocated) = generator(c"UIImpactFeedbackGenerator") else { return };
+-                let style: isize = match kind { Haptic::Light => 0, Haptic::Medium => 1, _ => 2 };
++                let Some(allocated) = generator(c"UIImpactFeedbackGenerator") else {
++                    return;
++                };
++                let style: isize = match kind {
++                    Haptic::Light => 0,
++                    Haptic::Medium => 1,
++                    _ => 2,
++                };
+                 let generator: Retained<AnyObject> = msg_send![allocated, initWithStyle: style];
+                 let _: () = msg_send![&*generator, impactOccurred];
+             }
+             Haptic::Selection => {
+-                let Some(allocated) = generator(c"UISelectionFeedbackGenerator") else { return };
++                let Some(allocated) = generator(c"UISelectionFeedbackGenerator") else {
++                    return;
++                };
+                 let generator: Retained<AnyObject> = msg_send![allocated, init];
+                 let _: () = msg_send![&*generator, selectionChanged];
+             }
+             Haptic::Success | Haptic::Warning | Haptic::Error => {
+-                let Some(allocated) = generator(c"UINotificationFeedbackGenerator") else { return };
+-                let kind: isize = match kind { Haptic::Success => 0, Haptic::Warning => 1, _ => 2 };
++                let Some(allocated) = generator(c"UINotificationFeedbackGenerator") else {
++                    return;
++                };
++                let kind: isize = match kind {
++                    Haptic::Success => 0,
++                    Haptic::Warning => 1,
++                    _ => 2,
++                };
+                 let generator: Retained<AnyObject> = msg_send![allocated, init];
+                 let _: () = msg_send![&*generator, notificationOccurred: kind];
+             }
+@@ -91,13 +105,19 @@ pub fn reduce_motion_enabled() -> bool {
+ /// text size makes body text. 1 at the default size; about 0.82 to 3.1 across
+ /// the sizes, accessibility ones included.
+ pub fn text_scale() -> f32 {
+-    let Some(class) = AnyClass::get(c"UIFontMetrics") else { return 1. };
++    let Some(class) = AnyClass::get(c"UIFontMetrics") else {
++        return 1.;
++    };
+     // SAFETY: `+[UIFontMetrics defaultMetrics]` and `-scaledValueForValue:` (CGFloat in, CGFloat out).
+     let scaled: f64 = unsafe {
+         let metrics: Retained<AnyObject> = msg_send![class, defaultMetrics];
+         msg_send![&*metrics, scaledValueForValue: 100.0f64]
+     };
+-    if scaled.is_finite() && scaled > 0. { (scaled / 100.) as f32 } else { 1. }
++    if scaled.is_finite() && scaled > 0. {
++        (scaled / 100.) as f32
++    } else {
++        1.
++    }
+ }
+ 
+ thread_local! {
+@@ -144,13 +164,16 @@ define_class!(
+ /// (scrolled off its top so there is somewhere to scroll to) whose delegate
+ /// reports the tap.
+ pub(super) fn install_scroll_to_top(parent: &AnyObject) {
+-    let Some(class) = AnyClass::get(c"UIScrollView") else { return };
++    let Some(class) = AnyClass::get(c"UIScrollView") else {
++        return;
++    };
+     // SAFETY: UIScrollView's documented selectors, on the main thread (the
+     // caller is creating the window). The delegate is kept alive for the
+     // thread's lifetime because UIScrollView holds it weakly.
+     unsafe {
+         let scroll_view: Retained<AnyObject> = msg_send![class, new];
+-        let _: () = msg_send![&*scroll_view, setFrame: CGRect::new(CGPoint::ZERO, CGSize::new(1., 1.))];
++        let _: () =
++            msg_send![&*scroll_view, setFrame: CGRect::new(CGPoint::ZERO, CGSize::new(1., 1.))];
+         let _: () = msg_send![&*scroll_view, setContentSize: CGSize::new(1., 3.)];
+         let _: () = msg_send![&*scroll_view, setContentOffset: CGPoint::new(0., 1.)];
+         let _: () = msg_send![&*scroll_view, setScrollsToTop: true];
+@@ -164,22 +187,36 @@ pub(super) fn install_scroll_to_top(parent: &AnyObject) {
+ 
+ /// Opens the Files app at `folder`.
+ pub(super) fn open_in_files(folder: &Path) {
+-    let Some(mtm) = main_thread_marker() else { return };
+-    let (Some(url_class), Some(application)) = (AnyClass::get(c"NSURL"), AnyClass::get(c"UIApplication")) else { return };
++    let Some(mtm) = main_thread_marker() else {
++        return;
++    };
++    let (Some(url_class), Some(application)) =
++        (AnyClass::get(c"NSURL"), AnyClass::get(c"UIApplication"))
++    else {
++        return;
++    };
+     let _ = mtm;
+     // SAFETY: `+[NSURL fileURLWithPath:]`, `-absoluteString`, `+[NSURL URLWithString:]`
+     // and `-[UIApplication openURL:options:completionHandler:]` with their documented types.
+     unsafe {
+         let path = NSString::from_str(&folder.to_string_lossy());
+-        let file_url: Retained<AnyObject> = msg_send![url_class, fileURLWithPath: &*path, isDirectory: true];
++        let file_url: Retained<AnyObject> =
++            msg_send![url_class, fileURLWithPath: &*path, isDirectory: true];
+         // The file URL with its scheme swapped: the path stays percent-encoded.
+         let absolute: Retained<NSString> = msg_send![&*file_url, absoluteString];
+-        let Some(rest) = absolute.to_string().strip_prefix("file://").map(str::to_string) else { return };
++        let Some(rest) = absolute
++            .to_string()
++            .strip_prefix("file://")
++            .map(str::to_string)
++        else {
++            return;
++        };
+         let shared = NSString::from_str(&format!("shareddocuments://{rest}"));
+         let url: Option<Retained<AnyObject>> = msg_send![url_class, URLWithString: &*shared];
+         let Some(url) = url else { return };
+         let app: Retained<AnyObject> = msg_send![application, sharedApplication];
+-        let options: Retained<AnyObject> = msg_send![AnyClass::get(c"NSDictionary").expect("Foundation"), new];
++        let options: Retained<AnyObject> =
++            msg_send![AnyClass::get(c"NSDictionary").expect("Foundation"), new];
+         let none: Option<&block2::Block<dyn Fn(objc2::runtime::Bool)>> = None;
+         let _: () = msg_send![&*app, openURL: &*url, options: &*options, completionHandler: none];
+     }
+@@ -187,8 +224,13 @@ pub(super) fn open_in_files(folder: &Path) {
+ 
+ /// Presents the share sheet for the file at `path` over `presenter`.
+ pub(super) fn share_file(path: &Path, presenter: &AnyObject) {
+-    let (Some(url_class), Some(array_class), Some(sheet_class)) =
+-        (AnyClass::get(c"NSURL"), AnyClass::get(c"NSArray"), AnyClass::get(c"UIActivityViewController")) else { return };
++    let (Some(url_class), Some(array_class), Some(sheet_class)) = (
++        AnyClass::get(c"NSURL"),
++        AnyClass::get(c"NSArray"),
++        AnyClass::get(c"UIActivityViewController"),
++    ) else {
++        return;
++    };
+     // SAFETY: UIKit's documented selectors; `presenter` is a `UIViewController`.
+     unsafe {
+         let path = NSString::from_str(&path.to_string_lossy());
+@@ -196,14 +238,19 @@ pub(super) fn share_file(path: &Path, presenter: &AnyObject) {
+         let items: Retained<AnyObject> = msg_send![array_class, arrayWithObject: &*url];
+         let allocated: Allocated<AnyObject> = msg_send![sheet_class, alloc];
+         let none: Option<&AnyObject> = None;
+-        let sheet: Retained<AnyObject> = msg_send![allocated, initWithActivityItems: &*items, applicationActivities: none];
++        let sheet: Retained<AnyObject> =
++            msg_send![allocated, initWithActivityItems: &*items, applicationActivities: none];
+         // An iPad shows it as a popover, which needs somewhere to point: the middle of the presenter.
+-        let popover: Option<Retained<AnyObject>> = msg_send![&*sheet, popoverPresentationController];
++        let popover: Option<Retained<AnyObject>> =
++            msg_send![&*sheet, popoverPresentationController];
+         if let Some(popover) = popover {
+             let view: Option<Retained<AnyObject>> = msg_send![presenter, view];
+             if let Some(view) = view {
+                 let bounds: CGRect = msg_send![&*view, bounds];
+-                let middle = CGRect::new(CGPoint::new(bounds.size.width / 2., bounds.size.height / 2.), CGSize::new(1., 1.));
++                let middle = CGRect::new(
++                    CGPoint::new(bounds.size.width / 2., bounds.size.height / 2.),
++                    CGSize::new(1., 1.),
++                );
+                 let _: () = msg_send![&*popover, setSourceView: &*view];
+                 let _: () = msg_send![&*popover, setSourceRect: middle];
+             }
+diff --git a/vendor/zed/crates/gpui_ios/src/ios/text_input.rs b/vendor/zed/crates/gpui_ios/src/ios/text_input.rs
+index 5f294d0713606cc840105e49237f2a9eb39898f7..932b346aa9a1e8ca5620b6c18c63dd87ea0e9010 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios/text_input.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios/text_input.rs
+@@ -519,33 +519,53 @@ define_class!(
+ impl TextInputView {
+     /// quiet.md: the system edit menu over `point` (the window's view's coordinates), or the one
+     /// showing moved there when it has the same items (`PlatformWindow::show_edit_menu`).
+-    pub(super) fn show_edit_menu(&self, point: CGPoint, items: Vec<gpui::EditMenuItem>, pick: Box<dyn Fn(Option<usize>)>) {
++    pub(super) fn show_edit_menu(
++        &self,
++        point: CGPoint,
++        items: Vec<gpui::EditMenuItem>,
++        pick: Box<dyn Fn(Option<usize>)>,
++    ) {
+         let mtm = self.mtm();
+         let mut slot = self.ivars().edit_menu.borrow_mut();
+         if slot.is_none() {
+             let delegate = EditMenuDelegate::new(mtm);
+-            let interaction = UIEditMenuInteraction::initWithDelegate(mtm.alloc(), Some(ProtocolObject::from_ref(&*delegate)));
++            let interaction = UIEditMenuInteraction::initWithDelegate(
++                mtm.alloc(),
++                Some(ProtocolObject::from_ref(&*delegate)),
++            );
+             self.addInteraction(ProtocolObject::from_ref(&*interaction));
+             *slot = Some((interaction, delegate));
+         }
+-        let Some((interaction, delegate)) = slot.as_ref() else { return };
+-        let point = match self.superview() { Some(view) => self.convertPoint_fromView(point, Some(&view)), None => point };
++        let Some((interaction, delegate)) = slot.as_ref() else {
++            return;
++        };
++        let point = match self.superview() {
++            Some(view) => self.convertPoint_fromView(point, Some(&view)),
++            None => point,
++        };
+         let d = delegate.ivars();
+         d.point.set(point);
+         *d.pick.borrow_mut() = Some(Rc::from(pick));
+-        if d.visible.get() && *d.items.borrow() == items { interaction.updateVisibleMenuPositionAnimated(false); return }
++        if d.visible.get() && *d.items.borrow() == items {
++            interaction.updateVisibleMenuPositionAnimated(false);
++            return;
++        }
+         *d.items.borrow_mut() = items;
+         d.picked.set(false);
+         // a menu showing is put away by the new one: no "closed" for it
+         d.quiet.set(d.visible.get());
+-        let configuration = unsafe { UIEditMenuConfiguration::configurationWithIdentifier_sourcePoint(None, point, mtm) };
++        let configuration = unsafe {
++            UIEditMenuConfiguration::configurationWithIdentifier_sourcePoint(None, point, mtm)
++        };
+         // over the point (the top of what it is about), below only where there's no room
+         configuration.setPreferredArrowDirection(UIEditMenuArrowDirection::Down);
+         interaction.presentEditMenuWithConfiguration(&configuration);
+     }
+ 
+     pub(super) fn hide_edit_menu(&self) {
+-        if let Some((interaction, delegate)) = self.ivars().edit_menu.borrow().as_ref() && delegate.ivars().visible.get() {
++        if let Some((interaction, delegate)) = self.ivars().edit_menu.borrow().as_ref()
++            && delegate.ivars().visible.get()
++        {
+             delegate.ivars().quiet.set(true);
+             interaction.dismissMenu();
+         }
+@@ -610,30 +630,60 @@ impl TextInputView {
+     }
+ 
+     fn key(&self, key: &str, modifiers: gpui::Modifiers) -> bool {
+-        let keystroke = gpui::Keystroke { modifiers, key: key.into(), key_char: None };
+-        self.ivars().window.with_window(|window| window.dispatch_key(keystroke)).unwrap_or(false)
++        let keystroke = gpui::Keystroke {
++            modifiers,
++            key: key.into(),
++            key_char: None,
++        };
++        self.ivars()
++            .window
++            .with_window(|window| window.dispatch_key(keystroke))
++            .unwrap_or(false)
+     }
+ 
+     fn hardware_key(&self, press: &UIPress) -> bool {
+-        let Some(key) = press.key(self.mtm()) else { return false };
++        let Some(key) = press.key(self.mtm()) else {
++            return false;
++        };
+         // Composition owns the keys until it commits.
+-        if self.with_handler(|handler| handler.marked_text_range().is_some()).unwrap_or(false) { return false; }
++        if self
++            .with_handler(|handler| handler.marked_text_range().is_some())
++            .unwrap_or(false)
++        {
++            return false;
++        }
+         let flags = key.modifierFlags();
+         let modifiers = gpui::Modifiers {
+-            control: flags.contains(UIKeyModifierFlags::Control), alt: flags.contains(UIKeyModifierFlags::Alternate),
+-            shift: flags.contains(UIKeyModifierFlags::Shift), platform: flags.contains(UIKeyModifierFlags::Command), function: false,
++            control: flags.contains(UIKeyModifierFlags::Control),
++            alt: flags.contains(UIKeyModifierFlags::Alternate),
++            shift: flags.contains(UIKeyModifierFlags::Shift),
++            platform: flags.contains(UIKeyModifierFlags::Command),
++            function: false,
+         };
+         let named = match key.keyCode() {
+-            UIKeyboardHIDUsage::KeyboardReturnOrEnter => "enter", UIKeyboardHIDUsage::KeyboardDeleteOrBackspace => "backspace",
+-            UIKeyboardHIDUsage::KeyboardTab => "tab", UIKeyboardHIDUsage::KeyboardEscape => "escape",
+-            UIKeyboardHIDUsage::KeyboardDeleteForward => "delete", UIKeyboardHIDUsage::KeyboardLeftArrow => "left",
+-            UIKeyboardHIDUsage::KeyboardRightArrow => "right", UIKeyboardHIDUsage::KeyboardUpArrow => "up",
+-            UIKeyboardHIDUsage::KeyboardDownArrow => "down", UIKeyboardHIDUsage::KeyboardHome => "home",
+-            UIKeyboardHIDUsage::KeyboardEnd => "end", UIKeyboardHIDUsage::KeyboardPageUp => "pageup",
+-            UIKeyboardHIDUsage::KeyboardPageDown => "pagedown", _ => "",
++            UIKeyboardHIDUsage::KeyboardReturnOrEnter => "enter",
++            UIKeyboardHIDUsage::KeyboardDeleteOrBackspace => "backspace",
++            UIKeyboardHIDUsage::KeyboardTab => "tab",
++            UIKeyboardHIDUsage::KeyboardEscape => "escape",
++            UIKeyboardHIDUsage::KeyboardDeleteForward => "delete",
++            UIKeyboardHIDUsage::KeyboardLeftArrow => "left",
++            UIKeyboardHIDUsage::KeyboardRightArrow => "right",
++            UIKeyboardHIDUsage::KeyboardUpArrow => "up",
++            UIKeyboardHIDUsage::KeyboardDownArrow => "down",
++            UIKeyboardHIDUsage::KeyboardHome => "home",
++            UIKeyboardHIDUsage::KeyboardEnd => "end",
++            UIKeyboardHIDUsage::KeyboardPageUp => "pageup",
++            UIKeyboardHIDUsage::KeyboardPageDown => "pagedown",
++            _ => "",
+         };
+         let chars = key.charactersIgnoringModifiers().to_string().to_lowercase();
+-        let name = if !named.is_empty() { named.to_string() } else if modifiers.platform || modifiers.control { chars } else { return false };
++        let name = if !named.is_empty() {
++            named.to_string()
++        } else if modifiers.platform || modifiers.control {
++            chars
++        } else {
++            return false;
++        };
+         !name.is_empty() && self.key(&name, modifiers)
+     }
+ 
+@@ -1240,37 +1290,75 @@ define_class!(
+ 
+     unsafe impl UIEditMenuInteractionDelegate for EditMenuDelegate {
+         #[unsafe(method_id(editMenuInteraction:menuForConfiguration:suggestedActions:))]
+-        fn menu(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration, suggested: &NSArray<UIMenuElement>) -> Option<Retained<UIMenu>> {
++        fn menu(
++            &self,
++            _interaction: &UIEditMenuInteraction,
++            _configuration: &UIEditMenuConfiguration,
++            suggested: &NSArray<UIMenuElement>,
++        ) -> Option<Retained<UIMenu>> {
+             let mtm = self.mtm();
+             let paste = find_paste(suggested);
+             let mut children: Vec<Retained<UIMenuElement>> = vec![];
+             for (i, item) in self.ivars().items.borrow().iter().enumerate() {
+-                if item.paste && let Some(paste) = &paste { children.push(paste.clone()); continue; }
++                if item.paste
++                    && let Some(paste) = &paste
++                {
++                    children.push(paste.clone());
++                    continue;
++                }
+                 let this = Weak::from_retained(&self.retain());
+-                let handler: block2::RcBlock<dyn Fn(std::ptr::NonNull<UIAction>)> = block2::RcBlock::new(move |_| {
+-                    let Some(this) = this.load() else { return };
+-                    this.ivars().picked.set(true);
+-                    let pick = this.ivars().pick.borrow().clone();
+-                    if let Some(pick) = pick { pick(Some(i)) }
+-                });
+-                let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(&item.label), None, None, block2::RcBlock::as_ptr(&handler), mtm) };
++                let handler: block2::RcBlock<dyn Fn(std::ptr::NonNull<UIAction>)> =
++                    block2::RcBlock::new(move |_| {
++                        let Some(this) = this.load() else { return };
++                        this.ivars().picked.set(true);
++                        let pick = this.ivars().pick.borrow().clone();
++                        if let Some(pick) = pick {
++                            pick(Some(i))
++                        }
++                    });
++                let action = unsafe {
++                    UIAction::actionWithTitle_image_identifier_handler(
++                        &NSString::from_str(&item.label),
++                        None,
++                        None,
++                        block2::RcBlock::as_ptr(&handler),
++                        mtm,
++                    )
++                };
+                 children.push(Retained::into_super(action));
+             }
+-            Some(UIMenu::menuWithChildren(&NSArray::from_retained_slice(&children), mtm))
++            Some(UIMenu::menuWithChildren(
++                &NSArray::from_retained_slice(&children),
++                mtm,
++            ))
+         }
+ 
+         #[unsafe(method(editMenuInteraction:targetRectForConfiguration:))]
+-        fn target_rect(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration) -> CGRect {
++        fn target_rect(
++            &self,
++            _interaction: &UIEditMenuInteraction,
++            _configuration: &UIEditMenuConfiguration,
++        ) -> CGRect {
+             CGRect::new(self.ivars().point.get(), CGSize::new(0., 0.))
+         }
+ 
+         #[unsafe(method(editMenuInteraction:willPresentMenuForConfiguration:animator:))]
+-        fn will_present(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration, _animator: &ProtocolObject<dyn UIEditMenuInteractionAnimating>) {
++        fn will_present(
++            &self,
++            _interaction: &UIEditMenuInteraction,
++            _configuration: &UIEditMenuConfiguration,
++            _animator: &ProtocolObject<dyn UIEditMenuInteractionAnimating>,
++        ) {
+             self.ivars().visible.set(true);
+         }
+ 
+         #[unsafe(method(editMenuInteraction:willDismissMenuForConfiguration:animator:))]
+-        fn will_dismiss(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration, _animator: &ProtocolObject<dyn UIEditMenuInteractionAnimating>) {
++        fn will_dismiss(
++            &self,
++            _interaction: &UIEditMenuInteraction,
++            _configuration: &UIEditMenuConfiguration,
++            _animator: &ProtocolObject<dyn UIEditMenuInteractionAnimating>,
++        ) {
+             let d = self.ivars();
+             d.visible.set(false);
+             d.closed.set(Some(std::time::Instant::now()));
+@@ -1278,7 +1366,9 @@ define_class!(
+             let chose = d.picked.replace(false);
+             if !d.quiet.replace(false) && !chose {
+                 let pick = d.pick.borrow().clone();
+-                if let Some(pick) = pick { pick(None) }
++                if let Some(pick) = pick {
++                    pick(None)
++                }
+             }
+         }
+     }
+@@ -1288,7 +1378,10 @@ impl EditMenuDelegate {
+     /// The pick of the 粘贴 item, when a paste: comes from this menu (showing, or just closed).
+     fn paste_pick(&self) -> Option<impl Fn()> {
+         let d = self.ivars();
+-        let recent = d.visible.get() || d.closed.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
++        let recent = d.visible.get()
++            || d.closed
++                .get()
++                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+         let i = d.items.borrow().iter().position(|it| it.paste)?;
+         let pick = d.pick.borrow().clone().filter(|_| recent)?;
+         d.picked.set(true);
+@@ -1297,8 +1390,13 @@ impl EditMenuDelegate {
+     }
+     fn new(mtm: MainThreadMarker) -> Retained<Self> {
+         let this = Self::alloc(mtm).set_ivars(EditMenuIvars {
+-            items: RefCell::new(vec![]), pick: RefCell::new(None), point: Cell::new(CGPoint::ZERO),
+-            visible: Cell::new(false), picked: Cell::new(false), quiet: Cell::new(false), closed: Cell::new(None),
++            items: RefCell::new(vec![]),
++            pick: RefCell::new(None),
++            point: Cell::new(CGPoint::ZERO),
++            visible: Cell::new(false),
++            picked: Cell::new(false),
++            quiet: Cell::new(false),
++            closed: Cell::new(None),
+         });
+         unsafe { msg_send![super(this), init] }
+     }
+@@ -1307,8 +1405,16 @@ impl EditMenuDelegate {
+ /// The system's paste command among the edit menu's suggested actions (nested in its groups).
+ fn find_paste(elements: &NSArray<UIMenuElement>) -> Option<Retained<UIMenuElement>> {
+     for element in elements.iter() {
+-        if let Some(command) = element.downcast_ref::<UICommand>() && unsafe { command.action() } == sel!(paste:) { return Some(element.clone()); }
+-        if let Some(menu) = element.downcast_ref::<UIMenu>() && let Some(paste) = find_paste(&menu.children()) { return Some(paste); }
++        if let Some(command) = element.downcast_ref::<UICommand>()
++            && unsafe { command.action() } == sel!(paste:)
++        {
++            return Some(element.clone());
++        }
++        if let Some(menu) = element.downcast_ref::<UIMenu>()
++            && let Some(paste) = find_paste(&menu.children())
++        {
++            return Some(paste);
++        }
+     }
+     None
+ }
+diff --git a/vendor/zed/crates/gpui_ios/src/ios/window.rs b/vendor/zed/crates/gpui_ios/src/ios/window.rs
+index 5e4bb8b8ff5b86d073a951060843383ec5f51b38..29fce1f3a0efe97b9e2599b911ac4f47316d344d 100644
+--- a/vendor/zed/crates/gpui_ios/src/ios/window.rs
++++ b/vendor/zed/crates/gpui_ios/src/ios/window.rs
+@@ -543,9 +543,17 @@ impl IosWindowState {
+     /// soft keyboard's Return and Delete at the edge of the editable text);
+     /// true when something handled the key down.
+     pub(crate) fn dispatch_key(&self, keystroke: gpui::Keystroke) -> bool {
+-        let down = PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+-        let handled = self.input_callback.with(|callback| !callback(down).propagate).unwrap_or(false);
+-        self.input_callback.with(|callback| callback(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })));
++        let down = PlatformInput::KeyDown(gpui::KeyDownEvent {
++            keystroke: keystroke.clone(),
++            is_held: false,
++            prefer_character_input: false,
++        });
++        let handled = self
++            .input_callback
++            .with(|callback| !callback(down).propagate)
++            .unwrap_or(false);
++        self.input_callback
++            .with(|callback| callback(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })));
+         handled
+     }
+ 
+@@ -1075,8 +1083,17 @@ impl PlatformWindow for IosWindow {
+ 
+     // quiet.md: the system edit menu, hung on the hidden text input view so its 粘贴 reaches
+     // the view's paste: (text_input.rs).
+-    fn show_edit_menu(&self, position: Point<Pixels>, items: Vec<gpui::EditMenuItem>, pick: Box<dyn Fn(Option<usize>)>) -> bool {
+-        self.text_input_view.show_edit_menu(CGPoint::new(f32::from(position.x) as f64, f32::from(position.y) as f64), items, pick);
++    fn show_edit_menu(
++        &self,
++        position: Point<Pixels>,
++        items: Vec<gpui::EditMenuItem>,
++        pick: Box<dyn Fn(Option<usize>)>,
++    ) -> bool {
++        self.text_input_view.show_edit_menu(
++            CGPoint::new(f32::from(position.x) as f64, f32::from(position.y) as f64),
++            items,
++            pick,
++        );
+         true
+     }
+ 
+diff --git a/vendor/zed/crates/gpui_linux/src/gpui_linux.rs b/vendor/zed/crates/gpui_linux/src/gpui_linux.rs
+index f4ea42d5cbc3c4f0d8d8d805000b8a5177854725..f600f548ed69368c46a50faaa5ab1e1ab7e68052 100644
+--- a/vendor/zed/crates/gpui_linux/src/gpui_linux.rs
++++ b/vendor/zed/crates/gpui_linux/src/gpui_linux.rs
+@@ -1,6 +1,6 @@
+ #![cfg(any(target_os = "linux", target_os = "freebsd"))]
+ mod linux;
+ 
+-pub use linux::{current_platform, linux_platform};
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub use linux::system_ui_font_family;
++pub use linux::{current_platform, linux_platform};
+diff --git a/vendor/zed/crates/gpui_linux/src/linux.rs b/vendor/zed/crates/gpui_linux/src/linux.rs
+index 9050f0a80a2373699f7bd70d885eb575d0e8fa7d..8cf09e6294c00da156bc329fa0c16c578ef81c7d 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux.rs
+@@ -22,9 +22,9 @@ pub(crate) use headless::*;
+ pub(crate) use keyboard::*;
+ pub(crate) use platform::*;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+-pub(crate) use text_system::*;
+-#[cfg(any(feature = "wayland", feature = "x11"))]
+ pub use text_system::system_ui_font_family;
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(crate) use text_system::*;
+ #[cfg(feature = "wayland")]
+ pub(crate) use wayland::*;
+ #[cfg(feature = "x11")]
+diff --git a/vendor/zed/crates/gpui_linux/src/linux/platform.rs b/vendor/zed/crates/gpui_linux/src/linux/platform.rs
+index 35888d8bb4bf48eb8cdc9c9a17e4a5f8f5073ad1..a5578f48e3b8fea43fba6e816ba6b7524b2b6fd0 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux/platform.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux/platform.rs
+@@ -128,7 +128,9 @@ impl LinuxCommon {
+ 
+         #[cfg(any(feature = "wayland", feature = "x11"))]
+         // quiet.md: `.SystemUIFont` is the system's sans, not Zed's bundled IBM Plex Sans.
+-        let text_system = Arc::new(crate::linux::CosmicTextSystem::new(&crate::linux::system_ui_font_family()));
++        let text_system = Arc::new(crate::linux::CosmicTextSystem::new(
++            &crate::linux::system_ui_font_family(),
++        ));
+         #[cfg(not(any(feature = "wayland", feature = "x11")))]
+         let text_system = Arc::new(gpui::NoopTextSystem::new());
+ 
+@@ -1762,13 +1764,23 @@ async fn await_idle_sleep_prevention(
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(crate) fn clipboard_html(bytes: &[u8]) -> Option<String> {
+     let utf16 = |le: bool| {
+-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
++        let units: Vec<u16> = bytes[2..]
++            .chunks_exact(2)
++            .map(|c| {
++                if le {
++                    u16::from_le_bytes([c[0], c[1]])
++                } else {
++                    u16::from_be_bytes([c[0], c[1]])
++                }
++            })
++            .collect();
+         String::from_utf16_lossy(&units)
+     };
+     let s = match bytes {
+         [0xff, 0xfe, ..] => utf16(true),
+         [0xfe, 0xff, ..] => utf16(false),
+-        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned(),
++        _ => String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
++            .into_owned(),
+     };
+     let s = s.trim_end_matches('\0');
+     (!s.trim().is_empty()).then(|| s.to_string())
+diff --git a/vendor/zed/crates/gpui_linux/src/linux/text_system.rs b/vendor/zed/crates/gpui_linux/src/linux/text_system.rs
+index 5ce0f9010e96b1d8c9bd26895059ef59c6d197eb..b01ab041ae5da9e0b6e5b04c253e160fb6bf7294 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux/text_system.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux/text_system.rs
+@@ -32,9 +32,14 @@ fn fontconfig_sans() -> Option<String> {
+             return None;
+         }
+         let mut family = null_mut();
+-        let found = FcPatternGetString(matched, FC_FAMILY.as_ptr(), 0, &mut family) == FcResultMatch;
+-        let name = (found && !family.is_null())
+-            .then(|| std::ffi::CStr::from_ptr(family.cast()).to_string_lossy().trim().to_string());
++        let found =
++            FcPatternGetString(matched, FC_FAMILY.as_ptr(), 0, &mut family) == FcResultMatch;
++        let name = (found && !family.is_null()).then(|| {
++            std::ffi::CStr::from_ptr(family.cast())
++                .to_string_lossy()
++                .trim()
++                .to_string()
++        });
+         FcPatternDestroy(matched);
+         name.filter(|n| !n.is_empty())
+     }
+diff --git a/vendor/zed/crates/gpui_linux/src/linux/wayland/clipboard.rs b/vendor/zed/crates/gpui_linux/src/linux/wayland/clipboard.rs
+index 15a6ffca730e7f20b66b366b926fd4fc08886b6b..faa11c9081297398c13b58188b1f2a96fb9d1d0d 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux/wayland/clipboard.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux/wayland/clipboard.rs
+@@ -117,10 +117,16 @@ impl<T: ReceiveData> DataOffer<T> {
+         // lines, and that is super annoying.
+         let result = text_content.replace("\r\n", "\n");
+         // quiet.md: the formatted version beside the text.
+-        let html = self.has_mime_type("text/html").then(|| self.read_bytes(connection, "text/html")).flatten().and_then(|b| crate::linux::platform::clipboard_html(&b));
++        let html = self
++            .has_mime_type("text/html")
++            .then(|| self.read_bytes(connection, "text/html"))
++            .flatten()
++            .and_then(|b| crate::linux::platform::clipboard_html(&b));
+         let mut string = ClipboardString::new(result);
+         string.html = html;
+-        Some(ClipboardItem { entries: vec![ClipboardEntry::String(string)] })
++        Some(ClipboardItem {
++            entries: vec![ClipboardEntry::String(string)],
++        })
+     }
+ 
+     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+diff --git a/vendor/zed/crates/gpui_linux/src/linux/x11/client.rs b/vendor/zed/crates/gpui_linux/src/linux/x11/client.rs
+index d71364d5f52bf0b45d04c60b717e32dcf71a6de5..da2e573e49cde59bf43d12a097c1cd7cc631aae9 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux/x11/client.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux/x11/client.rs
+@@ -611,7 +611,13 @@ impl X11Client {
+                             client.with_common(|common| common.appearance = appearance);
+                             // quiet.md: application callbacks may re-enter the platform:
+                             // release the client borrow before running them.
+-                            let windows = client.0.borrow().windows.values().map(|window| window.window.clone()).collect::<Vec<_>>();
++                            let windows = client
++                                .0
++                                .borrow()
++                                .windows
++                                .values()
++                                .map(|window| window.window.clone())
++                                .collect::<Vec<_>>();
+                             for mut window in windows {
+                                 window.set_appearance(appearance);
+                             }
+@@ -2602,7 +2608,11 @@ fn make_scroll_wheel_event(
+         touch_phase: TouchPhase::default(),
+         // Quiet: whole lines are a wheel's notches; a fraction, XInput2's smooth scrolling of a
+         // touchpad, which GPUI doesn't glide.
+-        source: if delta.x.fract() == 0. && delta.y.fract() == 0. { gpui::ScrollSource::Pointer } else { gpui::ScrollSource::FinePointer },
++        source: if delta.x.fract() == 0. && delta.y.fract() == 0. {
++            gpui::ScrollSource::Pointer
++        } else {
++            gpui::ScrollSource::FinePointer
++        },
+     }
+ }
+ 
+diff --git a/vendor/zed/crates/gpui_linux/src/linux/x11/clipboard.rs b/vendor/zed/crates/gpui_linux/src/linux/x11/clipboard.rs
+index ff8445a84e2e126a9e10698efc248a906512ad9f..f83c096c1e388edc59b11e5f5574c82ee83d6bbb 100644
+--- a/vendor/zed/crates/gpui_linux/src/linux/x11/clipboard.rs
++++ b/vendor/zed/crates/gpui_linux/src/linux/x11/clipboard.rs
+@@ -1007,7 +1007,10 @@ impl Clipboard {
+             format: self.inner.atoms.UTF8_STRING,
+         }];
+         if let Some(html) = html {
+-            data.push(ClipboardData { bytes: html.into_bytes(), format: self.inner.atoms.HTML });
++            data.push(ClipboardData {
++                bytes: html.into_bytes(),
++                format: self.inner.atoms.HTML,
++            });
+         }
+         self.inner.write(data, selection, wait)
+     }
+@@ -1088,10 +1091,16 @@ impl Clipboard {
+             String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
+         };
+         // quiet.md: the formatted version beside the text, when the owner has one.
+-        let html = self.inner.read(&[self.inner.atoms.HTML], selection).ok().and_then(|d| crate::linux::platform::clipboard_html(&d.bytes));
++        let html = self
++            .inner
++            .read(&[self.inner.atoms.HTML], selection)
++            .ok()
++            .and_then(|d| crate::linux::platform::clipboard_html(&d.bytes));
+         let mut string = gpui::ClipboardString::new(text);
+         string.html = html;
+-        Ok(ClipboardItem { entries: vec![gpui::ClipboardEntry::String(string)] })
++        Ok(ClipboardItem {
++            entries: vec![gpui::ClipboardEntry::String(string)],
++        })
+     }
+ 
+     pub fn is_owner(&self, selection: ClipboardKind) -> bool {
+diff --git a/vendor/zed/crates/gpui_macos/src/pasteboard.rs b/vendor/zed/crates/gpui_macos/src/pasteboard.rs
+index 03eea7cdd2d65df993614bd9e09f42da38bc217f..8b1f4807e79d6f3c2af7e02a7aaf42f507718788 100644
+--- a/vendor/zed/crates/gpui_macos/src/pasteboard.rs
++++ b/vendor/zed/crates/gpui_macos/src/pasteboard.rs
+@@ -126,13 +126,15 @@ impl Pasteboard {
+         let types = self.inner.types()?;
+         if types.containsObject(ut_type.inner()) {
+             // quiet.md: an empty image representation is skipped.
+-            self.data_for_type(ut_type.inner()).filter(|bytes| !bytes.is_empty()).map(|bytes| {
+-                let id = hash(&bytes);
++            self.data_for_type(ut_type.inner())
++                .filter(|bytes| !bytes.is_empty())
++                .map(|bytes| {
++                    let id = hash(&bytes);
+ 
+-                ClipboardItem {
+-                    entries: vec![ClipboardEntry::Image(Image { format, bytes, id })],
+-                }
+-            })
++                    ClipboardItem {
++                        entries: vec![ClipboardEntry::Image(Image { format, bytes, id })],
++                    }
++                })
+         } else {
+             None
+         }
+@@ -163,7 +165,11 @@ impl Pasteboard {
+                 }
+             });
+ 
+-        Some(ClipboardEntry::String(ClipboardString { text, metadata, html: None }))
++        Some(ClipboardEntry::String(ClipboardString {
++            text,
++            metadata,
++            html: None,
++        }))
+     }
+ 
+     fn data_for_type(&self, kind: &NSString) -> Option<Vec<u8>> {
+@@ -187,7 +193,8 @@ impl Pasteboard {
+             [ClipboardEntry::String(string), ClipboardEntry::Image(image)] => {
+                 self.write_plaintext(string);
+                 let bytes = NSData::with_bytes(&image.bytes);
+-                self.inner.setData_forType(Some(&bytes), UTType::from(image.format).inner());
++                self.inner
++                    .setData_forType(Some(&bytes), UTType::from(image.format).inner());
+             }
+             [ClipboardEntry::ExternalPaths(_)] => {}
+             _ => {
+@@ -339,7 +346,9 @@ mod tests {
+     // quiet.md: a private pasteboard, never the user's clipboard.
+     fn add_image(pasteboard: &Pasteboard, image: &Image) {
+         let bytes = NSData::with_bytes(&image.bytes);
+-        pasteboard.inner.setData_forType(Some(&bytes), UTType::from(image.format).inner());
++        pasteboard
++            .inner
++            .setData_forType(Some(&bytes), UTType::from(image.format).inner());
+     }
+ 
+     #[test]
+@@ -358,11 +367,23 @@ mod tests {
+     fn test_png_preferred_over_tiff() {
+         let pasteboard = Pasteboard::unique();
+         let tiff = Image::from_bytes(ImageFormat::Tiff, vec![4, 5, 6]);
+-        pasteboard.write(ClipboardItem { entries: vec![ClipboardEntry::Image(tiff.clone())] });
+-        assert_eq!(pasteboard.read(), Some(ClipboardItem { entries: vec![ClipboardEntry::Image(tiff)] }));
++        pasteboard.write(ClipboardItem {
++            entries: vec![ClipboardEntry::Image(tiff.clone())],
++        });
++        assert_eq!(
++            pasteboard.read(),
++            Some(ClipboardItem {
++                entries: vec![ClipboardEntry::Image(tiff)]
++            })
++        );
+         let png = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
+         add_image(&pasteboard, &png);
+-        assert_eq!(pasteboard.read(), Some(ClipboardItem { entries: vec![ClipboardEntry::Image(png)] }));
++        assert_eq!(
++            pasteboard.read(),
++            Some(ClipboardItem {
++                entries: vec![ClipboardEntry::Image(png)]
++            })
++        );
+     }
+ 
+     #[test]
+diff --git a/vendor/zed/crates/gpui_macos/src/platform.rs b/vendor/zed/crates/gpui_macos/src/platform.rs
+index 964aa2989a1911def6b6c946781b2916146ba732..4573cf5d46df2db925d55835d5393158e0500435 100644
+--- a/vendor/zed/crates/gpui_macos/src/platform.rs
++++ b/vendor/zed/crates/gpui_macos/src/platform.rs
+@@ -915,7 +915,8 @@ impl Platform for MacPlatform {
+                     panel.setPrompt(Some(&NSString::from_str(prompt.as_str())));
+                 }
+                 if let Some(exts) = &options.extensions {
+-                    let types: Vec<Retained<NSString>> = exts.iter().map(|e| NSString::from_str(e)).collect();
++                    let types: Vec<Retained<NSString>> =
++                        exts.iter().map(|e| NSString::from_str(e)).collect();
+                     let types = NSArray::from_retained_slice(&types);
+                     let _: () = unsafe { msg_send![&*panel, setAllowedFileTypes: &*types] };
+                 }
+diff --git a/vendor/zed/crates/gpui_macos/src/window.rs b/vendor/zed/crates/gpui_macos/src/window.rs
+index 1aaf0a65d2af20105d0b762bebe496c779b5c950..a236c11e2dbbfbf4bbcf55e3be83228f356248b2 100644
+--- a/vendor/zed/crates/gpui_macos/src/window.rs
++++ b/vendor/zed/crates/gpui_macos/src/window.rs
+@@ -1,8 +1,9 @@
+ use crate::{
+-    BoolExt, MacDisplay, MetalFrames, NSRange, NSStringExt, TISCopyCurrentASCIICapableKeyboardInputSource,
+-    TISCopyCurrentKeyboardInputSource, TISGetInputSourceProperty, TISSelectInputSource, WindowFrameSource, events::platform_input_from_native,
+-    kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType, kTISTypeKeyboardInputMode,
+-    ns_string, renderer,
++    BoolExt, MacDisplay, MetalFrames, NSRange, NSStringExt,
++    TISCopyCurrentASCIICapableKeyboardInputSource, TISCopyCurrentKeyboardInputSource,
++    TISGetInputSourceProperty, TISSelectInputSource, WindowFrameSource,
++    events::platform_input_from_native, kTISPropertyInputSourceIsASCIICapable,
++    kTISPropertyInputSourceType, kTISTypeKeyboardInputMode, ns_string, renderer,
+ };
+ use anyhow::Result;
+ use block2::RcBlock;
+@@ -2835,7 +2836,9 @@ unsafe fn frame_resize_cursor(position: usize) -> Option<*mut AnyObject> {
+     // SAFETY: a public class method, sent only when `NSCursor` answers it.
+     unsafe {
+         let answers: Bool = msg_send![class!(NSCursor), respondsToSelector: sel!(frameResizeCursorFromPosition:inDirections:)];
+-        if !answers.as_bool() { return None }
++        if !answers.as_bool() {
++            return None;
++        }
+         let cursor: *mut AnyObject = msg_send![class!(NSCursor), frameResizeCursorFromPosition: position, inDirections: 3usize];
+         Some(cursor)
+     }
+@@ -2850,7 +2853,9 @@ unsafe fn private_cursor(selector: Sel) -> *mut AnyObject {
+     // SAFETY: `respondsToSelector:` is NSObject's; the selector is sent only when answered.
+     unsafe {
+         let answers: Bool = msg_send![class!(NSCursor), respondsToSelector: selector];
+-        if !answers.as_bool() { return std::ptr::null_mut() }
++        if !answers.as_bool() {
++            return std::ptr::null_mut();
++        }
+         let cursor: *mut AnyObject = msg_send![class!(NSCursor), performSelector: selector];
+         cursor
+     }
+diff --git a/vendor/zed/crates/gpui_web/src/events.rs b/vendor/zed/crates/gpui_web/src/events.rs
+index 62c11e71c8d82b75518c436d9d45c0181a88b084..48613120f4b6909d0f609f9be04f8d8a28af7a2b 100644
+--- a/vendor/zed/crates/gpui_web/src/events.rs
++++ b/vendor/zed/crates/gpui_web/src/events.rs
+@@ -2,11 +2,10 @@ use std::{collections::HashMap, rc::Rc};
+ 
+ use gpui::{
+     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, ExternalPaths,
+-    FileDropEvent, GestureTuning,
+-    Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId,
+-    TouchPhase, point, px,
++    FileDropEvent, GestureTuning, Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke,
++    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
++    MouseUpEvent, NavigationDirection, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
++    ScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
+ };
+ use wasm_bindgen::prelude::*;
+ 
+@@ -23,15 +22,26 @@ thread_local! {
+ 
+ /// Quiet: a paste's text with its HTML flavor, if it brought either.
+ fn pasted_string(text: Option<String>, html: Option<String>) -> Option<ClipboardString> {
+-    if text.is_none() && html.is_none() { return None }
++    if text.is_none() && html.is_none() {
++        return None;
++    }
+     let s = ClipboardString::new(text.unwrap_or_default());
+-    Some(match html { Some(h) => s.with_html(h), None => s })
++    Some(match html {
++        Some(h) => s.with_html(h),
++        None => s,
++    })
+ }
+ 
+ /// ⌘V on a Mac, Ctrl+V elsewhere, with or without shift (paste as plain text).
+ fn is_paste_key(k: &Keystroke, is_mac: bool) -> bool {
+     let m = &k.modifiers;
+-    k.key.eq_ignore_ascii_case("v") && !m.alt && if is_mac { m.platform && !m.control } else { m.control && !m.platform }
++    k.key.eq_ignore_ascii_case("v")
++        && !m.alt
++        && if is_mac {
++            m.platform && !m.control
++        } else {
++            m.control && !m.platform
++        }
+ }
+ 
+ pub struct WebEventListeners {
+@@ -507,11 +517,15 @@ impl WebWindowInner {
+ 
+     /// Puts the hidden mirror over the caret, where an IME opens its candidate window.
+     fn place_ime_mirror(self: &Rc<Self>) {
+-        let caret = self.with_input_handler(|h| {
+-            let sel = h.selected_text_range(false)?;
+-            h.bounds_for_range(sel.range.end..sel.range.end)
+-        }).flatten();
+-        if let Some(b) = caret { self.ime_mirror.place(b); }
++        let caret = self
++            .with_input_handler(|h| {
++                let sel = h.selected_text_range(false)?;
++                h.bounds_for_range(sel.range.end..sel.range.end)
++            })
++            .flatten();
++        if let Some(b) = caret {
++            self.ime_mirror.place(b);
++        }
+     }
+ 
+     /// Aligns the software keyboard with the text input targeted by a touch tap.
+@@ -735,7 +749,11 @@ impl WebWindowInner {
+             if !crate::files::has_sink() {
+                 return;
+             }
+-            let Some(files) = event.data_transfer().and_then(|d| d.files()).filter(|f| f.length() > 0) else {
++            let Some(files) = event
++                .data_transfer()
++                .and_then(|d| d.files())
++                .filter(|f| f.length() > 0)
++            else {
+                 return;
+             };
+             let position = point(px(event.offset_x() as f32), px(event.offset_y() as f32));
+@@ -749,7 +767,10 @@ impl WebWindowInner {
+                 // between, so what follows the pointer (an editor's drop line, the folder under
+                 // it) is where it was let go, laid out as it is now; let go at once, it landed at
+                 // the caret or on the folder hovered last.
+-                this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }));
++                this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Entered {
++                    position,
++                    paths: ExternalPaths(paths.into()),
++                }));
+                 frame_later(&this.browser_window).await;
+                 this.dispatch_input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+                 frame_later(&this.browser_window).await;
+@@ -816,15 +837,29 @@ impl WebWindowInner {
+             // carries the clipboard (`register_paste`); left to the browser here. When
+             // none comes (nothing focused takes a paste), it goes on as it is.
+             if is_paste_key(&keystroke, this.is_mac) {
+-                let id = PASTE_SEQ.with(|s| { s.set(s.get() + 1); s.get() });
++                let id = PASTE_SEQ.with(|s| {
++                    s.set(s.get() + 1);
++                    s.get()
++                });
+                 PENDING_PASTE.with(|p| *p.borrow_mut() = Some((id, keystroke, is_held)));
+                 let that = Rc::clone(&this);
+                 let late = Closure::once_into_js(move || {
+-                    if let Some((_, keystroke, is_held)) = PENDING_PASTE.with(|p| p.borrow_mut().take_if(|(i, ..)| *i == id)) {
+-                        that.dispatch_input(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held, prefer_character_input: false }));
++                    if let Some((_, keystroke, is_held)) =
++                        PENDING_PASTE.with(|p| p.borrow_mut().take_if(|(i, ..)| *i == id))
++                    {
++                        that.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
++                            keystroke,
++                            is_held,
++                            prefer_character_input: false,
++                        }));
+                     }
+                 });
+-                this.browser_window.set_timeout_with_callback_and_timeout_and_arguments_0(late.unchecked_ref(), 100).ok();
++                this.browser_window
++                    .set_timeout_with_callback_and_timeout_and_arguments_0(
++                        late.unchecked_ref(),
++                        100,
++                    )
++                    .ok();
+                 return;
+             }
+ 
+@@ -1145,7 +1180,9 @@ impl WebWindowInner {
+         let this = Rc::clone(self);
+         self.listen_input("paste", move |event: JsValue| {
+             let event: web_sys::ClipboardEvent = event.unchecked_into();
+-            let keystroke = PENDING_PASTE.with(|p| p.borrow_mut().take()).map(|(_, k, _)| k);
++            let keystroke = PENDING_PASTE
++                .with(|p| p.borrow_mut().take())
++                .map(|(_, k, _)| k);
+             let Some(clipboard_data) = event.clipboard_data() else {
+                 if keystroke.is_some() {
+                     this.deliver_paste(keystroke, None);
+@@ -1191,8 +1228,13 @@ impl WebWindowInner {
+             // A picture copied as a file (in the Finder, the Explorer) has its own name, which a
+             // desktop paste keeps: it comes as a file too. A copied bitmap (a screenshot) is the
+             // browser's `image.png`, and stays an `Image`, named by the app as a desktop's is.
+-            let named = |f: &web_sys::File| { let n = f.name().to_ascii_lowercase(); !n.is_empty() && !n.starts_with("image.") };
+-            let as_files = (files.len() > image_files.len() || image_files.iter().any(|(_, f)| named(f))) && crate::files::has_sink();
++            let named = |f: &web_sys::File| {
++                let n = f.name().to_ascii_lowercase();
++                !n.is_empty() && !n.starts_with("image.")
++            };
++            let as_files = (files.len() > image_files.len()
++                || image_files.iter().any(|(_, f)| named(f)))
++                && crate::files::has_sink();
+ 
+             event.prevent_default();
+             if text.is_none() && html.is_none() && image_files.is_empty() && !as_files {
+@@ -1206,7 +1248,12 @@ impl WebWindowInner {
+             }
+ 
+             if image_files.is_empty() && !as_files {
+-                this.deliver_paste(keystroke, pasted_string(text, html).map(|s| ClipboardItem { entries: vec![ClipboardEntry::String(s)] }));
++                this.deliver_paste(
++                    keystroke,
++                    pasted_string(text, html).map(|s| ClipboardItem {
++                        entries: vec![ClipboardEntry::String(s)],
++                    }),
++                );
+                 return;
+             }
+ 
+@@ -1225,7 +1272,8 @@ impl WebWindowInner {
+                     for (format, file) in image_files {
+                         match crate::platform::read_blob_bytes(&file).await {
+                             Ok(bytes) => {
+-                                entries.push(ClipboardEntry::Image(Image::from_bytes(format, bytes)));
++                                entries
++                                    .push(ClipboardEntry::Image(Image::from_bytes(format, bytes)));
+                             }
+                             Err(error) => {
+                                 log::error!(
+@@ -1239,7 +1287,10 @@ impl WebWindowInner {
+                 if entries.is_empty() {
+                     crate::files::forget_clipboard(true);
+                 }
+-                this.deliver_paste(keystroke, (!entries.is_empty()).then_some(ClipboardItem { entries }));
++                this.deliver_paste(
++                    keystroke,
++                    (!entries.is_empty()).then_some(ClipboardItem { entries }),
++                );
+             });
+         })
+     }
+@@ -1251,8 +1302,13 @@ impl WebWindowInner {
+     fn deliver_paste(self: &Rc<Self>, keystroke: Option<Keystroke>, item: Option<ClipboardItem>) {
+         match &item {
+             Some(item) => {
+-                let picture = item.entries().iter().any(|e| !matches!(e, ClipboardEntry::String(_)));
+-                let ours = !picture && crate::files::clipboard().is_some_and(|c| c.text().is_some() && c.text() == item.text());
++                let picture = item
++                    .entries()
++                    .iter()
++                    .any(|e| !matches!(e, ClipboardEntry::String(_)));
++                let ours = !picture
++                    && crate::files::clipboard()
++                        .is_some_and(|c| c.text().is_some() && c.text() == item.text());
+                 if !ours {
+                     crate::files::set_clipboard(item.clone(), true);
+                 }
+@@ -1260,12 +1316,20 @@ impl WebWindowInner {
+             None => crate::files::forget_clipboard(false),
+         }
+         let keystroke = keystroke.unwrap_or_else(|| Keystroke {
+-            modifiers: if self.is_mac { Modifiers::command() } else { Modifiers::control() },
++            modifiers: if self.is_mac {
++                Modifiers::command()
++            } else {
++                Modifiers::control()
++            },
+             key: "v".into(),
+             key_char: None,
+         });
+         let taken = self
+-            .dispatch_input(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: false, prefer_character_input: false }))
++            .dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
++                keystroke,
++                is_held: false,
++                prefer_character_input: false,
++            }))
+             .is_some_and(|r| !r.propagate);
+         if !taken && let Some(item) = item {
+             self.with_input_handler(|handler| handler.paste(item));
+@@ -1609,7 +1673,9 @@ fn predicted_pointer_position(
+ 
+ /// Quiet: resolves after a frame's time (a timer: animation frames stop in a hidden tab).
+ async fn frame_later(window: &web_sys::Window) {
+-    let wait = js_sys::Promise::new(&mut |done, _| { let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, 34); });
++    let wait = js_sys::Promise::new(&mut |done, _| {
++        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, 34);
++    });
+     let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
+ }
+ 
+diff --git a/vendor/zed/crates/gpui_web/src/files.rs b/vendor/zed/crates/gpui_web/src/files.rs
+index 167b0a1e3ea78f9037e729a65c767ffd7aaaa075..85ec7920c7ce96a20b8ef2b7007b74bea252b6ff 100644
+--- a/vendor/zed/crates/gpui_web/src/files.rs
++++ b/vendor/zed/crates/gpui_web/src/files.rs
+@@ -36,7 +36,8 @@ pub fn set_save_sink(sink: impl Fn(Option<&str>) -> Option<PathBuf> + 'static) {
+ }
+ 
+ pub(crate) fn save_path(name: Option<&str>) -> Result<Option<PathBuf>> {
+-    SAVE.with(|s| s.borrow().as_ref().map(|f| f(name))).ok_or_else(|| anyhow::anyhow!("saving isn't supported on the web"))
++    SAVE.with(|s| s.borrow().as_ref().map(|f| f(name)))
++        .ok_or_else(|| anyhow::anyhow!("saving isn't supported on the web"))
+ }
+ 
+ pub(crate) fn has_sink() -> bool {
+@@ -60,7 +61,12 @@ pub(crate) fn set_clipboard(item: ClipboardItem, pasted: bool) {
+ /// copy is, when the browser didn't take it). With `all`, it brought something this can't
+ /// read, and the app's own copy goes too.
+ pub(crate) fn forget_clipboard(all: bool) {
+-    CLIPBOARD.with(|c| { let mut c = c.borrow_mut(); if all || c.as_ref().is_some_and(|(_, pasted)| *pasted) { *c = None; } });
++    CLIPBOARD.with(|c| {
++        let mut c = c.borrow_mut();
++        if all || c.as_ref().is_some_and(|(_, pasted)| *pasted) {
++            *c = None;
++        }
++    });
+ }
+ 
+ /// The files' names and bytes, then their paths from the sink.
+@@ -74,10 +80,18 @@ pub(crate) async fn take_files(files: Vec<web_sys::File>) -> Vec<PathBuf> {
+     for file in files {
+         match crate::platform::read_blob_bytes(&file).await {
+             Ok(bytes) => read.push((file.name(), bytes)),
+-            Err(e) => log::error!("failed to read {}: {}", file.name(), crate::platform::js_error_message(&e)),
++            Err(e) => log::error!(
++                "failed to read {}: {}",
++                file.name(),
++                crate::platform::js_error_message(&e)
++            ),
+         }
+     }
+-    if read.is_empty() { Vec::new() } else { sink(read) }
++    if read.is_empty() {
++        Vec::new()
++    } else {
++        sink(read)
++    }
+ }
+ 
+ /// The browser's file picker for `prompt_for_paths`: the files picked, or
+@@ -89,14 +103,22 @@ pub(crate) fn pick(options: PathPromptOptions, tx: oneshot::Sender<Result<Option
+         input.set_type("file");
+         input.set_multiple(options.multiple);
+         if let Some(ext) = options.extensions.as_ref().filter(|e| !e.is_empty()) {
+-            input.set_accept(&ext.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(","));
++            input.set_accept(
++                &ext.iter()
++                    .map(|e| format!(".{e}"))
++                    .collect::<Vec<_>>()
++                    .join(","),
++            );
+         }
+         let _ = input.style().set_property("display", "none");
+         doc.body()?.append_child(&input).ok()?;
+         Some(input)
+     })();
+     let Some(input) = input.filter(|_| options.files && has_sink()) else {
+-        tx.send(Err(anyhow::anyhow!("this picker isn't supported on the web"))).ok();
++        tx.send(Err(anyhow::anyhow!(
++            "this picker isn't supported on the web"
++        )))
++        .ok();
+         return;
+     };
+     let tx = Rc::new(RefCell::new(Some(tx)));
+@@ -107,7 +129,9 @@ pub(crate) fn pick(options: PathPromptOptions, tx: oneshot::Sender<Result<Option
+             let Some(files) = input.files() else { return };
+             wasm_bindgen_futures::spawn_local(async move {
+                 let paths = take(files).await;
+-                if let Some(tx) = tx.borrow_mut().take() { tx.send(Ok((!paths.is_empty()).then_some(paths))).ok(); }
++                if let Some(tx) = tx.borrow_mut().take() {
++                    tx.send(Ok((!paths.is_empty()).then_some(paths))).ok();
++                }
+             });
+         }
+     });
+@@ -115,7 +139,9 @@ pub(crate) fn pick(options: PathPromptOptions, tx: oneshot::Sender<Result<Option
+         let (tx, input) = (tx, input.clone());
+         move || {
+             input.remove();
+-            if let Some(tx) = tx.borrow_mut().take() { tx.send(Ok(None)).ok(); }
++            if let Some(tx) = tx.borrow_mut().take() {
++                tx.send(Ok(None)).ok();
++            }
+         }
+     });
+     let _ = input.add_event_listener_with_callback("change", change.unchecked_ref());
+diff --git a/vendor/zed/crates/gpui_web/src/ime_mirror.rs b/vendor/zed/crates/gpui_web/src/ime_mirror.rs
+index 0dd451fe68efcf814a5d94bfaa0efd02ac438393..f05ba17312dbe23acc2981fd27248947a75d67e9 100644
+--- a/vendor/zed/crates/gpui_web/src/ime_mirror.rs
++++ b/vendor/zed/crates/gpui_web/src/ime_mirror.rs
+@@ -88,9 +88,18 @@ impl ImeMirror {
+     /// candidate window beside the focused element's caret.
+     pub(crate) fn place(&self, caret: gpui::Bounds<gpui::Pixels>) {
+         let style = self.element.style();
+-        style.set_property("left", &format!("{}px", f32::from(caret.origin.x))).ok();
+-        style.set_property("top", &format!("{}px", f32::from(caret.origin.y))).ok();
+-        style.set_property("height", &format!("{}px", f32::from(caret.size.height).max(1.))).ok();
++        style
++            .set_property("left", &format!("{}px", f32::from(caret.origin.x)))
++            .ok();
++        style
++            .set_property("top", &format!("{}px", f32::from(caret.origin.y)))
++            .ok();
++        style
++            .set_property(
++                "height",
++                &format!("{}px", f32::from(caret.size.height).max(1.)),
++            )
++            .ok();
+     }
+ 
+     pub(crate) fn new(
+@@ -115,7 +124,17 @@ impl ImeMirror {
+         style.set_property("opacity", "0").ok();
+         // One unwrapped line with no frame, scrolled to its caret: the caret, which an
+         // IME's candidate window follows, stays where `place` put the element.
+-        for (k, v) in [("white-space", "pre"), ("overflow", "hidden"), ("resize", "none"), ("border", "0"), ("padding", "0"), ("margin", "0"), ("pointer-events", "none")] { style.set_property(k, v).ok(); }
++        for (k, v) in [
++            ("white-space", "pre"),
++            ("overflow", "hidden"),
++            ("resize", "none"),
++            ("border", "0"),
++            ("padding", "0"),
++            ("margin", "0"),
++            ("pointer-events", "none"),
++        ] {
++            style.set_property(k, v).ok();
++        }
+         // Android Chrome zooms the visual viewport onto a focused text input
+         // whose font is smaller than 16px; with page zoom disabled the user
+         // can never zoom back out, so keep the hidden IME input at 16px.
+diff --git a/vendor/zed/crates/gpui_web/src/platform.rs b/vendor/zed/crates/gpui_web/src/platform.rs
+index 511f2b4945d39789005667e9ee63037dd844da3f..c6e581f1c31f4fed7a6954c0cb4fcf4d3ec809b5 100644
+--- a/vendor/zed/crates/gpui_web/src/platform.rs
++++ b/vendor/zed/crates/gpui_web/src/platform.rs
+@@ -168,7 +168,12 @@ impl WebPlatform {
+         backend_preference: WebBackendPreference,
+         canvas_font_fallback: CanvasFontFallback,
+     ) -> Self {
+-        Self::new_with_system_font(allow_multi_threading, backend_preference, canvas_font_fallback, "IBM Plex Sans")
++        Self::new_with_system_font(
++            allow_multi_threading,
++            backend_preference,
++            canvas_font_fallback,
++            "IBM Plex Sans",
++        )
+     }
+ 
+     /// Like `new_with_backend_and_font_fallback`, with the family that
+@@ -270,7 +275,9 @@ async fn initialize_graphics(
+                     {
+                         let _ = f.call0(browser_window);
+                     }
+-                    Err(anyhow::anyhow!("WebGPU initialization failed (this build has no WebGL2): {webgpu_error:#}"))
++                    Err(anyhow::anyhow!(
++                        "WebGPU initialization failed (this build has no WebGL2): {webgpu_error:#}"
++                    ))
+                 }
+                 #[cfg(feature = "webgl")]
+                 Err(webgpu_error) => {
+diff --git a/vendor/zed/crates/gpui_web/src/text_system.rs b/vendor/zed/crates/gpui_web/src/text_system.rs
+index dafbe027daf4646c20e4da9d010ac75cb92a5a2c..20681a46b2074cf6ecbda53823ac265a05c62d73 100644
+--- a/vendor/zed/crates/gpui_web/src/text_system.rs
++++ b/vendor/zed/crates/gpui_web/src/text_system.rs
+@@ -249,7 +249,11 @@ impl WebTextSystem {
+ impl PlatformTextSystem for WebTextSystem {
+     // quiet.md: fonts loaded into GPUI have outlines; the browser's canvas
+     // fallback fonts don't.
+-    fn glyph_outline(&self, font_id: FontId, glyph_id: GlyphId) -> Option<Vec<gpui::GlyphOutlineCmd>> {
++    fn glyph_outline(
++        &self,
++        font_id: FontId,
++        glyph_id: GlyphId,
++    ) -> Option<Vec<gpui::GlyphOutlineCmd>> {
+         if font_id.0 & CANVAS_FONT_BIT != 0 {
+             return None;
+         }
+diff --git a/vendor/zed/crates/gpui_web/src/window.rs b/vendor/zed/crates/gpui_web/src/window.rs
+index 4411d7a3506328ffcb0055406f2fbb5d682ad139..f8a2d8aba4a9659e27c78abd1272543ee51f457f 100644
+--- a/vendor/zed/crates/gpui_web/src/window.rs
++++ b/vendor/zed/crates/gpui_web/src/window.rs
+@@ -298,10 +298,16 @@ impl WebWindow {
+             let (logical_width, logical_height) = (rect.width(), rect.height());
+             let expected_width = (logical_width * dpr).round() as u32;
+             let expected_height = (logical_height * dpr).round() as u32;
+-            let observed = inner.has_device_pixel_support.then(|| {
+-                entry.device_pixel_content_box_size().get(0)
+-                    .dyn_into::<web_sys::ResizeObserverSize>().ok()
+-            }).flatten();
++            let observed = inner
++                .has_device_pixel_support
++                .then(|| {
++                    entry
++                        .device_pixel_content_box_size()
++                        .get(0)
++                        .dyn_into::<web_sys::ResizeObserverSize>()
++                        .ok()
++                })
++                .flatten();
+             let (physical_width, physical_height) = observed
+                 .map(|size| (size.inline_size() as u32, size.block_size() as u32))
+                 .filter(|&(width, height)| {
+@@ -313,7 +319,11 @@ impl WebWindow {
+             let scale_changed = inner.notify_scale.replace(false);
+             let prev = inner.last_physical_size.get();
+             let size_changed = prev != (physical_width, physical_height)
+-                || inner.state.borrow().bounds.size != Size { width: px(logical_width), height: px(logical_height) };
++                || inner.state.borrow().bounds.size
++                    != Size {
++                        width: px(logical_width),
++                        height: px(logical_height),
++                    };
+ 
+             if !scale_changed && !size_changed {
+                 return;
+@@ -428,7 +438,11 @@ impl WebWindowInner {
+                 this.refresh_active_status();
+             }
+         });
+-        if self.browser_window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0).is_err() {
++        if self
++            .browser_window
++            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0)
++            .is_err()
++        {
+             self.refresh_active_status();
+         }
+     }
+diff --git a/vendor/zed/crates/gpui_wgpu/src/cosmic_text_system.rs b/vendor/zed/crates/gpui_wgpu/src/cosmic_text_system.rs
+index a0f9d9dc4f4b8b29ca8a03464a82d5d034786f1c..f7bc5ee4605374f1c91afaec0f2d78fd0bf35951 100644
+--- a/vendor/zed/crates/gpui_wgpu/src/cosmic_text_system.rs
++++ b/vendor/zed/crates/gpui_wgpu/src/cosmic_text_system.rs
+@@ -196,13 +196,20 @@ impl CosmicTextSystem {
+ impl PlatformTextSystem for CosmicTextSystem {
+     // quiet.md: swash's unscaled outline (font units, y up); like the
+     // rasterizer here, no synthetic oblique or bold.
+-    fn glyph_outline(&self, font_id: FontId, glyph_id: GlyphId) -> Option<Vec<gpui::GlyphOutlineCmd>> {
++    fn glyph_outline(
++        &self,
++        font_id: FontId,
++        glyph_id: GlyphId,
++    ) -> Option<Vec<gpui::GlyphOutlineCmd>> {
+         use gpui::GlyphOutlineCmd as C;
+         use swash::zeno::{Command, PathData};
+         let state = self.0.read();
+         let font = &state.loaded_font(font_id).font;
+         let mut ctx = swash::scale::ScaleContext::new();
+-        let outline = ctx.builder(font.as_swash()).build().scale_outline(glyph_id.0 as u16)?;
++        let outline = ctx
++            .builder(font.as_swash())
++            .build()
++            .scale_outline(glyph_id.0 as u16)?;
+         let p = |v: swash::zeno::Vector| [v.x, v.y];
+         Some(
+             outline
+@@ -390,9 +397,18 @@ impl CosmicTextSystemState {
+             let before: std::collections::HashSet<_> = db.faces().map(|f| f.id).collect();
+             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
+             let key = |f: &cosmic_text::fontdb::FaceInfo| {
+-                (f.families.first().map(|x| x.0.clone()), f.style, f.weight, f.stretch)
++                (
++                    f.families.first().map(|x| x.0.clone()),
++                    f.style,
++                    f.weight,
++                    f.stretch,
++                )
+             };
+-            let added: Vec<_> = db.faces().filter(|f| !before.contains(&f.id)).map(key).collect();
++            let added: Vec<_> = db
++                .faces()
++                .filter(|f| !before.contains(&f.id))
++                .map(key)
++                .collect();
+             let stale: Vec<_> = db
+                 .faces()
+                 .filter(|f| before.contains(&f.id) && added.contains(&key(f)))
+@@ -469,7 +485,9 @@ impl CosmicTextSystemState {
+         // delimiters and symbols only) is still loaded when asked for by name; it was
+         // skipped, and the web (no system fonts to fall back to) panicked on a formula.
+         let any_with_m = families.iter().any(|(id, _)| {
+-            self.font_system.get_font(*id, cosmic_text::Weight::NORMAL).is_some_and(|f| f.as_swash().charmap().map('m') != 0)
++            self.font_system
++                .get_font(*id, cosmic_text::Weight::NORMAL)
++                .is_some_and(|f| f.as_swash().charmap().map('m') != 0)
+         });
+         for (database_id, postscript_name) in families {
+             let key = LoadedFontKey {
+@@ -1982,7 +2000,13 @@ struct AndroidFallback;
+ 
+ impl cosmic_text::Fallback for AndroidFallback {
+     fn common_fallback(&self) -> &[&'static str] {
+-        &["Roboto", "Noto Sans CJK SC", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji"]
++        &[
++            "Roboto",
++            "Noto Sans CJK SC",
++            "Noto Sans Symbols",
++            "Noto Sans Symbols 2",
++            "Noto Color Emoji",
++        ]
+     }
+ 
+     fn forbidden_fallback(&self) -> &[&'static str] {
+diff --git a/vendor/zed/crates/gpui_wgpu/src/wgpu_context.rs b/vendor/zed/crates/gpui_wgpu/src/wgpu_context.rs
+index a88a176df17cfdb2285c1cecd0148ca2d15cf41f..3c62dda42c29bdda71e784879a64a2796625bd93 100644
+--- a/vendor/zed/crates/gpui_wgpu/src/wgpu_context.rs
++++ b/vendor/zed/crates/gpui_wgpu/src/wgpu_context.rs
+@@ -502,7 +502,11 @@ impl WgpuContext {
+         // even with no driver to draw with, and EGL then can't have it (BadAlloc: already
+         // connected). A phone without a Vulkan adapter makes its instance GL alone.
+         #[cfg(target_os = "android")]
+-        let backends = if Self::has_vulkan() { wgpu::Backends::VULKAN | wgpu::Backends::GL } else { wgpu::Backends::GL };
++        let backends = if Self::has_vulkan() {
++            wgpu::Backends::VULKAN | wgpu::Backends::GL
++        } else {
++            wgpu::Backends::GL
++        };
+         #[cfg(not(target_os = "android"))]
+         let backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+@@ -527,7 +531,9 @@ impl WgpuContext {
+                 display: None,
+             });
+             let has = !gpui::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty();
+-            if !has { log::info!("No Vulkan adapter: drawing with GLES alone"); }
++            if !has {
++                log::info!("No Vulkan adapter: drawing with GLES alone");
++            }
+             has
+         })
+     }
+@@ -784,7 +790,10 @@ impl WgpuContext {
+     fn instance_data_only(adapter: &wgpu::Adapter) -> bool {
+         adapter.get_info().backend == wgpu::Backend::Gl
+             && (!wgpu::Limits::downlevel_defaults().check_limits(&adapter.limits())
+-                || !adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE))
++                || !adapter
++                    .get_downlevel_capabilities()
++                    .flags
++                    .contains(wgpu::DownlevelFlags::VERTEX_STORAGE))
+     }
+ 
+     pub fn supports_dual_source_blending(&self) -> bool {
+diff --git a/vendor/zed/crates/gpui_windows/src/clipboard.rs b/vendor/zed/crates/gpui_windows/src/clipboard.rs
+index ec64c536d3ca2ec0156023437793d7b199838e0d..4b71f114ef6aaa1c3818ed7e0be9e20d01d71bf3 100644
+--- a/vendor/zed/crates/gpui_windows/src/clipboard.rs
++++ b/vendor/zed/crates/gpui_windows/src/clipboard.rs
+@@ -138,31 +138,54 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
+ /// line, when there is no text.
+ fn quiet_md_adjust(entries: &mut Vec<ClipboardEntry>) {
+     let available = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
+-    let image_ix = entries.iter().position(|e| matches!(e, ClipboardEntry::Image(_)));
++    let image_ix = entries
++        .iter()
++        .position(|e| matches!(e, ClipboardEntry::Image(_)));
+     if let Some(ix) = image_ix
+         && let ClipboardEntry::Image(image) = &entries[ix]
+         && image.format == ImageFormat::Bmp
+     {
+-        let png = [*CLIPBOARD_PNG_FORMAT, *CLIPBOARD_JPG_FORMAT, *CLIPBOARD_GIF_FORMAT, *CLIPBOARD_SVG_FORMAT]
+-            .into_iter()
+-            .filter(|f| available(*f))
+-            .find_map(read_image)
+-            .or_else(|| {
+-                let bytes = convert_to_png(&dib_to_bmp(get_clipboard_data(CF_DIB.0 as u32)?.as_bytes())?, ImageFormat::Bmp)?;
+-                let id = hash(&bytes);
+-                Some(ClipboardEntry::Image(Image { format: ImageFormat::Png, bytes, id }))
+-            });
++        let png = [
++            *CLIPBOARD_PNG_FORMAT,
++            *CLIPBOARD_JPG_FORMAT,
++            *CLIPBOARD_GIF_FORMAT,
++            *CLIPBOARD_SVG_FORMAT,
++        ]
++        .into_iter()
++        .filter(|f| available(*f))
++        .find_map(read_image)
++        .or_else(|| {
++            let bytes = convert_to_png(
++                &dib_to_bmp(get_clipboard_data(CF_DIB.0 as u32)?.as_bytes())?,
++                ImageFormat::Bmp,
++            )?;
++            let id = hash(&bytes);
++            Some(ClipboardEntry::Image(Image {
++                format: ImageFormat::Png,
++                bytes,
++                id,
++            }))
++        });
+         match png {
+             Some(png) => entries[ix] = png,
+-            None => { entries.remove(ix); }
++            None => {
++                entries.remove(ix);
++            }
+         }
+     }
+-    let has_image = entries.iter().any(|e| matches!(e, ClipboardEntry::Image(_)));
+-    let has_text = entries.iter().any(|e| matches!(e, ClipboardEntry::String(_)));
+-    let files: Vec<std::path::PathBuf> = entries.iter().find_map(|e| match e {
+-        ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+-        _ => None,
+-    }).unwrap_or_default();
++    let has_image = entries
++        .iter()
++        .any(|e| matches!(e, ClipboardEntry::Image(_)));
++    let has_text = entries
++        .iter()
++        .any(|e| matches!(e, ClipboardEntry::String(_)));
++    let files: Vec<std::path::PathBuf> = entries
++        .iter()
++        .find_map(|e| match e {
++            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
++            _ => None,
++        })
++        .unwrap_or_default();
+     if !has_image && !files.is_empty() {
+         let images: Vec<_> = files.iter().map_while(|f| read_image_file(f)).collect();
+         if images.len() == files.len() {
+@@ -186,7 +209,9 @@ fn read_image_file(path: &std::path::Path) -> Option<ClipboardEntry> {
+         "svg" => ImageFormat::Svg,
+         _ => return None,
+     };
+-    let bytes = std::fs::read(path).map_err(|e| log::warn!("Failed to read copied image {path:?}: {e}")).ok()?;
++    let bytes = std::fs::read(path)
++        .map_err(|e| log::warn!("Failed to read copied image {path:?}: {e}"))
++        .ok()?;
+     let id = hash(&bytes);
+     Some(ClipboardEntry::Image(Image { format, bytes, id }))
+ }
+@@ -209,7 +234,13 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+         (40, 6) => 16,
+         _ => 0,
+     };
+-    let colors = if used > 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
++    let colors = if used > 0 {
++        used
++    } else if bits <= 8 {
++        1 << bits
++    } else {
++        0
++    };
+     let offset = 14 + header + masks + colors * 4;
+     let mut bmp = Vec::with_capacity(14 + dib.len());
+     bmp.extend_from_slice(b"BM");
+@@ -334,7 +365,11 @@ fn read_string() -> Option<ClipboardEntry> {
+     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?;
+     let metadata = read_clipboard_metadata(&text);
+     let html = read_clipboard_html();
+-    Some(ClipboardEntry::String(ClipboardString { text, metadata, html }))
++    Some(ClipboardEntry::String(ClipboardString {
++        text,
++        metadata,
++        html,
++    }))
+ }
+ 
+ /// quiet.md: the `HTML Format` payload as text, header included, up to its
+diff --git a/vendor/zed/crates/gpui_windows/src/direct_write.rs b/vendor/zed/crates/gpui_windows/src/direct_write.rs
+index a90af2659cb86f31ee2a1436574a14d9c8a39e25..4c365b50d7848d91fa16cdefb259d7124eb8f39d 100644
+--- a/vendor/zed/crates/gpui_windows/src/direct_write.rs
++++ b/vendor/zed/crates/gpui_windows/src/direct_write.rs
+@@ -88,7 +88,10 @@ impl DirectWriteTextSystem {
+         unsafe { GetUserDefaultLocaleName(&mut locale) };
+         let locale = HSTRING::from_wide(&locale);
+         let text_locale = HSTRING::from(text_locale.map(str::to_string).unwrap_or_else(|| {
+-            cjk_text_locale(locale.to_string_lossy().trim_end_matches('\0'), &user_languages())
++            cjk_text_locale(
++                locale.to_string_lossy().trim_end_matches('\0'),
++                &user_languages(),
++            )
+         }));
+         let text_renderer = TextRendererWrapper::new(locale.clone());
+ 
+@@ -146,8 +149,17 @@ impl PlatformTextSystem for DirectWriteTextSystem {
+             let mut metrics = std::mem::zeroed();
+             face.GetMetrics(&mut metrics);
+             let glyph = glyph_id.0 as u16;
+-            face.GetGlyphRunOutline(metrics.Base.designUnitsPerEm as f32, &glyph, None, None, 1, false, false, &sink)
+-                .ok()?;
++            face.GetGlyphRunOutline(
++                metrics.Base.designUnitsPerEm as f32,
++                &glyph,
++                None,
++                None,
++                1,
++                false,
++                false,
++                &sink,
++            )
++            .ok()?;
+         }
+         drop(sink);
+         Some(std::rc::Rc::try_unwrap(cmds).ok()?.into_inner())
+@@ -401,7 +413,13 @@ impl DirectWriteState {
+         let fontset = unsafe { collection.GetFontSet().log_err()? };
+         // quiet.md: by any of the family's names (`matching_fonts`).
+         let (font, font_family_h) = unsafe {
+-            matching_fonts(collection, &fontset, family.as_str(), font_weight_to_dwrite(weight), font_style_to_dwrite(style))?
++            matching_fonts(
++                collection,
++                &fontset,
++                family.as_str(),
++                font_weight_to_dwrite(weight),
++                font_style_to_dwrite(style),
++            )?
+         };
+         let total_number = unsafe { font.GetFontCount() };
+         for index in 0..total_number {
+@@ -413,8 +431,15 @@ impl DirectWriteState {
+                 // the macOS side does (gpui_apple `embolden`) and Word and browsers do.
+                 let font_face = unsafe {
+                     let sims = font_face.GetSimulations();
+-                    if weight.0 >= font_face.GetWeight().0 as f32 + 150. && (sims.0 & DWRITE_FONT_SIMULATIONS_BOLD.0) == 0 {
+-                        font_face_ref.CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS(sims.0 | DWRITE_FONT_SIMULATIONS_BOLD.0)).log_err().unwrap_or(font_face)
++                    if weight.0 >= font_face.GetWeight().0 as f32 + 150.
++                        && (sims.0 & DWRITE_FONT_SIMULATIONS_BOLD.0) == 0
++                    {
++                        font_face_ref
++                            .CreateFontFaceWithSimulations(DWRITE_FONT_SIMULATIONS(
++                                sims.0 | DWRITE_FONT_SIMULATIONS_BOLD.0,
++                            ))
++                            .log_err()
++                            .unwrap_or(font_face)
+                     } else {
+                         font_face
+                     }
+@@ -613,10 +638,24 @@ impl DirectWriteState {
+             // font (Quiet's pictures) keeps it.
+             for seq in emoji_sequences(text) {
+                 let mut at = 0usize;
+-                let Some(run) = font_runs.iter().find(|r| { at += r.len; seq.start < at }) else { continue };
+-                if self.fonts[run.font_id.0].font_family_h.to_string().contains("Emoji") { continue }
++                let Some(run) = font_runs.iter().find(|r| {
++                    at += r.len;
++                    seq.start < at
++                }) else {
++                    continue;
++                };
++                if self.fonts[run.font_id.0]
++                    .font_family_h
++                    .to_string()
++                    .contains("Emoji")
++                {
++                    continue;
++                }
+                 let start = text[..seq.start].encode_utf16().count() as u32;
+-                let range = DWRITE_TEXT_RANGE { startPosition: start, length: text[seq].encode_utf16().count() as u32 };
++                let range = DWRITE_TEXT_RANGE {
++                    startPosition: start,
++                    length: text[seq].encode_utf16().count() as u32,
++                };
+                 text_layout.SetFontCollection(&self.system_font_collection, range)?;
+                 text_layout.SetFontFamilyName(&HSTRING::from("Segoe UI Emoji"), range)?;
+             }
+@@ -626,7 +665,10 @@ impl DirectWriteState {
+             // take their places as on macOS (CoreText picks the paragraph
+             // direction from the text). A finite width keeps the run origins
+             // DirectWrite reports within the line.
+-            let rtl_paragraph = text.chars().find(|c| c.is_alphabetic()).is_some_and(is_rtl_char);
++            let rtl_paragraph = text
++                .chars()
++                .find(|c| c.is_alphabetic())
++                .is_some_and(is_rtl_char);
+             if rtl_paragraph {
+                 let mut metrics = DWRITE_TEXT_METRICS::default();
+                 text_layout.GetMetrics(&mut metrics)?;
+@@ -1275,13 +1317,20 @@ struct RendererContext<'t, 'a, 'b> {
+ /// regional indicators) aren't: Segoe UI Emoji draws them as letters anyway. ZWJ between letters
+ /// (Indic and Arabic scripts shape with it) is left to the line's font.
+ fn emoji_sequences(text: &str) -> Vec<std::ops::Range<usize>> {
+-    let emojiish = |c: u32| c >= 0x1F000 || (0x2000..=0x2BFF).contains(&c) || matches!(c, 0xA9 | 0xAE | 0x3030 | 0x303D | 0x3297 | 0x3299);
++    let emojiish = |c: u32| {
++        c >= 0x1F000
++            || (0x2000..=0x2BFF).contains(&c)
++            || matches!(c, 0xA9 | 0xAE | 0x3030 | 0x303D | 0x3297 | 0x3299)
++    };
+     let base = |c: char| emojiish(c as u32) || c.is_ascii_digit() || c == '#' || c == '*';
+     let marks = |c: u32| matches!(c, 0xFE0F | 0x20E3 | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F);
+     let cs: Vec<(usize, char)> = text.char_indices().collect();
+     let (mut out, mut i) = (Vec::new(), 0);
+     while i < cs.len() {
+-        if !base(cs[i].1) { i += 1; continue }
++        if !base(cs[i].1) {
++            i += 1;
++            continue;
++        }
+         let mut end = i + 1;
+         loop {
+             match cs.get(end).map(|c| c.1 as u32) {
+@@ -1292,7 +1341,9 @@ fn emoji_sequences(text: &str) -> Vec<std::ops::Range<usize>> {
+         }
+         // a digit, # or * only as a keycap: with U+20E3
+         let keycap = cs[i].1.is_ascii() && !cs[i + 1..end].iter().any(|c| c.1 == '\u{20E3}');
+-        if end > i + 1 && !keycap { out.push(cs[i].0..cs.get(end).map_or(text.len(), |c| c.0)) }
++        if end > i + 1 && !keycap {
++            out.push(cs[i].0..cs.get(end).map_or(text.len(), |c| c.0))
++        }
+         i = end;
+     }
+     out
+@@ -1578,7 +1629,11 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+             } else {
+                 context.width
+             };
+-            let mut pen = if rtl_run { run_left + run_width } else { run_left };
++            let mut pen = if rtl_run {
++                run_left + run_width
++            } else {
++                run_left
++            };
+             let cluster_analyzer = ClusterAnalyzer::new(cluster_map, glyph_count);
+             let mut utf16_idx = desc.textPosition as usize;
+             let mut glyph_idx = 0;
+@@ -1606,10 +1661,7 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
+                     };
+                     glyphs.push(ShapedGlyph {
+                         id,
+-                        position: point(
+-                            px(x),
+-                            px(-glyph_offsets[this_glyph_idx].ascenderOffset),
+-                        ),
++                        position: point(px(x), px(-glyph_offsets[this_glyph_idx].ascenderOffset)),
+                         index: context.index_converter.utf8_ix,
+                         is_emoji,
+                     });
+@@ -1797,7 +1849,11 @@ fn font_face_to_font(font_face: &IDWriteFontFace3, locale: &HSTRING) -> Option<F
+     Some(Font {
+         family: family_name.into(),
+         features: FontFeatures::default(),
+-        weight: if bold { FontWeight(weight.0.max(FontWeight::BOLD.0)) } else { weight },
++        weight: if bold {
++            FontWeight(weight.0.max(FontWeight::BOLD.0))
++        } else {
++            weight
++        },
+         style: font_style_from_dwrite(style),
+         fallbacks: None,
+     })
+@@ -1898,15 +1954,29 @@ unsafe fn matching_fonts(
+ /// names is `family` (`other_names`): the collection's own lookup first,
+ /// else every family's names.
+ unsafe fn family_names(collection: &IDWriteFontCollection1, family: &str) -> Vec<String> {
+-    let names_of = |family: IDWriteFontFamily1| unsafe { family.GetFamilyNames().ok().map(|n| all_names(&n)).unwrap_or_default() };
++    let names_of = |family: IDWriteFontFamily1| unsafe {
++        family
++            .GetFamilyNames()
++            .ok()
++            .map(|n| all_names(&n))
++            .unwrap_or_default()
++    };
+     let mut index = 0u32;
+     let mut exists = BOOL(0);
+-    let found = unsafe { collection.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists) }.is_ok() && exists.as_bool();
++    let found =
++        unsafe { collection.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists) }
++            .is_ok()
++            && exists.as_bool();
+     if found && let Ok(f) = unsafe { collection.GetFontFamily(index) } {
+         return other_names(family, [names_of(f)]);
+     }
+     let count = unsafe { collection.GetFontFamilyCount() };
+-    other_names(family, (0..count).filter_map(|i| unsafe { collection.GetFontFamily(i) }.ok()).map(names_of))
++    other_names(
++        family,
++        (0..count)
++            .filter_map(|i| unsafe { collection.GetFontFamily(i) }.ok())
++            .map(names_of),
++    )
+ }
+ 
+ /// quiet.md: every name in `names`, whatever its language.
+@@ -1926,7 +1996,10 @@ unsafe fn all_names(names: &IDWriteLocalizedStrings) -> Vec<String> {
+ /// `family` itself and each once: what to look for when `family` finds nothing.
+ fn other_names(family: &str, families: impl IntoIterator<Item = Vec<String>>) -> Vec<String> {
+     let low = family.to_lowercase();
+-    let Some(names) = families.into_iter().find(|names| names.iter().any(|n| n.to_lowercase() == low)) else {
++    let Some(names) = families
++        .into_iter()
++        .find(|names| names.iter().any(|n| n.to_lowercase() == low))
++    else {
+         return Vec::new();
+     };
+     let mut out: Vec<String> = Vec::new();
+@@ -1949,9 +2022,23 @@ fn other_names(family: &str, families: impl IntoIterator<Item = Vec<String>>) ->
+ /// Simplified Chinese, as Chromium draws Han without a language. Latin, Arabic
+ /// and other scripts shape and fall back the same in any of these locales.
+ fn cjk_text_locale(format: &str, languages: &[String]) -> String {
+-    let cjk = |tag: &str| matches!(tag.split(['-', '_']).next().map(str::to_ascii_lowercase).as_deref(), Some("zh" | "ja" | "ko"));
+-    if cjk(format) { return format.to_string() }
+-    languages.iter().find(|l| cjk(l)).cloned().unwrap_or_else(|| "zh-CN".into())
++    let cjk = |tag: &str| {
++        matches!(
++            tag.split(['-', '_'])
++                .next()
++                .map(str::to_ascii_lowercase)
++                .as_deref(),
++            Some("zh" | "ja" | "ko")
++        )
++    };
++    if cjk(format) {
++        return format.to_string();
++    }
++    languages
++        .iter()
++        .find(|l| cjk(l))
++        .cloned()
++        .unwrap_or_else(|| "zh-CN".into())
+ }
+ 
+ /// The user's language list, in its order (`HKCU\Control Panel\International\User Profile`).
+@@ -1966,17 +2053,34 @@ fn user_languages() -> Vec<String> {
+ mod cjk_locale_tests {
+     use super::cjk_text_locale;
+ 
+-    fn s(v: &[&str]) -> Vec<String> { v.iter().map(|x| x.to_string()).collect() }
++    fn s(v: &[&str]) -> Vec<String> {
++        v.iter().map(|x| x.to_string()).collect()
++    }
+ 
+     #[test]
+     fn han_is_laid_out_in_a_chinese_japanese_or_korean_locale() {
+         assert_eq!(cjk_text_locale("zh-CN", &[]), "zh-CN");
+-        assert_eq!(cjk_text_locale("ja-JP", &s(&["en-US"])), "ja-JP", "the format wins");
++        assert_eq!(
++            cjk_text_locale("ja-JP", &s(&["en-US"])),
++            "ja-JP",
++            "the format wins"
++        );
+         assert_eq!(cjk_text_locale("zh-TW", &[]), "zh-TW");
+-        assert_eq!(cjk_text_locale("en-US", &[]), "zh-CN", "no CJK language: Simplified (#529)");
++        assert_eq!(
++            cjk_text_locale("en-US", &[]),
++            "zh-CN",
++            "no CJK language: Simplified (#529)"
++        );
+         assert_eq!(cjk_text_locale("en-US", &s(&["en-US", "fr-FR"])), "zh-CN");
+-        assert_eq!(cjk_text_locale("en-US", &s(&["en-US", "zh-Hans-CN"])), "zh-Hans-CN");
+-        assert_eq!(cjk_text_locale("en-GB", &s(&["en-GB", "ja", "zh-Hans-CN"])), "ja", "the first in the list");
++        assert_eq!(
++            cjk_text_locale("en-US", &s(&["en-US", "zh-Hans-CN"])),
++            "zh-Hans-CN"
++        );
++        assert_eq!(
++            cjk_text_locale("en-GB", &s(&["en-GB", "ja", "zh-Hans-CN"])),
++            "ja",
++            "the first in the list"
++        );
+         assert_eq!(cjk_text_locale("de-DE", &s(&["ko-KR"])), "ko-KR");
+     }
+ }
+@@ -1985,18 +2089,47 @@ mod cjk_locale_tests {
+ mod family_name_tests {
+     use super::other_names;
+ 
+-    fn s(v: &[&str]) -> Vec<String> { v.iter().map(|x| x.to_string()).collect() }
++    fn s(v: &[&str]) -> Vec<String> {
++        v.iter().map(|x| x.to_string()).collect()
++    }
+ 
+     #[test]
+     fn a_family_is_found_by_its_name_in_any_language() {
+-        let families = || vec![s(&["Segoe UI"]), s(&["微软雅黑", "Microsoft YaHei"]), s(&["宋体", "SimSun"])];
++        let families = || {
++            vec![
++                s(&["Segoe UI"]),
++                s(&["微软雅黑", "Microsoft YaHei"]),
++                s(&["宋体", "SimSun"]),
++            ]
++        };
+         assert_eq!(other_names("Microsoft YaHei", families()), s(&["微软雅黑"]));
+-        assert_eq!(other_names("microsoft yahei", families()), s(&["微软雅黑"]), "any case");
++        assert_eq!(
++            other_names("microsoft yahei", families()),
++            s(&["微软雅黑"]),
++            "any case"
++        );
+         assert_eq!(other_names("宋体", families()), s(&["SimSun"]));
+-        assert!(other_names("Segoe UI", families()).is_empty(), "one name: nothing else to try");
+-        assert!(other_names("PingFang SC", families()).is_empty(), "not installed");
++        assert!(
++            other_names("Segoe UI", families()).is_empty(),
++            "one name: nothing else to try"
++        );
++        assert!(
++            other_names("PingFang SC", families()).is_empty(),
++            "not installed"
++        );
+         // Each other name once, the asked one never.
+-        assert_eq!(other_names("MS Gothic", [s(&["ＭＳ ゴシック", "MS Gothic", "ms gothic", "ＭＳ ゴシック"])]), s(&["ＭＳ ゴシック"]));
++        assert_eq!(
++            other_names(
++                "MS Gothic",
++                [s(&[
++                    "ＭＳ ゴシック",
++                    "MS Gothic",
++                    "ms gothic",
++                    "ＭＳ ゴシック"
++                ])]
++            ),
++            s(&["ＭＳ ゴシック"])
++        );
+     }
+ }
+ 
+@@ -2111,7 +2244,7 @@ fn is_line_separator(character: char) -> bool {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{units_are_rtl, DirectWriteTextSystem};
++    use super::{DirectWriteTextSystem, units_are_rtl};
+     use crate::direct_write::ClusterAnalyzer;
+     use anyhow::Result;
+     use gpui::{Font, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, px};
+@@ -2135,20 +2268,46 @@ mod tests {
+         let ts = DirectWriteTextSystem::new()?;
+         // Mean x of the glyphs of each word, by its byte range.
+         let xs = |family: &str, text: &str, cuts: &[usize], words: &[&str]| -> Result<Vec<f32>> {
+-            let font_id = ts.font_id(&Font { family: family.to_string().into(), ..Default::default() })?;
++            let font_id = ts.font_id(&Font {
++                family: family.to_string().into(),
++                ..Default::default()
++            })?;
+             let mut ends: Vec<usize> = cuts.to_vec();
+             ends.push(text.len());
+             let mut at = 0;
+-            let runs: Vec<FontRun> = ends.iter().map(|&e| { let r = FontRun { len: e - at, font_id }; at = e; r }).collect();
++            let runs: Vec<FontRun> = ends
++                .iter()
++                .map(|&e| {
++                    let r = FontRun {
++                        len: e - at,
++                        font_id,
++                    };
++                    at = e;
++                    r
++                })
++                .collect();
+             let layout = ts.layout_line(text, px(14.), &runs);
+-            Ok(words.iter().map(|w| {
+-                let start = text.find(w).unwrap();
+-                let xs: Vec<f32> = layout.runs.iter().flat_map(|r| r.glyphs.iter())
+-                    .filter(|g| (start..start + w.len()).contains(&g.index)).map(|g| g.position.x.as_f32()).collect();
+-                xs.iter().sum::<f32>() / xs.len().max(1) as f32
+-            }).collect())
++            Ok(words
++                .iter()
++                .map(|w| {
++                    let start = text.find(w).unwrap();
++                    let xs: Vec<f32> = layout
++                        .runs
++                        .iter()
++                        .flat_map(|r| r.glyphs.iter())
++                        .filter(|g| (start..start + w.len()).contains(&g.index))
++                        .map(|g| g.position.x.as_f32())
++                        .collect();
++                    xs.iter().sum::<f32>() / xs.len().max(1) as f32
++                })
++                .collect())
++        };
++        let cuts_at_spaces = |t: &str| -> Vec<usize> {
++            t.char_indices()
++                .filter(|(_, c)| *c == ' ')
++                .flat_map(|(i, _)| [i, i + 1])
++                .collect()
+         };
+-        let cuts_at_spaces = |t: &str| -> Vec<usize> { t.char_indices().filter(|(_, c)| *c == ' ').flat_map(|(i, _)| [i, i + 1]).collect() };
+         // (text, words from left to right on screen)
+         let cases: [(&str, [&str; 2]); 5] = [
+             ("الاولى الثانية", ["الثانية", "الاولى"]),
+@@ -2163,7 +2322,11 @@ mod tests {
+                 for cuts in [vec![], cuts_at_spaces(text)] {
+                     let x = xs(family, text, &cuts, &words)?;
+                     eprintln!("{family} {text:?} cuts {cuts:?}: {:?} {x:?}", words);
+-                    if x[0] >= x[1] { bad.push(format!("{family} {text:?} cuts {cuts:?}: {words:?} at {x:?}")); }
++                    if x[0] >= x[1] {
++                        bad.push(format!(
++                            "{family} {text:?} cuts {cuts:?}: {words:?} at {x:?}"
++                        ));
++                    }
+                 }
+             }
+         }
+@@ -2178,17 +2341,39 @@ mod tests {
+         use gpui::FontRun;
+         let family_of = |locale: &str| -> Result<String> {
+             let ts = DirectWriteTextSystem::with_text_locale(Some(locale))?;
+-            let font_id = ts.font_id(&Font { family: "Segoe UI".into(), ..Default::default() })?;
++            let font_id = ts.font_id(&Font {
++                family: "Segoe UI".into(),
++                ..Default::default()
++            })?;
+             let text = "骨直关";
+-            let layout = ts.layout_line(text, px(16.), &[FontRun { len: text.len(), font_id }]);
++            let layout = ts.layout_line(
++                text,
++                px(16.),
++                &[FontRun {
++                    len: text.len(),
++                    font_id,
++                }],
++            );
+             let state = ts.state.read();
+-            Ok(layout.runs.iter().map(|r| state.fonts[r.font_id.0].font_family_h.to_string()).collect::<Vec<_>>().join(","))
++            Ok(layout
++                .runs
++                .iter()
++                .map(|r| state.fonts[r.font_id.0].font_family_h.to_string())
++                .collect::<Vec<_>>()
++                .join(","))
+         };
+         let english = super::cjk_text_locale("en-US", &[]);
+         let family = family_of(&english)?;
+-        eprintln!("Han in Segoe UI: {english} {family}; en-US {}; ja-JP {}", family_of("en-US")?, family_of("ja-JP")?);
++        eprintln!(
++            "Han in Segoe UI: {english} {family}; en-US {}; ja-JP {}",
++            family_of("en-US")?,
++            family_of("ja-JP")?
++        );
+         // Measured on Windows 11 (2026-12-03): zh-CN Microsoft YaHei UI; en-US and ja-JP Yu Gothic UI.
+-        assert!(family.starts_with("Microsoft YaHei") || family.starts_with("微软雅黑"), "{english}: {family}");
++        assert!(
++            family.starts_with("Microsoft YaHei") || family.starts_with("微软雅黑"),
++            "{english}: {family}"
++        );
+         Ok(())
+     }
+ 
+@@ -2425,10 +2610,21 @@ mod tests {
+ 
+     #[test]
+     fn emoji_sequences_are_found_whole() {
+-        let found = |t: &str| super::emoji_sequences(t).into_iter().map(|r| t[r].to_string()).collect::<Vec<_>>();
++        let found = |t: &str| {
++            super::emoji_sequences(t)
++                .into_iter()
++                .map(|r| t[r].to_string())
++                .collect::<Vec<_>>()
++        };
+         assert_eq!(found("语4\u{FE0F}\u{20E3}中"), ["4\u{FE0F}\u{20E3}"]);
+-        assert_eq!(found("#\u{20E3} *\u{FE0F}\u{20E3} 0\u{FE0F}\u{20E3}"), ["#\u{20E3}", "*\u{FE0F}\u{20E3}", "0\u{FE0F}\u{20E3}"]);
+-        assert_eq!(found("a👨\u{200D}👩\u{200D}👧b 👍🏽 ☺\u{FE0F} ©\u{FE0F}"), ["👨\u{200D}👩\u{200D}👧", "👍🏽", "☺\u{FE0F}", "©\u{FE0F}"]);
++        assert_eq!(
++            found("#\u{20E3} *\u{FE0F}\u{20E3} 0\u{FE0F}\u{20E3}"),
++            ["#\u{20E3}", "*\u{FE0F}\u{20E3}", "0\u{FE0F}\u{20E3}"]
++        );
++        assert_eq!(
++            found("a👨\u{200D}👩\u{200D}👧b 👍🏽 ☺\u{FE0F} ©\u{FE0F}"),
++            ["👨\u{200D}👩\u{200D}👧", "👍🏽", "☺\u{FE0F}", "©\u{FE0F}"]
++        );
+         // plain text, single emoji, flags, a digit with a selector but no keycap, ZWJ in Devanagari
+         assert!(found("abc 123 你好 👍 🇨🇳 4\u{FE0F} क्\u{200D}ष").is_empty());
+     }
+@@ -2479,20 +2675,38 @@ struct OutlineSink {
+ }
+ 
+ #[allow(non_snake_case)]
+-impl windows::Win32::Graphics::Direct2D::Common::ID2D1SimplifiedGeometrySink_Impl for OutlineSink_Impl {
++impl windows::Win32::Graphics::Direct2D::Common::ID2D1SimplifiedGeometrySink_Impl
++    for OutlineSink_Impl
++{
+     fn SetFillMode(&self, _: windows::Win32::Graphics::Direct2D::Common::D2D1_FILL_MODE) {}
+     fn SetSegmentFlags(&self, _: windows::Win32::Graphics::Direct2D::Common::D2D1_PATH_SEGMENT) {}
+-    fn BeginFigure(&self, p: &Vector2, _: windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN) {
+-        self.cmds.borrow_mut().push(GlyphOutlineCmd::MoveTo([p.X, -p.Y]));
++    fn BeginFigure(
++        &self,
++        p: &Vector2,
++        _: windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN,
++    ) {
++        self.cmds
++            .borrow_mut()
++            .push(GlyphOutlineCmd::MoveTo([p.X, -p.Y]));
+     }
+     fn AddLines(&self, points: *const Vector2, count: u32) {
+         let points = unsafe { std::slice::from_raw_parts(points, count as usize) };
+-        self.cmds.borrow_mut().extend(points.iter().map(|p| GlyphOutlineCmd::LineTo([p.X, -p.Y])));
++        self.cmds
++            .borrow_mut()
++            .extend(points.iter().map(|p| GlyphOutlineCmd::LineTo([p.X, -p.Y])));
+     }
+-    fn AddBeziers(&self, beziers: *const windows::Win32::Graphics::Direct2D::Common::D2D1_BEZIER_SEGMENT, count: u32) {
++    fn AddBeziers(
++        &self,
++        beziers: *const windows::Win32::Graphics::Direct2D::Common::D2D1_BEZIER_SEGMENT,
++        count: u32,
++    ) {
+         let beziers = unsafe { std::slice::from_raw_parts(beziers, count as usize) };
+         self.cmds.borrow_mut().extend(beziers.iter().map(|b| {
+-            GlyphOutlineCmd::CubicTo([b.point1.X, -b.point1.Y], [b.point2.X, -b.point2.Y], [b.point3.X, -b.point3.Y])
++            GlyphOutlineCmd::CubicTo(
++                [b.point1.X, -b.point1.Y],
++                [b.point2.X, -b.point2.Y],
++                [b.point3.X, -b.point3.Y],
++            )
+         }));
+     }
+     fn EndFigure(&self, _: windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END) {
+diff --git a/vendor/zed/crates/gpui_windows/src/events.rs b/vendor/zed/crates/gpui_windows/src/events.rs
+index b2fab8c0cf823c78d1fe004cd97475fa820bd6ca..73ad0cd5b10d7c014e0fa47ab1701b4a87d19b85 100644
+--- a/vendor/zed/crates/gpui_windows/src/events.rs
++++ b/vendor/zed/crates/gpui_windows/src/events.rs
+@@ -579,7 +579,11 @@ impl WindowsWindowInner {
+             (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
+         // Quiet: a delta in whole notches is a wheel's; finer, a precision touchpad's or a
+         // high-resolution wheel's, which GPUI doesn't glide (as Chrome tells them apart).
+-        let source = if wparam.signed_hiword() % WHEEL_DELTA as i16 == 0 { ScrollSource::Pointer } else { ScrollSource::FinePointer };
++        let source = if wparam.signed_hiword() % WHEEL_DELTA as i16 == 0 {
++            ScrollSource::Pointer
++        } else {
++            ScrollSource::FinePointer
++        };
+         let mut cursor_point = POINT {
+             x: lparam.signed_loword().into(),
+             y: lparam.signed_hiword().into(),
+@@ -625,7 +629,11 @@ impl WindowsWindowInner {
+ 
+         let wheel_distance =
+             (-wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_chars as f32;
+-        let source = if wparam.signed_hiword() % WHEEL_DELTA as i16 == 0 { ScrollSource::Pointer } else { ScrollSource::FinePointer };
++        let source = if wparam.signed_hiword() % WHEEL_DELTA as i16 == 0 {
++            ScrollSource::Pointer
++        } else {
++            ScrollSource::FinePointer
++        };
+         let mut cursor_point = POINT {
+             x: lparam.signed_loword().into(),
+             y: lparam.signed_hiword().into(),
+@@ -1424,7 +1432,9 @@ impl WindowsWindowInner {
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+         // quiet.md: served; GPUI wakes the frame source again if it needs another frame.
+-        self.state.frame_wanted.store(false, std::sync::atomic::Ordering::Release);
++        self.state
++            .frame_wanted
++            .store(false, std::sync::atomic::Ordering::Release);
+ 
+         self.state.direct_manipulation.update();
+         // quiet.md: a touchpad gesture is read once a frame (`update` above), for as long as
+diff --git a/vendor/zed/crates/gpui_windows/src/gpui_windows.rs b/vendor/zed/crates/gpui_windows/src/gpui_windows.rs
+index d72221a615d7df759591e57ab3acb8b28eef3230..f36c1082423384820071ccf0f4fb0afe6a7e07fb 100644
+--- a/vendor/zed/crates/gpui_windows/src/gpui_windows.rs
++++ b/vendor/zed/crates/gpui_windows/src/gpui_windows.rs
+@@ -37,7 +37,7 @@ pub(crate) use vsync::*;
+ pub(crate) use window::*;
+ pub(crate) use wrapper::*;
+ 
+-pub use platform::WindowsPlatform;
+ pub use direct_write::DirectWriteTextSystem;
++pub use platform::WindowsPlatform;
+ 
+ pub(crate) use windows::Win32::Foundation::HWND;
+diff --git a/vendor/zed/crates/gpui_windows/src/platform.rs b/vendor/zed/crates/gpui_windows/src/platform.rs
+index c7341d785312db09ba9bf563ecf5031722de9736..aa43a3f48659322ecc7060aa45aad1d5a56616e0 100644
+--- a/vendor/zed/crates/gpui_windows/src/platform.rs
++++ b/vendor/zed/crates/gpui_windows/src/platform.rs
+@@ -1568,20 +1568,31 @@ fn open_target(target: impl AsRef<OsStr>) -> Result<()> {
+ /// does, came to nothing) nor a verbatim `\\?\` prefix (`canonicalize`).
+ fn shell_path(target: &Path) -> PathBuf {
+     let s = target.as_os_str().to_string_lossy().replace('/', "\\");
+-    let s = match s.strip_prefix(r"\\?\UNC\") { Some(rest) => format!(r"\\{rest}"), None => s.strip_prefix(r"\\?\").map_or(s.clone(), str::to_string) };
++    let s = match s.strip_prefix(r"\\?\UNC\") {
++        Some(rest) => format!(r"\\{rest}"),
++        None => s.strip_prefix(r"\\?\").map_or(s.clone(), str::to_string),
++    };
+     PathBuf::from(s)
+ }
+ 
+ fn open_target_in_explorer(target: &Path) -> Result<()> {
+     // quiet.md: a missing target opens the nearest folder that is there instead of failing.
+     let target = shell_path(target);
+-    let target = target.ancestors().find(|p| p.exists()).context("No such path")?.to_path_buf();
+-    let Some(dir) = target.parent() else { return open_target(&target) };
++    let target = target
++        .ancestors()
++        .find(|p| p.exists())
++        .context("No such path")?
++        .to_path_buf();
++    let Some(dir) = target.parent() else {
++        return open_target(&target);
++    };
+     // quiet.md: this runs on a background thread, where COM isn't initialized and
+     // SHOpenFolderAndSelectItems fails with CO_E_NOTINITIALIZED.
+     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+     let result = select_in_explorer(dir, &target);
+-    if com { unsafe { CoUninitialize() } }
++    if com {
++        unsafe { CoUninitialize() }
++    }
+     result
+ }
+ 
+@@ -1589,23 +1600,42 @@ fn select_in_explorer(dir: &Path, target: &Path) -> Result<()> {
+     let desktop = unsafe { SHGetDesktopFolder()? };
+     let parse = |path: &Path| -> Result<*mut Common::ITEMIDLIST> {
+         let mut item = std::ptr::null_mut();
+-        unsafe { desktop.ParseDisplayName(HWND::default(), None, &HSTRING::from(path), None, &mut item, std::ptr::null_mut())? };
++        unsafe {
++            desktop.ParseDisplayName(
++                HWND::default(),
++                None,
++                &HSTRING::from(path),
++                None,
++                &mut item,
++                std::ptr::null_mut(),
++            )?
++        };
+         Ok(item)
+     };
+     let dir_item = parse(dir)?;
+-    let file_item = match parse(target) { Ok(f) => f, Err(e) => { unsafe { ILFree(Some(dir_item as *const _)) }; return Err(e) } };
+-    let highlight = [file_item as *const _];
+-    let result = unsafe { SHOpenFolderAndSelectItems(dir_item as _, Some(&highlight), 0) }.or_else(|err| {
+-        if err.code().0 == ERROR_FILE_NOT_FOUND.0 as i32 {
+-            // On some systems, the above call mysteriously fails with "file not
+-            // found" even though the file is there.  In these cases, ShellExecute()
+-            // seems to work as a fallback (although it won't select the file).
+-            open_target(dir).context("Opening target parent folder")
+-        } else {
+-            Err(anyhow::anyhow!("Can not open target path: {}", err))
++    let file_item = match parse(target) {
++        Ok(f) => f,
++        Err(e) => {
++            unsafe { ILFree(Some(dir_item as *const _)) };
++            return Err(e);
+         }
+-    });
+-    unsafe { ILFree(Some(file_item as *const _)); ILFree(Some(dir_item as *const _)) };
++    };
++    let highlight = [file_item as *const _];
++    let result =
++        unsafe { SHOpenFolderAndSelectItems(dir_item as _, Some(&highlight), 0) }.or_else(|err| {
++            if err.code().0 == ERROR_FILE_NOT_FOUND.0 as i32 {
++                // On some systems, the above call mysteriously fails with "file not
++                // found" even though the file is there.  In these cases, ShellExecute()
++                // seems to work as a fallback (although it won't select the file).
++                open_target(dir).context("Opening target parent folder")
++            } else {
++                Err(anyhow::anyhow!("Can not open target path: {}", err))
++            }
++        });
++    unsafe {
++        ILFree(Some(file_item as *const _));
++        ILFree(Some(dir_item as *const _))
++    };
+     result
+ }
+ 
+@@ -1948,10 +1978,22 @@ mod tests {
+     #[test]
+     fn shell_paths_are_windows_paths() {
+         use std::path::Path;
+-        assert_eq!(super::shell_path(&Path::new(r"C:\lib\a b").join("云 端/clip.mp4")), Path::new(r"C:\lib\a b\云 端\clip.mp4"));
+-        assert_eq!(super::shell_path(Path::new(r"\\?\C:\lib\x.md")), Path::new(r"C:\lib\x.md"));
+-        assert_eq!(super::shell_path(Path::new(r"\\?\UNC\nas\share\x.md")), Path::new(r"\\nas\share\x.md"));
+-        assert_eq!(super::shell_path(Path::new(r"D:\笔记\（全角）.md")), Path::new(r"D:\笔记\（全角）.md"));
++        assert_eq!(
++            super::shell_path(&Path::new(r"C:\lib\a b").join("云 端/clip.mp4")),
++            Path::new(r"C:\lib\a b\云 端\clip.mp4")
++        );
++        assert_eq!(
++            super::shell_path(Path::new(r"\\?\C:\lib\x.md")),
++            Path::new(r"C:\lib\x.md")
++        );
++        assert_eq!(
++            super::shell_path(Path::new(r"\\?\UNC\nas\share\x.md")),
++            Path::new(r"\\nas\share\x.md")
++        );
++        assert_eq!(
++            super::shell_path(Path::new(r"D:\笔记\（全角）.md")),
++            Path::new(r"D:\笔记\（全角）.md")
++        );
+     }
+ 
+     /// Opens Explorer windows: run by hand on a desktop session.
+@@ -1961,8 +2003,16 @@ mod tests {
+         let base = std::env::temp_dir().join("quiet reveal 测试");
+         std::fs::create_dir_all(base.join("a b/云 端")).unwrap();
+         std::fs::write(base.join("a b/云 端/clip.mp4"), b"x").unwrap();
+-        for p in [base.join(r"a b\云 端\clip.mp4"), base.join("a b/云 端/clip.mp4"), base.join("a b/nope.mp4")] {
+-            let r = std::thread::spawn(move || super::open_target_in_explorer(&p).map_err(|e| format!("{e:#}"))).join().unwrap();
++        for p in [
++            base.join(r"a b\云 端\clip.mp4"),
++            base.join("a b/云 端/clip.mp4"),
++            base.join("a b/nope.mp4"),
++        ] {
++            let r = std::thread::spawn(move || {
++                super::open_target_in_explorer(&p).map_err(|e| format!("{e:#}"))
++            })
++            .join()
++            .unwrap();
+             assert_eq!(r, Ok(()));
+         }
+     }
+diff --git a/vendor/zed/crates/gpui_windows/src/util.rs b/vendor/zed/crates/gpui_windows/src/util.rs
+index ec1704a7a3159194a14406d3b961c3ed019b2ebe..6729eef0c62cb06de3b47c4ff7ddb03372de8d6b 100644
+--- a/vendor/zed/crates/gpui_windows/src/util.rs
++++ b/vendor/zed/crates/gpui_windows/src/util.rs
+@@ -107,8 +107,17 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+         // hidden: the element draws its own pointer (`SetCursor(NULL)`)
+         CursorStyle::None => return None,
+         // Windows has no grab cursors: drawn from our own pictures, at the system cursor size
+-        CursorStyle::OpenHand => return Some(**GRAB.get_or_init(|| svg_cursor(include_bytes!("cursors/grab.svg")).into())),
+-        CursorStyle::ClosedHand => return Some(**GRABBING.get_or_init(|| svg_cursor(include_bytes!("cursors/grabbing.svg")).into())),
++        CursorStyle::OpenHand => {
++            return Some(
++                **GRAB.get_or_init(|| svg_cursor(include_bytes!("cursors/grab.svg")).into()),
++            );
++        }
++        CursorStyle::ClosedHand => {
++            return Some(
++                **GRABBING
++                    .get_or_init(|| svg_cursor(include_bytes!("cursors/grabbing.svg")).into()),
++            );
++        }
+         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
+         CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
+         CursorStyle::PointingHand | CursorStyle::DragLink => (&HAND, IDC_HAND),
+@@ -143,12 +152,33 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+ /// size (`SM_CXCURSOR`, which follows the display scale), as a 32-bit cursor with straight alpha.
+ /// The arrow if it can't be made.
+ fn svg_cursor(svg: &[u8]) -> HCURSOR {
+-    let arrow = || unsafe { HCURSOR(LoadImageW(None, IDC_ARROW, IMAGE_CURSOR, 0, 0, LR_DEFAULTSIZE | LR_SHARED).map(|h| h.0).unwrap_or_default()) };
++    let arrow = || unsafe {
++        HCURSOR(
++            LoadImageW(
++                None,
++                IDC_ARROW,
++                IMAGE_CURSOR,
++                0,
++                0,
++                LR_DEFAULTSIZE | LR_SHARED,
++            )
++            .map(|h| h.0)
++            .unwrap_or_default(),
++        )
++    };
+     let size = unsafe { GetSystemMetrics(SM_CXCURSOR) }.clamp(32, 256) as u32;
+-    let Ok(tree) = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()) else { return arrow() };
+-    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(size, size) else { return arrow() };
++    let Ok(tree) = resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()) else {
++        return arrow();
++    };
++    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(size, size) else {
++        return arrow();
++    };
+     let k = size as f32 / tree.size().width();
+-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
++    resvg::render(
++        &tree,
++        resvg::tiny_skia::Transform::from_scale(k, k),
++        &mut pixmap.as_mut(),
++    );
+     // premultiplied RGBA to straight BGRA
+     let mut bgra = Vec::with_capacity((size * size * 4) as usize);
+     for p in pixmap.pixels() {
+@@ -173,11 +203,20 @@ fn svg_cursor(svg: &[u8]) -> HCURSOR {
+         let color = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+         ReleaseDC(None, dc);
+         let Ok(color) = color else { return arrow() };
+-        if bits.is_null() { let _ = DeleteObject(color.into()); return arrow() }
++        if bits.is_null() {
++            let _ = DeleteObject(color.into());
++            return arrow();
++        }
+         std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
+         // the alpha decides; the mask is all zeros
+         let mask = CreateBitmap(size as i32, size as i32, 1, 1, None);
+-        let icon = ICONINFO { fIcon: false.into(), xHotspot: size / 2, yHotspot: size / 2, hbmMask: mask, hbmColor: color };
++        let icon = ICONINFO {
++            fIcon: false.into(),
++            xHotspot: size / 2,
++            yHotspot: size / 2,
++            hbmMask: mask,
++            hbmColor: color,
++        };
+         let cursor = CreateIconIndirect(&icon);
+         let _ = DeleteObject(color.into());
+         let _ = DeleteObject(mask.into());
+diff --git a/vendor/zed/crates/gpui_windows/src/vsync.rs b/vendor/zed/crates/gpui_windows/src/vsync.rs
+index ce22dd56f972e2d111d6018bba4ba3cbb8959e8a..7d30e3b40813dd0c33082c050aa528e88e7553fa 100644
+--- a/vendor/zed/crates/gpui_windows/src/vsync.rs
++++ b/vendor/zed/crates/gpui_windows/src/vsync.rs
+@@ -55,7 +55,9 @@ pub(crate) fn park_vsync(stop: &AtomicBool) -> bool {
+             *pending = false;
+             return false;
+         }
+-        pending = FRAMES_WANTED.wait(pending).unwrap_or_else(|e| e.into_inner());
++        pending = FRAMES_WANTED
++            .wait(pending)
++            .unwrap_or_else(|e| e.into_inner());
+     }
+ }
+ 
+diff --git a/vendor/zed/crates/gpui_windows/src/window.rs b/vendor/zed/crates/gpui_windows/src/window.rs
+index 765897194bd0323421b600abee08e8bcba105ccd..cedeabe67f35bde56bb2e1779f87abe02034b122 100644
+--- a/vendor/zed/crates/gpui_windows/src/window.rs
++++ b/vendor/zed/crates/gpui_windows/src/window.rs
+@@ -589,7 +589,12 @@ impl WindowsWindow {
+         if frameless {
+             // quiet.md: a one-pixel glass ring under the content keeps the DWM shadow
+             // of a window whose client area covers it all; the content hides the ring's lines.
+-            let margins = MARGINS { cxLeftWidth: 1, cxRightWidth: 1, cyTopHeight: 1, cyBottomHeight: 1 };
++            let margins = MARGINS {
++                cxLeftWidth: 1,
++                cxRightWidth: 1,
++                cyTopHeight: 1,
++                cyBottomHeight: 1,
++            };
+             unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) }.log_err();
+         }
+         set_non_rude_hwnd(hwnd, true);
+@@ -1076,13 +1081,25 @@ impl PlatformWindow for WindowsWindow {
+     }
+ 
+     fn set_ime_active(&self, active: bool) {
+-        use windows::Win32::UI::Input::Ime::{CPS_CANCEL, HIMC, IACE_CHILDREN, IACE_DEFAULT, ImmAssociateContextEx, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
++        use windows::Win32::UI::Input::Ime::{
++            CPS_CANCEL, HIMC, IACE_CHILDREN, IACE_DEFAULT, ImmAssociateContextEx, ImmGetContext,
++            ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
++        };
+         // quiet.md: windows whose input method is off. Off, the window has no input context, so keys
+         // reach it as WM_KEYDOWN instead of VK_PROCESSKEY; on again, it gets the default one back.
+         thread_local! { static OFF: std::cell::RefCell<std::collections::HashSet<isize>> = Default::default(); }
+         let hwnd = self.0.hwnd;
+-        let changed = OFF.with(|off| { let mut off = off.borrow_mut(); if active { off.remove(&(hwnd.0 as isize)) } else { off.insert(hwnd.0 as isize) } });
+-        if !changed { return }
++        let changed = OFF.with(|off| {
++            let mut off = off.borrow_mut();
++            if active {
++                off.remove(&(hwnd.0 as isize))
++            } else {
++                off.insert(hwnd.0 as isize)
++            }
++        });
++        if !changed {
++            return;
++        }
+         unsafe {
+             if active {
+                 let _ = ImmAssociateContextEx(hwnd, HIMC::default(), IACE_DEFAULT);
+@@ -1676,7 +1693,10 @@ fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
+ 
+ // quiet.md: split out of `set_background_appearance` so device-lost recovery
+ // can apply it again.
+-pub(crate) fn apply_background_appearance(hwnd: HWND, background_appearance: WindowBackgroundAppearance) {
++pub(crate) fn apply_background_appearance(
++    hwnd: HWND,
++    background_appearance: WindowBackgroundAppearance,
++) {
+     // using Dwm APIs for Mica and MicaAlt backdrops.
+     // others follow the set_window_composition_attribute approach
+     match background_appearance {

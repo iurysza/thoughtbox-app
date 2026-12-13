@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iury souza <iurysza@gmail.com>
+Date: Mon, 14 Dec 2026 00:14:55 +0100
+Subject: [PATCH 2/3] fix(gpui): build on stable Rust (map_or_default, empty
+ doc-comment lint)
+
+---
+ vendor/zed/crates/gpui/src/elements/animation.rs | 1 -
+ vendor/zed/crates/gpui_macos/src/window.rs       | 6 +++---
+ 2 files changed, 3 insertions(+), 4 deletions(-)
+
+diff --git a/vendor/zed/crates/gpui/src/elements/animation.rs b/vendor/zed/crates/gpui/src/elements/animation.rs
+index ddb0b19e93199e3ee4d46da22c6c15b0c5437090..72e408e4d66d44385b7f1eb5961aa8374156fd7b 100644
+--- a/vendor/zed/crates/gpui/src/elements/animation.rs
++++ b/vendor/zed/crates/gpui/src/elements/animation.rs
+@@ -677,7 +677,6 @@ mod tests {
+     fn test_animation_parent() {
+         div()
+             .id("id")
+-            //
+             .with_animation(
+                 "animation",
+                 Animation::new(Duration::from_secs(1)),
+diff --git a/vendor/zed/crates/gpui_macos/src/window.rs b/vendor/zed/crates/gpui_macos/src/window.rs
+index a236c11e2dbbfbf4bbcf55e3be83228f356248b2..1cb5d67f937fbef114759feeef775c0182494816 100644
+--- a/vendor/zed/crates/gpui_macos/src/window.rs
++++ b/vendor/zed/crates/gpui_macos/src/window.rs
+@@ -942,7 +942,7 @@ impl MacWindowState {
+         let screen_frame = self
+             .native_window()
+             .screen()
+-            .map_or_default(|screen| screen.visibleFrame());
++            .map_or_else(Default::default, |screen| screen.visibleFrame());
+         bounds.size == rect_to_size(screen_frame)
+     }
+ 
+@@ -1003,7 +1003,7 @@ impl MacWindowState {
+         let NSSize { width, height } = self
+             .native_window()
+             .contentView()
+-            .map_or_default(|view| view.frame().size);
++            .map_or_else(Default::default, |view| view.frame().size);
+         size(px(width as f32), px(height as f32))
+     }
+ 
+@@ -1114,7 +1114,7 @@ impl MacWindow {
+             let target_screen = target_screen.or_else(|| NSScreen::mainScreen(marker));
+             let screen_frame = target_screen
+                 .as_ref()
+-                .map_or_default(|screen| screen.frame());
++                .map_or_else(Default::default, |screen| screen.frame());
+ 
+             let window_rect = NSRect::new(
+                 NSPoint::new(
