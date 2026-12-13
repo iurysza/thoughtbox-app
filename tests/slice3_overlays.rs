@@ -11,8 +11,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext, point,
+    px, size,
 };
 use thoughtbox::app::test_support::{self, OutsideEffect};
 use thoughtbox::app::{self, Launch};
@@ -1648,5 +1649,80 @@ fn slice3_context_menu_long_target_truncates_single_line_and_second_right_click_
     assert_eq!(
         m2[0].label, "Alternatives for “sunlight”",
         "second right-click must retarget ContextMenu directly: {m2:?}"
+    );
+}
+
+/// 26. Hovering ContextMenu rows updates the active selection highlight under the pointer,
+/// keyboard navigation continues smoothly from the hovered row, and clicking row 1
+/// (`AI Alternatives for selection`) immediately opens the Alternatives sidebar in AskingAi.
+#[gpui::test]
+fn slice3_context_menu_hover_tracks_pointer_and_clicks_ai_alternatives(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open(cx, MENU_BODY);
+    let s = snap(&mut vcx, handle);
+
+    // Select a multi-word range and right-click inside it so row 1 is "AI Alternatives for selection".
+    click_at(&mut vcx, line_point(&s, 0, 95.0), 1, Modifiers::none());
+    click_at(&mut vcx, line_point(&s, 0, 420.0), 1, Modifiers::shift());
+    right_click_at(&mut vcx, line_point(&s, 0, 220.0));
+
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(menu_selected(&opened), 0);
+    assert_eq!(
+        opened.context_menu_items[1].label,
+        "AI Alternatives for selection"
+    );
+    let ai_row_bounds = control(&opened, "context.ai-alternatives");
+
+    // Moving the pointer over row 1 must immediately move `selected` to row 1.
+    vcx.simulate_event(MouseMoveEvent {
+        position: ai_row_bounds.center(),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        menu_selected(&snap(&mut vcx, handle)),
+        1,
+        "hovering row 1 ('AI Alternatives for selection') must update selected to 1"
+    );
+
+    // Keyboard Down from hovered row 1 must continue smoothly to row 2 ('Ghost').
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        menu_selected(&snap(&mut vcx, handle)),
+        2,
+        "Down arrow after hover must continue from hovered row 1 to row 2"
+    );
+
+    // Moving slightly inside row 1 returns highlight back to row 1, then clicking triggers it.
+    let nudged = point(ai_row_bounds.center().x + px(4.0), ai_row_bounds.center().y);
+    vcx.simulate_event(MouseMoveEvent {
+        position: nudged,
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    vcx.run_until_parked();
+    assert_eq!(menu_selected(&snap(&mut vcx, handle)), 1);
+
+    click_at(&mut vcx, nudged, 1, Modifiers::none());
+    let after = snap(&mut vcx, handle);
+    assert_eq!(
+        after.overlay,
+        ActiveOverlay::None,
+        "clicking row 1 must close the ContextMenu"
+    );
+    let alt = after.left_drawer.as_ref().expect(
+        "clicking 'AI Alternatives for selection' must open Alternatives sidebar immediately",
+    );
+    assert_eq!(
+        alt.phase,
+        thoughtbox::state::AltPanelPhase::AskingAi,
+        "sidebar must enter AskingAi immediately before AI resolves"
+    );
+    assert!(
+        effects(&mut vcx, handle)
+            .iter()
+            .any(|e| matches!(e, OutsideEffect::AiRequest(_))),
+        "clicking 'AI Alternatives for selection' must dispatch OutsideEffect::AiRequest"
     );
 }

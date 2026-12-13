@@ -70,6 +70,7 @@ impl Render for AppWindow {
 
         if !self.app.is_smoke
             && (self.alternatives_panel.read(cx).is_animating(now)
+                || self.alternatives_panel.read(cx).is_asking_animating()
                 || self.overflow_panel.read(cx).is_animating(now)
                 || self.review_panel.read(cx).is_animating(now)
                 || self.overlay_motion.animating(now)

@@ -326,6 +326,9 @@ impl Workspace {
             overlay_controls: match &self.ui.overlay {
                 ActiveOverlay::Source(_) => self.export_view.read(cx).controls.borrow().clone(),
                 ActiveOverlay::Link(_) => self.link_view.read(cx).controls.borrow().clone(),
+                ActiveOverlay::ContextMenu { .. } => {
+                    self.context_view.read(cx).controls.borrow().clone()
+                }
                 _ => Vec::new(),
             },
             context_menu_items,

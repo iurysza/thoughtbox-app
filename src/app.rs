@@ -194,7 +194,7 @@ pub mod test_support {
     }
 
     /// Delivers a synthetic AI alternative suggestion into the active Alternatives group,
-    /// finishing `AltPanelPhase::AskingAi` and starting the 160 ms AI row-arrive tween.
+    /// finishing `AltPanelPhase::AskingAi` and starting the staggered AI row-arrive entrance.
     pub fn deliver_ai_suggestion(
         ws: &mut Workspace,
         text: &str,
@@ -202,6 +202,18 @@ pub mod test_support {
         cx: &mut App,
     ) {
         ws.deliver_ai_suggestion_text(text, cx);
+        window.refresh();
+    }
+
+    /// Delivers a batch of synthetic AI alternative suggestions into the active Alternatives
+    /// group, finishing `AltPanelPhase::AskingAi` and starting the staggered cascade entrance.
+    pub fn deliver_ai_suggestions(
+        ws: &mut Workspace,
+        texts: &[&str],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        ws.deliver_ai_suggestions_texts(texts, cx);
         window.refresh();
     }
 

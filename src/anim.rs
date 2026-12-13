@@ -21,6 +21,8 @@ pub const DRAWER_WIDTH: Duration = Duration::from_millis(180);
 pub const PANEL_RETARGET_FADE: Duration = Duration::from_millis(130);
 /// AI suggestion row arrival (`160 ms`, `--ease-out`).
 pub const AI_ROW_ARRIVE: Duration = Duration::from_millis(160);
+/// Per-item stagger delay when a batch of AI suggestions arrives (`65 ms`).
+pub const AI_ROW_STAGGER: Duration = Duration::from_millis(65);
 /// Duplicate/rejected alternatives row shake (`280 ms`, `--ease-in-out`).
 pub const ROW_SHAKE: Duration = Duration::from_millis(280);
 /// Review card arrival (`160 ms`, `--ease-out`).

@@ -71,6 +71,19 @@ impl AppWindow {
                     st.selected_index = index;
                 }
             }
+            PanelAction::HoverContextMenuRow(index) => {
+                if let ActiveOverlay::ContextMenu { menu, selected } = &mut self.ui.overlay {
+                    let enabled = [
+                        menu.has_target,
+                        menu.has_target,
+                        menu.can_ghost,
+                        menu.can_stash,
+                    ];
+                    if enabled.get(index).copied().unwrap_or(false) {
+                        *selected = index;
+                    }
+                }
+            }
             PanelAction::RunCommand(cmd) => {
                 if matches!(self.ui.overlay, ActiveOverlay::Source(_))
                     && cmd.starts_with("source.format.")

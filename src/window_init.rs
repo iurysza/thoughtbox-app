@@ -575,6 +575,45 @@ pub(crate) fn build_app_window(
                     .unwrap_or_default();
                 ui.left_drawer = Some(state::AltPanelState::open(vid, false));
             }
+            Some("alternatives-asking") => {
+                let vid = editor
+                    .update(cx, |ed, _| ed.doc_mut().create_group())
+                    .or_else(|| {
+                        editor
+                            .read(cx)
+                            .doc()
+                            .alternatives()
+                            .first()
+                            .map(|g| g.id.clone())
+                    })
+                    .unwrap_or_default();
+                let count = editor
+                    .read(cx)
+                    .doc()
+                    .groups()
+                    .get(&vid)
+                    .map_or(1, |g| g.variants.len());
+                let mut st = state::AltPanelState::open(vid, true);
+                st.set_asking();
+                st.focused_row = count;
+                ui.left_drawer = Some(st);
+            }
+            Some("alternatives-arrived") => {
+                let vid = editor
+                    .update(cx, |ed, _| {
+                        let id = ed.doc_mut().create_group()?;
+                        for suggestion in [
+                            "Seeing where the current is flowing helps you prepare for what comes next.",
+                            "Mapping out the direction of travel is the best way to stay ready.",
+                            "Knowing where things are headed keeps you ahead of the next shift.",
+                        ] {
+                            ed.doc_mut().add_variant_with(&id, suggestion, true, false);
+                        }
+                        Some(id)
+                    })
+                    .unwrap_or_default();
+                ui.left_drawer = Some(state::AltPanelState::open(vid, false));
+            }
             Some("overflow") => ui.right_drawer = RightDrawer::Overflow,
             Some("review") => ui.right_drawer = RightDrawer::Review,
             Some("palette") => {
@@ -616,6 +655,20 @@ pub(crate) fn build_app_window(
                         can_stash: true,
                     },
                     selected: 0,
+                };
+            }
+            Some("context-hover") => {
+                ui.overlay = ActiveOverlay::ContextMenu {
+                    menu: ContextMenuState {
+                        x: 420.0,
+                        y: 280.0,
+                        target_label: None,
+                        has_target: true,
+                        is_ghosted: false,
+                        can_ghost: true,
+                        can_stash: true,
+                    },
+                    selected: 1,
                 };
             }
             _ => {}

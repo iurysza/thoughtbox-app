@@ -6,7 +6,7 @@
 //! Contains zero invented controls: no `×`, no `+ Add`, no `?? AI` label.
 
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use editor::Scope;
 use gpui::{prelude::*, *};
@@ -16,12 +16,12 @@ use crate::chrome::{HAND_FONT, MONO_FONT, ThemePalette};
 use crate::design::{
     dialog,
     motion::{
-        AI_ROW_ARRIVE, ASKING_Q1_CYCLE_SECS, ASKING_Q2_CYCLE_SECS, DRAWER_IN, DRAWER_OUT,
-        DRAWER_WIDTH, Easing, PANEL_RETARGET_FADE, ROW_SHAKE, Tween,
+        AI_ROW_ARRIVE, AI_ROW_STAGGER, ASKING_Q1_CYCLE_SECS, ASKING_Q2_CYCLE_SECS, DRAWER_IN,
+        DRAWER_OUT, DRAWER_WIDTH, Easing, PANEL_RETARGET_FADE, ROW_SHAKE, Tween,
     },
     scroll::ScrollBar,
 };
-use crate::prefs::Prefs;
+use crate::prefs::{Motion as PrefsMotion, Prefs};
 use crate::state::{AltScope, RowKind, SidebarRow};
 use crate::text_field::{TextField, TextFieldEvent};
 
@@ -98,6 +98,45 @@ impl Default for AlternativesProps {
     }
 }
 
+/// Tracks a newly arrived batch of AI alternatives animating in as a staggered cascade.
+#[derive(Clone, Copy, Debug)]
+struct EntranceAnim {
+    started_at: Instant,
+    first_idx: usize,
+    count: usize,
+}
+
+impl EntranceAnim {
+    fn total_duration(&self) -> Duration {
+        if self.count == 0 {
+            return Duration::ZERO;
+        }
+        AI_ROW_STAGGER
+            .saturating_mul((self.count - 1) as u32)
+            .saturating_add(AI_ROW_ARRIVE)
+    }
+
+    fn is_active_at(&self, now: Instant) -> bool {
+        self.count > 0 && now.saturating_duration_since(self.started_at) < self.total_duration()
+    }
+
+    /// Eased entrance progress in `0.0..=1.0` for row `idx`, or `None` if outside this batch.
+    fn row_progress(&self, idx: usize, now: Instant) -> Option<f32> {
+        if idx < self.first_idx || idx >= self.first_idx + self.count {
+            return None;
+        }
+        let order = (idx - self.first_idx) as u32;
+        let delay = AI_ROW_STAGGER.saturating_mul(order);
+        let elapsed = now.saturating_duration_since(self.started_at);
+        if elapsed <= delay {
+            return Some(0.0);
+        }
+        let item_elapsed = (elapsed - delay).as_secs_f32();
+        let dur = AI_ROW_ARRIVE.as_secs_f32().max(1e-5);
+        Some(Easing::EaseOut.apply((item_elapsed / dur).clamp(0.0, 1.0)))
+    }
+}
+
 pub struct AlternativesPanel {
     focus: FocusHandle,
     field: Entity<TextField>,
@@ -108,13 +147,12 @@ pub struct AlternativesPanel {
     slide_anim: Tween,
     width_anim: Tween,
     retarget_fade: Tween,
-    arrive_anim: Tween,
+    entrance: Option<EntranceAnim>,
     shake_anim: Tween,
     asking_started: Instant,
     prev_visibility: DrawerVisibility,
     last_vid: Option<String>,
     last_ai_count: usize,
-    arriving_from: Option<usize>,
     draft_buffer: String,
 }
 
@@ -153,13 +191,12 @@ impl AlternativesPanel {
             slide_anim: Tween::settled_at(0.0, now),
             width_anim: Tween::settled_at(prefs.sidebar_width, now),
             retarget_fade: Tween::settled_at(1.0, now),
-            arrive_anim: Tween::settled_at(1.0, now),
+            entrance: None,
             shake_anim: Tween::settled_at(1.0, now),
             asking_started: now,
             prev_visibility: DrawerVisibility::Closed,
             last_vid: None,
             last_ai_count: 0,
-            arriving_from: None,
             draft_buffer: String::new(),
         }
     }
@@ -277,19 +314,32 @@ impl AlternativesPanel {
         } else if !open {
             self.draft_buffer.clear();
         }
+        let reduced_motion =
+            instant || next.prefs.motion == PrefsMotion::Reduced || cx.reduce_motion();
+        let prev_len = self.props.variants.len();
         let ai_count = next.ai_flags.iter().filter(|&&b| b).count();
         if open && next.vid == self.last_vid && ai_count > self.last_ai_count {
-            self.arriving_from = Some(self.props.variants.len());
-            if !instant {
-                self.arrive_anim.set_settled_at(0.0, now);
+            let added = next
+                .variants
+                .len()
+                .saturating_sub(prev_len)
+                .max(ai_count - self.last_ai_count);
+            if !reduced_motion && added > 0 {
+                let first_idx = next.variants.len().saturating_sub(added);
+                self.entrance = Some(EntranceAnim {
+                    started_at: now,
+                    first_idx,
+                    count: added,
+                });
+            } else {
+                self.entrance = None;
             }
-            self.arrive_anim
-                .transition(1.0, AI_ROW_ARRIVE, Easing::EaseOut, instant, now);
-        } else if next.vid != self.last_vid {
-            self.arriving_from = None;
+        } else if next.vid != self.last_vid || !open {
+            self.entrance = None;
         }
         if next.asking && !self.props.asking {
             self.asking_started = now;
+            self.scroll.scroll_to_item(next.variants.len());
         }
         // `web/src/features/panel.ts:585` — rejected AI request shakes the draft row.
         if next.status_message.is_some()
@@ -321,8 +371,12 @@ impl AlternativesPanel {
         self.slide_anim.is_active_at(now)
             || self.width_anim.is_active_at(now)
             || self.retarget_fade.is_active_at(now)
-            || self.arrive_anim.is_active_at(now)
+            || self.entrance.is_some_and(|e| e.is_active_at(now))
             || self.shake_anim.is_active_at(now)
+    }
+
+    pub fn is_asking_animating(&self) -> bool {
+        self.props.visibility.is_visible() && self.props.asking && !self.props.is_smoke
     }
 
     #[cfg(feature = "test-support")]
@@ -342,7 +396,7 @@ impl AlternativesPanel {
 
     #[cfg(feature = "test-support")]
     pub fn ai_row_arriving(&self, now: Instant) -> bool {
-        self.arrive_anim.is_active_at(now)
+        self.entrance.is_some_and(|e| e.is_active_at(now))
     }
 
     #[cfg(feature = "test-support")]
@@ -593,7 +647,10 @@ impl Render for AlternativesPanel {
         if !self.is_visible(now) {
             return div().into_any_element();
         }
-        if self.is_animating(now) || (self.props.asking && !self.props.is_smoke) {
+        if self.entrance.is_some_and(|e| !e.is_active_at(now)) {
+            self.entrance = None;
+        }
+        if self.is_animating(now) || self.is_asking_animating() {
             w.request_animation_frame();
         }
 
@@ -603,7 +660,6 @@ impl Render for AlternativesPanel {
         let width = self.width_anim.value_at(now);
         let slide_x = -width * (1.0 - slide_t);
         let retarget_alpha = self.retarget_fade.value_at(now);
-        let arrive_t = self.arrive_anim.value_at(now);
         let shake_x = if self.shake_anim.is_active_at(now) {
             let p = self.shake_anim.value_at(now);
             (p * 3.0 * std::f32::consts::TAU).sin() * 4.0 * (1.0 - p)
@@ -674,7 +730,7 @@ impl Render for AlternativesPanel {
             let is_active = idx == self.props.active_variant;
             let is_focused_row = idx == self.props.focused_row;
             let is_ai = self.props.ai_flags.get(idx).copied().unwrap_or(false);
-            let is_arriving = self.arriving_from.is_some_and(|from| idx >= from);
+            let entrance_p = self.entrance.and_then(|e| e.row_progress(idx, now));
 
             let marker = if is_ai {
                 div()
@@ -747,53 +803,112 @@ impl Render for AlternativesPanel {
                 .child(marker)
                 .child(row_content);
 
-            if is_arriving && arrive_t < 0.999 {
-                row_el = row_el.opacity(arrive_t).mt(px(-4.0 * (1.0 - arrive_t)));
+            if let Some(p) = entrance_p
+                && p < 0.999
+            {
+                row_el = row_el.opacity(p).top(px(8.0 * (1.0 - p)));
             }
             rows = rows.child(row_el);
         }
 
         // Empty draft row (always at index == variant_count; user types text or `??` directly here).
         let is_draft_focused = self.props.focused_row >= variant_count;
-        let draft_marker = div()
-            .absolute()
-            .left(px(24.5))
-            .top(px(15.2))
-            .w(px(3.0))
-            .h(px(3.0))
-            .bg(palette.dim_icon_hsla());
+        let reduce_motion = self.props.prefs.motion == PrefsMotion::Reduced || cx.reduce_motion();
+        let ask_secs = if self.props.is_smoke {
+            0.22
+        } else {
+            now.saturating_duration_since(self.asking_started)
+                .as_secs_f32()
+        };
+        let with_alpha = |mut color: Hsla, factor: f32| -> Hsla {
+            color.a = (color.a * factor).clamp(0.0, 1.0);
+            color
+        };
+
+        let draft_marker = if self.props.asking {
+            let pulse = if reduce_motion && !self.props.is_smoke {
+                0.45 + 0.55 * (0.5 + 0.5 * (ask_secs / 1.2 * std::f32::consts::TAU).cos())
+            } else {
+                0.70 + 0.30 * (0.5 + 0.5 * (ask_secs / 1.05 * std::f32::consts::TAU).sin())
+            };
+            div()
+                .absolute()
+                .left(px(20.0))
+                .top(px(8.95))
+                .child(robot_icon_el(with_alpha(accent, pulse)))
+        } else {
+            div()
+                .absolute()
+                .left(px(24.5))
+                .top(px(15.2))
+                .w(px(3.0))
+                .h(px(3.0))
+                .bg(palette.dim_icon_hsla())
+        };
 
         let draft_content: AnyElement = if self.props.asking {
-            let secs = now
-                .saturating_duration_since(self.asking_started)
-                .as_secs_f32();
-            let dy1 = (secs / ASKING_Q1_CYCLE_SECS * std::f32::consts::TAU).sin() * 2.5;
-            let dy2 = (secs / ASKING_Q2_CYCLE_SECS * std::f32::consts::TAU).sin() * 2.0;
+            let tau = std::f32::consts::TAU;
+            let (dy1, dy2, a1, a2) = if reduce_motion && !self.props.is_smoke {
+                let pulse = 0.40 + 0.60 * (0.5 + 0.5 * (ask_secs / 1.2 * tau).cos());
+                (0.0, 0.0, pulse, pulse)
+            } else {
+                let s1 = (ask_secs / ASKING_Q1_CYCLE_SECS * tau).sin();
+                let s2 = ((ask_secs / ASKING_Q2_CYCLE_SECS + 0.28) * tau).sin();
+                (
+                    -s1 * 2.8,
+                    -s2 * 2.4,
+                    0.72 + 0.28 * (0.5 + 0.5 * s1),
+                    0.72 + 0.28 * (0.5 + 0.5 * s2),
+                )
+            };
+            let mut dots = div().flex().items_center().gap(px(4.0)).ml(px(6.0));
+            for i in 0..3u8 {
+                let (dot_dy, dot_alpha) = if reduce_motion && !self.props.is_smoke {
+                    let pulse = 0.35 + 0.55 * (0.5 + 0.5 * (ask_secs / 1.2 * tau).cos());
+                    (0.0, pulse)
+                } else {
+                    let phase = ask_secs * 4.4 - f32::from(i) * 0.95;
+                    let wave = 0.5 + 0.5 * phase.sin();
+                    (-(phase.sin()) * 1.6, 0.25 + 0.65 * wave)
+                };
+                dots = dots.child(
+                    div()
+                        .relative()
+                        .top(px(dot_dy))
+                        .w(px(3.5 * scale))
+                        .h(px(3.5 * scale))
+                        .rounded_full()
+                        .bg(with_alpha(accent, dot_alpha)),
+                );
+            }
             div()
                 .flex()
                 .items_center()
-                .gap(px(1.0))
+                .gap(px(1.5))
                 .min_h(px(22.0 * scale))
                 .child(
                     div()
-                        .mt(px(dy1))
+                        .relative()
+                        .top(px(dy1))
                         .font_family(self.props.prefs.font.clone())
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.0 * scale))
                         .line_height(px(22.0 * scale))
-                        .text_color(accent)
+                        .text_color(with_alpha(accent, a1))
                         .child("?"),
                 )
                 .child(
                     div()
-                        .mt(px(dy2))
+                        .relative()
+                        .top(px(dy2))
                         .font_family(self.props.prefs.font.clone())
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(15.0 * scale))
                         .line_height(px(22.0 * scale))
-                        .text_color(accent)
+                        .text_color(with_alpha(accent, a2))
                         .child("?"),
                 )
+                .child(dots)
                 .into_any_element()
         } else if is_draft_focused {
             div()
@@ -916,5 +1031,44 @@ impl Render for AlternativesPanel {
             .size_full()
             .child(drawer)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn entrance_anim_staggers_items_and_settles_cleanly() {
+        let t0 = Instant::now();
+        let anim = EntranceAnim {
+            started_at: t0,
+            first_idx: 1,
+            count: 3,
+        };
+        assert_eq!(anim.total_duration(), AI_ROW_STAGGER * 2 + AI_ROW_ARRIVE);
+        assert!(anim.is_active_at(t0));
+        // Row 0 is outside the arriving batch.
+        assert_eq!(anim.row_progress(0, t0), None);
+        // At 40 ms: item 0 (row 1) has started, items 1 and 2 are still waiting at 0.0.
+        let t40 = t0 + Duration::from_millis(40);
+        let p1 = anim.row_progress(1, t40).expect("row 1 progress");
+        let p2 = anim.row_progress(2, t40).expect("row 2 progress");
+        let p3 = anim.row_progress(3, t40).expect("row 3 progress");
+        assert!(p1 > 0.0 && p1 < 1.0);
+        assert_eq!(p2, 0.0);
+        assert_eq!(p3, 0.0);
+        // At 150 ms: item 0 is near done, item 1 is mid-flight, item 2 just started.
+        let t150 = t0 + Duration::from_millis(150);
+        assert!(anim.is_active_at(t150));
+        let p1_150 = anim.row_progress(1, t150).expect("row 1");
+        let p2_150 = anim.row_progress(2, t150).expect("row 2");
+        let p3_150 = anim.row_progress(3, t150).expect("row 3");
+        assert!(p1_150 > p2_150 && p2_150 > p3_150 && p3_150 > 0.0);
+        // Past total duration: settled cleanly.
+        let tend = t0 + anim.total_duration() + Duration::from_millis(5);
+        assert!(!anim.is_active_at(tend));
+        assert_eq!(anim.row_progress(3, tend), Some(1.0));
     }
 }

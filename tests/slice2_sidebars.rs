@@ -1828,3 +1828,152 @@ fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAp
         closed.caret_alpha
     );
 }
+
+/// Triggering `ai-alternatives` (`Ctrl+Shift+G`) while the Alternatives sidebar is closed must
+/// immediately open the sidebar in `AltPanelPhase::AskingAi` before AI resolves; when a batch of
+/// AI alternatives arrives, the staggered entrance cascade animates across all newly added items
+/// and settles cleanly (and is bypassed under `Motion::Reduced`).
+#[gpui::test]
+fn slice2_ai_alternatives_opens_sidebar_immediately_and_staggers_batch_entrance(
+    cx: &mut TestAppContext,
+) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let initial = snap(&mut vcx, handle);
+    assert!(!has_alternatives(&initial));
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    // Trigger AI Alternatives while sidebar is CLOSED via Ctrl+Shift+G.
+    vcx.simulate_keystrokes("ctrl-shift-g");
+    let asking = snap(&mut vcx, handle);
+    let alt = asking
+        .left_drawer
+        .as_ref()
+        .expect("Ctrl+Shift+G while sidebar is closed must immediately open Alternatives sidebar");
+    assert_eq!(
+        alt.phase,
+        AltPanelPhase::AskingAi,
+        "sidebar must enter AskingAi immediately before AI resolves, got {:?}",
+        alt.phase
+    );
+    assert!(
+        asking.drawer_motion.alternatives_animating,
+        "sidebar must immediately begin sliding in"
+    );
+    assert!(
+        recorded_effects(&mut vcx, handle)
+            .iter()
+            .any(|e| matches!(e, OutsideEffect::AiRequest(_))),
+        "Ctrl+Shift+G must dispatch OutsideEffect::AiRequest"
+    );
+
+    // Let drawer slide settle while AI is still in flight.
+    advance_ms(&mut vcx, 260);
+    assert_eq!(
+        snap(&mut vcx, handle).left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::AskingAi),
+        "sidebar must stay in AskingAi until suggestions arrive"
+    );
+
+    // Deliver a batch of 3 AI alternatives: staggered window is (3 - 1) * 65 + 160 = 290 ms.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::deliver_ai_suggestions(
+                ws,
+                &["Daybreak", "First light", "Sunrise"],
+                w,
+                app_cx,
+            );
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+
+    let arrived = snap(&mut vcx, handle);
+    assert_eq!(
+        arrived.left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::Browsing),
+        "delivering suggestions must transition back to Browsing"
+    );
+    let ai_rows: Vec<&str> = arrived
+        .sidebar_rows
+        .iter()
+        .filter(|r| r.kind == thoughtbox::state::RowKind::AiVariant)
+        .map(|r| r.text.as_str())
+        .collect();
+    assert_eq!(ai_rows, vec!["Daybreak", "First light", "Sunrise"]);
+    assert!(
+        arrived.drawer_motion.ai_row_arriving,
+        "staggered AI entrance animation must start immediately"
+    );
+
+    // Still active past single-item 160 ms because of the 2 * 65 ms batch stagger (total 290 ms).
+    advance_ms(&mut vcx, 200);
+    assert!(
+        snap(&mut vcx, handle).drawer_motion.ai_row_arriving,
+        "3-item staggered entrance must still be active at 200 ms (< 290 ms)"
+    );
+
+    // Settled cleanly past 290 ms.
+    advance_ms(&mut vcx, 120);
+    assert!(
+        !snap(&mut vcx, handle).drawer_motion.ai_row_arriving,
+        "3-item staggered entrance must settle cleanly after 320 ms (> 290 ms)"
+    );
+
+    // Triggering Ctrl+Shift+G again while the sidebar is ALREADY open immediately enters AskingAi.
+    vcx.simulate_keystrokes("ctrl-shift-g");
+    let asking_again = snap(&mut vcx, handle);
+    assert_eq!(
+        asking_again.left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::AskingAi),
+        "re-triggering AI Alternatives while sidebar is already open must enter AskingAi immediately"
+    );
+}
+
+/// Under `Motion::Reduced`, newly arriving AI alternatives bypass staggered entrance animation.
+#[gpui::test]
+fn slice2_ai_alternatives_reduced_motion_bypasses_stagger_animation(cx: &mut TestAppContext) {
+    let prefs = Prefs {
+        motion: thoughtbox::prefs::Motion::Reduced,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) =
+        open_test_workspace_with_prefs(cx, "Morning sunlight hits the desk.", prefs);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("visible line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+
+    vcx.simulate_keystrokes("ctrl-shift-g");
+    assert_eq!(
+        snap(&mut vcx, handle).left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::AskingAi)
+    );
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::deliver_ai_suggestions(ws, &["Daybreak", "First light"], w, app_cx);
+        })
+        .expect("workspace window should remain open");
+    vcx.run_until_parked();
+
+    let arrived = snap(&mut vcx, handle);
+    assert!(
+        !arrived.drawer_motion.ai_row_arriving,
+        "Motion::Reduced must bypass AI staggered entrance animation"
+    );
+}

@@ -17,6 +17,7 @@ pub enum PanelAction {
     ResolveReview(String),
     RunCommand(String),
     HoverPaletteRow(usize),
+    HoverContextMenuRow(usize),
     ShareTo(String),
     ExportCopy,
     ExportSave,

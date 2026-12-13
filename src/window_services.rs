@@ -606,31 +606,91 @@ impl AppWindow {
     }
 
     pub(crate) fn add_ai_alternatives(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let (text, sel, target_phrase) = self.editor.read_with(cx, |ed, _| {
+        // Immediately open (or retarget) the Alternatives sidebar BEFORE spawning the LLM call
+        // so the user sees the drawer slide in and the animated `??` indicator right away.
+        let panel_focused = self.alternatives_panel.read(cx).is_focused(w, cx);
+        let current_vid = self.ui.active_alternatives().map(|a| a.vid.clone());
+        let reuse_existing = match &current_vid {
+            Some(vid) => {
+                let exists = self.editor.read(cx).doc().groups().get(vid).is_some();
+                if !exists {
+                    false
+                } else if panel_focused {
+                    true
+                } else {
+                    self.editor.read_with(cx, |ed, _| match ed.doc().target() {
+                        None => true,
+                        Some(t) => t.vid.as_deref() == Some(vid.as_str()),
+                    })
+                }
+            }
+            None => false,
+        };
+
+        let target_vid = if reuse_existing {
+            current_vid
+        } else {
+            let created = self.editor.update(cx, |ed, cx| {
+                let id = ed.doc_mut().create_group()?;
+                let (single, active) = ed
+                    .doc()
+                    .groups()
+                    .get(&id)
+                    .map_or((true, 0), |g| (g.variants.len() == 1, g.active));
+                let spot = ed
+                    .doc()
+                    .group_place(&id)
+                    .map(|p| editor::Pos::new(p.block, p.start));
+                ed.sync_list_len();
+                cx.notify();
+                Some((id, single, active, spot))
+            });
+            let Some((vid, single, active, spot)) = created else {
+                return;
+            };
+            let fx = self
+                .ui
+                .open_alternatives_at(vid.clone(), single, active, spot);
+            self.apply_effects(fx, w, cx);
+            Some(vid)
+        };
+
+        let Some(vid) = target_vid else {
+            return;
+        };
+
+        let (text, sel, target_phrase, variant_count) = self.editor.read_with(cx, |ed, _| {
             let doc = ed.doc();
             let text = doc.text().to_string();
             let sel = doc.selection();
-            let phrase = self
-                .ui
-                .active_alternatives()
-                .and_then(|a| doc.groups().get(&a.vid))
+            let group = doc.groups().get(&vid);
+            let variant_count = group.map_or(0, |g| g.variants.len());
+            let phrase = group
                 .and_then(|g| g.variants.get(g.active).cloned())
                 .or_else(|| doc.target().map(|t| t.text))
                 .unwrap_or_else(|| text[sel.clone()].to_string());
-            (text, sel, phrase)
+            (text, sel, phrase, variant_count)
         });
+
+        if let Some(alt) = self.ui.active_alternatives_mut() {
+            alt.set_asking();
+            alt.focused_row = variant_count;
+        }
+        self.alternatives_panel.update(cx, |p, cx| {
+            p.clear_draft_buffer();
+            p.set_field_text("", cx);
+        });
+        self.sync_sidebar_props(cx);
+        self.sync_workspace(cx);
+        cx.notify();
+
         if self.app.effects.intercept_ai_request(&target_phrase) {
             // In hermetic windows the outside request is recorded and the panel remains in
-            // `AltPanelPhase::AskingAi` until a synthetic suggestion is delivered.
-            self.sync_sidebar_props(cx);
-            cx.notify();
+            // `AltPanelPhase::AskingAi` until synthetic suggestions are delivered.
             return;
         }
+
         let client = self.ai_client();
-        let existing_vid = self.ui.active_alternatives().map(|a| a.vid.clone());
-        // Keep asking glyphs alive immediately and run the AI request off the UI thread.
-        self.sync_sidebar_props(cx);
-        cx.notify();
         let bg_task = cx.background_executor().spawn(async move {
             match client.alternatives(&text, sel.clone()) {
                 Ok(res) => res.suggestions,
@@ -640,6 +700,14 @@ impl AppWindow {
         cx.spawn_in(w, async move |this, cx| {
             let alts = bg_task.await;
             if let Err(err) = this.update_in(cx, |win, w, cx| {
+                // Ignore stale results if the user closed or retargeted the sidebar while waiting.
+                let still_asking_same = win
+                    .ui
+                    .active_alternatives()
+                    .is_some_and(|a| a.vid == vid && a.is_asking());
+                if !still_asking_same {
+                    return;
+                }
                 if alts.is_empty() {
                     if let Some(alt) = win.ui.active_alternatives_mut() {
                         alt.finish_asking(Some("No AI alternatives for selection".into()));
@@ -649,30 +717,45 @@ impl AppWindow {
                     cx.notify();
                     return;
                 }
-                let target_vid = win.editor.update(cx, |ed, cx| {
-                    let id = existing_vid.or_else(|| ed.doc_mut().create_group())?;
+                let (added_count, active_idx) = win.editor.update(cx, |ed, cx| {
+                    let mut added = 0usize;
                     for sug in alts {
-                        ed.doc_mut()
-                            .add_variant_with(&id, &sug.replacement, true, false);
+                        if ed
+                            .doc_mut()
+                            .add_variant_with(&vid, &sug.replacement, true, false)
+                            .is_some()
+                        {
+                            added += 1;
+                        }
                     }
-                    ed.sync_list_len();
-                    cx.notify();
-                    Some(id)
+                    if added > 0 {
+                        ed.sync_list_len();
+                        cx.notify();
+                    }
+                    let active = ed.doc().groups().get(&vid).map_or(0, |g| g.active);
+                    (added, active)
                 });
-                if let Some(vid) = target_vid {
-                    if win.ui.left_drawer.is_none() {
-                        let fx = win.ui.open_alternatives(vid, false);
-                        win.apply_effects(fx, w, cx);
-                    }
+                if added_count == 0 {
                     if let Some(alt) = win.ui.active_alternatives_mut() {
-                        alt.finish_asking(None);
+                        alt.finish_asking(Some("No AI alternatives for selection".into()));
                     }
+                    win.message = "No AI alternatives for selection".into();
                     win.sync_sidebar_props(cx);
-                    win.app
-                        .effects
-                        .play_tick(win.prefs.sound, &win.sound, sound::Tone::High);
-                    win.after_edit(cx);
+                    cx.notify();
+                    return;
                 }
+                if let Some(alt) = win.ui.active_alternatives_mut() {
+                    alt.finish_asking(None);
+                    alt.focused_row = active_idx;
+                }
+                win.sync_alt_field_text(cx);
+                win.alternatives_panel
+                    .update(cx, |p, cx| p.focus_field(w, cx));
+                win.sync_sidebar_props(cx);
+                win.app
+                    .effects
+                    .play_tick(win.prefs.sound, &win.sound, sound::Tone::High);
+                win.after_edit(cx);
                 cx.notify();
             }) {
                 eprintln!("thoughtbox: async AI alternatives window closed: {err}");
@@ -683,11 +766,18 @@ impl AppWindow {
 
     #[cfg(feature = "test-support")]
     pub(crate) fn deliver_ai_suggestion_text(&mut self, text: &str, cx: &mut App) {
+        self.deliver_ai_suggestions_texts(&[text], cx);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn deliver_ai_suggestions_texts(&mut self, texts: &[&str], cx: &mut App) {
         let Some(vid) = self.ui.active_alternatives().map(|a| a.vid.clone()) else {
             return;
         };
         let next_draft_row = self.editor.update(cx, |ed, cx| {
-            ed.doc_mut().add_variant_with(&vid, text, true, false);
+            for text in texts {
+                ed.doc_mut().add_variant_with(&vid, text, true, false);
+            }
             ed.sync_list_len();
             cx.notify();
             ed.doc().groups().get(&vid).map_or(0, |g| g.variants.len())
