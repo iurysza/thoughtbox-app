@@ -30,7 +30,7 @@
       "max_diff_pct": 3.46
     },
     "10-share.png": {
-      "max_diff_pct": 3.5
+      "max_diff_pct": 3.32
     },
     "11-vim-normal.png": {
       "max_diff_pct": 2.57
@@ -52,6 +52,9 @@
     },
     "17-drag-range-selection.png": {
       "max_diff_pct": 2.48
+    },
+    "18-settings-general.png": {
+      "max_diff_pct": 4.94
     }
   }
 }

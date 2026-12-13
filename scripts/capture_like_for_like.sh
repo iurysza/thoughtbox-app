@@ -30,7 +30,7 @@ RS_BIN="$ROOT/target/debug/thoughtbox"
 MODE=""
 WITH_SELECTION=1
 WITH_PALETTE_QUERY=1
-WITH_SETTINGS=0
+WITH_SETTINGS=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
