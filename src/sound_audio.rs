@@ -27,20 +27,16 @@ const MAX_VOICES: usize = 24;
 /// Auto-pause the hardware queue after this much continuous silence.
 const IDLE_PAUSE_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// Every sound clip the mixer can play: classic synthesis plus 25 embedded studio assets.
+/// Every sound clip the mixer can play: classic synthesis plus 21 embedded studio assets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StudioAsset {
     ClassicTickHigh,
     ClassicTickLow,
     ClassicBoom,
     ClassicThump,
-    CycleWoodClick,
-    CycleGlassDrop,
     CycleMechTick,
     GhostPaperBrush,
     RevivePaperBrush,
-    GhostSoftVeil,
-    ReviveSoftVeil,
     BeamOpticalGlass,
     BeamAnalogTape,
     BeamLiquidPrism,
@@ -64,8 +60,6 @@ impl StudioAsset {
                 Tone::High => (Self::ClassicTickHigh, 1.0, 1.0),
                 Tone::Low => (Self::ClassicTickLow, 1.0, 1.0),
             },
-            SoundPack::Wood => (Self::CycleWoodClick, rate, 0.92),
-            SoundPack::Glass => (Self::CycleGlassDrop, rate, 0.90),
             SoundPack::Mechanical => (Self::CycleMechTick, rate, 0.92),
         }
     }
@@ -74,8 +68,7 @@ impl StudioAsset {
     pub const fn for_ghost(pack: SoundPack) -> Self {
         match pack {
             SoundPack::Classic => Self::ClassicThump,
-            SoundPack::Wood | SoundPack::Mechanical => Self::GhostPaperBrush,
-            SoundPack::Glass => Self::GhostSoftVeil,
+            SoundPack::Mechanical => Self::GhostPaperBrush,
         }
     }
 
@@ -83,8 +76,7 @@ impl StudioAsset {
     pub const fn for_revive(pack: SoundPack) -> Self {
         match pack {
             SoundPack::Classic => Self::ClassicThump,
-            SoundPack::Wood | SoundPack::Mechanical => Self::RevivePaperBrush,
-            SoundPack::Glass => Self::ReviveSoftVeil,
+            SoundPack::Mechanical => Self::RevivePaperBrush,
         }
     }
 
@@ -138,8 +130,6 @@ impl StudioAsset {
 
     fn embedded_wav(self) -> Option<&'static [u8]> {
         Some(match self {
-            Self::CycleWoodClick => include_bytes!("../assets/sounds/cycle_wood_click.wav"),
-            Self::CycleGlassDrop => include_bytes!("../assets/sounds/cycle_glass_drop.wav"),
             Self::CycleMechTick => include_bytes!("../assets/sounds/cycle_mech_tick.wav"),
             Self::KeyTopre(0) => include_bytes!("../assets/sounds/key_topre_1.wav"),
             Self::KeyTopre(1) => include_bytes!("../assets/sounds/key_topre_2.wav"),
@@ -169,8 +159,6 @@ impl StudioAsset {
             Self::RevealVelvet => include_bytes!("../assets/sounds/beam_reveal_velvet.m4a"),
             Self::GhostPaperBrush => include_bytes!("../assets/sounds/ghost_paper_brush.m4a"),
             Self::RevivePaperBrush => include_bytes!("../assets/sounds/revive_paper_brush.m4a"),
-            Self::GhostSoftVeil => include_bytes!("../assets/sounds/ghost_soft_veil.m4a"),
-            Self::ReviveSoftVeil => include_bytes!("../assets/sounds/revive_soft_veil.m4a"),
             _ => return None,
         })
     }
@@ -882,27 +870,28 @@ mod tests {
             StudioAsset::for_cycle(SoundPack::Classic, Tone::Low).0,
             StudioAsset::ClassicTickLow
         );
-        let (wood_hi, hi_rate, _) = StudioAsset::for_cycle(SoundPack::Wood, Tone::High);
-        let (wood_lo, lo_rate, _) = StudioAsset::for_cycle(SoundPack::Wood, Tone::Low);
-        assert_eq!(wood_hi, StudioAsset::CycleWoodClick);
-        assert_eq!(wood_lo, StudioAsset::CycleWoodClick);
+        assert_eq!(
+            StudioAsset::for_ghost(SoundPack::Classic),
+            StudioAsset::ClassicThump
+        );
+        assert_eq!(
+            StudioAsset::for_revive(SoundPack::Classic),
+            StudioAsset::ClassicThump
+        );
+
+        let (mech_hi, hi_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::High);
+        let (mech_lo, lo_rate, _) = StudioAsset::for_cycle(SoundPack::Mechanical, Tone::Low);
+        assert_eq!(mech_hi, StudioAsset::CycleMechTick);
+        assert_eq!(mech_lo, StudioAsset::CycleMechTick);
         assert!(hi_rate > lo_rate, "High cadence must be pitched above Low");
 
         assert_eq!(
-            StudioAsset::for_ghost(SoundPack::Wood),
+            StudioAsset::for_ghost(SoundPack::Mechanical),
             StudioAsset::GhostPaperBrush
         );
         assert_eq!(
-            StudioAsset::for_revive(SoundPack::Wood),
+            StudioAsset::for_revive(SoundPack::Mechanical),
             StudioAsset::RevivePaperBrush
-        );
-        assert_eq!(
-            StudioAsset::for_ghost(SoundPack::Glass),
-            StudioAsset::GhostSoftVeil
-        );
-        assert_eq!(
-            StudioAsset::for_revive(SoundPack::Glass),
-            StudioAsset::ReviveSoftVeil
         );
         assert_eq!(StudioAsset::for_typing(TypingSound::Off, 0), None);
         assert_eq!(
@@ -922,8 +911,6 @@ mod tests {
     #[test]
     fn embedded_wav_hits_decode_cleanly() {
         let wav_assets = [
-            StudioAsset::CycleWoodClick,
-            StudioAsset::CycleGlassDrop,
             StudioAsset::CycleMechTick,
             StudioAsset::KeyTopre(0),
             StudioAsset::KeyTopre(1),
@@ -959,8 +946,6 @@ mod tests {
             StudioAsset::RevealVelvet,
             StudioAsset::GhostPaperBrush,
             StudioAsset::RevivePaperBrush,
-            StudioAsset::GhostSoftVeil,
-            StudioAsset::ReviveSoftVeil,
         ];
         for asset in m4a_assets {
             let clip = decode_asset(asset).expect("embedded M4A decodes via ExtAudioFile");

@@ -181,10 +181,6 @@ impl EffectsPort {
                     let name = match (prefs.sound_pack, tone) {
                         (crate::prefs::SoundPack::Classic, crate::sound::Tone::High) => "tick-high",
                         (crate::prefs::SoundPack::Classic, crate::sound::Tone::Low) => "tick-low",
-                        (crate::prefs::SoundPack::Wood, crate::sound::Tone::High) => "wood-high",
-                        (crate::prefs::SoundPack::Wood, crate::sound::Tone::Low) => "wood-low",
-                        (crate::prefs::SoundPack::Glass, crate::sound::Tone::High) => "glass-high",
-                        (crate::prefs::SoundPack::Glass, crate::sound::Tone::Low) => "glass-low",
                         (crate::prefs::SoundPack::Mechanical, crate::sound::Tone::High) => {
                             "mech-high"
                         }
@@ -211,10 +207,7 @@ impl EffectsPort {
                 {
                     let name = match prefs.sound_pack {
                         crate::prefs::SoundPack::Classic => "thump",
-                        crate::prefs::SoundPack::Wood | crate::prefs::SoundPack::Mechanical => {
-                            "ghost-paper"
-                        }
-                        crate::prefs::SoundPack::Glass => "ghost-veil",
+                        crate::prefs::SoundPack::Mechanical => "ghost-paper",
                     };
                     self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
                 }
@@ -235,10 +228,7 @@ impl EffectsPort {
                 {
                     let name = match prefs.sound_pack {
                         crate::prefs::SoundPack::Classic => "thump",
-                        crate::prefs::SoundPack::Wood | crate::prefs::SoundPack::Mechanical => {
-                            "revive-paper"
-                        }
-                        crate::prefs::SoundPack::Glass => "revive-veil",
+                        crate::prefs::SoundPack::Mechanical => "revive-paper",
                     };
                     self.record(test_support::OutsideEffect::PlaySound(name.to_string()));
                 }

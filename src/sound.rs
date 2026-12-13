@@ -1005,8 +1005,11 @@ mod tests {
         assert_eq!(on.tick(Tone::High), Played::Silent);
         assert_eq!(on.boom(), Played::Silent);
         assert_eq!(on.prepare(), Played::Silent);
-        assert_eq!(on.play_cycle(SoundPack::Wood, Tone::High), Played::Silent);
-        assert_eq!(on.play_ghost(SoundPack::Glass), Played::Silent);
+        assert_eq!(
+            on.play_cycle(SoundPack::Mechanical, Tone::High),
+            Played::Silent
+        );
+        assert_eq!(on.play_ghost(SoundPack::Classic), Played::Silent);
         assert_eq!(on.play_revive(SoundPack::Mechanical), Played::Silent);
         assert_eq!(on.play_typing(TypingSound::Topre), Played::Silent);
         assert_eq!(on.play_typing(TypingSound::Off), Played::Muted);
@@ -1023,7 +1026,10 @@ mod tests {
         let mut muted = Sound::with_output(false, Output::AudioQueue);
         assert_eq!(muted.thump(), Played::Muted);
         assert_eq!(muted.prepare(), Played::Muted);
-        assert_eq!(muted.play_cycle(SoundPack::Glass, Tone::Low), Played::Muted);
+        assert_eq!(
+            muted.play_cycle(SoundPack::Mechanical, Tone::Low),
+            Played::Muted
+        );
         muted.set_enabled(true);
         assert!(muted.enabled());
         assert_eq!(Sound::silent().tick(Tone::Low), Played::Muted);

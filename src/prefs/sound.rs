@@ -6,24 +6,30 @@ use serde::{Deserialize, Serialize};
 use super::ScanStyle;
 
 /// Cohesive sound pack for alternative cycling and ghosting/reviving.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SoundPack {
     #[default]
     Classic,
-    Wood,
-    Glass,
     Mechanical,
 }
 
+impl<'de> Deserialize<'de> for SoundPack {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "mechanical" => Self::Mechanical,
+            _ => Self::Classic,
+        })
+    }
+}
+
 impl SoundPack {
-    pub const ALL: [Self; 4] = [Self::Classic, Self::Wood, Self::Glass, Self::Mechanical];
+    pub const ALL: [Self; 2] = [Self::Classic, Self::Mechanical];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Classic => "Classic",
-            Self::Wood => "Wood",
-            Self::Glass => "Glass",
             Self::Mechanical => "Mechanical",
         }
     }
@@ -137,18 +143,48 @@ mod tests {
         assert_eq!(p.scan_sound, ScanSound::Auto);
         assert_eq!(p.typing_sound, TypingSound::Off);
 
-        p.sound_pack = SoundPack::Wood;
+        assert_eq!(SoundPack::ALL, [SoundPack::Classic, SoundPack::Mechanical]);
+        assert_eq!(SoundPack::Classic.label(), "Classic");
+        assert_eq!(SoundPack::Mechanical.label(), "Mechanical");
+        assert!(p.to_json().contains("\"sound_pack\": \"classic\""));
+
+        p.sound_pack = SoundPack::Mechanical;
         p.scan_sound = ScanSound::DeepFocus;
         p.typing_sound = TypingSound::Topre;
         let json = p.to_json();
-        assert!(json.contains("\"sound_pack\": \"wood\""));
+        assert!(json.contains("\"sound_pack\": \"mechanical\""));
         assert!(json.contains("\"scan_sound\": \"deep-focus\""));
         assert!(json.contains("\"typing_sound\": \"topre\""));
 
         let back = Prefs::from_json(&json).unwrap();
-        assert_eq!(back.sound_pack, SoundPack::Wood);
+        assert_eq!(back.sound_pack, SoundPack::Mechanical);
         assert_eq!(back.scan_sound, ScanSound::DeepFocus);
         assert_eq!(back.typing_sound, TypingSound::Topre);
+    }
+
+    #[test]
+    fn legacy_removed_sound_packs_fall_back_to_classic() {
+        for legacy_value in ["wood", "glass", "unknown-pack"] {
+            let json = format!(r#"{{"sound_pack": "{legacy_value}"}}"#);
+            let parsed = Prefs::from_json(&json).unwrap();
+            assert_eq!(
+                parsed.sound_pack,
+                SoundPack::Classic,
+                "legacy sound_pack `{legacy_value}` should fall back to Classic"
+            );
+        }
+        assert_eq!(
+            Prefs::from_json(r#"{"sound_pack": "classic"}"#)
+                .unwrap()
+                .sound_pack,
+            SoundPack::Classic
+        );
+        assert_eq!(
+            Prefs::from_json(r#"{"sound_pack": "mechanical"}"#)
+                .unwrap()
+                .sound_pack,
+            SoundPack::Mechanical
+        );
     }
 
     #[test]

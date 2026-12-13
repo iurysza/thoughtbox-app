@@ -245,7 +245,7 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
     let settings = open_settings(editor, cx);
     let mut ui = VisualTestContext::from_window(settings, cx);
 
-    // Pick Sound pack -> Wood (index 1).
+    // Pick Sound pack -> Mechanical (index 1).
     click_control(&mut ui, "general-sound-pack");
     click_control(&mut ui, "general-sound-pack-item-1");
 
@@ -261,9 +261,19 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
         let p = win
             .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
             .unwrap();
-        assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Wood);
+        assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Mechanical);
         assert_eq!(p.scan_sound, thoughtbox::prefs::ScanSound::OpticalGlass);
         assert_eq!(p.typing_sound, thoughtbox::prefs::TypingSound::Topre);
+    }
+
+    // Switch Sound pack back -> Classic (index 0).
+    click_control(&mut ui, "general-sound-pack");
+    click_control(&mut ui, "general-sound-pack-item-0");
+    for win in [editor, sibling] {
+        let p = win
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws))
+            .unwrap();
+        assert_eq!(p.sound_pack, thoughtbox::prefs::SoundPack::Classic);
     }
 
     // Esc dismisses an open sound popup without closing Settings.
@@ -276,7 +286,10 @@ fn sound_pack_pickers_update_prefs_and_audition_hermetically(cx: &mut TestAppCon
         .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
         .unwrap();
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
-        "wood-high".to_string()
+        "mech-high".to_string()
+    )));
+    assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
+        "tick-high".to_string()
     )));
     assert!(effects.contains(&test_support::OutsideEffect::PlaySound(
         "scan-preview-optical-glass".to_string()
