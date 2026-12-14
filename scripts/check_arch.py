@@ -518,10 +518,16 @@ def load_baseline() -> dict:
 
 
 def collect_rustc_dead_code() -> tuple[int, dict[str, int], str]:
-    toolchain = os.environ.get("PILOT_TOOLCHAIN", "1.96.1")
+    toolchain = os.environ.get("PILOT_TOOLCHAIN", "1.100.1")
+    cargo_rustup = pathlib.Path.home() / ".cargo" / "bin" / "rustup"
+    rustup_bin = (
+        str(cargo_rustup)
+        if cargo_rustup.is_file() and os.access(cargo_rustup, os.X_OK)
+        else "rustup"
+    )
     proc = subprocess.run(
         [
-            "rustup",
+            rustup_bin,
             "run",
             toolchain,
             "cargo",

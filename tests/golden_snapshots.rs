@@ -1,6 +1,6 @@
 //! Expect / snapshot and golden integration tests through `editor`'s public seam.
 //!
-//! Run `UPDATE_SNAPSHOTS=1 rustup run 1.96.1 cargo test --test golden_snapshots`
+//! Run `UPDATE_SNAPSHOTS=1 rustup run 1.100.1 cargo test --test golden_snapshots`
 //! to intentionally bless snapshot updates after verified behavior changes.
 
 use std::fmt::Write as _;
@@ -33,7 +33,7 @@ fn assert_snapshot(name: &str, actual: &str) {
 
     let expected = fs::read_to_string(&path).unwrap_or_else(|_| {
         panic!(
-            "missing snapshot {}. Run `UPDATE_SNAPSHOTS=1 rustup run 1.96.1 cargo test -p editor --test snapshots` to generate it.",
+            "missing snapshot {}. Run `UPDATE_SNAPSHOTS=1 rustup run 1.100.1 cargo test --test golden_snapshots` to generate it.",
             path.display()
         )
     });

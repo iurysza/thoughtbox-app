@@ -5,7 +5,10 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT" || exit 2
-TOOLCHAIN="${PILOT_TOOLCHAIN:-1.96.1}"
+if [ -x "$HOME/.cargo/bin/rustup" ]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+TOOLCHAIN="${PILOT_TOOLCHAIN:-1.100.1}"
 CARGO=(rustup run "$TOOLCHAIN" cargo)
 
 ROOT_HELP='pilot - build, check, test and verify Thought Box
@@ -14,7 +17,8 @@ USAGE
   ./pilot [global flags] <command> [args]
 
 COMMANDS
-  build [--release]        Build every binary (thoughtbox, writeon, writeon-host, pixel_diff)
+  build [--release|--dist] [--bin <name>]
+                           Build binaries (default: all four binaries; --bin <name> for one)
   check [--only fmt|arch|dead-code|quiet-md|selftests|clippy] [--strict]
                            Static checks: rustfmt, arch boundaries, dead_code ratchet,
                            refs/quiet-md == base + patches/quiet-md, verification self-tests, clippy
@@ -274,14 +278,28 @@ cmd_check() {
 }
 
 cmd_build() {
-  local profile=()
+  local profile=() bins=(--bins) custom_bins=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --release) profile=(--release); shift ;;
+      --dist) profile=(--profile dist); shift ;;
+      --profile) [ $# -ge 2 ] || usage_error "--profile requires a value"; profile=(--profile "$2"); shift 2 ;;
+      --profile=*) profile=(--profile "${1#--profile=}"); shift ;;
+      --bin)
+        [ $# -ge 2 ] || usage_error "--bin requires a value"
+        if [ "$custom_bins" = 0 ]; then bins=(); custom_bins=1; fi
+        bins+=(--bin "$2")
+        shift 2
+        ;;
+      --bin=*)
+        if [ "$custom_bins" = 0 ]; then bins=(); custom_bins=1; fi
+        bins+=(--bin "${1#--bin=}")
+        shift
+        ;;
       *) usage_error "unexpected argument for build: $1" ;;
     esac
   done
-  step build "${CARGO[@]}" build -p thoughtbox --bins ${profile[@]+"${profile[@]}"}
+  step build "${CARGO[@]}" build -p thoughtbox "${bins[@]}" ${profile[@]+"${profile[@]}"}
   emit build "build"
 }
 

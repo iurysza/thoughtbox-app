@@ -1,22 +1,48 @@
 #!/usr/bin/env bash
-# Build Thought Box in release mode and install it as a native macOS .app bundle.
+# Build Thought Box and install it as a native macOS .app bundle.
+# Uses Cargo's `dist` profile (fat LTO, single codegen unit) by default.
+# Pass --fast (or --release) for quicker thin-LTO dev installs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-DEST="${1:-$HOME/Applications/Thought Box.app}"
-BIN="$ROOT/target/release/thoughtbox"
+PROFILE="dist"
+DEST=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fast|--release) PROFILE="release"; shift ;;
+    --dist) PROFILE="dist"; shift ;;
+    -h|--help)
+      printf 'Usage: %s [--dist|--fast|--release] [DEST]\n' "$0"
+      exit 0
+      ;;
+    -*)
+      echo "error: unknown option '$1' (expected --dist, --fast, or --release)" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$DEST" ]; then
+        echo "error: unexpected extra argument '$1'" >&2
+        exit 2
+      fi
+      DEST="$1"
+      shift
+      ;;
+  esac
+done
+DEST="${DEST:-$HOME/Applications/Thought Box.app}"
+BIN="$ROOT/target/${PROFILE}/thoughtbox"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 VERSION="${VERSION:-0.1.0}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 
-echo "==> Building release binaries..."
-./pilot build --release
+echo "==> Building thoughtbox (${PROFILE} profile)..."
+./pilot build "--${PROFILE}" --bin thoughtbox
 
 if [ ! -x "$BIN" ]; then
-  echo "error: release binary missing at $BIN" >&2
+  echo "error: ${PROFILE} binary missing at $BIN" >&2
   exit 1
 fi
 
@@ -109,4 +135,4 @@ if [ -x "$LSREG" ]; then
   "$LSREG" -f "$DEST" >/dev/null 2>&1 || true
 fi
 
-echo "==> Installed: $DEST (v${VERSION}, build ${BUILD_NUM}, commit ${COMMIT})"
+echo "==> Installed: $DEST (v${VERSION}, build ${BUILD_NUM}, commit ${COMMIT}, profile ${PROFILE})"
