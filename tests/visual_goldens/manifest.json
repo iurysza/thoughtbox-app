@@ -168,8 +168,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 154054,
-      "sha256": "c5b113f6940b7abe412e6240181f103402cc9d74516c7bbc2ce84f32c2fb5d3d"
+      "bytes": 142837,
+      "sha256": "ad17886ee8aa97690e1e26cafd3eb58a99511e9098abc4d553fb9d7d05062aae"
     },
     "19-lab-trim-walk": {
       "file": "19-lab-trim-walk.png",
@@ -177,8 +177,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 224280,
-      "sha256": "bfde16a2bd5de59df212d1b048aeb2b6da22ebc1ce6af83bea814d86e4b4d482"
+      "bytes": 219569,
+      "sha256": "2ea9a4eaf580bcad56e0c6d88fc13deea214c53aefea06186614870ecdfa6aa3"
     },
     "20-settings-general": {
       "file": "20-settings-general.png",

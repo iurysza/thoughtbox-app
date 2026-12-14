@@ -35,6 +35,7 @@ pub(crate) struct WindowInit {
     pub initial_lab: Option<String>,
     pub initial_scan: bool,
     pub initial_scan_progress: Option<f32>,
+    pub initial_lab_elapsed: Option<u64>,
     pub initial_selection_morph: Option<f32>,
     pub initial_walk: bool,
     pub initial_caret: bool,
@@ -58,6 +59,7 @@ pub(crate) fn build_app_window(
         initial_lab,
         initial_scan,
         initial_scan_progress,
+        initial_lab_elapsed,
         initial_selection_morph,
         initial_walk,
         initial_caret,
@@ -927,6 +929,11 @@ pub(crate) fn build_app_window(
             _lab_card_sub: lab_card_sub,
             lab_run: 0,
             lab_cancel: None,
+            lab_reading_started_at: initial_scan.then_some(init_now),
+            lab_reading_model: initial_scan
+                .then(|| crate::window_lab::configured_lab_model(&loaded_prefs))
+                .flatten(),
+            lab_smoke_elapsed_secs: initial_lab_elapsed,
             alt_request_seq: 0,
             alt_cancel: None,
             alt_ai_task: None,

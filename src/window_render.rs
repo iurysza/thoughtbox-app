@@ -53,13 +53,14 @@ fn chrome_click_listener(
 
 impl AppWindow {
     fn next_chrome_wake_at(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        match (
+        [
             self.tooltip.next_wake_at(now),
             self.status_note.next_wake_at(now),
-        ) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+            self.next_lab_reading_wake_at(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(crate) fn schedule_tooltip_wake(&mut self, cx: &mut Context<Self>) {
@@ -84,6 +85,9 @@ impl AppWindow {
                 win.tooltip_wake_at = None;
                 win.tooltip.tick(now);
                 win.status_note.tick(now);
+                if matches!(win.ui.lab, crate::lab::LabPhase::Reading { .. }) {
+                    win.sync_lab_views(cx);
+                }
                 // Re-arm immediately if the OS timer woke slightly early, if an expired
                 // status note just transitioned an active hover into `Pending`, or if a
                 // later chrome/status-note deadline is still pending.

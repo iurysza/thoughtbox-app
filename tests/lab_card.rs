@@ -13,7 +13,9 @@ use gpui::{
 };
 use thoughtbox::app::test_support;
 use thoughtbox::app::{self, Launch};
-use thoughtbox::lab::{CutDecision, LabKind, LabPhase, TrimLevel, walk_hint};
+use thoughtbox::lab::{
+    CardActionKind, CutDecision, LabCardPhase, LabKind, LabPhase, TrimLevel, WalkCommand, walk_hint,
+};
 use thoughtbox::prefs::Prefs;
 use thoughtbox::{UiSnapshot, Workspace};
 
@@ -545,4 +547,241 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         ),
         other => panic!("expected Typos Proposal, got {other:?}"),
     }
+}
+
+fn open_workspace_with_prefs(
+    cx: &mut TestAppContext,
+    markdown: &str,
+    prefs: Prefs,
+) -> (VisualTestContext, gpui::WindowHandle<Workspace>) {
+    cx.update(app::init);
+    let handle = cx
+        .update(|app_cx| {
+            app::open_window(
+                app_cx,
+                Launch {
+                    markdown: markdown.to_string(),
+                    prefs,
+                    size: size(px(1280.0), px(807.0)),
+                },
+            )
+        })
+        .expect("hermetic test workspace window should open");
+    let vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+#[gpui::test]
+fn running_card_shows_analyzing_model_elapsed_timer_and_stops_cleanly(cx: &mut TestAppContext) {
+    let long_doc = "We kept adding clause after clause, piling on extra qualifying words, and stretching every thought, until the reader finally lost the thread before the end of the sentence.";
+    let prefs = Prefs {
+        ai_model: "qwen3.5:27b".into(),
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_workspace_with_prefs(cx, long_doc, prefs);
+
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, LabKind::Long, w, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+
+    // Immediately after start (0s): Analyzing + model, NO elapsed timer yet, NO premature hint, only Stop [Esc].
+    let (card0, has_timer0) = handle
+        .update(&mut vcx, |ws, _, cx| {
+            (ws.lab_card_snapshot(cx), ws.has_lab_reading_timer())
+        })
+        .unwrap();
+    let card0 = card0.expect("running card must open");
+    assert_eq!(card0.phase, LabCardPhase::Reading);
+    assert_eq!(card0.name, "Long sentences");
+    assert_eq!(card0.state_text, "Analyzing with qwen3.5:27b");
+    assert!(!card0.state_text.contains("Reading"));
+    assert_eq!(card0.elapsed_label, None);
+    assert!(card0.hint_text.is_empty());
+    assert_eq!(card0.actions, vec!["Stop"]);
+    assert!(has_timer0, "1s tick timer must be armed while Reading");
+
+    // After 1s: still hides elapsed seconds (< 2s threshold).
+    vcx.cx
+        .background_executor
+        .advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    let card1 = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(card1.elapsed_label, None);
+
+    // After 2s: shows `2s`; after 4s: shows `4s`.
+    vcx.cx
+        .background_executor
+        .advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    let card2 = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(card2.elapsed_label.as_deref(), Some("2s"));
+
+    vcx.cx
+        .background_executor
+        .advance_clock(Duration::from_secs(2));
+    vcx.run_until_parked();
+    let card4 = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(card4.elapsed_label.as_deref(), Some("4s"));
+
+    // Delivering results transitions cleanly to Ready Proposal and stops the 1s timer immediately.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::deliver_offline_lab(ws, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let (ready, has_timer_after) = handle
+        .update(&mut vcx, |ws, _, cx| {
+            (
+                ws.lab_card_snapshot(cx).unwrap(),
+                ws.has_lab_reading_timer(),
+            )
+        })
+        .unwrap();
+    assert_eq!(ready.phase, LabCardPhase::Proposal);
+    assert_eq!(ready.name, "1 long sentence");
+    assert_eq!(ready.elapsed_label, None);
+    assert_eq!(ready.hint_text, "Hover a mark to inspect.");
+    assert_eq!(ready.actions, vec!["Step through", "Done"]);
+    assert!(
+        !has_timer_after,
+        "1s elapsed timer must stop immediately once results arrive"
+    );
+
+    // Trim while Running with no model configured: shows `Analyzing` + `Stop` ONLY (no Ghost all, no Done).
+    let (mut vcx, handle) = open_workspace(cx, long_doc, false);
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, LabKind::Trim(TrimLevel::Tighten), w, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let trim_running = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(trim_running.phase, LabCardPhase::Reading);
+    assert_eq!(trim_running.name, "Tighten 20%");
+    assert_eq!(trim_running.state_text, "Analyzing");
+    assert!(trim_running.hint_text.is_empty());
+    assert_eq!(trim_running.actions, vec!["Stop"]);
+
+    // Clicking Stop (`CardActionKind::Dismiss`) closes Lab and stops the timer cleanly.
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::lab_card_action(ws, CardActionKind::Dismiss, w, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let (after_stop, has_timer_stop) = handle
+        .update(&mut vcx, |ws, _, cx| {
+            (ws.lab_card_snapshot(cx), ws.has_lab_reading_timer())
+        })
+        .unwrap();
+    assert!(after_stop.is_none());
+    assert!(!has_timer_stop);
+    assert!(!snap(&mut vcx, handle).lab.is_open());
+
+    // Pressing Esc while Running also stops and closes cleanly.
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, LabKind::Typos, w, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!snap(&mut vcx, handle).lab.is_open());
+    assert!(
+        !handle
+            .update(&mut vcx, |ws, _, _| ws.has_lab_reading_timer())
+            .unwrap()
+    );
+}
+
+#[gpui::test]
+fn trim_walk_single_toggle_button_flips_revive_and_ghost_without_cancel(cx: &mut TestAppContext) {
+    let text = "This is really basically just a long draft sentence. In order to keep things simple, I kind of cut the extra words out of the paragraph.";
+    let (mut vcx, handle) = open_workspace(cx, text, false);
+    start_offline(&mut vcx, handle, LabKind::Trim(TrimLevel::Half));
+
+    // Trim Proposal: Ghost all, Step through, Done (no Cancel).
+    let prop = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(prop.phase, LabCardPhase::Proposal);
+    assert_eq!(prop.hint_text, "Faded words will be ghosted.");
+    assert_eq!(prop.actions, vec!["Ghost all", "Step through", "Done"]);
+
+    // Enter Trim Walk -> focused item is Proposed (cut) -> single Revive button, zero Cancel.
+    vcx.simulate_keystrokes("cmd-shift-enter");
+    draw_frames(&mut vcx, 3);
+    let walk_cut = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(walk_cut.phase, LabCardPhase::Walking);
+    assert_eq!(walk_cut.actions, vec!["Revive", "Prev", "Next", "Done"]);
+
+    // Click single toggle button -> revives in place and flips button to Ghost.
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::lab_card_action(ws, CardActionKind::Step(WalkCommand::ToggleTrim), w, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    let walk_revived = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(walk_revived.step, walk_cut.step);
+    assert_eq!(walk_revived.hint_text, "Revived \u{b7} kept in piece");
+    assert_eq!(walk_revived.actions, vec!["Ghost", "Prev", "Next", "Done"]);
+
+    // Click single toggle button again -> back to Proposed cut and button flips to Revive.
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::lab_card_action(ws, CardActionKind::Step(WalkCommand::ToggleTrim), w, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    let walk_back = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(walk_back.actions, vec!["Revive", "Prev", "Next", "Done"]);
+
+    // Keyboard `r` still revives & advances, and `g` works even when focused on the card.
+    vcx.simulate_keystrokes("r");
+    draw_frames(&mut vcx, 2);
+    vcx.simulate_keystrokes("p");
+    draw_frames(&mut vcx, 2);
+    let after_r_prev = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(after_r_prev.actions, vec!["Ghost", "Prev", "Next", "Done"]);
+    vcx.simulate_keystrokes("g");
+    draw_frames(&mut vcx, 2);
+    match &snap(&mut vcx, handle).lab {
+        LabPhase::Walking { proposal, .. } | LabPhase::Proposal(proposal) => {
+            assert_eq!(proposal.items[0].decision, CutDecision::Ghost);
+        }
+        other => panic!("expected Trim Walking or Proposal after `g`, got {other:?}"),
+    }
+
+    // Typos Proposal: Apply, Step through, Done + concise preview hint.
+    let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence today.", false);
+    start_offline(&mut vcx, handle, LabKind::Typos);
+    let typo_prop = handle
+        .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
+        .unwrap();
+    assert_eq!(typo_prop.name, "2 typos found");
+    assert_eq!(typo_prop.hint_text, "Hover a mark to preview.");
+    assert_eq!(typo_prop.actions, vec!["Apply", "Step through", "Done"]);
 }

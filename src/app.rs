@@ -101,6 +101,7 @@ fn open_hermetic(
                     initial_lab: None,
                     initial_scan: false,
                     initial_scan_progress: None,
+                    initial_lab_elapsed: None,
                     initial_selection_morph: None,
                     initial_walk: false,
                     initial_caret: true,
@@ -709,6 +710,7 @@ pub(crate) fn open_document_window(
                     initial_lab: None,
                     initial_scan: false,
                     initial_scan_progress: None,
+                    initial_lab_elapsed: None,
                     initial_selection_morph: None,
                     initial_walk: false,
                     initial_caret: true,
@@ -903,8 +905,8 @@ pub fn run_cli() {
             initial_panel.as_deref(),
             Some("settings-window" | "settings")
         );
-    let initial_lab = opts.lab_mode;
-    let initial_scan = opts.lab_scan;
+    let (initial_lab, initial_scan, initial_lab_elapsed) =
+        (opts.lab_mode, opts.lab_scan, opts.lab_elapsed);
     let initial_scan_progress = opts.scan_progress;
     let initial_selection_morph = opts.selection_morph;
     let initial_scan_reveal = opts.scan_reveal;
@@ -980,6 +982,7 @@ pub fn run_cli() {
                             initial_lab,
                             initial_scan,
                             initial_scan_progress,
+                            initial_lab_elapsed,
                             initial_selection_morph,
                             initial_walk,
                             initial_caret,

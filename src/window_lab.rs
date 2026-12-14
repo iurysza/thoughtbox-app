@@ -2,6 +2,7 @@
 //! request in hermetic windows), delivers results and carries out card actions.
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 
@@ -9,14 +10,24 @@ use crate::AppWindow;
 use crate::editor_view::{EditorLabView, LabPaintItem, LabPaintKind};
 use crate::lab::{
     CardActionKind, CutDecision, LabCardModel, LabEffect, LabFamily, LabKind, LabMenu, LabMenuKey,
-    LabPhase, MenuChoice, MenuScope, ScanLookConfig, WalkCommand,
+    LabPhase, LabReadingStatus, MenuChoice, MenuScope, ScanLookConfig, WalkCommand,
 };
-use crate::prefs::Motion;
+use crate::prefs::{Motion, Prefs};
 use crate::state::FocusTarget;
 use crate::studio::Suggestion;
 use crate::ui::lab::{LabCardEvent, LabMenuEvent};
 
 const EMPTY_TEXT: &str = "Add text before running Lens.";
+
+/// Configured model name hint from `Prefs` (never touches Keychain or network).
+pub(crate) fn configured_lab_model(prefs: &Prefs) -> Option<String> {
+    let raw = prefs.ai_model.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("offline-studio") {
+        return None;
+    }
+    let clean = crate::ai_client::strip_models_prefix(raw).trim();
+    (!clean.is_empty()).then(|| clean.to_string())
+}
 
 impl AppWindow {
     /// `Cmd+K`: opens the passive menu, or closes it and restores the editor selection.
@@ -129,10 +140,12 @@ impl AppWindow {
             MenuChoice::Original => {
                 if matches!(self.ui.lab.kind(), Some(LabKind::Trim(_))) {
                     self.cancel_lab_ai();
+                    self.clear_lab_reading_meta();
                     self.lab_run = self.lab_run.wrapping_add(1);
                     self.ui.lab = LabPhase::Closed;
                     self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                     self.app.effects.stop_scan_bed(&self.sound);
+                    self.schedule_tooltip_wake(cx);
                 }
             }
             MenuChoice::Trim(level) => self.start_lab(LabKind::Trim(level), scope, w, cx),
@@ -152,23 +165,29 @@ impl AppWindow {
         let text = self.editor.read(cx).doc().text().to_string();
         self.lab_run = self.lab_run.wrapping_add(1);
         if text.trim().is_empty() {
+            self.clear_lab_reading_meta();
             self.ui.lab = LabPhase::Failed {
                 kind,
                 reason: EMPTY_TEXT.to_string(),
             };
             self.sync_lab_views(cx);
+            self.schedule_tooltip_wake(cx);
             return;
         }
+        let now = cx.background_executor().now();
         let cancel = crate::ai_client::CancelToken::new();
         self.lab_cancel = Some(cancel.clone());
+        self.lab_reading_started_at = Some(now);
+        self.lab_reading_model = configured_lab_model(&self.prefs);
+        self.lab_smoke_elapsed_secs = None;
         self.ui.lab = LabPhase::Reading {
             kind,
             scope: scope.clone(),
         };
-        let now = cx.background_executor().now();
         let look = self.scan_look_config();
         let motion = self.prefs.motion;
         self.sync_lab_views(cx);
+        self.schedule_tooltip_wake(cx);
         self.app.effects.start_scan_bed(&self.prefs, &self.sound);
         self.editor.update(cx, |ed, cx| {
             ed.start_lab_scan(look, motion, now);
@@ -211,28 +230,51 @@ impl AppWindow {
             _ => crate::studio::DEFAULT_TRIM_PERCENT,
         };
         let ask_scope = scope.clone();
-        // Live: resolve and ask the service off the UI thread; unconfigured or on error, Studio heuristics.
-        let asked = bg.spawn(async move {
+        let sweep_timer = bg.timer(wait);
+        let resolved_client = bg.spawn(async move {
             if cancel.is_cancelled() {
-                return Some(Err(crate::lab_ai::LabRunError::Cancelled));
-            }
-            let client = effects.ai_client_for_runtime(&cfg);
-            if !client.is_live() {
                 return None;
             }
-            Some(crate::lab_ai::run_with_cancel(
-                &client,
-                &text,
-                kind.id(),
-                percent,
-                ask_scope,
-                &cancel,
-            ))
+            Some((effects.ai_client_for_runtime(&cfg), cancel))
         });
         cx.spawn_in(w, async move |this, cx| {
+            let live_found = match resolved_client.await {
+                None => Some(Err(crate::lab_ai::LabRunError::Cancelled)),
+                Some((client, cancel)) => {
+                    let active_model = client
+                        .model()
+                        .map(|m| crate::ai_client::strip_models_prefix(m).to_string());
+                    if let Err(err) = this.update(cx, |win, cx| {
+                        if win.lab_run == run && matches!(win.ui.lab, LabPhase::Reading { .. }) {
+                            win.lab_reading_model = active_model;
+                            win.sync_lab_views(cx);
+                            cx.notify();
+                        }
+                    }) {
+                        eprintln!("thoughtbox: lab model update dropped: {err}");
+                    }
+                    if !client.is_live() {
+                        None
+                    } else {
+                        bg.spawn(async move {
+                            if cancel.is_cancelled() {
+                                return Some(Err(crate::lab_ai::LabRunError::Cancelled));
+                            }
+                            Some(crate::lab_ai::run_with_cancel(
+                                &client,
+                                &text,
+                                kind.id(),
+                                percent,
+                                ask_scope,
+                                &cancel,
+                            ))
+                        })
+                        .await
+                    }
+                }
+            };
             // The scan sweep runs at least once, however fast the answer comes.
-            bg.timer(wait).await;
-            let live_found = asked.await;
+            sweep_timer.await;
             if let Err(err) = this.update(cx, |win, cx| {
                 if win.lab_run != run {
                     return;
@@ -243,10 +285,12 @@ impl AppWindow {
                     Some(Ok(found)) => found,
                     Some(Err(crate::lab_ai::LabRunError::Cancelled)) => {
                         if matches!(win.ui.lab, LabPhase::Reading { .. }) {
+                            win.clear_lab_reading_meta();
                             win.ui.lab = LabPhase::Closed;
                             win.editor.update(cx, |ed, _| ed.stop_lab_scan());
                             win.app.effects.stop_scan_bed(&win.sound);
                             win.sync_lab_views(cx);
+                            win.schedule_tooltip_wake(cx);
                             cx.notify();
                         }
                         return;
@@ -288,6 +332,7 @@ impl AppWindow {
             })
             .collect();
         let has_items = !fresh.is_empty();
+        self.clear_lab_reading_meta();
         self.ui.lab.deliver(fresh, text);
         self.app.effects.stop_scan_bed(&self.sound);
         if has_items {
@@ -300,6 +345,7 @@ impl AppWindow {
         };
         let now = cx.background_executor().now();
         self.sync_lab_views(cx);
+        self.schedule_tooltip_wake(cx);
         self.editor.update(cx, |ed, cx| {
             ed.on_lab_results_arrived(has_items, motion, now);
             cx.notify();
@@ -328,6 +374,7 @@ impl AppWindow {
     pub(crate) fn lab_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let was_walking = matches!(self.ui.lab, LabPhase::Walking { .. });
         self.cancel_lab_ai();
+        self.clear_lab_reading_meta();
         self.lab_run = self.lab_run.wrapping_add(1);
         self.lab_hovered_mark = None;
         self.ui.lab.escape();
@@ -346,6 +393,7 @@ impl AppWindow {
             self.app.effects.stop_scan_bed(&self.sound);
         }
         self.sync_lab_views(cx);
+        self.schedule_tooltip_wake(cx);
         self.sync_workspace(cx);
         cx.notify();
     }
@@ -381,11 +429,13 @@ impl AppWindow {
             }
             CardActionKind::Dismiss => {
                 self.cancel_lab_ai();
+                self.clear_lab_reading_meta();
                 self.lab_run = self.lab_run.wrapping_add(1);
                 self.lab_hovered_mark = None;
                 self.ui.lab = LabPhase::Closed;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.app.effects.stop_scan_bed(&self.sound);
+                self.schedule_tooltip_wake(cx);
                 LabEffect::None
             }
             CardActionKind::Summarize => {
@@ -515,6 +565,7 @@ impl AppWindow {
         };
         if reset {
             self.cancel_lab_ai();
+            self.clear_lab_reading_meta();
             self.lab_run = self.lab_run.wrapping_add(1);
             self.lab_hovered_mark = None;
             self.ui.lab = LabPhase::Closed;
@@ -657,15 +708,51 @@ impl AppWindow {
         Some((reason, anchor))
     }
 
+    pub(crate) fn clear_lab_reading_meta(&mut self) {
+        self.lab_reading_started_at = None;
+        self.lab_reading_model = None;
+        self.lab_smoke_elapsed_secs = None;
+    }
+
+    /// Next 1s wakeup deadline for updating elapsed seconds while `LabPhase::Reading` is active.
+    pub(crate) fn next_lab_reading_wake_at(&self, now: Instant) -> Option<Instant> {
+        if self.app.is_smoke || !matches!(self.ui.lab, LabPhase::Reading { .. }) {
+            return None;
+        }
+        let started = self.lab_reading_started_at?;
+        let elapsed_secs = now.saturating_duration_since(started).as_secs();
+        Some(started + Duration::from_secs(elapsed_secs.saturating_add(1)))
+    }
+
+    fn lab_reading_status(&self, now: Instant) -> LabReadingStatus {
+        if !matches!(self.ui.lab, LabPhase::Reading { .. }) {
+            return LabReadingStatus::default();
+        }
+        let elapsed_secs = if let Some(forced) = self.lab_smoke_elapsed_secs {
+            forced
+        } else {
+            self.lab_reading_started_at.map_or(0, |started| {
+                now.saturating_duration_since(started).as_secs()
+            })
+        };
+        LabReadingStatus {
+            model: self.lab_reading_model.clone(),
+            elapsed_secs,
+        }
+    }
+
     /// Pushes the menu and card models into their entities and the paint view into the editor.
     pub(crate) fn sync_lab_views(&mut self, cx: &mut App) {
         let palette = crate::chrome::palette_from_theme(self.prefs.current_theme());
         let menu = self.ui.lab_menu.clone();
         let focused = self.lab_caret_item(cx);
-        let model = LabCardModel::from_phase_with_focus_and_keys(
+        let now = cx.background_executor().now();
+        let reading = self.lab_reading_status(now);
+        let model = LabCardModel::from_phase_with_reading(
             &self.ui.lab,
             focused,
             &self.prefs.keybindings,
+            &reading,
         );
         let prefs = self.prefs.clone();
         let instant = self.app.is_smoke;

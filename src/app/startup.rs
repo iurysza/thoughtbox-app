@@ -113,6 +113,8 @@ pub(super) struct LaunchOptions {
     pub vim: Option<String>,
     pub lab_mode: Option<String>,
     pub lab_scan: bool,
+    pub lab_model: Option<String>,
+    pub lab_elapsed: Option<u64>,
     pub scan_progress: Option<f32>,
     pub scan_reveal: Option<f32>,
     pub scan_style: Option<prefs::ScanStyle>,
@@ -156,6 +158,8 @@ impl Default for LaunchOptions {
             vim: None,
             lab_mode: None,
             lab_scan: false,
+            lab_model: None,
+            lab_elapsed: None,
             scan_progress: None,
             scan_reveal: None,
             scan_style: None,
@@ -271,6 +275,15 @@ pub(super) fn parse_args() -> LaunchOptions {
             "--vim" => opts.vim = Some(next_arg(&mut args, "--vim")),
             "--lab" => opts.lab_mode = Some(next_arg(&mut args, "--lab")),
             "--scan" => opts.lab_scan = true,
+            "--lab-model" => opts.lab_model = Some(next_arg(&mut args, "--lab-model")),
+            "--lab-elapsed" => {
+                let raw = next_arg(&mut args, "--lab-elapsed");
+                let Ok(secs) = raw.parse::<u64>() else {
+                    eprintln!("Invalid --lab-elapsed seconds: {raw:?}");
+                    std::process::exit(2);
+                };
+                opts.lab_elapsed = Some(secs);
+            }
             "--scan-progress" => {
                 opts.scan_progress = Some(parse_f32_arg(&mut args, "--scan-progress"));
             }
@@ -387,6 +400,9 @@ pub(super) fn apply_cli_prefs(
     }
     if opts.vim.is_some() {
         loaded_prefs.vim_mode = true;
+    }
+    if let Some(model) = &opts.lab_model {
+        loaded_prefs.ai_model = model.clone();
     }
     if is_smoke && matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
         // Smoke captures force Sound off unless `--sound` is explicitly requested.

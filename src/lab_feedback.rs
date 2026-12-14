@@ -8,11 +8,10 @@ const fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
-/// Pass-aware card hint for Reading and Proposal phases.
+/// Concise post-completion card hint for Proposal phase (never shown during Reading).
 pub const fn pass_hint(kind: LabKind) -> &'static str {
     match kind {
-        LabKind::Filler => "Softeners and padding you can cut. Click a mark to dismiss.",
-        LabKind::Long => "Hover a mark to see length. Click to dismiss.",
+        LabKind::Filler => "Click a mark to dismiss.",
         _ => family_hint(kind.family()),
     }
 }

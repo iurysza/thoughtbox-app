@@ -169,6 +169,9 @@ pub struct AppWindow {
     pub(crate) _lab_card_sub: Subscription,
     pub(crate) lab_run: u64,
     pub(crate) lab_cancel: Option<crate::ai_client::CancelToken>,
+    pub(crate) lab_reading_started_at: Option<Instant>,
+    pub(crate) lab_reading_model: Option<String>,
+    pub(crate) lab_smoke_elapsed_secs: Option<u64>,
     pub(crate) alt_request_seq: u64,
     pub(crate) alt_cancel: Option<crate::ai_client::CancelToken>,
     pub(crate) alt_ai_task: Option<Task<()>>,
@@ -269,6 +272,18 @@ impl Workspace {
     pub fn show_error_status_note(&mut self, text: &str, cx: &mut gpui::Context<Self>) {
         self.set_error_note(text, cx);
         cx.notify();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn lab_card_snapshot(&self, cx: &gpui::App) -> Option<crate::lab::LabCardSnapshot> {
+        self.lab_card_view.read(cx).snapshot()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn has_lab_reading_timer(&self) -> bool {
+        self.tooltip_wake_at.is_some()
+            && self._tooltip_timer.is_some()
+            && matches!(self.ui.lab, LabPhase::Reading { .. })
     }
 
     #[cfg(feature = "test-support")]

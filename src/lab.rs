@@ -65,6 +65,16 @@ impl TrimLevel {
         }
     }
 
+    /// Concise title for the floating Lens analysis card.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Slight => "Trim 10%",
+            Self::Tighten => "Tighten 20%",
+            Self::Sharper => "Sharper 30%",
+            Self::Half => "Cut in half",
+        }
+    }
+
     pub const fn percent(self) -> u32 {
         match self {
             Self::Slight => 10,
@@ -134,6 +144,41 @@ impl LabKind {
         }
     }
 
+    /// Concise pass title for the floating Lens analysis card.
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Typos => "Fix typos",
+            Self::Weak => "Weak sentences",
+            Self::Long => "Long sentences",
+            Self::Convoluted => "Convoluted sentences",
+            Self::Tone => "Tone mismatches",
+            Self::Filler => "Hedges & filler",
+            Self::Trim(level) => level.short_label(),
+        }
+    }
+
+    /// Ready-state headline with count (e.g. `4 long sentences`, `3 typos found`, `Tighten 20%`).
+    pub fn count_label(self, count: usize) -> String {
+        match self {
+            Self::Typos => format!("{count} typo{} found", plural(count)),
+            Self::Weak => format!("{count} weak sentence{}", plural(count)),
+            Self::Long => format!("{count} long sentence{}", plural(count)),
+            Self::Convoluted => format!("{count} convoluted sentence{}", plural(count)),
+            Self::Tone => format!(
+                "{count} tone mismatch{}",
+                if count == 1 { "" } else { "es" }
+            ),
+            Self::Filler => {
+                if count == 1 {
+                    "1 hedge or filler".into()
+                } else {
+                    format!("{count} hedges & filler")
+                }
+            }
+            Self::Trim(level) => level.short_label().into(),
+        }
+    }
+
     /// Id used by `studio` and by AI prompts.
     pub const fn id(self) -> &'static str {
         match self {
@@ -191,12 +236,12 @@ impl LabKind {
     }
 }
 
-/// Card hint for a family (`HINTS`).
+/// Concise post-completion card hint for a family (`HINTS`).
 pub const fn family_hint(family: LabFamily) -> &'static str {
     match family {
-        LabFamily::Trim => "Faded words will be ghosted. Click a passage to revive it.",
-        LabFamily::Typos => "Hover a mark to see the fix. Click to keep the original.",
-        LabFamily::Marks => "Hover a mark to see why. Click to dismiss.",
+        LabFamily::Trim => "Faded words will be ghosted.",
+        LabFamily::Typos => "Hover a mark to preview.",
+        LabFamily::Marks => "Hover a mark to inspect.",
     }
 }
 
@@ -683,6 +728,8 @@ pub enum LabEffect {
 pub enum WalkCommand {
     Ghost,
     Revive,
+    /// Toggle the focused Trim walk passage between cut (`Proposed`) and `Revived` in place.
+    ToggleTrim,
     Next,
     Prev,
     Cancel,
@@ -872,6 +919,13 @@ impl LabPhase {
         let Some(item) = proposal.items.get_mut(*step) else {
             return LabEffect::None;
         };
+        if cmd == WalkCommand::ToggleTrim {
+            item.decision = match item.decision {
+                CutDecision::Revived => CutDecision::Proposed,
+                CutDecision::Proposed | CutDecision::Ghost => CutDecision::Revived,
+            };
+            return LabEffect::Reveal(item.suggestion.range.clone());
+        }
         match cmd {
             WalkCommand::Ghost => item.decision = CutDecision::Ghost,
             WalkCommand::Revive => item.decision = CutDecision::Revived,

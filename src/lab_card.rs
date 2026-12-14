@@ -4,11 +4,14 @@ use std::ops::Range;
 
 use crate::design::keycap;
 use crate::lab::{
-    LabFamily, LabKind, LabMenu, LabMenuZone, LabPhase, LabScopeChoice, Suggestion, WalkCommand,
-    pass_hint, walk_hint,
+    CutDecision, LabFamily, LabKind, LabMenu, LabMenuZone, LabPhase, LabScopeChoice, Suggestion,
+    WalkCommand, pass_hint, walk_hint,
 };
 use crate::prefs::Keybindings;
 use crate::studio;
+
+/// Minimum elapsed seconds before showing the live timer (`· 2s`) on the running card.
+pub const RUNNING_ELAPSED_THRESHOLD_SECS: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabCardPhase {
@@ -18,12 +21,22 @@ pub enum LabCardPhase {
     Failed,
 }
 
+/// Live status context while `LabPhase::Reading` is running.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabReadingStatus {
+    /// Active model name when known (e.g. `qwen3.5:27b` or `gemini-4-hydrogen`).
+    pub model: Option<String>,
+    /// Whole seconds elapsed since the pass started.
+    pub elapsed_secs: u64,
+}
+
 /// One card button: label plus key badge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardAction {
     pub label: &'static str,
     pub badge: String,
     pub action: CardActionKind,
+    pub primary: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +56,8 @@ pub struct LabCardModel {
     pub kind: LabKind,
     pub name: String,
     pub state_text: String,
+    /// Elapsed timer pill shown in accent color during `Reading` once `>= 2s` (e.g. `"4s"`).
+    pub elapsed_label: Option<String>,
     pub hint_text: String,
     /// True when `hint_text` shows a specific mark's reason or fix preview (rendered brighter).
     pub highlight_hint: bool,
@@ -56,26 +71,46 @@ fn act(label: &'static str, badge: impl Into<String>, action: CardActionKind) ->
         label,
         badge: badge.into(),
         action,
+        primary: false,
+    }
+}
+
+fn primary_act(
+    label: &'static str,
+    badge: impl Into<String>,
+    action: CardActionKind,
+) -> CardAction {
+    CardAction {
+        label,
+        badge: badge.into(),
+        action,
+        primary: true,
     }
 }
 
 const ESC: &str = "Esc";
 
-fn percent_change(before: usize, after: usize) -> i64 {
-    if before == 0 {
-        return 0;
-    }
-    let p = ((after as f64 - before as f64) / before as f64 * 100.0).round() as i64;
-    if p == 0 { 0 } else { p }
+const fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 impl LabCardModel {
     pub fn from_phase(phase: &LabPhase) -> Option<Self> {
-        Self::from_phase_with_focus_and_keys(phase, None, &Keybindings::default())
+        Self::from_phase_with_reading(
+            phase,
+            None,
+            &Keybindings::default(),
+            &LabReadingStatus::default(),
+        )
     }
 
     pub fn from_phase_with_focus(phase: &LabPhase, focused_item: Option<usize>) -> Option<Self> {
-        Self::from_phase_with_focus_and_keys(phase, focused_item, &Keybindings::default())
+        Self::from_phase_with_reading(
+            phase,
+            focused_item,
+            &Keybindings::default(),
+            &LabReadingStatus::default(),
+        )
     }
 
     pub fn from_phase_with_focus_and_keys(
@@ -83,14 +118,24 @@ impl LabCardModel {
         focused_item: Option<usize>,
         bindings: &Keybindings,
     ) -> Option<Self> {
+        Self::from_phase_with_reading(phase, focused_item, bindings, &LabReadingStatus::default())
+    }
+
+    pub fn from_phase_with_reading(
+        phase: &LabPhase,
+        focused_item: Option<usize>,
+        bindings: &Keybindings,
+        reading: &LabReadingStatus,
+    ) -> Option<Self> {
         let apply_badge = keycap::display_primary_chord(bindings, "lab.apply").unwrap_or_default();
         let walk_badge = keycap::display_primary_chord(bindings, "lab.walk").unwrap_or_default();
         let kind = phase.kind()?;
         let family = kind.family();
-        let name = kind.label().to_string();
         let hint = pass_hint(kind).to_string();
         let model = |card_phase,
+                     name: String,
                      state_text: String,
+                     elapsed_label: Option<String>,
                      hint_text: String,
                      highlight_hint: bool,
                      actions,
@@ -98,8 +143,9 @@ impl LabCardModel {
             Some(Self {
                 phase: card_phase,
                 kind,
-                name: name.clone(),
+                name,
                 state_text,
+                elapsed_label,
                 hint_text,
                 highlight_hint,
                 actions,
@@ -110,62 +156,78 @@ impl LabCardModel {
         match phase {
             LabPhase::Closed => None,
             LabPhase::Reading { scope, .. } => {
-                let actions = match family {
-                    LabFamily::Trim => vec![
-                        act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
-                        act("Cancel", ESC, CardActionKind::Dismiss),
-                    ],
-                    _ => vec![act("Done", ESC, CardActionKind::Dismiss)],
+                let state_text = match reading
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                {
+                    Some(m) => format!("Analyzing with {m}"),
+                    None => "Analyzing".to_string(),
                 };
+                let elapsed_label = (reading.elapsed_secs >= RUNNING_ELAPSED_THRESHOLD_SECS)
+                    .then(|| format!("{}s", reading.elapsed_secs));
                 model(
                     LabCardPhase::Reading,
-                    "Reading\u{2026}".into(),
-                    hint,
+                    kind.short_label().to_string(),
+                    state_text,
+                    elapsed_label,
+                    String::new(),
                     false,
-                    actions,
+                    vec![act("Stop", ESC, CardActionKind::Dismiss)],
                     scope.is_some(),
                 )
             }
             LabPhase::Failed { reason, .. } => model(
                 LabCardPhase::Failed,
+                kind.short_label().to_string(),
                 String::new(),
+                None,
                 reason.clone(),
                 false,
                 vec![act("Done", ESC, CardActionKind::Dismiss)],
                 false,
             ),
             LabPhase::Proposal(p) => {
-                let (state, actions) = match family {
+                let (name, state, actions) = match family {
                     LabFamily::Trim => {
                         let (before, after) = p.trim_counts();
-                        let pct = percent_change(before, after)
-                            .to_string()
-                            .replace('-', "\u{2212}");
+                        let cut = before.saturating_sub(after);
+                        let state = if cut > 0 {
+                            format!(
+                                "\u{2212}{cut} word{} \u{b7} {before} \u{2192} {after}",
+                                plural(cut)
+                            )
+                        } else {
+                            format!("0 words cut \u{b7} {before} word{}", plural(before))
+                        };
                         (
-                            format!("{before} \u{2192} {after} words \u{b7} {pct}%"),
+                            kind.short_label().to_string(),
+                            state,
                             vec![
-                                act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
-                                act("Walk through", &walk_badge, CardActionKind::Walk),
-                                act("Cancel", ESC, CardActionKind::Dismiss),
+                                primary_act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
+                                act("Step through", &walk_badge, CardActionKind::Walk),
+                                act("Done", ESC, CardActionKind::Dismiss),
                             ],
                         )
                     }
                     LabFamily::Typos => (
-                        format!("{} found", p.items.len()),
+                        kind.count_label(p.items.len()),
+                        String::new(),
                         vec![
-                            act("Fix all", &apply_badge, CardActionKind::ApplyAll),
-                            act("Walk through", &walk_badge, CardActionKind::Walk),
+                            primary_act("Apply", &apply_badge, CardActionKind::ApplyAll),
+                            act("Step through", &walk_badge, CardActionKind::Walk),
                             act("Done", ESC, CardActionKind::Dismiss),
                         ],
                     ),
-                    LabFamily::Marks => (
-                        format!("{} marked", p.items.len()),
-                        vec![
-                            act("Walk through", &walk_badge, CardActionKind::Walk),
-                            act("Next", "N", CardActionKind::Walk),
-                            act("Done", ESC, CardActionKind::Dismiss),
-                        ],
-                    ),
+                    LabFamily::Marks => {
+                        let mut actions = Vec::with_capacity(2);
+                        if !p.items.is_empty() {
+                            actions.push(act("Step through", &walk_badge, CardActionKind::Walk));
+                        }
+                        actions.push(act("Done", ESC, CardActionKind::Dismiss));
+                        (kind.count_label(p.items.len()), String::new(), actions)
+                    }
                 };
                 let (hint_text, highlight) = match focused_item {
                     Some(idx) => match family {
@@ -182,7 +244,9 @@ impl LabCardModel {
                 };
                 model(
                     LabCardPhase::Proposal,
+                    name,
                     state,
+                    None,
                     hint_text,
                     highlight,
                     actions,
@@ -201,7 +265,7 @@ impl LabCardModel {
                             line,
                             lit,
                             vec![
-                                act("Fix", "F", CardActionKind::Step(WalkCommand::Fix)),
+                                primary_act("Fix", "F", CardActionKind::Step(WalkCommand::Fix)),
                                 act("Keep", "K", CardActionKind::Step(WalkCommand::Keep)),
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
                                 act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
@@ -230,12 +294,24 @@ impl LabCardModel {
                             Some(line) => (line, true),
                             None => (hint, false),
                         };
+                        let is_revived = proposal
+                            .items
+                            .get(*step)
+                            .is_some_and(|item| item.decision == CutDecision::Revived);
+                        let toggle = if is_revived {
+                            primary_act("Ghost", "G", CardActionKind::Step(WalkCommand::ToggleTrim))
+                        } else {
+                            primary_act(
+                                "Revive",
+                                "R",
+                                CardActionKind::Step(WalkCommand::ToggleTrim),
+                            )
+                        };
                         (
                             line,
                             lit,
                             vec![
-                                act("Ghost", "G", CardActionKind::Step(WalkCommand::Ghost)),
-                                act("Revive", "R", CardActionKind::Step(WalkCommand::Revive)),
+                                toggle,
                                 act("Prev", "P", CardActionKind::Step(WalkCommand::Prev)),
                                 act("Next", "N", CardActionKind::Step(WalkCommand::Next)),
                                 act("Done", ESC, CardActionKind::Summarize),
@@ -245,7 +321,9 @@ impl LabCardModel {
                 };
                 model(
                     LabCardPhase::Walking,
+                    kind.short_label().to_string(),
                     format!("{pos} of {total}"),
+                    None,
                     hint_text,
                     highlight,
                     actions,
@@ -255,17 +333,23 @@ impl LabCardModel {
         }
     }
 
-    /// Card width: wide enough for crisp, single-row buttons across all pass types.
+    /// Card width: calm, compact width per phase without cramping single-row controls.
     pub fn width(&self) -> f32 {
         match (self.kind.family(), self.phase) {
-            (LabFamily::Trim, LabCardPhase::Proposal) => {
-                (601.5 + 7.0 * (self.name.chars().count() as f32 - 11.0)).max(560.0)
+            (_, LabCardPhase::Reading) => 480.0,
+            (_, LabCardPhase::Failed) => 480.0,
+            (LabFamily::Marks, LabCardPhase::Proposal) => {
+                if self.highlight_hint {
+                    540.0
+                } else {
+                    560.0
+                }
             }
-            (LabFamily::Trim, LabCardPhase::Walking) => 630.0,
-            (LabFamily::Typos, LabCardPhase::Walking) => 590.0,
-            (LabFamily::Marks, LabCardPhase::Walking) => 560.0,
-            (_, LabCardPhase::Proposal) => 560.0,
-            _ => 0.0,
+            (LabFamily::Typos, LabCardPhase::Proposal) => 512.0,
+            (LabFamily::Trim, LabCardPhase::Proposal) => 532.0,
+            (LabFamily::Trim, LabCardPhase::Walking) => 512.0,
+            (LabFamily::Typos, LabCardPhase::Walking) => 560.0,
+            (LabFamily::Marks, LabCardPhase::Walking) => 520.0,
         }
     }
 }
@@ -305,6 +389,7 @@ pub struct LabCardSnapshot {
     pub kind: String,
     pub name: String,
     pub state_text: String,
+    pub elapsed_label: Option<String>,
     pub hint_text: String,
     pub actions: Vec<String>,
     pub step: Option<(usize, usize)>,
@@ -317,6 +402,7 @@ impl LabCardSnapshot {
             kind: card.kind.id().to_string(),
             name: card.name.clone(),
             state_text: card.state_text.clone(),
+            elapsed_label: card.elapsed_label.clone(),
             hint_text: card.hint_text.clone(),
             actions: card.actions.iter().map(|a| a.label.to_string()).collect(),
             step: card.step,
@@ -390,5 +476,120 @@ mod tests {
             LabCardModel::from_phase_with_focus_and_keys(&phase, None, &custom).unwrap();
         assert_eq!(custom_model.actions[0].badge, "F8");
         assert_eq!(custom_model.actions[1].badge, "");
+    }
+
+    #[test]
+    fn running_card_is_strictly_split_from_ready_state() {
+        let bindings = Keybindings::default();
+        for (kind, expected_title) in [
+            (LabKind::Long, "Long sentences"),
+            (LabKind::Typos, "Fix typos"),
+            (LabKind::Weak, "Weak sentences"),
+            (LabKind::Trim(TrimLevel::Tighten), "Tighten 20%"),
+        ] {
+            let phase = LabPhase::Reading { kind, scope: None };
+
+            // Before 2s: no elapsed timer, no premature hint, only Stop [Esc].
+            let early = LabCardModel::from_phase_with_reading(
+                &phase,
+                None,
+                &bindings,
+                &LabReadingStatus {
+                    model: None,
+                    elapsed_secs: 1,
+                },
+            )
+            .unwrap();
+            assert_eq!(early.phase, LabCardPhase::Reading);
+            assert_eq!(early.name, expected_title);
+            assert_eq!(early.state_text, "Analyzing");
+            assert!(!early.state_text.contains("Reading"));
+            assert_eq!(early.elapsed_label, None);
+            assert!(
+                early.hint_text.is_empty(),
+                "running card must never show premature hint"
+            );
+            let labels: Vec<_> = early.actions.iter().map(|a| a.label).collect();
+            assert_eq!(labels, vec!["Stop"]);
+            assert_eq!(early.actions[0].badge, "Esc");
+            assert_eq!(early.actions[0].action, CardActionKind::Dismiss);
+
+            // At >= 2s with model: shows model name and elapsed seconds.
+            let local = LabCardModel::from_phase_with_reading(
+                &phase,
+                None,
+                &bindings,
+                &LabReadingStatus {
+                    model: Some("qwen3.5:27b".into()),
+                    elapsed_secs: 4,
+                },
+            )
+            .unwrap();
+            assert_eq!(local.state_text, "Analyzing with qwen3.5:27b");
+            assert_eq!(local.elapsed_label.as_deref(), Some("4s"));
+            assert!(local.hint_text.is_empty());
+            assert_eq!(
+                local.actions.iter().map(|a| a.label).collect::<Vec<_>>(),
+                vec!["Stop"]
+            );
+        }
+    }
+
+    #[test]
+    fn trim_walk_uses_single_contextual_toggle_and_omits_cancel() {
+        let mut phase = LabPhase::Proposal(LabProposal::new(
+            LabKind::Trim(TrimLevel::Tighten),
+            None,
+            vec![
+                Suggestion {
+                    range: 0..5,
+                    replacement: String::new(),
+                    reason: String::new(),
+                },
+                Suggestion {
+                    range: 6..11,
+                    replacement: String::new(),
+                    reason: String::new(),
+                },
+            ],
+            "alpha beta gamma".into(),
+        ));
+        phase.walk();
+
+        // Focused item is Proposed (cut/faded) -> single Revive [R] button, no Ghost, no Cancel.
+        let cut_card = LabCardModel::from_phase(&phase).unwrap();
+        let cut_labels: Vec<_> = cut_card.actions.iter().map(|a| a.label).collect();
+        assert_eq!(cut_labels, vec!["Revive", "Prev", "Next", "Done"]);
+        assert_eq!(cut_card.actions[0].badge, "R");
+        assert_eq!(
+            cut_card.actions[0].action,
+            CardActionKind::Step(WalkCommand::ToggleTrim)
+        );
+        assert!(!cut_labels.contains(&"Cancel"));
+
+        // Toggling revives in place -> button flips to Ghost [G].
+        phase.choose(WalkCommand::ToggleTrim);
+        assert_eq!(phase.step(), Some((1, 2)));
+        let revived_card = LabCardModel::from_phase(&phase).unwrap();
+        let revived_labels: Vec<_> = revived_card.actions.iter().map(|a| a.label).collect();
+        assert_eq!(revived_labels, vec!["Ghost", "Prev", "Next", "Done"]);
+        assert_eq!(revived_card.actions[0].badge, "G");
+        assert_eq!(
+            revived_card.actions[0].action,
+            CardActionKind::Step(WalkCommand::ToggleTrim)
+        );
+        assert!(!revived_labels.contains(&"Cancel"));
+
+        // Toggling again returns it to Proposed -> button flips back to Revive [R].
+        phase.choose(WalkCommand::ToggleTrim);
+        let back_card = LabCardModel::from_phase(&phase).unwrap();
+        assert_eq!(
+            back_card
+                .actions
+                .iter()
+                .map(|a| a.label)
+                .collect::<Vec<_>>(),
+            vec!["Revive", "Prev", "Next", "Done"]
+        );
     }
 }

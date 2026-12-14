@@ -130,11 +130,16 @@ fn trim_proposal_card_and_walk() {
     };
     phase.deliver(vec![sug(0..3, ""), sug(6..9, "")], text);
     let card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(card.state_text, "10 → 8 words · −20%");
-    assert_eq!(card.name, "Slight trim");
+    assert_eq!(card.state_text, "\u{2212}2 words \u{b7} 10 \u{2192} 8");
+    assert_eq!(card.name, "Trim 10%");
+    assert_eq!(card.hint_text, "Faded words will be ghosted.");
+    assert_eq!(
+        card.actions.iter().map(|a| a.label).collect::<Vec<_>>(),
+        vec!["Ghost all", "Step through", "Done"]
+    );
     assert!(phase.click(1));
     let card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(card.state_text, "10 → 9 words · −10%");
+    assert_eq!(card.state_text, "\u{2212}1 word \u{b7} 10 \u{2192} 9");
     assert_eq!(phase.walk(), LabEffect::Reveal(0..3));
     assert_eq!(phase.step(), Some((1, 2)));
     phase.choose(WalkCommand::Next);
@@ -171,7 +176,13 @@ fn typos_walk_fix_and_keep() {
         "teh cta sat".into(),
     ));
     let card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(card.state_text, "2 found");
+    assert_eq!(card.name, "2 typos found");
+    assert_eq!(card.state_text, "");
+    assert_eq!(card.hint_text, "Hover a mark to preview.");
+    assert_eq!(
+        card.actions.iter().map(|a| a.label).collect::<Vec<_>>(),
+        vec!["Apply", "Step through", "Done"]
+    );
     phase.walk();
     let fx = phase.decide(WalkCommand::Fix);
     let LabEffect::Apply(list) = fx else { panic!() };
@@ -271,7 +282,8 @@ fn marks_walk_next_prev_dismiss_and_reason() {
     ));
 
     let prop_card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(prop_card.state_text, "3 marked");
+    assert_eq!(prop_card.name, "3 hedges & filler");
+    assert_eq!(prop_card.state_text, "");
     assert_eq!(prop_card.hint_text, pass_hint(LabKind::Filler));
     assert!(!prop_card.highlight_hint);
     assert_eq!(
@@ -280,7 +292,7 @@ fn marks_walk_next_prev_dismiss_and_reason() {
             .iter()
             .map(|a| a.label)
             .collect::<Vec<_>>(),
-        vec!["Walk through", "Next", "Done"]
+        vec!["Step through", "Done"]
     );
 
     assert_eq!(phase.walk(), LabEffect::Reveal(8..14));
@@ -361,14 +373,23 @@ fn trim_and_typos_support_prev_and_walk_last() {
     assert_eq!(typos.decide(WalkCommand::Next), LabEffect::Reveal(4..7));
     assert_eq!(typos.step(), Some((2, 2)));
 
-    // Verify Prev [P] precedes Next [N] on Trim and Typos walk cards as well.
+    // Verify Trim Walk renders single contextual toggle (Revive <-> Ghost) without Cancel,
+    // and Prev [P] precedes Next [N] on Trim and Typos walk cards.
     let trim_labels: Vec<_> = LabCardModel::from_phase(&trim)
         .unwrap()
         .actions
         .iter()
         .map(|a| a.label)
         .collect();
-    assert_eq!(trim_labels, vec!["Ghost", "Revive", "Prev", "Next", "Done"]);
+    assert_eq!(trim_labels, vec!["Revive", "Prev", "Next", "Done"]);
+    trim.choose(WalkCommand::ToggleTrim);
+    let trim_revived_labels: Vec<_> = LabCardModel::from_phase(&trim)
+        .unwrap()
+        .actions
+        .iter()
+        .map(|a| a.label)
+        .collect();
+    assert_eq!(trim_revived_labels, vec!["Ghost", "Prev", "Next", "Done"]);
     let typos_labels: Vec<_> = LabCardModel::from_phase(&typos)
         .unwrap()
         .actions
