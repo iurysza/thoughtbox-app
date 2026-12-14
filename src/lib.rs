@@ -31,6 +31,7 @@ mod share;
 mod sound;
 mod sound_audio;
 mod startup_trace;
+mod status_note;
 mod storage;
 mod studio;
 mod text_field;

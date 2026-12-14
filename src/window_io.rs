@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use gpui::BackgroundExecutor;
 
+use crate::status_note::StatusNoteKind;
 use crate::updates::{self, UpdateState};
 
 /// Asks `feed` for the latest release off the UI thread and words the answer.
@@ -13,7 +14,7 @@ pub(crate) async fn check_updates_message(
     executor: BackgroundExecutor,
     feed: String,
     current: String,
-) -> String {
+) -> (String, StatusNoteKind) {
     let version = current.clone();
     let state = executor
         .spawn(async move { updates::check_updates(&feed, &version) })
@@ -21,15 +22,21 @@ pub(crate) async fn check_updates_message(
     update_message(&state, &current)
 }
 
-/// The status line for a finished update check.
-pub(crate) fn update_message(state: &UpdateState, current: &str) -> String {
+/// The status line and severity for a finished update check.
+pub(crate) fn update_message(state: &UpdateState, current: &str) -> (String, StatusNoteKind) {
     match state {
-        UpdateState::UpToDate => format!("Thoughtbox {current} is up to date."),
-        UpdateState::Available { version, .. } => {
-            format!("Update {version} available on GitHub Releases.")
+        UpdateState::UpToDate => (
+            format!("Thoughtbox {current} is up to date."),
+            StatusNoteKind::Brief,
+        ),
+        UpdateState::Available { version, .. } => (
+            format!("Update {version} available on GitHub Releases."),
+            StatusNoteKind::Brief,
+        ),
+        UpdateState::Failed(err) => (format!("Update check: {err}"), StatusNoteKind::Error),
+        UpdateState::Idle | UpdateState::Checking => {
+            ("Update check complete.".into(), StatusNoteKind::Brief)
         }
-        UpdateState::Failed(err) => format!("Update check: {err}"),
-        UpdateState::Idle | UpdateState::Checking => "Update check complete.".into(),
     }
 }
 
@@ -38,14 +45,14 @@ pub(crate) async fn export_message(
     executor: BackgroundExecutor,
     dest: PathBuf,
     content: String,
-) -> String {
+) -> (String, StatusNoteKind) {
     let result = executor
         // arch:allow-blocking-io: runs on the background executor, never the UI thread.
         .spawn(async move { std::fs::write(dest, content) })
         .await;
     match result {
-        Ok(()) => "Exported".into(),
-        Err(err) => format!("Export failed: {err}"),
+        Ok(()) => ("Exported".into(), StatusNoteKind::Brief),
+        Err(err) => (format!("Export failed: {err}"), StatusNoteKind::Error),
     }
 }
 
@@ -81,7 +88,8 @@ mod tests {
             "0.1.0".into(),
         ));
         cx.run_until_parked();
-        let msg = cx.foreground_executor().block_test(task);
+        let (msg, kind) = cx.foreground_executor().block_test(task);
+        assert_eq!(kind, StatusNoteKind::Error);
         assert!(msg.starts_with("Update check: "), "{msg}");
         assert!(msg.contains("only over https"), "{msg}");
     }
@@ -103,7 +111,10 @@ mod tests {
     fn update_messages_cover_every_outcome() {
         assert_eq!(
             update_message(&UpdateState::UpToDate, "1.2.3"),
-            "Thoughtbox 1.2.3 is up to date."
+            (
+                "Thoughtbox 1.2.3 is up to date.".into(),
+                StatusNoteKind::Brief
+            )
         );
         assert_eq!(
             update_message(
@@ -114,11 +125,14 @@ mod tests {
                 },
                 "1.2.3"
             ),
-            "Update 2.0.0 available on GitHub Releases."
+            (
+                "Update 2.0.0 available on GitHub Releases.".into(),
+                StatusNoteKind::Brief,
+            )
         );
         assert_eq!(
             update_message(&UpdateState::Failed("offline".into()), "1.2.3"),
-            "Update check: offline"
+            ("Update check: offline".into(), StatusNoteKind::Error)
         );
     }
 
@@ -133,7 +147,10 @@ mod tests {
         ));
         assert!(!dest.exists(), "write must not happen on the caller");
         cx.run_until_parked();
-        assert_eq!(cx.foreground_executor().block_test(task), "Exported");
+        assert_eq!(
+            cx.foreground_executor().block_test(task),
+            ("Exported".into(), StatusNoteKind::Brief)
+        );
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "# Hello");
     }
 
@@ -147,7 +164,8 @@ mod tests {
             "x".into(),
         ));
         cx.run_until_parked();
-        let msg = cx.foreground_executor().block_test(task);
+        let (msg, kind) = cx.foreground_executor().block_test(task);
+        assert_eq!(kind, StatusNoteKind::Error);
         assert!(msg.starts_with("Export failed: "), "{msg}");
     }
 }

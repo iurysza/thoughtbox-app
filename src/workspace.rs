@@ -176,9 +176,9 @@ pub struct AppWindow {
     pub(crate) tone: sound::ToneSession<String>,
     pub(crate) tone_vid: Option<String>,
     pub(crate) caret_enabled: bool,
-    pub(crate) message: String,
-    /// The status message on screen and when it appeared; it clears after `MESSAGE_TTL`.
-    pub(crate) message_stamp: Option<(String, Instant)>,
+    /// Active floating status note (`#status-message`) with brief (3 s) vs error (10 s) TTL
+    /// and hover-pause / click-dismiss support.
+    pub(crate) status_note: crate::status_note::StatusNoteState,
     /// Lab walkthrough mark to settle into the viewport's central band, with tries left.
     pub(crate) lab_reveal: Option<(std::ops::Range<usize>, u8)>,
     /// Index of the Lab mark currently under the mouse pointer (`None` when not hovering a mark).
@@ -197,6 +197,31 @@ impl Drop for AppWindow {
 }
 
 impl Workspace {
+    pub(crate) fn set_status_note(
+        &mut self,
+        text: impl Into<String>,
+        kind: crate::status_note::StatusNoteKind,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        self.status_note.show(text, kind, now);
+        self.schedule_tooltip_wake(cx);
+    }
+
+    pub(crate) fn set_brief_note(&mut self, text: impl Into<String>, cx: &mut gpui::Context<Self>) {
+        self.set_status_note(text, crate::status_note::StatusNoteKind::Brief, cx);
+    }
+
+    pub(crate) fn set_error_note(&mut self, text: impl Into<String>, cx: &mut gpui::Context<Self>) {
+        self.set_status_note(text, crate::status_note::StatusNoteKind::Error, cx);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn show_error_status_note(&mut self, text: &str, cx: &mut gpui::Context<Self>) {
+        self.set_error_note(text, cx);
+        cx.notify();
+    }
+
     #[cfg(feature = "test-support")]
     pub fn select_range(&mut self, range: std::ops::Range<usize>, cx: &mut gpui::App) {
         self.editor.update(cx, |ed, cx| {
@@ -425,7 +450,7 @@ impl Workspace {
             right_drawer: self.ui.right_drawer,
             lab: self.ui.lab.clone(),
             lab_menu: self.ui.lab_menu.clone(),
-            status_message: (!self.message.is_empty()).then(|| self.message.clone()),
+            status_message: self.status_note.text().map(str::to_string),
             lab_card_top: self.lab_card_view.read(cx).painted_top().map(f32::from),
             lab_card_hint: self.lab_card_view.read(cx).hint_text(),
             lab_tooltip: self.active_lab_tip(cx).map(|(text, _)| text),

@@ -27,12 +27,12 @@ impl AppWindow {
                 self.apply_effects(fx, w, cx);
             }
             PanelAction::CheckUpdatesNow => {
-                self.message = "Checking GitHub releases…".into();
+                self.set_brief_note("Checking GitHub releases…", cx);
                 let current = env!("CARGO_PKG_VERSION").to_string();
                 let allow_live = self.app.effects.allow_update_check();
                 let executor = cx.background_executor().clone();
                 cx.spawn_in(w, async move |this, cx| {
-                    let msg = if allow_live {
+                    let (msg, kind) = if allow_live {
                         window_io::check_updates_message(
                             executor,
                             updates::DEFAULT_FEED.into(),
@@ -40,10 +40,13 @@ impl AppWindow {
                         )
                         .await
                     } else {
-                        format!("Thoughtbox {current} (offline)")
+                        (
+                            format!("Thoughtbox {current} (offline)"),
+                            crate::status_note::StatusNoteKind::Brief,
+                        )
                     };
                     if let Err(err) = this.update(cx, |win, cx| {
-                        win.message = msg;
+                        win.set_status_note(msg, kind, cx);
                         cx.notify();
                     }) {
                         eprintln!("thoughtbox: update check window closed: {err}");
@@ -124,21 +127,27 @@ impl AppWindow {
                                 self.app
                                     .effects
                                     .open_url(&share::obsidian_path_uri(&path), cx);
-                                self.message = format!("Exported {}", path.display());
+                                self.set_brief_note(format!("Exported {}", path.display()), cx);
                             }
                             Err(err) => {
-                                self.message = format!("Could not export to Obsidian: {err}")
+                                self.set_error_note(
+                                    format!("Could not export to Obsidian: {err}"),
+                                    cx,
+                                );
                             }
                         }
                     } else {
                         self.write_clipboard(note, None, cx);
-                        self.message = "Copied Obsidian note with frontmatter".into();
+                        self.set_brief_note("Copied Obsidian note with frontmatter", cx);
                     }
                 } else if let Some(platform) = share::SharePlatform::parse(&target) {
                     match share::post_action(platform, &plain) {
                         share::ShareAction::Open { url } => {
                             self.app.effects.open_url(&url, cx);
-                            self.message = format!("Opened {} composer", platform.label());
+                            self.set_brief_note(
+                                format!("Opened {} composer", platform.label()),
+                                cx,
+                            );
                         }
                         share::ShareAction::CopyThenOpen { text, url, notice } => {
                             self.write_clipboard(text, None, cx);
@@ -147,27 +156,25 @@ impl AppWindow {
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
                                 notice,
-                                std::time::Duration::from_secs(4),
+                                crate::status_note::ERROR_NOTE_TTL,
                                 now,
                             );
-                            self.schedule_tooltip_wake(cx);
-                            self.message = notice.to_string();
+                            self.set_error_note(notice, cx);
                         }
                         share::ShareAction::TooLong { notice } => {
                             let now = cx.background_executor().now();
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
                                 &notice,
-                                std::time::Duration::from_secs(4),
+                                crate::status_note::ERROR_NOTE_TTL,
                                 now,
                             );
-                            self.schedule_tooltip_wake(cx);
-                            self.message = notice;
+                            self.set_error_note(notice, cx);
                         }
                     }
                 } else {
                     self.write_clipboard(plain, None, cx);
-                    self.message = format!("Copied formatted piece for {target}");
+                    self.set_brief_note(format!("Copied formatted piece for {target}"), cx);
                 }
             }
             PanelAction::ExportCopy => {
@@ -748,7 +755,7 @@ impl AppWindow {
             }
             "settings" => {
                 if let Err(err) = crate::ui::settings::open(self.app.clone(), cx) {
-                    self.message = format!("Could not open Settings: {err}");
+                    self.set_error_note(format!("Could not open Settings: {err}"), cx);
                 }
             }
             "view.fontLarger" => {
@@ -875,11 +882,11 @@ impl AppWindow {
         };
         self.review_panel
             .update(cx, |p, cx| p.set_skill_copy_result(ok, cx));
-        self.message = if ok {
-            "Review skill copied.".to_string()
+        if ok {
+            self.set_brief_note("Review skill copied.", cx);
         } else {
-            "Could not copy review skill.".to_string()
-        };
+            self.set_error_note("Could not copy review skill.", cx);
+        }
     }
 
     fn write_clipboard(&self, text: String, html: Option<String>, cx: &mut App) {
@@ -957,9 +964,9 @@ impl AppWindow {
             let Some(dest) = path.await.ok().and_then(Result::ok).flatten() else {
                 return;
             };
-            let msg = window_io::export_message(executor, dest, content).await;
+            let (msg, kind) = window_io::export_message(executor, dest, content).await;
             if let Err(err) = this.update(cx, |win, cx| {
-                win.message = msg;
+                win.set_status_note(msg, kind, cx);
                 cx.notify();
             }) {
                 eprintln!("thoughtbox: export window closed: {err}");

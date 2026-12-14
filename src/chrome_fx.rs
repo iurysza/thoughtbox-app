@@ -264,6 +264,24 @@ impl TooltipState {
         };
     }
 
+    /// Dismisses only an active status note while resuming any steady hover cleanly.
+    pub fn dismiss_note(&mut self, now: Instant) -> bool {
+        self.prune_expired(now);
+        if self.note.take().is_none() {
+            return false;
+        }
+        if self.hovered.is_none() || self.hovered == Some(ChromeControl::WordCount) {
+            self.phase = TooltipPhase::Hidden {
+                last_hidden_at: None,
+            };
+        } else {
+            self.phase = TooltipPhase::Pending {
+                show_at: now + CHROME_TOOLTIP_DELAY,
+            };
+        }
+        true
+    }
+
     /// Clears any active hover state (e.g. when Read Mode unmounts chrome controls).
     pub fn clear_hover(&mut self, now: Instant) {
         self.prune_expired(now);

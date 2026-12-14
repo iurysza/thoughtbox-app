@@ -470,7 +470,7 @@ pub mod test_support {
 
     /// Shows a status message as any command would.
     pub fn set_status_message(ws: &mut Workspace, text: &str, cx: &mut gpui::Context<Workspace>) {
-        ws.message = text.to_string();
+        ws.set_brief_note(text, cx);
         cx.notify();
     }
 

@@ -49,10 +49,21 @@ fn chrome_click_listener(
 }
 
 impl AppWindow {
+    fn next_chrome_wake_at(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        match (
+            self.tooltip.next_wake_at(now),
+            self.status_note.next_wake_at(now),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     pub(crate) fn schedule_tooltip_wake(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.tooltip.tick(now);
-        let Some(wake_at) = self.tooltip.next_wake_at(now) else {
+        self.status_note.tick(now);
+        let Some(wake_at) = self.next_chrome_wake_at(now) else {
             self._tooltip_timer = None;
             self.tooltip_wake_at = None;
             return;
@@ -69,8 +80,10 @@ impl AppWindow {
                 win._tooltip_timer = None;
                 win.tooltip_wake_at = None;
                 win.tooltip.tick(now);
-                // Re-arm immediately if the OS timer woke slightly early or if an expired
-                // status note just transitioned an active hover into `Pending`.
+                win.status_note.tick(now);
+                // Re-arm immediately if the OS timer woke slightly early, if an expired
+                // status note just transitioned an active hover into `Pending`, or if a
+                // later chrome/status-note deadline is still pending.
                 win.schedule_tooltip_wake(cx);
                 cx.notify();
             }) {
@@ -84,7 +97,8 @@ impl Render for AppWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
         self.tooltip.tick(now);
-        if self.tooltip.next_wake_at(now) != self.tooltip_wake_at
+        self.status_note.tick(now);
+        if self.next_chrome_wake_at(now) != self.tooltip_wake_at
             || (self.tooltip_wake_at.is_some() && self._tooltip_timer.is_none())
         {
             self.schedule_tooltip_wake(cx);
@@ -212,7 +226,6 @@ impl Render for AppWindow {
             }
         });
         self.settle_lab_reveal(w, cx);
-        self.expire_message(now, cx);
 
         let review_open_count = reviews
             .iter()
@@ -319,7 +332,7 @@ impl Render for AppWindow {
             }))
             // Native macOS menu bar action dispatch.
             .on_action(cx.listener(|this, _: &menubar::AboutApp, _, cx| {
-                this.message = format!("Thoughtbox {}", env!("CARGO_PKG_VERSION"));
+                this.set_brief_note(format!("Thoughtbox {}", env!("CARGO_PKG_VERSION")), cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::CheckForUpdates, w, cx| {
@@ -802,8 +815,50 @@ impl Render for AppWindow {
         }
 
         // Status line: top centre under the title bar, clear of every bottom control, the
-        // Lab card and its hints. It clears itself after `MESSAGE_TTL`.
-        if !self.message.is_empty() {
+        // Lab card and its hints. Brief confirmations auto-clear quickly (3 s); error and
+        // fallback notes stay for 10 s, pause while hovered, and dismiss on click.
+        if let Some(note_text) = self.status_note.text() {
+            let is_error = self.status_note.is_error();
+            let pill = div()
+                .id("status-message-pill")
+                .debug_selector(|| "status-message-pill".into())
+                .max_w(px(560.0))
+                .px(px(10.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .bg(palette.popover_hsla())
+                .border_1()
+                .border_color(palette.popover_edge_hsla())
+                .font_family(chrome::MONO_FONT)
+                .text_size(px(11.0))
+                .text_color(palette.accent_hsla())
+                .truncate()
+                .when(is_error, |d| {
+                    d.cursor_pointer()
+                        .on_hover(cx.listener(|this, &hovered: &bool, _, cx| {
+                            let now = cx.background_executor().now();
+                            if this.status_note.set_hovered(hovered, now) {
+                                this.schedule_tooltip_wake(cx);
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, w, cx| {
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                let now = cx.background_executor().now();
+                                let dismissed_status = this.status_note.dismiss();
+                                let dismissed_tip = this.tooltip.dismiss_note(now);
+                                if dismissed_status || dismissed_tip {
+                                    this.schedule_tooltip_wake(cx);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                })
+                .when(!is_error, |d| d.cursor_default())
+                .child(note_text.to_string());
             root = root.child(
                 div()
                     .id("status-message")
@@ -814,22 +869,7 @@ impl Render for AppWindow {
                     .right_0()
                     .flex()
                     .justify_center()
-                    .child(
-                        div()
-                            .max_w(px(560.0))
-                            .px(px(10.0))
-                            .py(px(3.0))
-                            .rounded(px(6.0))
-                            .bg(palette.popover_hsla())
-                            .border_1()
-                            .border_color(palette.popover_edge_hsla())
-                            .font_family(chrome::MONO_FONT)
-                            .text_size(px(11.0))
-                            .text_color(palette.accent_hsla())
-                            .truncate()
-                            .cursor_default()
-                            .child(self.message.clone()),
-                    ),
+                    .child(pill),
             );
         }
 
@@ -848,9 +888,6 @@ impl Render for AppWindow {
     }
 }
 
-/// How long a status message stays on screen.
-pub(crate) const MESSAGE_TTL: std::time::Duration = std::time::Duration::from_secs(3);
-
 /// Space the Lab card is assumed to take at the window bottom before it has painted.
 const LAB_CARD_FALLBACK_CLEARANCE: f32 = 190.0;
 /// Gap kept between the active mark and the top of the Lab card.
@@ -867,38 +904,6 @@ impl AppWindow {
             return None;
         }
         ed.hovered_link().cloned()
-    }
-
-    /// Stamps a new status message and clears it once `MESSAGE_TTL` has passed.
-    fn expire_message(&mut self, now: std::time::Instant, cx: &mut Context<Self>) {
-        if self.message.is_empty() {
-            self.message_stamp = None;
-            return;
-        }
-        match &self.message_stamp {
-            Some((text, at)) if *text == self.message => {
-                if now.saturating_duration_since(*at) >= MESSAGE_TTL {
-                    self.message.clear();
-                    self.message_stamp = None;
-                }
-            }
-            _ => {
-                self.message_stamp = Some((self.message.clone(), now));
-                let stamped = self.message.clone();
-                let bg = cx.background_executor().clone();
-                cx.spawn(async move |this, cx| {
-                    bg.timer(MESSAGE_TTL).await;
-                    let woke = this.update(cx, |win, cx| {
-                        if win.message == stamped {
-                            cx.notify();
-                        }
-                    });
-                    // A closed window has no message left to clear.
-                    drop(woke);
-                })
-                .detach();
-            }
-        }
     }
 
     /// Walkthrough: scrolls the active mark into the calm band above the Lab card, over a

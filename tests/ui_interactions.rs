@@ -2485,6 +2485,173 @@ fn status_message_auto_clears_and_avoids_bottom_chrome(cx: &mut TestAppContext) 
     assert_eq!(snap(&mut vcx, handle).status_message, None);
 }
 
+/// Error and fallback status notes (e.g. Lens offline fallback, Share over-limit refusal) stay
+/// visible for 10 s, pause their countdown while hovered, dismiss immediately on click, and
+/// coexist cleanly with chrome icon hover tooltips.
+#[gpui::test]
+fn error_status_note_stays_ten_seconds_pauses_on_hover_and_dismisses_on_click(
+    cx: &mut TestAppContext,
+) {
+    let long_doc = "word ".repeat(80);
+    let mut prefs = Prefs::default();
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_doc, prefs);
+
+    let err_msg = "Lens used the offline model. The request was refused (404).";
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            ws.show_error_status_note(err_msg, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+
+    // Error pill paints with PointingHand cursor and stays active past the 3 s brief TTL (5 s & 9 s).
+    let pill_bounds = vcx
+        .debug_bounds("status-message-pill")
+        .expect("error status pill must paint");
+    handle
+        .update(&mut vcx, |_ws, w, _| {
+            assert_eq!(
+                w.cursor_style_at(pill_bounds.center()),
+                Some(gpui::CursorStyle::PointingHand),
+                "dismissible error toast must advertise pointer cursor"
+            );
+        })
+        .unwrap();
+
+    advance_ms(&mut vcx, 5_000);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some(err_msg),
+        "error note must still be visible at 5 s"
+    );
+    advance_ms(&mut vcx, 4_000);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some(err_msg),
+        "error note must still be visible at 9 s"
+    );
+    advance_ms(&mut vcx, 1_200);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message,
+        None,
+        "error note must auto-clear after 10 s"
+    );
+
+    // Hovering over an error note pauses its countdown indefinitely; leaving resumes the remainder.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            ws.show_error_status_note(err_msg, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    let pill_bounds = vcx
+        .debug_bounds("status-message-pill")
+        .expect("error status pill must paint");
+
+    advance_ms(&mut vcx, 2_000);
+    vcx.simulate_mouse_move(pill_bounds.center(), None, Modifiers::none());
+    draw_frames(&mut vcx, 2);
+
+    // Advance 15 s while hovered (17 s total, well past 10 s) -> still visible!
+    advance_ms(&mut vcx, 15_000);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some(err_msg),
+        "hovering error note must pause its auto-dismiss timer"
+    );
+
+    // Move off the pill -> remaining 8 s countdown resumes cleanly.
+    vcx.simulate_mouse_move(point(px(24.0), px(400.0)), None, Modifiers::none());
+    draw_frames(&mut vcx, 2);
+    advance_ms(&mut vcx, 7_000);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some(err_msg),
+        "error note must stay visible until remaining 8 s after hover leave elapses"
+    );
+    advance_ms(&mut vcx, 1_200);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message,
+        None,
+        "error note must auto-clear once resumed remainder elapses"
+    );
+
+    // Clicking an error note dismisses it immediately.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            ws.show_error_status_note(err_msg, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    let pill_bounds = vcx
+        .debug_bounds("status-message-pill")
+        .expect("error status pill must paint");
+    click_at(&mut vcx, pill_bounds.center(), 1, Modifiers::none());
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).status_message,
+        None,
+        "clicking error note must dismiss it immediately"
+    );
+
+    // Error status note + icon hover tooltip coexist cleanly via schedule_tooltip_wake.
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            ws.show_error_status_note(err_msg, cx);
+        })
+        .unwrap();
+    draw_frames(&mut vcx, 2);
+    let lab_center = point(px(1280.0 * 0.5), px(807.0 - 13.0 - 13.0));
+    vcx.simulate_mouse_move(lab_center, None, Modifiers::none());
+    draw_frames(&mut vcx, 1);
+    advance_ms(&mut vcx, 650);
+    let mid = snap(&mut vcx, handle);
+    assert_eq!(mid.status_message.as_deref(), Some(err_msg));
+    assert_eq!(
+        mid.chrome.tooltip_text.as_deref(),
+        Some("Cmd+K"),
+        "chrome icon hover tooltip must still wake at 600 ms while a 10 s error note is active"
+    );
+    advance_ms(&mut vcx, 9_500);
+    let after = snap(&mut vcx, handle);
+    assert_eq!(
+        after.status_message, None,
+        "error note must still expire at 10 s after earlier hover tooltip wake"
+    );
+    assert_eq!(
+        after.chrome.tooltip_text.as_deref(),
+        Some("Cmd+K"),
+        "hover tooltip must remain intact after error note expires"
+    );
+
+    // Real Share TooLong refusal stays visible at 9 s on both status pill and chrome note, then clears at 10 s.
+    vcx.simulate_mouse_move(point(px(24.0), px(400.0)), None, Modifiers::none());
+    vcx.simulate_keystrokes("ctrl-shift-p");
+    vcx.run_until_parked();
+    draw_frames(&mut vcx, 2);
+    let too_long = snap(&mut vcx, handle);
+    assert!(
+        too_long
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("Too long for X (")),
+        "expected Too long for X status message, got {:?}",
+        too_long.status_message
+    );
+    assert_eq!(too_long.chrome.tooltip_text, too_long.status_message);
+
+    advance_ms(&mut vcx, 9_000);
+    let at_9s = snap(&mut vcx, handle);
+    assert_eq!(at_9s.status_message, too_long.status_message);
+    assert_eq!(at_9s.chrome.tooltip_text, too_long.chrome.tooltip_text);
+
+    advance_ms(&mut vcx, 1_200);
+    let at_10s = snap(&mut vcx, handle);
+    assert_eq!(at_10s.status_message, None);
+    assert_eq!(at_10s.chrome.tooltip_text, None);
+}
+
 // ============================================================================
 // Caret auto-scroll with scroll margin (keyboard + Vim)
 // ============================================================================

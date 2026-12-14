@@ -965,8 +965,7 @@ pub(crate) fn build_app_window(
             tone: sound::ToneSession::new(),
             tone_vid: None,
             caret_enabled: initial_caret,
-            message: String::new(),
-            message_stamp: None,
+            status_note: crate::status_note::StatusNoteState::default(),
             lab_reveal: None,
             lab_hovered_mark: None,
         };

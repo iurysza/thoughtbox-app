@@ -232,7 +232,7 @@ impl AppWindow {
                     Some(Ok(found)) => found,
                     Some(Err(reason)) => {
                         eprintln!("thoughtbox: live Lab pass failed, using offline: {reason}");
-                        win.message = format!("Lens used the offline model. {reason}");
+                        win.set_error_note(format!("Lens used the offline model. {reason}"), cx);
                         crate::lab::offline_suggestions(&text, kind, scope)
                     }
                     None => crate::lab::offline_suggestions(&text, kind, scope),
@@ -473,13 +473,13 @@ impl AppWindow {
                 });
                 self.app.effects.play_ghost(&self.prefs, &self.sound);
                 self.after_edit(cx);
-                self.message = format!("Ghosted {count} passages");
+                self.set_brief_note(format!("Ghosted {count} passages"), cx);
             }
             LabEffect::Apply(list) => {
                 let count = list.len();
                 self.replace_text(&list, cx);
                 self.after_edit(cx);
-                self.message = format!("Fixed {count}");
+                self.set_brief_note(format!("Fixed {count}"), cx);
             }
         }
     }

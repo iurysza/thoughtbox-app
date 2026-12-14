@@ -681,7 +681,7 @@ impl AppWindow {
                 }
                 Ok(false) => {}
                 Err(err) => {
-                    win.message = format!("Draft failed: {err}");
+                    win.set_error_note(format!("Draft failed: {err}"), cx);
                     cx.notify();
                 }
             }) {
@@ -703,7 +703,12 @@ impl AppWindow {
         };
         let encoded = self.editor.read(cx).doc().encode();
         if let Err(err) = storage.draft(&encoded) {
-            self.message = format!("Draft failed: {err}");
+            let now = cx.background_executor().now();
+            self.status_note.show(
+                format!("Draft failed: {err}"),
+                crate::status_note::StatusNoteKind::Error,
+                now,
+            );
         }
     }
 
@@ -731,10 +736,10 @@ impl AppWindow {
         self.draft_pending = false;
         let encoded = self.editor.read(cx).doc().encode();
         if let Some(storage) = &mut self.storage {
-            self.message = match storage.save(&encoded) {
-                Ok(()) => "Saved".into(),
-                Err(err) => err.to_string(),
-            };
+            match storage.save(&encoded) {
+                Ok(()) => self.set_brief_note("Saved", cx),
+                Err(err) => self.set_error_note(err.to_string(), cx),
+            }
         }
     }
 
@@ -769,17 +774,17 @@ impl AppWindow {
                 win.draft_pending = false;
                 let encoded = win.editor.read(cx).doc().encode();
                 if let Some(storage) = &mut win.storage {
-                    win.message = match storage.save_as(dest.clone(), &encoded) {
+                    match storage.save_as(dest.clone(), &encoded) {
                         Ok(()) => {
                             if let Ok(mut ws) = win.app.workspace.lock()
                                 && let Some(w_state) = ws.window_mut(&win.window_id)
                             {
                                 w_state.path = Some(dest);
                             }
-                            "Saved".into()
+                            win.set_brief_note("Saved", cx);
                         }
-                        Err(err) => err.to_string(),
-                    };
+                        Err(err) => win.set_error_note(err.to_string(), cx),
+                    }
                 }
                 cx.notify();
             }) {
@@ -953,7 +958,7 @@ impl AppWindow {
                         if let Some(alt) = win.ui.active_alternatives_mut() {
                             alt.finish_asking(Some(reason.clone()));
                         }
-                        win.message = reason;
+                        win.set_error_note(reason, cx);
                         win.sync_sidebar_props(cx);
                         win.alternatives_panel
                             .update(cx, |p, cx| p.focus_field(w, cx));

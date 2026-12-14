@@ -186,6 +186,48 @@ mod tests {
     }
 
     #[test]
+    fn ten_second_error_note_wakes_at_deadline_and_dismiss_note_resumes_hover() {
+        let bindings = Keybindings::default();
+        let t0 = Instant::now();
+        let mut tip = TooltipState::new(t0);
+
+        let err_ttl = crate::status_note::ERROR_NOTE_TTL;
+        assert_eq!(err_ttl, Duration::from_secs(10));
+        tip.say(ChromeControl::Share, "Too long for X", err_ttl, t0);
+        assert_eq!(tip.next_wake_at(t0), Some(t0 + err_ttl));
+
+        // Still active at 5 s and 9 s.
+        for secs in [5, 9] {
+            let t = t0 + Duration::from_secs(secs);
+            assert!(!tip.tick(t));
+            let visible = tip
+                .visible_tooltip(false, false, &bindings, t)
+                .expect("error note must remain visible before 10 s");
+            assert!(visible.is_note);
+            assert_eq!(visible.text, "Too long for X");
+            assert_eq!(tip.next_wake_at(t), Some(t0 + err_ttl));
+        }
+
+        // Hover Lab while note is active, then dismiss_note early -> hover resumes after delay.
+        let t_hover = t0 + Duration::from_secs(2);
+        assert!(tip.attend_enter(ChromeControl::Lab, &bindings, t_hover));
+        let t_dismiss = t0 + Duration::from_secs(3);
+        assert!(tip.dismiss_note(t_dismiss));
+        assert!(!tip.dismiss_note(t_dismiss));
+        assert_eq!(
+            tip.next_wake_at(t_dismiss),
+            Some(t_dismiss + CHROME_TOOLTIP_DELAY)
+        );
+        let t_lab = t_dismiss + CHROME_TOOLTIP_DELAY;
+        assert!(tip.tick(t_lab));
+        let shown = tip
+            .visible_tooltip(false, false, &bindings, t_lab)
+            .expect("Lab tooltip must resume after early note dismissal");
+        assert_eq!(shown.control, ChromeControl::Lab);
+        assert!(!shown.is_note);
+    }
+
+    #[test]
     fn dismiss_for_click_hides_tooltip_without_desyncing_hover_and_reenter_works() {
         let bindings = Keybindings::default();
         let t0 = Instant::now();
