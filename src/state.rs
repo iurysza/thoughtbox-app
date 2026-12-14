@@ -26,7 +26,7 @@ pub const AGENT_SKILL_PROMPT: &str = concat!(
     "Install the Thoughtbox CLI skill so you can read and review my open Thoughtbox drafts:\n\n",
     "1. Install the `thoughtbox` skill globally:\n",
     "   `npx skills add https://github.com/iurysza/thoughtbox-app --skill thoughtbox -g -y`\n",
-    "2. Make sure `thoughtbox` is runnable: if it is not on PATH, symlink `/Applications/Thoughtbox.app/Contents/SharedSupport/bin/thoughtbox` to `~/.local/bin/thoughtbox` (or invoke the bundle path directly).\n",
+    "2. Make sure `thoughtbox` is runnable: if it is not on PATH, symlink `~/Applications/Thoughtbox.app/Contents/SharedSupport/bin/thoughtbox` (or `/Applications/Thoughtbox.app/Contents/SharedSupport/bin/thoughtbox`) to `~/.local/bin/thoughtbox` (or invoke the bundle path directly).\n",
     "3. Verify the connection by running `thoughtbox windows --json` and confirm you are ready to review my open document."
 );
 
