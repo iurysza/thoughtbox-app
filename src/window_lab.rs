@@ -199,16 +199,17 @@ impl AppWindow {
             ))
         };
         let bg = cx.background_executor().clone();
-        let client = self.ai_client();
-        let live = client.is_live();
+        let cfg = self.ai_config();
+        let effects = self.app.effects.clone();
         let percent = match kind {
             LabKind::Trim(level) => level.percent(),
             _ => crate::studio::DEFAULT_TRIM_PERCENT,
         };
         let ask_scope = scope.clone();
-        // Live: ask the service off the UI thread; offline or on error, the offline model.
+        // Live: resolve and ask the service off the UI thread; unconfigured or on error, Studio heuristics.
         let asked = bg.spawn(async move {
-            if !live {
+            let client = effects.ai_client_for_runtime(&cfg);
+            if !client.is_live() {
                 return None;
             }
             Some(crate::lab_ai::run(

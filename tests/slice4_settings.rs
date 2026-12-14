@@ -893,3 +893,204 @@ fn predictive_text_toggle_in_general_persists_and_syncs_across_windows(cx: &mut 
         );
     }
 }
+
+#[gpui::test]
+fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes(settings, "down down");
+    assert_eq!(snapshot(cx, settings).section, "AI");
+    let mut ui = VisualTestContext::from_window(settings, cx);
+
+    // Fresh default is Cloud + Google Gemini with Address/Format collapsed behind disclosure.
+    assert!(ui.debug_bounds("ai-mode-0").is_some());
+    assert!(ui.debug_bounds("ai-mode-1").is_some());
+    assert!(ui.debug_bounds("ai-provider").is_some());
+    assert!(ui.debug_bounds("ai-customize-endpoint").is_some());
+    assert!(
+        ui.debug_bounds("ai-format").is_none(),
+        "endpoint & format stay collapsed by default for preset providers"
+    );
+
+    // Expanding Customize endpoint reveals Format & Address; clicking again collapses them.
+    click_control(&mut ui, "ai-customize-endpoint");
+    assert!(ui.debug_bounds("ai-format").is_some());
+    click_control(&mut ui, "ai-customize-endpoint");
+    assert!(ui.debug_bounds("ai-format").is_none());
+
+    // Switch through Cloud presets: OpenAI, Anthropic, LunaRoute, Custom, back to Gemini.
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-1");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "openai");
+    assert_eq!(p.ai_model, "gpt-4o-mini");
+
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-2");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "anthropic");
+    assert_eq!(p.ai_model, "claude-sonnet-4-5");
+
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-3");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "gateway");
+    assert_eq!(p.ai_model, "glm-5.3");
+
+    // Custom reveals Address & Format directly with no disclosure row.
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-4");
+    assert!(ui.debug_bounds("ai-customize-endpoint").is_none());
+    assert!(ui.debug_bounds("ai-format").is_some());
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "custom");
+
+    // Back to Google Gemini -> gemini-4-hydrogen default, endpoint collapsed again.
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-0");
+    assert!(ui.debug_bounds("ai-customize-endpoint").is_some());
+    assert!(ui.debug_bounds("ai-format").is_none());
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "gemini");
+    assert_eq!(p.ai_model, "gemini-4-hydrogen");
+
+    // Seed Ollama local server and switch to Local mode.
+    drop(ui);
+    cx.update(|cx| {
+        test_support::seed_settings_ai_local_ollama(
+            settings,
+            "http://127.0.0.1:11434/v1".to_string(),
+            vec!["llama3.2:latest".to_string(), "qwen2.5:14b".to_string()],
+            cx,
+        )
+        .unwrap()
+        .unwrap();
+    });
+    cx.run_until_parked();
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    click_control(&mut ui, "ai-mode-1");
+    assert!(ui.debug_bounds("ai-local-status").is_some());
+    assert!(ui.debug_bounds("ai-local-model").is_some());
+    assert!(ui.debug_bounds("ai-provider").is_none());
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "local");
+    assert_eq!(p.ai_endpoint, "http://127.0.0.1:11434/v1");
+    assert_eq!(p.ai_model, "llama3.2:latest");
+
+    // Switching back to Cloud restores Gemini cleanly without leaking the loopback URL.
+    click_control(&mut ui, "ai-mode-0");
+    assert!(ui.debug_bounds("ai-provider").is_some());
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "gemini");
+    assert!(p.ai_endpoint.is_empty());
+    assert_eq!(p.ai_model, "gemini-4-hydrogen");
+}
+
+#[gpui::test]
+fn ai_key_input_saves_on_paste_and_blur_and_renders_masked_saved_state(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes(settings, "down down");
+    assert_eq!(snapshot(cx, settings).section, "AI");
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    ui.update(|w, _| w.activate_window());
+    ui.run_until_parked();
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+    assert!(ui.debug_bounds("ai-key-saved-display").is_none());
+
+    // Paste into KeyInput -> auto-saves immediately and shows masked filled box + Saved badge.
+    click_control(&mut ui, "ai-key-input");
+    ui.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "AIza-test-paste-key".into(),
+        ));
+    });
+    ui.simulate_keystrokes("cmd-v");
+    ui.run_until_parked();
+    assert!(
+        ui.debug_bounds("ai-key-saved-display").is_some(),
+        "pasting a key must save immediately and show the masked filled key box"
+    );
+    assert!(ui.debug_bounds("ai-key-saved-badge").is_some());
+    assert!(ui.debug_bounds("ai-change-key").is_some());
+    assert!(ui.debug_bounds("ai-remove-key").is_some());
+
+    // Change -> focuses empty editable KeyInput; Esc cancels back to masked saved state.
+    click_control(&mut ui, "ai-change-key");
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+    assert!(ui.debug_bounds("ai-cancel-key").is_some());
+    ui.simulate_keystrokes("escape");
+    ui.run_until_parked();
+    assert!(
+        ui.debug_bounds("ai-key-saved-display").is_some(),
+        "Esc during Change must return to the masked saved view"
+    );
+
+    // Remove -> clears saved state back to empty KeyInput.
+    click_control(&mut ui, "ai-remove-key");
+    assert!(ui.debug_bounds("ai-key-saved-display").is_none());
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+
+    // Typing a key and blurring the input saves automatically without pressing Return or Test.
+    click_control(&mut ui, "ai-key-input");
+    ui.simulate_input("sk-blur");
+    click_control(&mut ui, "ai-model-display");
+    assert!(
+        ui.debug_bounds("ai-key-saved-display").is_some(),
+        "blurring KeyInput with a typed key must auto-save and show masked saved state"
+    );
+    assert!(ui.debug_bounds("ai-key-saved-badge").is_some());
+}
+
+#[gpui::test]
+fn ai_models_fetch_auto_selects_gemini_4_hydrogen_over_stale_model(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes(settings, "down down");
+    assert_eq!(snapshot(cx, settings).section, "AI");
+    // Seed a stale model ("glm-5.3") under Google Gemini, then deliver /models containing gemini-4-hydrogen.
+    cx.update(|cx| {
+        test_support::seed_settings_ai_models(settings, vec![], Some("glm-5.3".into()), cx)
+            .unwrap()
+            .unwrap();
+        test_support::apply_fetched_settings_ai_models(
+            settings,
+            vec![
+                "models/gemini-embedding-2".to_string(),
+                "models/gemini-4-hydrogen".to_string(),
+                "models/gemini-2.5-flash".to_string(),
+            ],
+            cx,
+        )
+        .unwrap()
+        .unwrap();
+    });
+    cx.run_until_parked();
+    let mut ui = VisualTestContext::from_window(settings, cx);
+
+    let saved = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(saved.ai_model, "models/gemini-4-hydrogen");
+    assert!(
+        ui.debug_bounds("ai-model-note").is_some(),
+        "auto-selection note should appear when a stale model is replaced"
+    );
+}

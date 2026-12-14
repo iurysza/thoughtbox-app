@@ -58,6 +58,12 @@ pub(super) struct Look {
     pub danger: Hsla,
     pub danger_bg: Hsla,
     pub danger_edge: Hsla,
+    pub success: Hsla,
+    pub success_bg: Hsla,
+    pub success_edge: Hsla,
+    pub warning: Hsla,
+    pub warning_bg: Hsla,
+    pub warning_edge: Hsla,
 }
 
 impl Look {
@@ -76,6 +82,8 @@ impl Look {
         })
         .into();
         let danger: Hsla = rgb(if dark { 0xf87171 } else { 0xc82333 }).into();
+        let success: Hsla = rgb(if dark { 0x4ade80 } else { 0x15803d }).into();
+        let warning: Hsla = rgb(if dark { 0xfbbf24 } else { 0xb45309 }).into();
         Self {
             dark,
             ground: mix(0.0),
@@ -134,6 +142,12 @@ impl Look {
             danger,
             danger_bg: danger.opacity(if dark { 0.14 } else { 0.08 }),
             danger_edge: danger.opacity(if dark { 0.36 } else { 0.32 }),
+            success,
+            success_bg: success.opacity(if dark { 0.14 } else { 0.09 }),
+            success_edge: success.opacity(if dark { 0.36 } else { 0.30 }),
+            warning,
+            warning_bg: warning.opacity(if dark { 0.14 } else { 0.10 }),
+            warning_edge: warning.opacity(if dark { 0.38 } else { 0.32 }),
         }
     }
 }
@@ -211,6 +225,27 @@ pub(super) fn chevron_down_icon(color: Hsla) -> Div {
                 pb.move_to(pt(3.5, 5.25));
                 pb.line_to(pt(7.0, 8.75));
                 pb.line_to(pt(10.5, 5.25));
+                match pb.build() {
+                    Ok(path) => window.paint_path(path, color),
+                    Err(err) => eprintln!("thoughtbox: could not draw chevron icon: {err}"),
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Vertically-centered vector right chevron for collapsed disclosure rows.
+pub(super) fn chevron_right_icon(color: Hsla) -> Div {
+    div().size(px(14.0)).flex_none().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let pt = |x, y| bounds.origin + point(px(x), px(y));
+                let mut pb = round_stroke(1.5);
+                pb.move_to(pt(5.25, 3.5));
+                pb.line_to(pt(8.75, 7.0));
+                pb.line_to(pt(5.25, 10.5));
                 match pb.build() {
                     Ok(path) => window.paint_path(path, color),
                     Err(err) => eprintln!("thoughtbox: could not draw chevron icon: {err}"),

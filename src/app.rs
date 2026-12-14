@@ -119,7 +119,10 @@ fn open_hermetic(
 #[cfg(feature = "test-support")]
 pub mod test_support {
     use crate::prefs::Prefs;
-    pub use crate::ui::settings::SettingsSnapshot;
+    pub use crate::ui::settings::{
+        SettingsSnapshot, apply_fetched_settings_ai_models, seed_settings_ai_local_ollama,
+        seed_settings_ai_models,
+    };
     use gpui::{AnyWindowHandle, App, EntityInputHandler, Pixels, Size, Window, WindowHandle};
 
     pub fn settings_window(cx: &App) -> Option<AnyWindowHandle> {
@@ -135,21 +138,6 @@ pub mod test_support {
             .downcast::<crate::ui::settings::SettingsWindow>()?
             .update(cx, |view, w, cx| view.snapshot(w, cx))
             .ok()
-    }
-
-    pub fn seed_settings_ai_models(
-        handle: AnyWindowHandle,
-        models: Vec<String>,
-        selected: Option<String>,
-        cx: &mut App,
-    ) -> Option<gpui::Result<()>> {
-        Some(
-            handle
-                .downcast::<crate::ui::settings::SettingsWindow>()?
-                .update(cx, |view, _, cx| {
-                    view.seed_ai_models(models, selected, cx);
-                }),
-        )
     }
 
     /// Opens another in-memory document in the same preference-sharing session.

@@ -1,6 +1,8 @@
 //! Native Settings window and the boundary between its pages and shared editor preferences.
 
 mod ai;
+mod ai_key;
+mod ai_views;
 mod appearance;
 mod font_chooser;
 mod general;
@@ -184,7 +186,7 @@ pub(crate) fn smoke(
                 match section {
                     Section::Appearance => view.appearance.open_smoke_menu(name),
                     Section::General => view.general.open_smoke_menu(name),
-                    Section::Ai => view.ai.open_smoke_menu(name, cx),
+                    Section::Ai => ai::open_smoke_menu(view, name, cx),
                     Section::Shortcuts => view
                         .shortcuts
                         .update(cx, |page, cx| page.open_smoke_state(name, cx)),
@@ -350,7 +352,7 @@ impl SettingsWindow {
             self.general.dismiss_transient();
         }
         if self.section == Section::Ai {
-            self.ai.dismiss_transient();
+            self.ai.dismiss_transient(cx);
         }
         self.section = section;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -369,7 +371,7 @@ impl SettingsWindow {
     fn escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if (self.section == Section::Appearance && self.appearance.dismiss_transient())
             || (self.section == Section::General && self.general.dismiss_transient())
-            || (self.section == Section::Ai && self.ai.dismiss_transient())
+            || (self.section == Section::Ai && self.ai.dismiss_transient(cx))
         {
             self.sidebar.read(cx).focus.clone().focus(w, cx);
             cx.notify();
@@ -675,6 +677,19 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(crate) fn apply_fetched_ai_models(&mut self, models: Vec<String>, cx: &mut Context<Self>) {
+        ai::apply_fetched_models(self, models, cx);
+    }
+
+    pub(crate) fn seed_ai_local_detection(
+        &mut self,
+        detection: crate::ai_client::LocalDetection,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai.seed_local_detection(detection);
+        cx.notify();
+    }
+
     pub(crate) fn snapshot(&self, w: &Window, cx: &App) -> SettingsSnapshot {
         let shortcuts = self.shortcuts.read(cx);
         SettingsSnapshot {
@@ -690,4 +705,58 @@ impl SettingsWindow {
                 && self.fade.is_active_at(cx.background_executor().now()),
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn seed_settings_ai_models(
+    handle: AnyWindowHandle,
+    models: Vec<String>,
+    selected: Option<String>,
+    cx: &mut App,
+) -> Option<gpui::Result<()>> {
+    Some(
+        handle
+            .downcast::<SettingsWindow>()?
+            .update(cx, |view, _, cx| {
+                view.seed_ai_models(models, selected, cx);
+            }),
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub fn apply_fetched_settings_ai_models(
+    handle: AnyWindowHandle,
+    models: Vec<String>,
+    cx: &mut App,
+) -> Option<gpui::Result<()>> {
+    Some(
+        handle
+            .downcast::<SettingsWindow>()?
+            .update(cx, |view, _, cx| {
+                view.apply_fetched_ai_models(models, cx);
+            }),
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub fn seed_settings_ai_local_ollama(
+    handle: AnyWindowHandle,
+    base_url: String,
+    models: Vec<String>,
+    cx: &mut App,
+) -> Option<gpui::Result<()>> {
+    let detection = crate::ai_client::LocalDetection {
+        servers: vec![crate::ai_client::DetectedLocalServer {
+            kind: crate::ai_client::LocalServerKind::Ollama,
+            base_url,
+            models,
+        }],
+    };
+    Some(
+        handle
+            .downcast::<SettingsWindow>()?
+            .update(cx, |view, _, cx| {
+                view.seed_ai_local_detection(detection, cx);
+            }),
+    )
 }

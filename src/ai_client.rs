@@ -32,8 +32,16 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+#[path = "ai_diagnostics.rs"]
+mod ai_diagnostics;
 #[path = "ai_keychain.rs"]
 mod ai_keychain;
+#[path = "ai_local.rs"]
+mod ai_local;
+#[path = "ai_providers.rs"]
+mod ai_providers;
+
+pub use ai_diagnostics::{ConnectionDiagnostic, DiagnosticTone};
 #[cfg(test)]
 pub use ai_keychain::MemoryKeychain;
 use ai_keychain::find_key_with_migration;
@@ -41,15 +49,19 @@ pub use ai_keychain::{
     DEFAULT_KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, Keychain, LEGACY_KEYCHAIN_SERVICE, NoKeychain,
     SystemKeychain,
 };
+pub use ai_local::{
+    DetectedLocalServer, LocalDetection, LocalServerKind, detect_local_cached, detect_local_fresh,
+    resolve_with_local_fallback,
+};
+pub use ai_providers::{
+    ANTHROPIC_ADDRESS, AiMode, CloudPreset, DEFAULT_ANTHROPIC_MODEL, DEFAULT_GATEWAY,
+    DEFAULT_GATEWAY_MODEL, DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL, GEMINI_ADDRESS,
+    OPENAI_ADDRESS, host_summary, is_known_default_model, model_in_list, pick_best_model,
+    strip_models_prefix,
+};
 
 use crate::studio;
 
-pub const DEFAULT_GATEWAY: &str = "https://gw.lunaroute.com/v1";
-pub const DEFAULT_GATEWAY_MODEL: &str = "glm-5.3";
-pub const ANTHROPIC_ADDRESS: &str = "https://api.anthropic.com";
-pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5";
-pub const OPENAI_ADDRESS: &str = "https://api.openai.com/v1";
-pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4.1-mini";
 pub const NO_KEY: &str = "No API key \u{2014} add one in Settings (\u{2318},)";
 pub const IN_THE_CLEAR: &str =
     "Only an address on this Mac or its own network may be plain http. Use https.";
@@ -67,20 +79,29 @@ const LUNAROUTE_ADDRESS: &str = "LUNAROUTE_BASE_URL";
 /// Who answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
+    Gemini,
     Anthropic,
     OpenAi,
-    /// Any service at an address, LunaRoute unless one is named. Its wire is chosen by
-    /// `THOUGHTBOX_API_FORMAT` (or legacy `WRITEON_API_FORMAT`) or guessed from the address.
+    /// LunaRoute gateway or compatible endpoint. Its wire is chosen by `THOUGHTBOX_API_FORMAT`
+    /// (or legacy `WRITEON_API_FORMAT`) or guessed from the address.
     Gateway,
+    /// User-supplied custom endpoint URL and format.
+    Custom,
+    /// Local loopback server (Ollama or LM Studio) — zero API key required.
+    Local,
     Offline,
 }
 
 impl Provider {
+    #[cfg(test)]
     pub fn parse(name: &str) -> Option<Provider> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "gemini" | "google" | "google-gemini" => Some(Provider::Gemini),
             "anthropic" => Some(Provider::Anthropic),
             "openai" | "open-ai" => Some(Provider::OpenAi),
             "gateway" | "lunaroute" => Some(Provider::Gateway),
+            "custom" => Some(Provider::Custom),
+            "local" | "ollama" | "lmstudio" | "lm-studio" => Some(Provider::Local),
             "offline" | "off" | "none" => Some(Provider::Offline),
             _ => None,
         }
@@ -88,29 +109,38 @@ impl Provider {
 
     pub fn default_address(self) -> Option<&'static str> {
         match self {
+            Provider::Gemini => Some(GEMINI_ADDRESS),
             Provider::Anthropic => Some(ANTHROPIC_ADDRESS),
             Provider::OpenAi => Some(OPENAI_ADDRESS),
             Provider::Gateway => Some(DEFAULT_GATEWAY),
-            Provider::Offline => None,
+            Provider::Custom | Provider::Local | Provider::Offline => None,
         }
     }
 
     pub fn default_model(self) -> Option<&'static str> {
         match self {
+            Provider::Gemini => Some(DEFAULT_GEMINI_MODEL),
             Provider::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),
             Provider::OpenAi => Some(DEFAULT_OPENAI_MODEL),
             Provider::Gateway => Some(DEFAULT_GATEWAY_MODEL),
-            Provider::Offline => None,
+            Provider::Custom | Provider::Local | Provider::Offline => None,
         }
     }
 
     /// Environment variables that may hold the key, in the order they are read.
     pub fn default_key_env(self) -> Vec<String> {
         let names: &[&str] = match self {
+            Provider::Gemini => &[
+                "THOUGHTBOX_API_KEY",
+                "WRITEON_API_KEY",
+                "GEMINI_API_KEY",
+                "GOOGLE_API_KEY",
+            ],
             Provider::Anthropic => &["THOUGHTBOX_API_KEY", "WRITEON_API_KEY", "ANTHROPIC_API_KEY"],
             Provider::OpenAi => &["THOUGHTBOX_API_KEY", "WRITEON_API_KEY", "OPENAI_API_KEY"],
             Provider::Gateway => &[LUNAROUTE_KEY, "THOUGHTBOX_API_KEY", "WRITEON_API_KEY"],
-            Provider::Offline => &[],
+            Provider::Custom => &["THOUGHTBOX_API_KEY", "WRITEON_API_KEY"],
+            Provider::Local | Provider::Offline => &[],
         };
         names.iter().map(|n| n.to_string()).collect()
     }
@@ -148,6 +178,7 @@ impl AiConfig {
         }
     }
 
+    #[cfg(test)]
     pub fn offline() -> AiConfig {
         AiConfig::for_provider(Provider::Offline)
     }
@@ -156,6 +187,7 @@ impl AiConfig {
     /// default), `THOUGHTBOX_BASE_URL` / `LUNAROUTE_BASE_URL`, `THOUGHTBOX_MODEL`,
     /// `THOUGHTBOX_API_FORMAT` (with legacy `WRITEON_*` fallbacks) and
     /// `THOUGHTBOX_KEYCHAIN_SERVICE`.
+    #[cfg(test)]
     pub fn from_env(env: &HashMap<String, String>) -> AiConfig {
         let get = |name: &str| present(env.get(name).map(String::as_str));
         let provider = get("THOUGHTBOX_AI_PROVIDER")
@@ -180,6 +212,7 @@ pub enum KeySource {
 }
 
 impl KeySource {
+    #[cfg(test)]
     pub fn describe(self) -> &'static str {
         match self {
             KeySource::Keychain => "saved in the keychain",
@@ -361,10 +394,15 @@ fn is_lunaroute(endpoint: &Web, said: Option<&str>) -> bool {
 
 /// Services that always want a key: going there without one would only be refused.
 fn is_usual(endpoint: &Web) -> bool {
-    [DEFAULT_GATEWAY, ANTHROPIC_ADDRESS, OPENAI_ADDRESS]
-        .iter()
-        .filter_map(|a| Web::parse(a))
-        .any(|w| w.host == endpoint.host)
+    [
+        GEMINI_ADDRESS,
+        DEFAULT_GATEWAY,
+        ANTHROPIC_ADDRESS,
+        OPENAI_ADDRESS,
+    ]
+    .iter()
+    .filter_map(|a| Web::parse(a))
+    .any(|w| w.host == endpoint.host)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -915,6 +953,8 @@ pub enum OfflineReason {
     Chosen,
     /// A service that wants a key has none.
     NoKey,
+    /// Local mode was selected but neither Ollama nor LM Studio is running with a model.
+    NoLocalServer,
     /// The address is not a web address.
     NotAnAddress,
     /// The address is plain http and not on this Mac's network.
@@ -926,6 +966,9 @@ impl OfflineReason {
         match self {
             OfflineReason::Chosen => "AI is offline: the built-in Studio passes answer instead.",
             OfflineReason::NoKey => NO_KEY,
+            OfflineReason::NoLocalServer => {
+                "No local server detected \u{2014} start Ollama or LM Studio to run models locally."
+            }
             OfflineReason::NotAnAddress => {
                 "The address in Settings (\u{2318},) is not a web address."
             }
@@ -950,23 +993,40 @@ pub enum Route {
     Offline(OfflineReason),
 }
 
-/// Decides where requests go from a config, the environment and a keychain.
+/// Decides where requests go from a config, the environment and a keychain (without probing
+/// loopback servers).
 pub fn resolve(config: &AiConfig, env: &HashMap<String, String>, keychain: &dyn Keychain) -> Route {
+    resolve_direct(config, env, keychain)
+}
+
+pub(crate) fn resolve_direct(
+    config: &AiConfig,
+    env: &HashMap<String, String>,
+    keychain: &dyn Keychain,
+) -> Route {
+    if config.provider == Provider::Offline {
+        return Route::Offline(OfflineReason::Chosen);
+    }
     let Some(address) = config
         .endpoint
         .clone()
         .or_else(|| config.provider.default_address().map(str::to_string))
     else {
-        return Route::Offline(OfflineReason::Chosen);
+        return Route::Offline(if config.provider == Provider::Local {
+            OfflineReason::NoLocalServer
+        } else {
+            OfflineReason::NotAnAddress
+        });
     };
+    let explicit_wire = config.format.as_deref().and_then(Wire::named);
     let wire = match config.provider {
-        Provider::Anthropic => Wire::Anthropic,
-        Provider::OpenAi => Wire::OpenAi,
-        _ => config
-            .format
-            .as_deref()
-            .and_then(Wire::named)
-            .unwrap_or_else(|| Wire::taken_for(&address)),
+        Provider::Anthropic => explicit_wire.unwrap_or(Wire::Anthropic),
+        Provider::OpenAi | Provider::Gemini | Provider::Local => {
+            explicit_wire.unwrap_or(Wire::OpenAi)
+        }
+        Provider::Gateway | Provider::Custom | Provider::Offline => {
+            explicit_wire.unwrap_or_else(|| Wire::taken_for(&address))
+        }
     };
     let Some(endpoint) = wire.endpoint(&address) else {
         return Route::Offline(OfflineReason::NotAnAddress);
@@ -976,20 +1036,26 @@ pub fn resolve(config: &AiConfig, env: &HashMap<String, String>, keychain: &dyn 
         return Route::Offline(OfflineReason::InTheClear);
     }
     let luna_routes = is_lunaroute(&web, env.get(LUNAROUTE_ADDRESS).map(String::as_str));
-    let saved = config
-        .keychain_service
-        .as_deref()
-        .and_then(|service| find_key_with_migration(keychain, service, &config.keychain_account))
-        .map(|v| Key::new(v, KeySource::Keychain));
-    let key = saved.or_else(|| {
-        config
-            .api_key_env
-            .iter()
-            // A key under LunaRoute's name goes to LunaRoute only.
-            .filter(|name| luna_routes || name.as_str() != LUNAROUTE_KEY)
-            .find_map(|name| present(env.get(name).map(String::as_str)))
-            .map(|v| Key::new(v, KeySource::Environment))
-    });
+    let key = if config.provider == Provider::Local {
+        None
+    } else {
+        let saved = config
+            .keychain_service
+            .as_deref()
+            .and_then(|service| {
+                find_key_with_migration(keychain, service, &config.keychain_account)
+            })
+            .map(|v| Key::new(v, KeySource::Keychain));
+        saved.or_else(|| {
+            config
+                .api_key_env
+                .iter()
+                // A key under LunaRoute's name goes to LunaRoute only.
+                .filter(|name| luna_routes || name.as_str() != LUNAROUTE_KEY)
+                .find_map(|name| present(env.get(name).map(String::as_str)))
+                .map(|v| Key::new(v, KeySource::Environment))
+        })
+    };
     if key.is_none() && is_usual(&web) {
         return Route::Offline(OfflineReason::NoKey);
     }
@@ -1132,26 +1198,47 @@ fn words_of(error: &Value, key: Option<&str>) -> Option<String> {
     })
 }
 
-fn words_in(body: &[u8], key: Option<&str>) -> Option<String> {
-    let object: Value = serde_json::from_slice(body).ok()?;
-    let object = object.as_object()?;
-    words_of(object.get("error").or_else(|| object.get("message"))?, key)
+fn extract_error_words(value: &Value, key: Option<&str>) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(err) = map.get("error")
+                && let Some(words) = words_of(err, key)
+            {
+                return Some(words);
+            }
+            if let Some(msg) = map.get("message")
+                && let Some(words) = words_of(msg, key)
+            {
+                return Some(words);
+            }
+            None
+        }
+        Value::Array(items) => items.iter().find_map(|item| extract_error_words(item, key)),
+        _ => None,
+    }
+}
+
+/// Extracts an error message from either a JSON object (`{"error": {"message": ...}}`) or a JSON
+/// array (`[{"error": {"message": ...}}]`, as returned by Google Gemini's OpenAI endpoint).
+pub(crate) fn words_in(body: &[u8], key: Option<&str>) -> Option<String> {
+    let parsed: Value = serde_json::from_slice(body).ok()?;
+    extract_error_words(&parsed, key)
 }
 
 // ---------------------------------------------------------------------------------------
 // Transport
 
-struct Response {
-    status: u16,
+pub(super) struct Response {
+    pub(super) status: u16,
     mime: String,
-    body: Box<dyn BufRead>,
+    pub(super) body: Box<dyn BufRead>,
     /// curl, to be waited for once the body is read.
     child: Option<Child>,
 }
 
 impl Response {
     /// After the body: curl's exit says why a stream stopped early.
-    fn finish(mut self) -> Option<AiError> {
+    pub(super) fn finish(mut self) -> Option<AiError> {
         let mut child = self.child.take()?;
         drop(self.body);
         let status = child.wait().ok()?;
@@ -1159,7 +1246,7 @@ impl Response {
     }
 }
 
-fn exchange(
+pub(super) fn exchange(
     method: &str,
     url: &str,
     headers: &[(String, String)],
@@ -1503,6 +1590,7 @@ pub struct AiClient {
 }
 
 impl AiClient {
+    #[cfg(test)]
     pub fn new(
         config: &AiConfig,
         env: &HashMap<String, String>,
@@ -1514,7 +1602,25 @@ impl AiClient {
     /// From this process's environment and the system keychain (disabled under test).
     pub fn from_environment(config: &AiConfig) -> AiClient {
         let env: HashMap<String, String> = std::env::vars().collect();
-        AiClient::new(config, &env, &SystemKeychain)
+        AiClient::with_route(resolve_with_local_fallback(
+            config,
+            &env,
+            &SystemKeychain,
+            false,
+            detect_local_cached,
+        ))
+    }
+
+    /// Runtime resolution with automatic local fallback when Cloud has no key configured.
+    pub fn from_environment_with_local_fallback(config: &AiConfig) -> AiClient {
+        let env: HashMap<String, String> = std::env::vars().collect();
+        AiClient::with_route(resolve_with_local_fallback(
+            config,
+            &env,
+            &SystemKeychain,
+            true,
+            detect_local_cached,
+        ))
     }
 
     pub fn with_route(route: Route) -> AiClient {
@@ -1743,61 +1849,31 @@ impl AiClient {
     }
 
     /// Asks a very short question to see that the address, the key and the model work.
+    #[cfg(test)]
     pub fn test_connection(&self) -> String {
-        let began = Instant::now();
-        let asked = Asked {
-            messages: vec![Message::user("Reply with the single word: ok")],
-            max_tokens: Some(1024),
-            effort: Some("low".into()),
-            schema: None,
-        };
-        let mut said = String::new();
-        match self.ask(&asked, &mut |t| said.push_str(t)) {
-            Ok(_) if said.trim().is_empty() => {
-                "The service answered, but said nothing. Check the model in Settings (\u{2318},)."
-                    .into()
-            }
-            Ok(answer) => {
-                let key = answer.key_source.map_or_else(
-                    || "no key".to_string(),
-                    |s| format!("the key {}", s.describe()),
-                );
-                format!(
-                    "Connected: {} answered in {:.1} s, with {key}.",
-                    answer.model,
-                    began.elapsed().as_secs_f64()
-                )
-            }
-            Err(error) => error.reason(),
-        }
+        ai_diagnostics::test_connection_summary(self)
+    }
+
+    /// Structured connection test separating auth (401/403), unreachable URL, and valid-key
+    /// model 404 errors (with suggested replacement model).
+    pub fn diagnose_connection(
+        &self,
+        provider_label: &str,
+        preset: Option<CloudPreset>,
+        cached_models: &[String],
+    ) -> ConnectionDiagnostic {
+        ai_diagnostics::diagnose_connection(self, provider_label, preset, cached_models)
+    }
+
+    /// Fetches available models from `/models`, returning structured errors for auth/network/404.
+    pub fn fetch_models(&self) -> Result<Vec<String>, AiError> {
+        ai_diagnostics::fetch_models(self)
     }
 
     /// The models the service lists that can answer this app. Empty when offline or on
     /// any failure.
     pub fn list_models(&self) -> Vec<String> {
-        let Ok(live) = self.live() else {
-            return Vec::new();
-        };
-        let Some(url) = live.wire.models_beside(&live.endpoint) else {
-            return Vec::new();
-        };
-        let key = live.key.as_ref().map(|k| k.value.as_str());
-        let headers = live.wire.listing_headers(key);
-        let Ok(mut response) = exchange(
-            "GET",
-            &url,
-            &headers,
-            None,
-            self.idle.min(Duration::from_secs(15)),
-        ) else {
-            return Vec::new();
-        };
-        let mut data = Vec::new();
-        if response.status != 200 || response.body.read_to_end(&mut data).is_err() {
-            return Vec::new();
-        }
-        let _ = response.finish();
-        usable_models(&data, live.wire)
+        self.fetch_models().unwrap_or_default()
     }
 
     fn known(&self, service: &str) -> Vec<Part> {

@@ -339,6 +339,20 @@ impl EffectsPort {
         }
     }
 
+    /// Runtime client for Lens and Alternatives: uses automatic local fallback (Ollama / LM Studio)
+    /// when Cloud mode has no API key configured. Call off the UI thread.
+    pub(crate) fn ai_client_for_runtime(
+        &self,
+        cfg: &crate::ai_client::AiConfig,
+    ) -> crate::ai_client::AiClient {
+        match self {
+            Self::Live { .. } => {
+                crate::ai_client::AiClient::from_environment_with_local_fallback(cfg)
+            }
+            Self::Hermetic { .. } => crate::ai_client::AiClient::offline(),
+        }
+    }
+
     pub(crate) fn allow_update_check(&self) -> bool {
         match self {
             Self::Live { .. } => true,

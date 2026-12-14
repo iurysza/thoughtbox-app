@@ -350,4 +350,49 @@ mod tests {
         assert_eq!(parse_hex("#abc"), Some(0xaabbcc));
         assert_eq!(hex_of(0x050a1c), "#050a1c");
     }
+
+    #[test]
+    fn legacy_ai_prefs_migrate_cleanly_without_losing_endpoints_or_models() {
+        // Fresh default is Cloud Gemini (never trapped in offline-studio).
+        let fresh = Prefs::default();
+        assert_eq!(fresh.ai_provider, "gemini");
+        assert!(fresh.ai_model.is_empty());
+
+        // Legacy default ("offline" / "offline-studio") migrates to Cloud Gemini cleanly.
+        let legacy_offline = Prefs::from_json(
+            r#"{"ai_provider":"offline","ai_model":"offline-studio","ai_endpoint":""}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_offline.ai_provider, "gemini");
+        assert!(legacy_offline.ai_model.is_empty());
+
+        // Legacy "offline" with saved Gemini endpoint preserves endpoint & custom model.
+        let legacy_gemini = Prefs::from_json(
+            r#"{"ai_provider":"offline","ai_model":"gemini-4-hydrogen","ai_endpoint":"https://generativelanguage.googleapis.com/v1beta/openai"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_gemini.ai_provider, "gemini");
+        assert_eq!(legacy_gemini.ai_model, "gemini-4-hydrogen");
+        assert_eq!(
+            legacy_gemini.ai_endpoint,
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        );
+
+        // Existing LunaRoute gateway config is preserved verbatim.
+        let luna = Prefs::from_json(
+            r#"{"ai_provider":"gateway","ai_model":"glm-5.3","ai_endpoint":"https://gw.lunaroute.com/v1"}"#,
+        )
+        .unwrap();
+        assert_eq!(luna.ai_provider, "gateway");
+        assert_eq!(luna.ai_model, "glm-5.3");
+        assert_eq!(luna.ai_endpoint, "https://gw.lunaroute.com/v1");
+
+        // Local loopback endpoint under legacy "offline" maps to "local".
+        let local = Prefs::from_json(
+            r#"{"ai_provider":"offline","ai_model":"llama3.2:latest","ai_endpoint":"http://127.0.0.1:11434/v1"}"#,
+        )
+        .unwrap();
+        assert_eq!(local.ai_provider, "local");
+        assert_eq!(local.ai_model, "llama3.2:latest");
+    }
 }

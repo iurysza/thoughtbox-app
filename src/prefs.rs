@@ -501,8 +501,8 @@ impl Default for Prefs {
             scan_glow: ScanGlow::default(),
             scan_speed: ScanSpeed::default(),
             check_updates: false,
-            ai_provider: "offline".to_string(),
-            ai_model: "offline-studio".to_string(),
+            ai_provider: "gemini".to_string(),
+            ai_model: String::new(),
             ai_endpoint: String::new(),
             ai_format: None,
             keybindings: Keybindings::default(),
@@ -559,6 +559,7 @@ impl Prefs {
         } else {
             DEFAULT_TRANSLUCENCY
         };
+        normalize_ai_prefs(self);
     }
 
     pub fn current_theme(&self) -> &'static Theme {
@@ -1394,6 +1395,46 @@ pub fn plain_json(text: &str) -> String {
         }
     }
     out
+}
+
+/// Migrates legacy `ai_provider` / `ai_model` values (such as `"offline"` / `"offline-studio"`)
+/// without discarding saved custom endpoints, models, or Keychain credentials.
+fn normalize_ai_prefs(prefs: &mut Prefs) {
+    if prefs.ai_model.trim().eq_ignore_ascii_case("offline-studio") {
+        prefs.ai_model.clear();
+    }
+    let normalized = match prefs.ai_provider.trim().to_ascii_lowercase().as_str() {
+        "gemini" | "google" | "google-gemini" => "gemini",
+        "openai" | "open-ai" => "openai",
+        "anthropic" => "anthropic",
+        "gateway" | "lunaroute" => "gateway",
+        "custom" => "custom",
+        "local" | "ollama" | "lmstudio" | "lm-studio" => "local",
+        _ => {
+            let endpoint = prefs.ai_endpoint.trim().to_ascii_lowercase();
+            if endpoint.is_empty() {
+                "gemini"
+            } else if endpoint.contains("127.0.0.1")
+                || endpoint.contains("localhost")
+                || endpoint.contains("[::1]")
+            {
+                "local"
+            } else if endpoint.contains("generativelanguage.googleapis.com") {
+                "gemini"
+            } else if endpoint.contains("api.openai.com") {
+                "openai"
+            } else if endpoint.contains("api.anthropic.com") {
+                "anthropic"
+            } else if endpoint.contains("lunaroute.com") {
+                "gateway"
+            } else {
+                "custom"
+            }
+        }
+    };
+    if prefs.ai_provider != normalized {
+        prefs.ai_provider = normalized.to_string();
+    }
 }
 
 #[cfg(test)]

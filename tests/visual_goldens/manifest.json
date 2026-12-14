@@ -204,8 +204,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 96695,
-      "sha256": "a2e78d16662646ff97e7ae495c5891fa508df57da1503b2ae1ec79d6227f5a82"
+      "bytes": 114556,
+      "sha256": "09b61c9aa06bd34cd5d126e64f536987e3d9057b68ae2b66c370cb47e920e3e8"
     },
     "23-settings-shortcuts": {
       "file": "23-settings-shortcuts.png",

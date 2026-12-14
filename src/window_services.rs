@@ -33,9 +33,8 @@ impl AppWindow {
         self.app.effects.play_cycle(&self.prefs, &self.sound, tone);
     }
 
-    pub(crate) fn ai_client(&self) -> ai_client::AiClient {
-        let cfg = crate::ui::settings::ai_config(&self.prefs);
-        self.app.effects.ai_client(&cfg)
+    pub(crate) fn ai_config(&self) -> ai_client::AiConfig {
+        crate::ui::settings::ai_config(&self.prefs)
     }
 
     pub(crate) fn current_focus_target(&self, w: &Window, cx: &App) -> FocusTarget {
@@ -931,9 +930,11 @@ impl AppWindow {
             return;
         }
 
-        let client = self.ai_client();
+        let cfg = self.ai_config();
+        let effects = self.app.effects.clone();
         let token_bg = token.clone();
         let bg_task = cx.background_executor().spawn(async move {
+            let client = effects.ai_client_for_runtime(&cfg);
             let existing: Vec<&str> = token_bg
                 .existing_variants
                 .iter()
