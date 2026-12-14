@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -114,13 +115,19 @@ impl fmt::Display for StartError {
 impl std::error::Error for StartError {}
 
 /// Whether the server takes new requests, and how many are under way.
-#[derive(Default)]
 struct Lifecycle {
     state: Mutex<(bool, usize)>,
-    changed: Condvar,
+    wake_tx: UnixStream,
 }
 
 impl Lifecycle {
+    fn new(wake_tx: UnixStream) -> Self {
+        Self {
+            state: Mutex::new((false, 0)),
+            wake_tx,
+        }
+    }
+
     fn begin(&self) -> bool {
         let mut state = self.state.lock().expect("lifecycle lock");
         if state.0 {
@@ -131,19 +138,46 @@ impl Lifecycle {
     }
 
     fn end(&self) {
-        let mut state = self.state.lock().expect("lifecycle lock");
-        state.1 -= 1;
-        self.changed.notify_all();
+        let drained = {
+            let mut state = self.state.lock().expect("lifecycle lock");
+            state.1 -= 1;
+            state.0 && state.1 == 0
+        };
+        if drained {
+            self.wake();
+        }
     }
 
     fn quit(&self) {
-        self.state.lock().expect("lifecycle lock").0 = true;
-        self.changed.notify_all();
+        let drained = {
+            let mut state = self.state.lock().expect("lifecycle lock");
+            state.0 = true;
+            state.1 == 0
+        };
+        if drained {
+            self.wake();
+        }
     }
 
     fn drained(&self) -> bool {
         let state = self.state.lock().expect("lifecycle lock");
         state.0 && state.1 == 0
+    }
+
+    fn wake(&self) {
+        if let Err(err) = (&self.wake_tx).write(&[1u8])
+            && err.kind() != io::ErrorKind::WouldBlock
+        {
+            eprintln!("[control] wake failed: {err}");
+        }
+    }
+}
+
+struct InFlightGuard<'a>(&'a Lifecycle);
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.0.end();
     }
 }
 
@@ -246,6 +280,7 @@ pub struct Server {
     socket_path: PathBuf,
     lock_path: PathBuf,
     listener: UnixListener,
+    wake_rx: UnixStream,
     _lock: File,
     life: Arc<Lifecycle>,
     dedup: Arc<Dedup>,
@@ -268,6 +303,15 @@ impl Server {
         let lock_path = PathBuf::from(lock_path);
         let lock = acquire_lock(&lock_path, socket_path)?;
 
+        let (wake_rx, wake_tx) =
+            UnixStream::pair().map_err(|e| StartError::Io("wake socketpair", e))?;
+        wake_rx
+            .set_nonblocking(true)
+            .map_err(|e| StartError::Io("wake nonblocking", e))?;
+        wake_tx
+            .set_nonblocking(true)
+            .map_err(|e| StartError::Io("wake nonblocking", e))?;
+
         // Holding the lock: a socket file left here is stale, from an earlier crash.
         let _ = fs::remove_file(socket_path);
         let listener = UnixListener::bind(socket_path).map_err(|e| StartError::Io("bind", e))?;
@@ -280,8 +324,9 @@ impl Server {
             socket_path: socket_path.to_path_buf(),
             lock_path,
             listener,
+            wake_rx,
             _lock: lock,
-            life: Arc::new(Lifecycle::default()),
+            life: Arc::new(Lifecycle::new(wake_tx)),
             dedup: Arc::new(Dedup::new()),
         })
     }
@@ -300,25 +345,118 @@ impl Server {
             if self.life.drained() {
                 break;
             }
-            match self.listener.accept() {
-                Ok((stream, _)) => {
-                    let handler = Arc::clone(&handler);
-                    let life = Arc::clone(&self.life);
-                    let dedup = Arc::clone(&self.dedup);
-                    thread::spawn(move || serve_client(stream, &handler, &life, &dedup));
+            loop {
+                if self.life.drained() {
+                    break;
                 }
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5))
+                match self.listener.accept() {
+                    Ok((stream, _)) => {
+                        let handler = Arc::clone(&handler);
+                        let life = Arc::clone(&self.life);
+                        let dedup = Arc::clone(&self.dedup);
+                        thread::spawn(move || serve_client(stream, &handler, &life, &dedup));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                    Err(err) => {
+                        eprintln!("[control] accept failed: {err}");
+                        thread::sleep(Duration::from_millis(50));
+                        break;
+                    }
+                }
+            }
+            if self.life.drained() {
+                break;
+            }
+            match wait_readable(&self.listener, &self.wake_rx) {
+                Ok(wake_ready) => {
+                    if wake_ready {
+                        drain_wake(&self.wake_rx);
+                    }
                 }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => {
-                    eprintln!("[control] accept failed: {err}");
+                    eprintln!("[control] poll failed: {err}");
                     thread::sleep(Duration::from_millis(50));
                 }
             }
         }
         let _ = fs::remove_file(&self.socket_path);
         let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+#[repr(C)]
+struct PollFd {
+    fd: RawFd,
+    events: i16,
+    revents: i16,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+))]
+type Nfds = u32;
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly",
+)))]
+type Nfds = usize;
+
+const POLLIN: i16 = 0x0001;
+
+unsafe extern "C" {
+    fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
+}
+
+/// Blocks until either `listener` has a pending connection or `wake_rx` signals shutdown.
+/// Returns `Ok(true)` when `wake_rx` reported readiness.
+fn wait_readable(listener: &UnixListener, wake_rx: &UnixStream) -> io::Result<bool> {
+    let mut fds = [
+        PollFd {
+            fd: listener.as_raw_fd(),
+            events: POLLIN,
+            revents: 0,
+        },
+        PollFd {
+            fd: wake_rx.as_raw_fd(),
+            events: POLLIN,
+            revents: 0,
+        },
+    ];
+    // SAFETY: `fds` is a valid 2-element `PollFd` array whose descriptors remain
+    // open for the duration of this synchronous `poll(2)` call.
+    let rc = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, -1) };
+    if rc < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(fds[1].revents != 0)
+    }
+}
+
+fn drain_wake(wake_rx: &UnixStream) {
+    let mut buf = [0u8; 64];
+    loop {
+        match (&*wake_rx).read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+            Err(err) => {
+                eprintln!("[control] wake read failed: {err}");
+                break;
+            }
+        }
     }
 }
 
@@ -446,6 +584,7 @@ fn serve_client(mut stream: UnixStream, handler: &Handler, life: &Lifecycle, ded
         refuse(&mut stream, id, "shutting_down", "Thoughtbox is quitting.");
         return;
     }
+    let _in_flight = InFlightGuard(life);
 
     let key = request_key(&id)
         .filter(|_| MUTATING_METHODS.contains(&method.as_str()))
@@ -472,12 +611,159 @@ fn serve_client(mut stream: UnixStream, handler: &Handler, life: &Lifecycle, ded
     };
     body.insert("id".into(), id);
     send(&mut stream, &Value::Object(body));
-    life.end();
 }
 
 fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
         _ => Map::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    static NEXT_TEST: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_socket() -> (PathBuf, PathBuf) {
+        let dir = PathBuf::from("/tmp").join(format!(
+            "tb-srv-{}-{}",
+            std::process::id(),
+            NEXT_TEST.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("control.sock");
+        (dir, sock)
+    }
+
+    fn rpc(socket: &Path, id: &str, method: &str) -> (Value, Duration) {
+        let payload = format!(r#"{{"id":"{id}","method":"{method}","params":{{}}}}"#) + "\n";
+        let started = Instant::now();
+        let mut stream = UnixStream::connect(socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(payload.as_bytes()).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let elapsed = started.elapsed();
+        let value = serde_json::from_str(&line).unwrap();
+        (value, elapsed)
+    }
+
+    #[test]
+    fn immediate_rpc_dispatch_has_no_poll_tick_delay() {
+        let (dir, sock) = temp_socket();
+        let server = Server::start(&sock).unwrap();
+        let quit = server.quit_handle();
+        let handler: Handler = Arc::new(|_method, _params| {
+            let mut out = Map::new();
+            out.insert("windows".into(), json!([]));
+            Ok(out)
+        });
+        let handle = thread::spawn(move || server.run(handler));
+
+        // Warmup request so the server thread is parked in poll(2).
+        let (warm, _) = rpc(&sock, "warm", "windows");
+        assert_eq!(warm["ok"], true);
+
+        let mut samples = Vec::with_capacity(20);
+        for i in 0..20 {
+            let (resp, elapsed) = rpc(&sock, &format!("r-{i}"), "windows");
+            assert_eq!(resp["ok"], true);
+            assert_eq!(resp["id"], format!("r-{i}"));
+            samples.push(elapsed);
+        }
+        samples.sort();
+        let median = samples[samples.len() / 2];
+        assert!(
+            median < Duration::from_millis(2),
+            "expected event-driven median RPC latency < 2ms, got {median:?} (samples: {samples:?})"
+        );
+
+        let quit_started = Instant::now();
+        quit.quit();
+        handle.join().unwrap();
+        assert!(
+            quit_started.elapsed() < Duration::from_millis(250),
+            "server should wake immediately on quit"
+        );
+        assert!(!sock.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quit_wakes_idle_server_immediately() {
+        let (dir, sock) = temp_socket();
+        let server = Server::start(&sock).unwrap();
+        let quit = server.quit_handle();
+        let handler: Handler = Arc::new(|_, _| Ok(Map::new()));
+        let handle = thread::spawn(move || server.run(handler));
+
+        // Allow accept loop to park in blocking poll(2).
+        thread::sleep(Duration::from_millis(20));
+
+        let started = Instant::now();
+        quit.quit();
+        handle.join().unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "idle server took {elapsed:?} to wake on quit"
+        );
+        assert!(!sock.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quit_drains_in_flight_request_then_wakes_immediately() {
+        let (dir, sock) = temp_socket();
+        let server = Server::start(&sock).unwrap();
+        let quit = server.quit_handle();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let handler: Handler = Arc::new(move |method, _| {
+            if method == "doc.read" {
+                let _ = entered_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+            }
+            let mut out = Map::new();
+            out.insert("done".into(), json!(true));
+            Ok(out)
+        });
+        let handle = thread::spawn(move || server.run(handler));
+
+        let sock_first = sock.clone();
+        let first = thread::spawn(move || rpc(&sock_first, "slow", "doc.read"));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        quit.quit();
+
+        // While draining, new connections must still be accepted immediately and refused.
+        let (refused, refused_dt) = rpc(&sock, "late", "windows");
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["code"], "shutting_down");
+        assert!(
+            refused_dt < Duration::from_millis(200),
+            "refusal took {refused_dt:?}"
+        );
+
+        let drain_started = Instant::now();
+        release_tx.send(()).unwrap();
+        let (first_resp, _) = first.join().unwrap();
+        assert_eq!(first_resp["ok"], true);
+        handle.join().unwrap();
+        let drain_elapsed = drain_started.elapsed();
+        assert!(
+            drain_elapsed < Duration::from_millis(200),
+            "drained server took {drain_elapsed:?} to exit"
+        );
+        assert!(!sock.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

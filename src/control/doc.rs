@@ -55,7 +55,11 @@ pub fn serialize(editor: &Editor, markdown: bool) -> String {
 
 /// Number of UTF-16 code units in `text`, the unit every offset on the wire uses.
 pub fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
+    if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    }
 }
 
 /// UTF-16 offset of the UTF-8 byte offset `byte` in `text` (clamped to a char boundary).

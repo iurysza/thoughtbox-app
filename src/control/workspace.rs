@@ -167,8 +167,15 @@ impl Window {
         if let Some(name) = self.path.as_deref().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }
-        self.blocks()
-            .into_iter()
+        self.title_from_blocks(&self.blocks())
+    }
+
+    fn title_from_blocks(&self, blocks: &[Block]) -> String {
+        if let Some(name) = self.path.as_deref().and_then(Path::file_name) {
+            return name.to_string_lossy().into_owned();
+        }
+        blocks
+            .iter()
             .find(|b| matches!(b.kind, editor::BlockKind::H(_)) && !b.text.trim().is_empty())
             .map_or_else(|| "Untitled".to_string(), |b| b.text.trim().to_string())
     }
@@ -184,10 +191,11 @@ impl Window {
     }
 
     fn info(&self, front: bool) -> Value {
-        let stats = doc::stats(&self.blocks());
+        let blocks = self.blocks();
+        let stats = doc::stats(&blocks);
         json!({
             "id": self.id,
-            "title": self.title(),
+            "title": self.title_from_blocks(&blocks),
             "path": self.path_json(),
             "front": front,
             "words": stats.words,
@@ -235,7 +243,7 @@ impl Window {
             json!({ "words": stats.words, "chars": stats.chars }),
         );
         out.insert("reviewCount".into(), json!(self.open_count()));
-        out.insert("title".into(), json!(self.title()));
+        out.insert("title".into(), json!(self.title_from_blocks(&blocks)));
         out.insert("path".into(), self.path_json());
         out
     }

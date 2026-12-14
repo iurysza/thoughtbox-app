@@ -920,3 +920,54 @@ fn reviews_saved_in_the_file_are_listed_and_follow_outside_edits() {
     assert_eq!(anchor["start"], 25);
     assert!(anchor.get("detached").is_none(), "{anchor}");
 }
+
+#[test]
+fn raw_socket_rpc_dispatches_without_poll_tick_delay() {
+    let dir = scratch();
+    let file = draft(&dir);
+    let socket = dir.join("control.sock");
+    let _host = Host::start(&socket, &[file.to_str().unwrap()]);
+
+    let raw_rpc = |id: &str, method: &str| -> (Value, Duration) {
+        let req = format!("{}\n", json!({ "id": id, "method": method, "params": {} }));
+        let started = Instant::now();
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let elapsed = started.elapsed();
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        (parsed, elapsed)
+    };
+
+    // Warm up once, then measure 20 sequential `windows` and `doc.read` calls.
+    assert_eq!(raw_rpc("warm-w", "windows").0["ok"], true);
+    assert_eq!(raw_rpc("warm-r", "doc.read").0["ok"], true);
+
+    let mut win_samples = Vec::with_capacity(20);
+    let mut read_samples = Vec::with_capacity(20);
+    for i in 0..20 {
+        let (w_resp, w_dt) = raw_rpc(&format!("w-{i}"), "windows");
+        assert_eq!(w_resp["ok"], true);
+        win_samples.push(w_dt);
+
+        let (r_resp, r_dt) = raw_rpc(&format!("r-{i}"), "doc.read");
+        assert_eq!(r_resp["ok"], true);
+        read_samples.push(r_dt);
+    }
+    win_samples.sort();
+    read_samples.sort();
+    let win_median = win_samples[win_samples.len() / 2];
+    let read_median = read_samples[read_samples.len() / 2];
+    assert!(
+        win_median < Duration::from_millis(3),
+        "expected raw `windows` RPC median < 3ms, got {win_median:?}"
+    );
+    assert!(
+        read_median < Duration::from_millis(4),
+        "expected raw `doc.read` RPC median < 4ms, got {read_median:?}"
+    );
+}
