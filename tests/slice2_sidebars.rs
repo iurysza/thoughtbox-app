@@ -2582,3 +2582,268 @@ fn slice2_keyboard_led_caret_tint_fade_and_singleton_inline_marks(cx: &mut TestA
         singleton_mark.variants
     );
 }
+
+// ============================================================================
+// 5. Scope-bound AI Alternatives generation, Phrase scope, and stale-token guard
+// ============================================================================
+
+/// Regression test for the critical Sentence-scope bug: when the caret sits at the end of
+/// `"typed."` and the user switches the Alternatives sidebar to `Sentence` and asks AI (`??`),
+/// the request MUST target the full sentence (never `"typed"`), single-word synonyms MUST be
+/// rejected by the sanity guard, and only a single Sentence underline lane may paint.
+#[gpui::test]
+fn slice2_alternatives_sentence_tab_targets_full_sentence_and_rejects_word_synonyms(
+    cx: &mut TestAppContext,
+) {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    // Place collapsed caret right after `"typed."` (offset 49) — exact repro of the bug!
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_range(49..49, app_cx);
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+
+    // Open Alternatives (Word on `"typed"`), then Tab to `Sentence` and type `??`.
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    assert_eq!(
+        snap(&mut vcx, handle).alternatives_scope,
+        Some(AltScope::Word)
+    );
+
+    vcx.simulate_keystrokes("tab");
+    let sent_snap = snap(&mut vcx, handle);
+    assert_eq!(sent_snap.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        sent_snap.sidebar_rows.first().map(|r| r.text.as_str()),
+        Some("Most writing tools keep the last thing you typed.")
+    );
+
+    vcx.simulate_input("??");
+    let asking = snap(&mut vcx, handle);
+    assert_eq!(
+        asking.left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::AskingAi)
+    );
+
+    // Verify the captured generation token targets the FULL SENTENCE, never `"typed"`.
+    let token = handle
+        .update(&mut vcx, |ws, _, _| ws.last_alt_request())
+        .expect("workspace open")
+        .expect("AI generation token captured");
+    assert_eq!(token.scope, editor::Scope::Sentence);
+    assert_eq!(
+        token.target_text,
+        "Most writing tools keep the last thing you typed."
+    );
+    assert_eq!(token.range_in_block, 0..49);
+
+    // Single-word synonyms MUST be rejected by the Sentence sanity guard!
+    let accepted_bad = handle
+        .update(&mut vcx, |ws, window, app_cx| {
+            ws.deliver_ai_suggestions_for_token(
+                &token,
+                &["wrote", "entered", "put down", "drafted", "keyed in"],
+                window,
+                app_cx,
+            )
+        })
+        .expect("workspace open");
+    assert!(
+        !accepted_bad,
+        "single-word synonyms must NEVER be accepted as Sentence alternatives"
+    );
+    vcx.run_until_parked();
+    let after_bad = snap(&mut vcx, handle);
+    assert_eq!(
+        after_bad.sidebar_rows.len(),
+        2, // original sentence + draft row (no polluted word synonyms)
+        "rejected synonyms must not pollute Sentence variants: {:?}",
+        after_bad.sidebar_rows
+    );
+
+    // Ask AI again on Sentence and deliver genuine full-sentence alternatives.
+    vcx.simulate_input("??");
+    let token2 = handle
+        .update(&mut vcx, |ws, _, _| ws.last_alt_request())
+        .expect("workspace open")
+        .expect("second Sentence token");
+    assert_eq!(token2.scope, editor::Scope::Sentence);
+    assert!(token2.request_id > token.request_id);
+
+    let accepted_good = handle
+        .update(&mut vcx, |ws, window, app_cx| {
+            ws.deliver_ai_suggestions_for_token(
+                &token2,
+                &[
+                    "Most editors only remember your final edit.",
+                    "Ordinary writing apps save just your latest line.",
+                    "Most apps discard every draft except the last one.",
+                ],
+                window,
+                app_cx,
+            )
+        })
+        .expect("workspace open");
+    assert!(accepted_good);
+    vcx.run_until_parked();
+
+    // Editor paints exactly ONE Sentence underline + dot row over `0..49` (never stacked doubles!).
+    let painted = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_painted_inline_alts(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert_eq!(
+        painted.len(),
+        1,
+        "Sentence must paint exactly ONE inline mark (no double underline/dots), got {painted:?}"
+    );
+    assert_eq!(painted[0].scope, editor::Scope::Sentence);
+    assert_eq!(painted[0].range, 0..49);
+}
+
+/// Switching scope tabs invalidates any in-flight AI request so a stale `Word` response can
+/// NEVER land inside the `Sentence` tab.
+#[gpui::test]
+fn slice2_alternatives_stale_word_response_rejected_after_switching_to_sentence(
+    cx: &mut TestAppContext,
+) {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_range(45..45, app_cx);
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_input("??");
+    let word_token = handle
+        .update(&mut vcx, |ws, _, _| ws.last_alt_request())
+        .expect("workspace open")
+        .expect("word token");
+    assert_eq!(word_token.scope, editor::Scope::Word);
+    assert_eq!(word_token.target_text, "typed");
+
+    // Switch immediately to Sentence before the Word request completes.
+    vcx.simulate_keystrokes("tab");
+    let on_sentence = snap(&mut vcx, handle);
+    assert_eq!(on_sentence.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        on_sentence.left_drawer.as_ref().map(|a| a.phase),
+        Some(AltPanelPhase::Browsing),
+        "rescoping must cancel AskingAi immediately"
+    );
+
+    // Late Word response arrives — MUST be rejected!
+    let leaked = handle
+        .update(&mut vcx, |ws, window, app_cx| {
+            ws.deliver_ai_suggestions_for_token(&word_token, &["wrote", "drafted"], window, app_cx)
+        })
+        .expect("workspace open");
+    assert!(
+        !leaked,
+        "stale Word response must be rejected after switching to Sentence"
+    );
+    vcx.run_until_parked();
+    let after = snap(&mut vcx, handle);
+    assert!(
+        !after.sidebar_rows.iter().any(|r| r.text == "wrote"),
+        "stale Word suggestion must never appear in Sentence rows: {:?}",
+        after.sidebar_rows
+    );
+}
+
+/// Selecting a multi-word sub-sentence string opens `Phrase` scope (`Phrase · Sentence · Paragraph`),
+/// targets those exact words for AI generation, and round-trips cleanly across scope tabs.
+#[gpui::test]
+fn slice2_alternatives_multi_word_selection_opens_phrase_scope_and_roundtrips_tabs(
+    cx: &mut TestAppContext,
+) {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    // Select `"the last thing you typed"` (24..48).
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_range(24..48, app_cx);
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.alternatives_scope, Some(AltScope::Phrase));
+    assert_eq!(
+        opened.sidebar_controls,
+        vec!["Phrase", "Sentence", "Paragraph"]
+    );
+    assert_eq!(
+        opened.sidebar_rows.first().map(|r| r.text.as_str()),
+        Some("the last thing you typed")
+    );
+
+    // Asking AI on Phrase targets those exact words with `Scope::Phrase`.
+    vcx.simulate_input("??");
+    let phrase_token = handle
+        .update(&mut vcx, |ws, _, _| ws.last_alt_request())
+        .expect("workspace open")
+        .expect("phrase token");
+    assert_eq!(phrase_token.scope, editor::Scope::Phrase);
+    assert_eq!(phrase_token.target_text, "the last thing you typed");
+
+    // Tab widens to Sentence while keeping the Phrase slot remembered; Shift+Tab returns to Phrase!
+    vcx.simulate_keystrokes("tab");
+    let on_sent = snap(&mut vcx, handle);
+    assert_eq!(on_sent.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        on_sent.sidebar_controls,
+        vec!["Phrase", "Sentence", "Paragraph"]
+    );
+
+    vcx.simulate_keystrokes("shift-tab");
+    let back_to_phrase = snap(&mut vcx, handle);
+    assert_eq!(back_to_phrase.alternatives_scope, Some(AltScope::Phrase));
+    assert_eq!(
+        back_to_phrase.sidebar_rows.first().map(|r| r.text.as_str()),
+        Some("the last thing you typed")
+    );
+}
+
+/// Selecting all words of a sentence without dragging over its trailing period resolves directly
+/// to `Sentence` (including `.`) instead of creating a redundant full-sentence `Word`/`Phrase` lane.
+#[gpui::test]
+fn slice2_alternatives_selecting_sentence_without_period_resolves_to_sentence_single_underline(
+    cx: &mut TestAppContext,
+) {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let (mut vcx, handle) = open_test_workspace(cx, text);
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_range(0..48, app_cx);
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("ctrl-shift-a");
+    let opened = snap(&mut vcx, handle);
+    assert_eq!(opened.alternatives_scope, Some(AltScope::Sentence));
+    assert_eq!(
+        opened.sidebar_controls,
+        vec!["Word", "Sentence", "Paragraph"]
+    );
+    assert_eq!(
+        opened.sidebar_rows.first().map(|r| r.text.as_str()),
+        Some("Most writing tools keep the last thing you typed.")
+    );
+    let painted = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_painted_inline_alts(ws, app_cx)
+        })
+        .expect("workspace open");
+    assert_eq!(painted.len(), 1);
+    assert_eq!(painted[0].scope, editor::Scope::Sentence);
+    assert_eq!(painted[0].range, 0..49);
+}

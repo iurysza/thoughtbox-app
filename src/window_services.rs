@@ -15,7 +15,7 @@ use crate::control::review::{ReviewItem, Status as ReviewStatus};
 use crate::state::{ActiveOverlay, FocusTarget, RightDrawer, UiEffect, take_overflow_selection};
 use crate::ui::overlay::Kind;
 use crate::ui::{AlternativesProps, DrawerVisibility, OverflowProps, ReviewProps};
-use crate::{AppWindow, ai_client, chrome, open_document_window, prefs, sound, studio};
+use crate::{AppWindow, ai_client, alt_ai, chrome, open_document_window, prefs, sound};
 
 impl AppWindow {
     pub(crate) fn now_ms() -> u64 {
@@ -185,26 +185,30 @@ impl AppWindow {
         };
         let vid = alt.vid.clone();
         let current_spot = alt.spot;
-        let (is_word, place) = {
+        let (scope, place) = {
             let ed = self.editor.read(cx);
             let doc = ed.doc();
-            let is_word = doc
-                .groups()
-                .get(&vid)
-                .is_some_and(|g| g.scope == editor::Scope::Word);
-            (is_word, doc.group_place(&vid))
+            let scope = doc.groups().get(&vid).map(|g| g.scope);
+            (scope, doc.group_place(&vid))
         };
-        // Only adjust `spot` for Word-scope edits (e.g. `agree_article` shifting "a " -> "an "
-        // before the word). Sentence/Paragraph edits may temporarily shrink the block below the
-        // anchored word offset; keeping `spot` intact lets returning to variant 0 re-target the
-        // original inner word.
-        if is_word && let Some(place) = place {
+        // Only adjust `spot` for Word/Phrase-scope edits (e.g. `agree_article` shifting "a " ->
+        // "an " before the word). Sentence/Paragraph edits may temporarily shrink the block below
+        // the anchored word offset; keeping `spot` intact lets returning to variant 0 re-target
+        // the original inner word.
+        if let (Some(sc), Some(place)) = (scope, place)
+            && sc.is_sub_sentence()
+        {
             let needs_snap = match current_spot {
                 None => true,
                 Some(s) => s.block != place.block || s.offset < place.start || s.offset > place.end,
             };
-            if needs_snap && let Some(alt) = self.ui.active_alternatives_mut() {
-                alt.spot = Some(editor::Pos::new(place.block, place.start));
+            if let Some(alt) = self.ui.active_alternatives_mut() {
+                if needs_snap {
+                    alt.spot = Some(editor::Pos::new(place.block, place.start));
+                }
+                if sc == editor::Scope::Phrase {
+                    alt.phrase_span = Some((place.block, place.start, place.end));
+                }
             }
         }
     }
@@ -276,6 +280,7 @@ impl AppWindow {
                         palette,
                         vid: Some(alt.vid.clone()),
                         scope,
+                        has_phrase_slot: alt.has_phrase_slot,
                         variants,
                         ai_flags,
                         active_variant,
@@ -860,16 +865,17 @@ impl AppWindow {
                     .map_or((editor::Scope::Word, true, 0), |g| {
                         (g.scope, g.variants.len() == 1, g.active)
                     });
-                let spot = ed
-                    .doc()
-                    .group_place(&id)
-                    .map(|p| editor::Pos::new(p.block, p.start));
+                let place = ed.doc().group_place(&id);
+                let spot = place.map(|p| editor::Pos::new(p.block, p.start));
+                let phrase_span = (scope == editor::Scope::Phrase)
+                    .then(|| place.map(|p| (p.block, p.start, p.end)))
+                    .flatten();
                 ed.doc_mut().exit_vim_visual();
                 ed.sync_list_len();
                 cx.notify();
-                Some((id, scope, single, active, spot))
+                Some((id, scope, single, active, spot, phrase_span))
             });
-            let Some((vid, scope, single, active, spot)) = created else {
+            let Some((vid, scope, single, active, spot, phrase_span)) = created else {
                 return;
             };
             let fx = self
@@ -877,6 +883,7 @@ impl AppWindow {
                 .open_alternatives_at(vid.clone(), single, active, spot);
             if let Some(alt) = self.ui.active_alternatives_mut() {
                 alt.set_scope_vid(scope, vid.clone());
+                alt.phrase_span = phrase_span;
             }
             self.apply_effects(fx, w, cx);
             Some(vid)
@@ -886,62 +893,83 @@ impl AppWindow {
             return;
         };
 
-        let (text, sel, target_phrase, variant_count) = self.editor.read_with(cx, |ed, _| {
+        self.alt_request_seq = self.alt_request_seq.wrapping_add(1).max(1);
+        let request_id = self.alt_request_seq;
+        let Some((token, variant_count)) = self.editor.read_with(cx, |ed, _| {
             let doc = ed.doc();
-            let text = doc.text().to_string();
-            let sel = doc.selection();
-            let group = doc.groups().get(&vid);
-            let variant_count = group.map_or(0, |g| g.variants.len());
-            let phrase = group
-                .and_then(|g| g.variants.get(g.active).cloned())
-                .or_else(|| doc.target().map(|t| t.text))
-                .unwrap_or_else(|| text[sel.clone()].to_string());
-            (text, sel, phrase, variant_count)
-        });
+            let token = alt_ai::AltGenerationToken::extract(doc, &vid, request_id)?;
+            let count = token.existing_variants.len();
+            Some((token, count))
+        }) else {
+            return;
+        };
 
+        self.alt_ai_task = None;
         if let Some(alt) = self.ui.active_alternatives_mut() {
-            alt.set_asking();
+            alt.set_asking_request(request_id);
             alt.focused_row = variant_count;
+        }
+        #[cfg(feature = "test-support")]
+        {
+            self.last_alt_request = Some(token.clone());
         }
         self.alternatives_panel.update(cx, |p, cx| {
             p.clear_draft_buffer();
             p.set_field_text("", cx);
+            p.focus_drawer(w, cx);
         });
         self.sync_sidebar_props(cx);
         self.sync_workspace(cx);
         cx.notify();
 
-        if self.app.effects.intercept_ai_request(&target_phrase) {
+        if self.app.effects.intercept_ai_request(&token.target_text) {
             // In hermetic windows the outside request is recorded and the panel remains in
             // `AltPanelPhase::AskingAi` until synthetic suggestions are delivered.
             return;
         }
 
         let client = self.ai_client();
+        let token_bg = token.clone();
         let bg_task = cx.background_executor().spawn(async move {
-            match client.alternatives(&text, sel.clone()) {
-                Ok(res) => res.suggestions,
-                Err(_) => studio::scoped_suggestions(&text, "alternatives", sel),
-            }
+            let existing: Vec<&str> = token_bg
+                .existing_variants
+                .iter()
+                .map(String::as_str)
+                .collect();
+            client.alternatives_for_scope(
+                &token_bg.paragraph_text,
+                token_bg.range_in_block.clone(),
+                alt_ai::studio_scope(token_bg.scope),
+                &existing,
+            )
         });
-        cx.spawn_in(w, async move |this, cx| {
-            let alts = bg_task.await;
+        self.alt_ai_task = Some(cx.spawn_in(w, async move |this, cx| {
+            let result = bg_task.await;
             if let Err(err) = this.update_in(cx, |win, w, cx| {
-                // Ignore stale results if the user closed or retargeted the sidebar while waiting.
-                let still_asking_same = win
-                    .ui
-                    .active_alternatives()
-                    .is_some_and(|a| a.vid == vid && a.is_asking());
-                if !still_asking_same {
+                if !win.is_alt_token_current(&token, cx) {
                     return;
                 }
-                if alts.is_empty() {
-                    if let Some(alt) = win.ui.active_alternatives_mut() {
-                        alt.finish_asking(Some("No AI alternatives for selection".into()));
+                win.alt_ai_task = None;
+                let fail_asking =
+                    |win: &mut Self, reason: String, w: &mut Window, cx: &mut Context<Self>| {
+                        if let Some(alt) = win.ui.active_alternatives_mut() {
+                            alt.finish_asking(Some(reason.clone()));
+                        }
+                        win.message = reason;
+                        win.sync_sidebar_props(cx);
+                        win.alternatives_panel
+                            .update(cx, |p, cx| p.focus_field(w, cx));
+                        cx.notify();
+                    };
+                let alts = match result {
+                    Ok(res) => res.suggestions,
+                    Err(err) => {
+                        fail_asking(win, err.reason(), w, cx);
+                        return;
                     }
-                    win.message = "No AI alternatives for selection".into();
-                    win.sync_sidebar_props(cx);
-                    cx.notify();
+                };
+                if alts.is_empty() {
+                    fail_asking(win, "No AI alternatives for selection".into(), w, cx);
                     return;
                 }
                 let (added_count, active_idx) = win.editor.update(cx, |ed, cx| {
@@ -949,7 +977,7 @@ impl AppWindow {
                     for sug in alts {
                         if ed
                             .doc_mut()
-                            .add_variant_with(&vid, &sug.replacement, true, false)
+                            .add_variant_with(&token.vid, &sug.replacement, true, false)
                             .is_some()
                         {
                             added += 1;
@@ -959,16 +987,11 @@ impl AppWindow {
                         ed.sync_list_len();
                         cx.notify();
                     }
-                    let active = ed.doc().groups().get(&vid).map_or(0, |g| g.active);
+                    let active = ed.doc().groups().get(&token.vid).map_or(0, |g| g.active);
                     (added, active)
                 });
                 if added_count == 0 {
-                    if let Some(alt) = win.ui.active_alternatives_mut() {
-                        alt.finish_asking(Some("No AI alternatives for selection".into()));
-                    }
-                    win.message = "No AI alternatives for selection".into();
-                    win.sync_sidebar_props(cx);
-                    cx.notify();
+                    fail_asking(win, "No AI alternatives for selection".into(), w, cx);
                     return;
                 }
                 if let Some(alt) = win.ui.active_alternatives_mut() {
@@ -988,8 +1011,50 @@ impl AppWindow {
             }) {
                 eprintln!("thoughtbox: async AI alternatives window closed: {err}");
             }
-        })
-        .detach();
+        }));
+    }
+
+    pub(crate) fn is_alt_token_current(
+        &self,
+        token: &alt_ai::AltGenerationToken,
+        cx: &App,
+    ) -> bool {
+        let same_panel = self.ui.active_alternatives().is_some_and(|a| {
+            a.vid == token.vid && a.is_asking() && a.asking_request_id == Some(token.request_id)
+        });
+        same_panel && token.still_matches(self.editor.read(cx).doc())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn deliver_ai_suggestions_for_token_inner(
+        &mut self,
+        token: &alt_ai::AltGenerationToken,
+        texts: &[&str],
+        cx: &mut App,
+    ) -> bool {
+        if !self.is_alt_token_current(token, cx) {
+            return false;
+        }
+        let filtered = alt_ai::filter_alternatives_for_scope(
+            texts,
+            &token.target_text,
+            &token
+                .existing_variants
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            alt_ai::studio_scope(token.scope),
+        );
+        if filtered.is_empty() {
+            if let Some(alt) = self.ui.active_alternatives_mut() {
+                alt.finish_asking(Some("No AI alternatives for selection".into()));
+            }
+            self.sync_sidebar_props(cx);
+            return false;
+        }
+        let refs: Vec<&str> = filtered.iter().map(String::as_str).collect();
+        self.deliver_ai_suggestions_texts(&refs, cx);
+        true
     }
 
     #[cfg(feature = "test-support")]

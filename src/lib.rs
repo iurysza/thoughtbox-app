@@ -9,6 +9,7 @@ pub mod prefs;
 pub mod state;
 
 mod ai_client;
+mod alt_ai;
 mod anim;
 pub mod autocomplete;
 mod chrome;
@@ -45,6 +46,8 @@ mod window_review;
 mod window_services;
 mod workspace;
 
+#[cfg(feature = "test-support")]
+pub use alt_ai::AltGenerationToken;
 pub use state::ChromeSnapshot;
 #[cfg(feature = "test-support")]
 pub use ui::link::LinkPopoverGeometry;

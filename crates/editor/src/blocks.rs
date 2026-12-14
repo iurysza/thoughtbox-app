@@ -956,7 +956,7 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
             }
             if let Some(v) = &vid {
                 let continues = prev_word.as_deref() == Some(v.as_str());
-                let valid = groups.get(v).is_some_and(|g| g.scope == Scope::Word)
+                let valid = groups.get(v).is_some_and(|g| g.scope.is_sub_sentence())
                     && (!has(&seen, v) || continues);
                 if !valid {
                     vid = None;

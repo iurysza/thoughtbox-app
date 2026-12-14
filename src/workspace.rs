@@ -158,6 +158,10 @@ pub struct AppWindow {
     pub(crate) lab_card_view: Entity<LabCardView>,
     pub(crate) _lab_card_sub: Subscription,
     pub(crate) lab_run: u64,
+    pub(crate) alt_request_seq: u64,
+    pub(crate) alt_ai_task: Option<Task<()>>,
+    #[cfg(feature = "test-support")]
+    pub(crate) last_alt_request: Option<crate::alt_ai::AltGenerationToken>,
     pub(crate) cached_reviews: Vec<ReviewItem>,
     pub(crate) cached_active_review: Option<String>,
     pub(crate) hovered_review_id: Option<String>,
@@ -192,6 +196,40 @@ impl Drop for AppWindow {
 }
 
 impl Workspace {
+    #[cfg(feature = "test-support")]
+    pub fn select_range(&mut self, range: std::ops::Range<usize>, cx: &mut gpui::App) {
+        self.editor.update(cx, |ed, cx| {
+            ed.doc_mut().select(range);
+            cx.notify();
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn last_alt_request(&self) -> Option<crate::alt_ai::AltGenerationToken> {
+        self.last_alt_request.clone()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn deliver_ai_suggestions_for_token(
+        &mut self,
+        token: &crate::alt_ai::AltGenerationToken,
+        texts: &[&str],
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let accepted = self.deliver_ai_suggestions_for_token_inner(token, texts, cx);
+        if self
+            .ui
+            .active_alternatives()
+            .is_some_and(|a| !a.is_asking())
+        {
+            self.alternatives_panel
+                .update(cx, |p, cx| p.focus_field(window, cx));
+        }
+        window.refresh();
+        accepted
+    }
+
     /// Captures a read-only, plain-data snapshot of the current UI state and layout.
     pub fn snapshot(&self, window: &Window, cx: &gpui::App) -> UiSnapshot {
         let ed = self.editor.read(cx);

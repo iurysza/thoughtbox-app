@@ -261,10 +261,11 @@ pub enum RightDrawer {
     Review,
 }
 
-/// Active Alternatives scope tab (`Word`, `Sentence`, `Paragraph`).
+/// Active Alternatives scope tab (`Word` / `Phrase`, `Sentence`, `Paragraph`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AltScope {
     Word,
+    Phrase,
     Sentence,
     Paragraph,
 }
@@ -273,6 +274,7 @@ impl From<Scope> for AltScope {
     fn from(scope: Scope) -> Self {
         match scope {
             Scope::Word => Self::Word,
+            Scope::Phrase => Self::Phrase,
             Scope::Sentence => Self::Sentence,
             Scope::Paragraph => Self::Paragraph,
         }
@@ -355,6 +357,8 @@ pub struct ChromeSnapshot {
 pub struct AltPanelState {
     pub vid: String,
     pub phase: AltPanelPhase,
+    /// Monotonic id of the in-flight AI generation request; invalidated on rescope/close/edit.
+    pub asking_request_id: Option<u64>,
     pub focused_row: usize,
     /// Explicit empty draft bullet visibility (matches `panel-state.ts` `draft` flag).
     /// True on fresh singleton open, after `Enter`, or after emptying a variant row; stays
@@ -364,10 +368,14 @@ pub struct AltPanelState {
     /// Anchor position where the panel opened so cycling `Word -> Sentence -> Paragraph -> Word`
     /// always returns to the same word even if variants grow/shrink or outer scopes wrap it.
     pub spot: Option<editor::Pos>,
-    /// Most recently visited group id per `[Word, Sentence, Paragraph]` within this panel
-    /// session so rescoping stays anchored inside the same sentence/word even when a variant
+    /// Most recently visited group id per `[Word, Phrase, Sentence, Paragraph]` within this panel
+    /// session so rescoping stays anchored inside the same sentence/word/phrase even when a variant
     /// shrinks shorter than `spot`.
-    pub scope_vids: [Option<String>; 3],
+    pub scope_vids: Box<[Option<String>; 4]>,
+    /// Whether the narrowest tab slot displays `Phrase` instead of `Word` for this session.
+    pub has_phrase_slot: bool,
+    /// Remembered `(block, start, end)` for returning to a `Phrase` selection after widening.
+    pub phrase_span: Option<(usize, usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,8 +388,9 @@ impl AltPanelState {
     fn scope_index(scope: Scope) -> usize {
         match scope {
             Scope::Word => 0,
-            Scope::Sentence => 1,
-            Scope::Paragraph => 2,
+            Scope::Phrase => 1,
+            Scope::Sentence => 2,
+            Scope::Paragraph => 3,
         }
     }
 
@@ -398,16 +407,22 @@ impl AltPanelState {
         Self {
             vid,
             phase: AltPanelPhase::Browsing,
+            asking_request_id: None,
             focused_row: if single_variant { 1 } else { active_variant },
             has_draft: single_variant,
             status_message: None,
             spot,
-            scope_vids: [None, None, None],
+            scope_vids: Box::new([None, None, None, None]),
+            has_phrase_slot: false,
+            phrase_span: None,
         }
     }
 
     pub fn set_scope_vid(&mut self, scope: Scope, vid: String) {
         self.scope_vids[Self::scope_index(scope)] = Some(vid);
+        if scope == Scope::Phrase {
+            self.has_phrase_slot = true;
+        }
     }
 
     pub fn scope_vid(&self, scope: Scope) -> Option<&str> {
@@ -420,11 +435,19 @@ impl AltPanelState {
 
     pub fn set_asking(&mut self) {
         self.phase = AltPanelPhase::AskingAi;
+        self.asking_request_id = None;
+        self.status_message = None;
+    }
+
+    pub fn set_asking_request(&mut self, request_id: u64) {
+        self.phase = AltPanelPhase::AskingAi;
+        self.asking_request_id = Some(request_id);
         self.status_message = None;
     }
 
     pub fn finish_asking(&mut self, status: Option<String>) {
         self.phase = AltPanelPhase::Browsing;
+        self.asking_request_id = None;
         self.status_message = status;
     }
 
@@ -440,12 +463,21 @@ impl AltPanelState {
         next
     }
 
-    /// Steps scope `Word <-> Sentence <-> Paragraph` wrapping (`Tab` / `Shift+Tab`, §2).
+    /// Steps scope `Word/Phrase <-> Sentence <-> Paragraph` wrapping (`Tab` / `Shift+Tab`, §2).
     pub fn next_scope(current: Scope, delta: isize) -> Scope {
-        const SCOPES: [Scope; 3] = [Scope::Word, Scope::Sentence, Scope::Paragraph];
-        let idx = SCOPES.iter().position(|&s| s == current).unwrap_or(0) as isize;
-        let next = (idx + delta).rem_euclid(SCOPES.len() as isize) as usize;
-        SCOPES[next]
+        Self::next_scope_for(current, current == Scope::Phrase, delta)
+    }
+
+    /// Steps scope using `Phrase` in the narrowest slot when `has_phrase_slot` is active.
+    pub fn next_scope_for(current: Scope, has_phrase_slot: bool, delta: isize) -> Scope {
+        let scopes = if has_phrase_slot || current == Scope::Phrase {
+            [Scope::Phrase, Scope::Sentence, Scope::Paragraph]
+        } else {
+            [Scope::Word, Scope::Sentence, Scope::Paragraph]
+        };
+        let idx = scopes.iter().position(|&s| s == current).unwrap_or(0) as isize;
+        let next = (idx + delta).rem_euclid(scopes.len() as isize) as usize;
+        scopes[next]
     }
 }
 
@@ -647,13 +679,13 @@ impl UiState {
         preserve_scope_vids: bool,
     ) -> Vec<UiEffect> {
         let mut effects = Vec::new();
-        let prev_scope_vids = if preserve_scope_vids {
+        let (prev_scope_vids, prev_has_phrase, prev_phrase_span) = if preserve_scope_vids {
             self.left_drawer
                 .as_ref()
-                .map(|p| p.scope_vids.clone())
-                .unwrap_or([None, None, None])
+                .map(|p| (p.scope_vids.clone(), p.has_phrase_slot, p.phrase_span))
+                .unwrap_or_else(|| (Box::new([None, None, None, None]), false, None))
         } else {
-            [None, None, None]
+            (Box::new([None, None, None, None]), false, None)
         };
         if let Some(prev) = &self.left_drawer
             && prev.vid != vid
@@ -664,6 +696,8 @@ impl UiState {
         self.overlay = ActiveOverlay::None;
         let mut state = AltPanelState::open_at(vid.clone(), single_variant, active_variant, spot);
         state.scope_vids = prev_scope_vids;
+        state.has_phrase_slot = prev_has_phrase || scope == Some(Scope::Phrase);
+        state.phrase_span = prev_phrase_span;
         if let Some(sc) = scope {
             state.set_scope_vid(sc, vid);
         }

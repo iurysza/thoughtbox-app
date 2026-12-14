@@ -187,32 +187,106 @@ pub fn sentence_at(text: &str, offset: usize) -> Option<TextSpan> {
     found.or_else(|| all.first().copied())
 }
 
-pub fn scope_of_selection(text: &str, start: usize, end: usize) -> Scope {
+/// Classifies a non-empty selection inside a single paragraph into its natural scope and
+/// clean word-bounded span:
+///
+/// - Minimal scope is always a whole `Word` (partial-word selections expand cleanly to the
+///   containing word; punctuation-only selections snap to an adjacent word if one touches).
+/// - Multi-word selections strictly inside one sentence resolve to `Phrase` (snapped to whole
+///   words so trailing sentence punctuation and outer spaces stay outside).
+/// - Selections covering all words of a single sentence (with or without its trailing
+///   terminal punctuation) resolve to `Sentence` (the full sentence including punctuation).
+/// - Selections spanning multiple sentences in the paragraph resolve to `Paragraph`.
+pub fn classify_selection(text: &str, start: usize, end: usize) -> Option<(Scope, TextSpan)> {
+    if start >= end || end > text.len() {
+        return None;
+    }
     let selected = &text[start..end];
     let lead = selected.len() - crate::chars::trim_start(selected).len();
     let s = start + lead;
     let e = s + crate::chars::trim(selected).len();
     if e <= s {
-        return Scope::Word;
+        return None;
     }
-    let all = sentences(text);
-    let (Some(first), Some(last)) = (all.first(), all.last()) else {
-        return Scope::Word;
+    let all_words = words(text);
+    let mut first_word: Option<TextSpan> = None;
+    let mut last_word: Option<TextSpan> = None;
+    let mut sel_word_count = 0usize;
+    for w in &all_words {
+        if w.end > s && w.start < e {
+            first_word.get_or_insert(*w);
+            last_word = Some(*w);
+            sel_word_count += 1;
+        }
+    }
+    let (Some(w_first), Some(w_last)) = (first_word, last_word) else {
+        let fallback = word_at(text, s).or_else(|| word_at(text, e))?;
+        return Some((Scope::Word, fallback));
     };
-    if s == first.start && e == last.end {
-        return if all.len() > 1 {
-            Scope::Paragraph
-        } else {
-            Scope::Sentence
-        };
+    let all_sentences = sentences(text);
+    let touched: Vec<TextSpan> = all_sentences
+        .iter()
+        .copied()
+        .filter(|r| r.end > w_first.start && r.start < w_last.end)
+        .collect();
+    if touched.len() > 1 {
+        return Some((
+            Scope::Paragraph,
+            TextSpan {
+                start: 0,
+                end: text.len(),
+            },
+        ));
     }
-    let starts_one = all.iter().any(|r| r.start == s);
-    let ends_one = all.iter().any(|r| r.end == e);
-    if starts_one && ends_one {
-        Scope::Sentence
+    if let Some(sent) = touched.first().copied() {
+        let mut sent_first_word: Option<TextSpan> = None;
+        let mut sent_last_word: Option<TextSpan> = None;
+        for w in &all_words {
+            if w.start >= sent.start && w.end <= sent.end {
+                sent_first_word.get_or_insert(*w);
+                sent_last_word = Some(*w);
+            }
+        }
+        if sel_word_count == 1 {
+            // A 1-word sentence selected with its terminal punctuation (e.g. `"One."`) is a
+            // Sentence; selecting just `"One"` stays Word.
+            if sent_first_word == Some(w_first)
+                && sent_last_word == Some(w_last)
+                && s <= sent.start
+                && e >= sent.end
+                && sent.end > w_last.end
+            {
+                return Some((Scope::Sentence, sent));
+            }
+            return Some((Scope::Word, w_first));
+        }
+        if sent_first_word == Some(w_first) && sent_last_word == Some(w_last) {
+            return Some((Scope::Sentence, sent));
+        }
+        return Some((
+            Scope::Phrase,
+            TextSpan {
+                start: w_first.start,
+                end: w_last.end,
+            },
+        ));
+    }
+    let scope = if sel_word_count > 1 {
+        Scope::Phrase
     } else {
         Scope::Word
-    }
+    };
+    Some((
+        scope,
+        TextSpan {
+            start: w_first.start,
+            end: w_last.end,
+        },
+    ))
+}
+
+pub fn scope_of_selection(text: &str, start: usize, end: usize) -> Scope {
+    classify_selection(text, start, end).map_or(Scope::Word, |(scope, _)| scope)
 }
 
 fn ascii_boundary_after(s: &str, prefix: &str) -> bool {
@@ -342,6 +416,60 @@ mod tests {
         assert_eq!(scope_of_selection("One. Two.", 0, 9), Scope::Paragraph);
         assert_eq!(scope_of_selection("One. Two.", 0, 4), Scope::Sentence);
         assert_eq!(scope_of_selection("One. Two.", 0, 3), Scope::Word);
+    }
+
+    #[test]
+    fn classify_selection_hierarchy_word_phrase_sentence_paragraph() {
+        let p = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+        // Partial word snaps cleanly to the whole word (minimal scope = Word).
+        let (sc, sp) = classify_selection(p, 44, 47).unwrap();
+        assert_eq!((sc, &p[sp.start..sp.end]), (Scope::Word, "typed"));
+
+        // Single full word -> Word.
+        let (sc, sp) = classify_selection(p, 43, 48).unwrap();
+        assert_eq!((sc, &p[sp.start..sp.end]), (Scope::Word, "typed"));
+
+        // Trailing punctuation only -> snaps to adjacent word.
+        let (sc, sp) = classify_selection(p, 48, 49).unwrap();
+        assert_eq!((sc, &p[sp.start..sp.end]), (Scope::Word, "typed"));
+
+        // Multi-word sub-sentence selection -> Phrase (snapped to whole word boundaries).
+        let (sc, sp) = classify_selection(p, 24, 48).unwrap();
+        assert_eq!(
+            (sc, &p[sp.start..sp.end]),
+            (Scope::Phrase, "the last thing you typed")
+        );
+        let (sc, sp) = classify_selection(p, 6, 15).unwrap();
+        assert_eq!((sc, &p[sp.start..sp.end]), (Scope::Phrase, "writing tools"));
+        // Phrase selection dragging onto trailing period leaves period outside the phrase.
+        let (sc, sp) = classify_selection(p, 24, 49).unwrap();
+        assert_eq!(
+            (sc, &p[sp.start..sp.end]),
+            (Scope::Phrase, "the last thing you typed")
+        );
+
+        // Full sentence WITHOUT trailing period -> Sentence WITH period (prevents duplicate lanes!).
+        let (sc, sp) = classify_selection(p, 0, 48).unwrap();
+        assert_eq!(
+            (sc, &p[sp.start..sp.end]),
+            (
+                Scope::Sentence,
+                "Most writing tools keep the last thing you typed."
+            )
+        );
+        // Full sentence WITH trailing period -> Sentence.
+        let (sc, sp) = classify_selection(p, 0, 49).unwrap();
+        assert_eq!(
+            (sc, &p[sp.start..sp.end]),
+            (
+                Scope::Sentence,
+                "Most writing tools keep the last thing you typed."
+            )
+        );
+
+        // Selection spanning two sentences -> Paragraph.
+        let (sc, sp) = classify_selection(p, 40, 58).unwrap();
+        assert_eq!((sc, &p[sp.start..sp.end]), (Scope::Paragraph, p));
     }
 
     #[test]

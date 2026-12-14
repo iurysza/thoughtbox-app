@@ -218,6 +218,8 @@ pub mod test_support {
         cx: &mut App,
     ) {
         ws.deliver_ai_suggestion_text(text, cx);
+        ws.alternatives_panel
+            .update(cx, |p, cx| p.focus_field(window, cx));
         window.refresh();
     }
 
@@ -230,6 +232,8 @@ pub mod test_support {
         cx: &mut App,
     ) {
         ws.deliver_ai_suggestions_texts(texts, cx);
+        ws.alternatives_panel
+            .update(cx, |p, cx| p.focus_field(window, cx));
         window.refresh();
     }
 

@@ -101,7 +101,7 @@ pub(crate) fn inline_alt_metrics(
     let word_dots_off =
         (WORD_DOTS * b_scale).max(word_line_off + dot_r + WORD_STROKE_W * 0.5 + 1.0);
     match scope {
-        Scope::Word => Some(InlineAltMetrics {
+        Scope::Word | Scope::Phrase => Some(InlineAltMetrics {
             line_off: word_line_off,
             dots_off: word_dots_off,
             lead: WORD_LEAD * b_scale,
@@ -221,6 +221,32 @@ pub(crate) fn compute_inline_tint_strips(
     }
 
     strips
+}
+
+/// Drops redundant sub-sentence (`Word`/`Phrase`) marks that coincide with an enclosing
+/// `Sentence` mark (same start, end within 2 bytes of terminal punctuation) so a sentence
+/// never paints two stacked identical underlines and dot rows, unless the sub-sentence group
+/// is explicitly targeted by the open Alternatives panel.
+pub(super) fn dedup_coincident_inline_alts(
+    alts: &mut Vec<super::paint_marks::AltMark>,
+    active_panel_vid: Option<&str>,
+) {
+    let sentence_ranges: Vec<std::ops::Range<usize>> = alts
+        .iter()
+        .filter(|a| a.scope == Scope::Sentence)
+        .map(|a| a.range.clone())
+        .collect();
+    if sentence_ranges.is_empty() {
+        return;
+    }
+    alts.retain(|a| {
+        if !a.scope.is_sub_sentence() || active_panel_vid == Some(a.seed.as_str()) {
+            return true;
+        }
+        !sentence_ranges
+            .iter()
+            .any(|sr| a.range.start == sr.start && a.range.end.abs_diff(sr.end) <= 2)
+    });
 }
 
 #[cfg(test)]
@@ -405,5 +431,32 @@ mod tests {
         let sent = inline_alt_metrics(Scope::Sentence, 20.0, 1.0).unwrap();
         assert!((sent.line_off - SENTENCE_LINE).abs() < 1e-5);
         assert!((sent.dots_off - SENTENCE_DOTS).abs() < 1e-5);
+
+        let phrase = inline_alt_metrics(Scope::Phrase, 20.0, 1.0).unwrap();
+        assert_eq!(phrase, word);
+    }
+
+    #[test]
+    fn dedup_coincident_inline_alts_hides_redundant_word_mark_over_same_sentence() {
+        use super::super::paint_marks::AltMark;
+        let mk = |seed: &str, range: std::ops::Range<usize>, scope: Scope| AltMark {
+            seed: seed.into(),
+            range,
+            scope,
+            variants: 6,
+            active: 0,
+            line_color: gpui::hsla(0.0, 0.0, 0.5, 1.0),
+            dot_color: gpui::hsla(0.0, 0.0, 0.5, 1.0),
+            ring_color: gpui::hsla(0.0, 0.0, 0.5, 1.0),
+        };
+        // Legacy coincident Word (0..48) + Sentence (0..49) + distinct inner Word (10..15).
+        let mut alts = vec![
+            mk("dup-word", 0..48, Scope::Word),
+            mk("inner-word", 10..15, Scope::Word),
+            mk("sent", 0..49, Scope::Sentence),
+        ];
+        dedup_coincident_inline_alts(&mut alts, Some("sent"));
+        let ids: Vec<&str> = alts.iter().map(|a| a.seed.as_str()).collect();
+        assert_eq!(ids, vec!["inner-word", "sent"]);
     }
 }

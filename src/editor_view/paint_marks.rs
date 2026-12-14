@@ -432,6 +432,11 @@ pub(super) fn paint_inline_alts(
                     f32::from(r.origin.x + r.size.width) - 0.5,
                     m.lead,
                 ),
+                Scope::Phrase => (
+                    f32::from(r.origin.x),
+                    f32::from(r.origin.x + r.size.width) - 0.5,
+                    if ri == 0 { m.lead } else { m.trail },
+                ),
                 Scope::Sentence => (
                     f32::from(r.origin.x),
                     f32::from(r.origin.x + r.size.width),
@@ -759,7 +764,7 @@ pub(super) fn resolve_singleton_inline_alt(
         return None;
     }
     let group = doc_groups.get(vid)?;
-    if !matches!(group.scope, Scope::Word | Scope::Sentence) {
+    if !matches!(group.scope, Scope::Word | Scope::Phrase | Scope::Sentence) {
         return None;
     }
     let count = group.variants.len().max(active_panel_rows);
@@ -777,7 +782,7 @@ pub(super) fn resolve_singleton_inline_alt(
         return None;
     }
     let (line_color, dot_color) = match group.scope {
-        Scope::Word => (
+        Scope::Word | Scope::Phrase => (
             hsla_hex_alpha(palette.accent, prefs::strength::WORD_LINE),
             palette.accent_hsla(),
         ),
@@ -818,6 +823,12 @@ pub(super) fn resolve_hover_target(
     hover_byte: Option<usize>,
     caret: CaretTintQuery<'_>,
 ) -> Option<(Range<usize>, Scope)> {
+    const PRIORITY: [Scope; 4] = [
+        Scope::Word,
+        Scope::Phrase,
+        Scope::Sentence,
+        Scope::Paragraph,
+    ];
     let find_at = |pos: usize, inclusive_end: bool| -> Option<(Range<usize>, Scope)> {
         let matches_pos = |r: &Range<usize>| {
             if inclusive_end {
@@ -826,18 +837,12 @@ pub(super) fn resolve_hover_target(
                 r.start <= pos && pos < r.end
             }
         };
-        groups
+        PRIORITY
             .iter()
-            .find(|g| matches!(g.scope, Scope::Word) && matches_pos(&g.range))
-            .or_else(|| {
+            .find_map(|&sc| {
                 groups
                     .iter()
-                    .find(|g| matches!(g.scope, Scope::Sentence) && matches_pos(&g.range))
-            })
-            .or_else(|| {
-                groups
-                    .iter()
-                    .find(|g| matches!(g.scope, Scope::Paragraph) && matches_pos(&g.range))
+                    .find(|g| g.scope == sc && matches_pos(&g.range))
             })
             .map(|g| (g.range.clone(), g.scope))
     };
@@ -845,19 +850,9 @@ pub(super) fn resolve_hover_target(
         if sel.is_empty() {
             return find_at(sel.start, false);
         }
-        if let Some(exact) = groups
+        if let Some(exact) = PRIORITY
             .iter()
-            .find(|g| matches!(g.scope, Scope::Word) && g.range == *sel)
-            .or_else(|| {
-                groups
-                    .iter()
-                    .find(|g| matches!(g.scope, Scope::Sentence) && g.range == *sel)
-            })
-            .or_else(|| {
-                groups
-                    .iter()
-                    .find(|g| matches!(g.scope, Scope::Paragraph) && g.range == *sel)
-            })
+            .find_map(|&sc| groups.iter().find(|g| g.scope == sc && g.range == *sel))
         {
             return Some((exact.range.clone(), exact.scope));
         }

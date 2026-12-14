@@ -220,7 +220,7 @@ impl EditorView {
                 hsla_hex_alpha(palette.hover, prefs::strength::HOVER * ctx.hover_tint_alpha);
             el.hover_tint = Some(match scope {
                 Scope::Paragraph => HoverTint::paragraph(tint_color, block.kind, indent),
-                Scope::Word | Scope::Sentence => {
+                Scope::Word | Scope::Phrase | Scope::Sentence => {
                     let lo = hr.start.saturating_sub(start).min(text.len());
                     let hi = hr.end.saturating_sub(start).min(text.len());
                     HoverTint::Inline {
@@ -257,7 +257,7 @@ impl EditorView {
                 let lo = g.range.start.saturating_sub(start).min(text.len());
                 let hi = g.range.end.saturating_sub(start).min(text.len());
                 let (line_color, dot_color) = match g.scope {
-                    Scope::Word => (word_line_color, accent_hsla),
+                    Scope::Word | Scope::Phrase => (word_line_color, accent_hsla),
                     Scope::Sentence => (sentence_line_color, hsla_hex(palette.sentence_dot)),
                     Scope::Paragraph => continue,
                 };
@@ -289,6 +289,10 @@ impl EditorView {
             ) {
                 el.alts.push(singleton);
             }
+            super::alt_geom::dedup_coincident_inline_alts(
+                &mut el.alts,
+                self.opts.active_panel_vid.as_deref(),
+            );
             #[cfg(feature = "test-support")]
             if !el.alts.is_empty() {
                 let mut out = self.painted_inline_alts_geom.borrow_mut();

@@ -26,6 +26,7 @@ pub const TRIM_LEVELS: [u32; 4] = [10, 20, 30, 50];
 pub const DEFAULT_TRIM_PERCENT: u32 = 10;
 /// How many alternatives the AI is asked for, per scope.
 pub const WORD_ALTERNATIVES: usize = 5;
+pub const PHRASE_ALTERNATIVES: usize = 4;
 pub const SENTENCE_ALTERNATIVES: usize = 3;
 
 /// One proposed edit: replace the bytes in `range` with `replacement`.
@@ -1320,6 +1321,7 @@ pub fn typos_with_answer(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Word,
+    Phrase,
     Sentence,
     Paragraph,
 }
@@ -1328,6 +1330,7 @@ impl Scope {
     pub fn count(self) -> usize {
         match self {
             Scope::Word => WORD_ALTERNATIVES,
+            Scope::Phrase => PHRASE_ALTERNATIVES,
             Scope::Sentence | Scope::Paragraph => SENTENCE_ALTERNATIVES,
         }
     }
@@ -1426,28 +1429,13 @@ pub fn accept_suggestions(
 }
 
 /// The scope a selection makes in its paragraph (`scopeOfSelection`).
+#[cfg(test)]
 pub fn scope_of_selection(paragraph: &str, start: usize, end: usize) -> Scope {
-    let selected = &paragraph[start..end];
-    let s = start + leading_ws(selected);
-    let e = s + selected.trim().len();
-    if e <= s {
-        return Scope::Word;
-    }
-    let all = sentences(paragraph);
-    let (Some(first), Some(last)) = (all.first(), all.last()) else {
-        return Scope::Word;
-    };
-    if s == first.start && e == last.end {
-        return if all.len() > 1 {
-            Scope::Paragraph
-        } else {
-            Scope::Sentence
-        };
-    }
-    if all.iter().any(|r| r.start == s) && all.iter().any(|r| r.end == e) {
-        Scope::Sentence
-    } else {
-        Scope::Word
+    match editor::text::scope_of_selection(paragraph, start, end) {
+        editor::Scope::Word => Scope::Word,
+        editor::Scope::Phrase => Scope::Phrase,
+        editor::Scope::Sentence => Scope::Sentence,
+        editor::Scope::Paragraph => Scope::Paragraph,
     }
 }
 
@@ -1585,32 +1573,37 @@ pub fn alternatives_at(text: &str, selection: Range<usize>) -> Vec<Suggestion> {
     else {
         return Vec::new();
     };
-    let (mut s, mut e) = (a - para.start, b - para.start);
-    if s == e {
+    let (s, e) = (a - para.start, b - para.start);
+    let (scope, s, e) = if s == e {
         let Some(word) = word_at(para.text, s) else {
             return Vec::new();
         };
-        (s, e) = (word.start, word.end);
-    }
-    let selected = &para.text[s..e];
-    s += leading_ws(selected);
-    e = s + selected.trim().len();
-    if s >= e {
-        return Vec::new();
-    }
-    let scope = scope_of_selection(para.text, s, e);
+        (Scope::Word, word.start, word.end)
+    } else {
+        let Some((ed_scope, span)) = editor::text::classify_selection(para.text, s, e) else {
+            return Vec::new();
+        };
+        let scope = match ed_scope {
+            editor::Scope::Word => Scope::Word,
+            editor::Scope::Phrase => Scope::Phrase,
+            editor::Scope::Sentence => Scope::Sentence,
+            editor::Scope::Paragraph => Scope::Paragraph,
+        };
+        (scope, span.start, span.end)
+    };
     let target = &para.text[s..e];
     let lines = mock_alternative_lines(target, scope);
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let reason = match scope {
         Scope::Word => format!("AI alternative for \u{201C}{target}\u{201D}."),
+        Scope::Phrase => format!("AI alternative for phrase \u{201C}{target}\u{201D}."),
         Scope::Sentence => "AI alternative for the sentence.".to_string(),
         Scope::Paragraph => "AI alternative for the paragraph.".to_string(),
     };
     accept_suggestions(&lines, &[target], scope.count(), scope)
         .into_iter()
         .map(|variant| {
-            if scope == Scope::Word {
+            if matches!(scope, Scope::Word | Scope::Phrase) {
                 with_article(para, s..e, &variant, &reason)
             } else {
                 Suggestion {
@@ -2182,23 +2175,25 @@ fn mock_swap(text: &str) -> String {
         .collect()
 }
 
+pub(crate) fn offline_shorten_passage(target: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for r in sentences(target) {
+        out.push_str(&target[at..r.start]);
+        out.push_str(&mock_shorten(&target[r.clone()]));
+        at = r.end;
+    }
+    out + &target[at..]
+}
+
 /// The offline model's answer for alternatives: one per line, as a provider streams them.
 fn mock_alternative_lines(target: &str, scope: Scope) -> Vec<String> {
     match scope {
         Scope::Word => synonyms(target).map_or_else(Vec::new, |alts| {
             alts.iter().map(|a| match_case(target, a)).collect()
         }),
-        Scope::Sentence | Scope::Paragraph => {
-            let shorter: String = {
-                let mut out = String::new();
-                let mut at = 0;
-                for r in sentences(target) {
-                    out.push_str(&target[at..r.start]);
-                    out.push_str(&mock_shorten(&target[r.clone()]));
-                    at = r.end;
-                }
-                out + &target[at..]
-            };
+        Scope::Phrase | Scope::Sentence | Scope::Paragraph => {
+            let shorter = offline_shorten_passage(target);
             vec![shorter.clone(), mock_swap(target), mock_swap(&shorter)]
         }
     }

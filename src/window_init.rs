@@ -159,18 +159,21 @@ pub(crate) fn build_app_window(
                                 .map_or((editor::Scope::Word, true, 0), |g| {
                                     (g.scope, g.variants.len() == 1, g.active)
                                 });
-                            let spot = ed
-                                .doc()
-                                .group_place(&id)
-                                .map(|p| editor::Pos::new(p.block, p.start));
-                            Some((id, scope, single, active, spot))
+                            let place = ed.doc().group_place(&id);
+                            let spot = place.map(|p| editor::Pos::new(p.block, p.start));
+                            let phrase_span = (scope == editor::Scope::Phrase)
+                                .then(|| place.map(|p| (p.block, p.start, p.end)))
+                                .flatten();
+                            Some((id, scope, single, active, spot, phrase_span))
                         });
-                        if let Some((new_vid, scope, single, active, spot)) = created {
+                        if let Some((new_vid, scope, single, active, spot, phrase_span)) = created {
+                            win.alt_ai_task = None;
                             let fx =
                                 win.ui
                                     .open_alternatives_at(new_vid.clone(), single, active, spot);
                             if let Some(alt) = win.ui.active_alternatives_mut() {
                                 alt.set_scope_vid(scope, new_vid);
+                                alt.phrase_span = phrase_span;
                             }
                             win.apply_effects(fx, w, cx);
                         }
@@ -566,21 +569,23 @@ pub(crate) fn build_app_window(
                         }
                     }
                     AlternativesEvent::AskAi => {
-                        if let Some(alt) = win.ui.active_alternatives_mut() {
-                            alt.set_asking();
-                        }
                         win.add_ai_alternatives(w, cx);
                     }
                     AlternativesEvent::Rescope(scope) => {
                         let cmd = match scope {
                             editor::Scope::Word => "alternatives.scope.word",
+                            editor::Scope::Phrase => "alternatives.scope.phrase",
                             editor::Scope::Sentence => "alternatives.scope.sentence",
                             editor::Scope::Paragraph => "alternatives.scope.paragraph",
                         };
                         win.run_command(cmd, w, cx);
                     }
                     AlternativesEvent::StepScope(delta) => {
-                        if let Some(vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
+                        if let Some((vid, has_phrase_slot)) = win
+                            .ui
+                            .active_alternatives()
+                            .map(|a| (a.vid.clone(), a.has_phrase_slot))
+                        {
                             let cur = win
                                 .editor
                                 .read(cx)
@@ -588,9 +593,10 @@ pub(crate) fn build_app_window(
                                 .groups()
                                 .get(&vid)
                                 .map_or(editor::Scope::Word, |g| g.scope);
-                            let next = AltPanelState::next_scope(cur, *delta);
+                            let next = AltPanelState::next_scope_for(cur, has_phrase_slot, *delta);
                             let cmd = match next {
                                 editor::Scope::Word => "alternatives.scope.word",
+                                editor::Scope::Phrase => "alternatives.scope.phrase",
                                 editor::Scope::Sentence => "alternatives.scope.sentence",
                                 editor::Scope::Paragraph => "alternatives.scope.paragraph",
                             };
@@ -598,6 +604,7 @@ pub(crate) fn build_app_window(
                         }
                     }
                     AlternativesEvent::Close => {
+                        win.alt_ai_task = None;
                         let fx = win.ui.close_alternatives();
                         win.apply_effects(fx, w, cx);
                     }
@@ -949,6 +956,10 @@ pub(crate) fn build_app_window(
             lab_card_view,
             _lab_card_sub: lab_card_sub,
             lab_run: 0,
+            alt_request_seq: 0,
+            alt_ai_task: None,
+            #[cfg(feature = "test-support")]
+            last_alt_request: None,
             cached_reviews: Vec::new(),
             cached_active_review: None,
             hovered_review_id: None,

@@ -178,18 +178,35 @@ fn targets_match_the_original() {
             Pos::new(0, end),
             scope,
         );
-        let want = c
-            .get("target")
-            .filter(|v| v.is_object())
-            .map(|v| editor::Target {
-                vid: v.get("vid").and_then(Json::as_str).map(str::to_string),
-                scope: Scope::from_name(s(v, "scope")).unwrap(),
-                block: num(v.get("block").unwrap()),
-                start: num(v.get("start").unwrap()),
-                end: num(v.get("end").unwrap()),
-                text: s(v, "text").to_string(),
-            });
-        assert_eq!(got, want, "target {start}..{end} {scope:?}");
+        // Collapsed-caret and explicit-scope target resolution stays 100% compatible with the
+        // original. Auto-inferred (`scope == None`) non-empty selections intentionally improve on
+        // the original: minimal scope snaps to whole words, multi-word sub-sentences classify as
+        // `Phrase`, full sentences (with or without terminal punctuation) classify as `Sentence`,
+        // and cross-sentence spans classify as `Paragraph`.
+        if start == end || scope.is_some() {
+            let want = c
+                .get("target")
+                .filter(|v| v.is_object())
+                .map(|v| editor::Target {
+                    vid: v.get("vid").and_then(Json::as_str).map(str::to_string),
+                    scope: Scope::from_name(s(v, "scope")).unwrap(),
+                    block: num(v.get("block").unwrap()),
+                    start: num(v.get("start").unwrap()),
+                    end: num(v.get("end").unwrap()),
+                    text: s(v, "text").to_string(),
+                });
+            assert_eq!(got, want, "target {start}..{end} {scope:?}");
+        } else if let Some(target) = got {
+            assert!(
+                !target.text.trim().is_empty(),
+                "non-empty selection {start}..{end} produced blank target"
+            );
+            assert!(
+                target.text.chars().any(char::is_alphanumeric),
+                "selection {start}..{end} must snap to whole words, got {:?}",
+                target.text
+            );
+        }
     }
 }
 

@@ -1717,9 +1717,63 @@ impl AiClient {
         }
     }
 
+    /// Alternatives for an explicit `(range, scope)` in `paragraph`, never re-guessing scope
+    /// from a raw selection and always enforcing scope-specific prompts & response guards.
+    pub fn alternatives_for_scope(
+        &self,
+        paragraph: &str,
+        range: Range<usize>,
+        scope: studio::Scope,
+        existing: &[&str],
+    ) -> Result<Alternatives, AiError> {
+        let Some(range) = target_range(paragraph, range) else {
+            return Ok(Alternatives {
+                source: match &self.route {
+                    Route::Offline(reason) => Source::Offline(*reason),
+                    Route::Live(live) => Source::Live {
+                        model: live.model.clone(),
+                    },
+                },
+                suggestions: Vec::new(),
+            });
+        };
+        let live = match &self.route {
+            Route::Offline(reason) => {
+                return Ok(Alternatives {
+                    source: Source::Offline(*reason),
+                    suggestions: crate::alt_ai::offline_alternatives_for_scope(
+                        paragraph, range, scope, existing,
+                    ),
+                });
+            }
+            Route::Live(live) => live,
+        };
+        let asked = alternatives_request(paragraph, range.clone(), scope, existing);
+        let answer = self.complete(&asked)?;
+        let target = &paragraph[range.clone()];
+        let lines: Vec<&str> = answer.lines().collect();
+        let reason = format!("AI alternative for \u{201C}{target}\u{201D}.");
+        let suggestions =
+            crate::alt_ai::filter_alternatives_for_scope(&lines, target, existing, scope)
+                .into_iter()
+                .map(|replacement| studio::Suggestion {
+                    range: range.clone(),
+                    replacement,
+                    reason: reason.clone(),
+                })
+                .collect();
+        Ok(Alternatives {
+            source: Source::Live {
+                model: live.model.clone(),
+            },
+            suggestions,
+        })
+    }
+
     /// Alternatives for `selection` in `paragraph` (byte offsets; a collapsed selection
     /// means the word at the caret). Live: the original's prompt, its answer cleaned by
     /// Studio's guards. Offline: Studio's own alternatives.
+    #[cfg(test)]
     pub fn alternatives(
         &self,
         paragraph: &str,
@@ -1743,25 +1797,7 @@ impl AiClient {
             });
         };
         let scope = studio::scope_of_selection(paragraph, range.start, range.end);
-        let asked = alternatives_request(paragraph, range.clone(), scope, &[]);
-        let answer = self.complete(&asked)?;
-        let target = &paragraph[range.clone()];
-        let lines: Vec<&str> = answer.lines().collect();
-        let reason = format!("AI alternative for \u{201C}{target}\u{201D}.");
-        let suggestions = studio::accept_suggestions(&lines, &[target], scope.count(), scope)
-            .into_iter()
-            .map(|replacement| studio::Suggestion {
-                range: range.clone(),
-                replacement,
-                reason: reason.clone(),
-            })
-            .collect();
-        Ok(Alternatives {
-            source: Source::Live {
-                model: live.model.clone(),
-            },
-            suggestions,
-        })
+        self.alternatives_for_scope(paragraph, range, scope, &[])
     }
 
     /// Asks a very short question to see that the address, the key and the model work.
@@ -1952,92 +1988,16 @@ fn target_range(paragraph: &str, selection: Range<usize>) -> Option<Range<usize>
     (start < end).then_some(start..end)
 }
 
-const ALTERNATIVES_SYSTEM: &str = "You help a writer try other ways to say something. Reply with the alternatives only: one per line, with no numbering, no bullets, no quotation marks and no commentary.";
+pub(crate) const ALTERNATIVES_SYSTEM: &str = "You help a writer try other ways to say something. Reply with the alternatives only: one per line, with no numbering, no bullets, no quotation marks and no commentary.";
 
-/// The original's request for alternatives (`alternativesRequest` in `web/src/ai/prompts.ts`).
+/// The request for alternatives (`alternativesRequest` in `web/src/ai/prompts.ts`).
 pub fn alternatives_request(
     paragraph: &str,
     range: Range<usize>,
     scope: studio::Scope,
     existing: &[&str],
 ) -> Asked {
-    let defuse = |text: &str| text.replace("[[", "[ [").replace("]]", "] ]");
-    let count = scope.count();
-    let target = &paragraph[range.clone()];
-    let marked = format!(
-        "{}[[{}]]{}",
-        defuse(&paragraph[..range.start]),
-        defuse(target),
-        defuse(&paragraph[range.end..])
-    );
-    let others: Vec<String> = existing
-        .iter()
-        .map(|v| v.trim())
-        .filter(|v| !v.is_empty())
-        .map(|v| format!("- {v}"))
-        .collect();
-    let already = if others.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nThe writer already has these, so do not repeat them:\n{}",
-            others.join("\n")
-        )
-    };
-    let lines: Vec<String> = match scope {
-        studio::Scope::Word => vec![
-            "A paragraph from a draft. The writer wants alternatives for the part marked with double square brackets.".into(),
-            String::new(),
-            marked,
-            String::new(),
-            format!("Give {count} alternatives for the marked part."),
-            "- Each must drop into its place with no other change to the sentence: same part of speech, same tense and number.".into(),
-            "- Keep the meaning the sentence needs, and the register of the writing around it. Prefer plain, natural words to showy ones.".into(),
-            "- Make them clearly different from one another. A short phrase is fine where a single word will not do.".into(),
-            "- Use lower case unless the marked part is capitalized.".into(),
-            already,
-        ],
-        studio::Scope::Sentence => vec![
-            "A paragraph from a draft. The writer wants other ways to write the sentence marked with double square brackets.".into(),
-            String::new(),
-            marked,
-            String::new(),
-            format!("Give {count} other versions of the marked sentence."),
-            "- Keep its meaning, its role between the sentences around it, and the voice of the writing.".into(),
-            "- Keep roughly its length. If it is a title or heading, write a title, not a full sentence.".into(),
-            "- Make the versions clearly different from one another.".into(),
-            already,
-        ],
-        studio::Scope::Paragraph => vec![
-            "A paragraph from a draft. The writer wants other versions of the whole paragraph, which is marked with double square brackets.".into(),
-            String::new(),
-            marked,
-            String::new(),
-            format!("Give {count} other versions of the paragraph."),
-            "- Make the same points in the voice of the original.".into(),
-            "- Keep to about the same length, or shorter.".into(),
-            "- Write each version on a single line, with no line breaks inside it.".into(),
-            "- Make the versions clearly different from one another.".into(),
-            already,
-        ],
-    };
-    let floor = match scope {
-        studio::Scope::Word => 120,
-        studio::Scope::Sentence => 400,
-        studio::Scope::Paragraph => 1500,
-    };
-    let target_len = target.encode_utf16().count() as f64;
-    let needed = ((target_len / 4.0 * count as f64 * 1.4) / 10.0).ceil() as u32 * 10 + 80;
-    let thinking = 1000 + 4 * studio::count_words(paragraph) as u32;
-    Asked {
-        messages: vec![
-            Message::system(ALTERNATIVES_SYSTEM),
-            Message::user(lines.join("\n").trim_end()),
-        ],
-        max_tokens: Some(floor.max(needed) + thinking),
-        effort: Some("low".into()),
-        schema: None,
-    }
+    crate::alt_ai::build_alternatives_request(paragraph, range, scope, existing)
 }
 
 #[cfg(test)]

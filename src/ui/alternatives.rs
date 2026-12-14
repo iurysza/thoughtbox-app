@@ -76,6 +76,7 @@ pub struct AlternativesProps {
     pub palette: ThemePalette,
     pub vid: Option<String>,
     pub scope: Option<Scope>,
+    pub has_phrase_slot: bool,
     pub variants: Vec<String>,
     pub ai_flags: Vec<bool>,
     pub active_variant: usize,
@@ -96,6 +97,7 @@ impl Default for AlternativesProps {
             palette,
             vid: None,
             scope: None,
+            has_phrase_slot: false,
             variants: Vec::new(),
             ai_flags: Vec::new(),
             active_variant: 0,
@@ -253,10 +255,15 @@ impl AlternativesPanel {
         }
     }
 
-    /// Visible control labels rendered in Alternatives (`Word`, `Sentence`, `Paragraph` tabs; §6).
+    /// Visible control labels rendered in Alternatives (`Word`/`Phrase`, `Sentence`, `Paragraph`).
     pub fn visible_controls(&self) -> Vec<String> {
+        let narrow = if self.props.has_phrase_slot || self.props.scope == Some(Scope::Phrase) {
+            "Phrase"
+        } else {
+            "Word"
+        };
         vec![
-            "Word".to_string(),
+            narrow.to_string(),
             "Sentence".to_string(),
             "Paragraph".to_string(),
         ]
@@ -302,6 +309,10 @@ impl AlternativesPanel {
 
     pub fn focus_field(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.field.update(cx, |f, cx| f.focus_end(w, cx));
+    }
+
+    pub fn focus_drawer(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w, cx);
     }
 
     pub(crate) fn set_scroll_y(&self, y: f32) {
@@ -739,7 +750,12 @@ impl Render for AlternativesPanel {
         let active_scope = self.props.scope;
         let accent = palette.accent_hsla();
 
-        // Tabs: Word | Sentence | Paragraph (`panels.css #panel .tabs`)
+        // Tabs: Word/Phrase | Sentence | Paragraph (`panels.css #panel .tabs`)
+        let narrow_tab = if self.props.has_phrase_slot || active_scope == Some(Scope::Phrase) {
+            ("Phrase", Scope::Phrase)
+        } else {
+            ("Word", Scope::Word)
+        };
         let mut tabs = div()
             .pt(px(top_offset))
             .pl(px(22.0))
@@ -748,7 +764,7 @@ impl Render for AlternativesPanel {
             .items_baseline()
             .gap(px(13.7));
         for (label, scope) in [
-            ("Word", Scope::Word),
+            narrow_tab,
             ("Sentence", Scope::Sentence),
             ("Paragraph", Scope::Paragraph),
         ] {
@@ -1064,6 +1080,18 @@ impl Render for AlternativesPanel {
         .key_context("AlternativesDrawer")
         .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
             use crate::input_router::InputDecision;
+            if this.props.asking
+                && e.keystroke.key == "tab"
+                && !e.keystroke.modifiers.platform
+                && !e.keystroke.modifiers.control
+                && !e.keystroke.modifiers.alt
+            {
+                let delta = if e.keystroke.modifiers.shift { -1 } else { 1 };
+                cx.emit(AlternativesEvent::StepScope(delta));
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             let event = match super::sidebar_input(
                 crate::state::FocusTarget::AlternativesRow(0),
                 &e.keystroke,

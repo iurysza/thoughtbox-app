@@ -217,6 +217,7 @@ impl AppWindow {
             }
             "alternatives" => {
                 if self.ui.left_drawer.is_some() {
+                    self.alt_ai_task = None;
                     let fx = self.ui.close_alternatives();
                     self.apply_effects(fx, w, cx);
                 } else {
@@ -229,28 +230,33 @@ impl AppWindow {
                             .map_or((Scope::Word, true, 0), |g| {
                                 (g.scope, g.variants.len() == 1, g.active)
                             });
-                        let spot = ed
-                            .doc()
-                            .group_place(&id)
-                            .map(|p| editor::Pos::new(p.block, p.start));
+                        let place = ed.doc().group_place(&id);
+                        let spot = place.map(|p| editor::Pos::new(p.block, p.start));
+                        let phrase_span = (scope == Scope::Phrase)
+                            .then(|| place.map(|p| (p.block, p.start, p.end)))
+                            .flatten();
                         ed.doc_mut().exit_vim_visual();
-                        Some((id, scope, single, active, spot))
+                        Some((id, scope, single, active, spot, phrase_span))
                     });
-                    if let Some((vid, scope, single, active, spot)) = created {
+                    if let Some((vid, scope, single, active, spot, phrase_span)) = created {
+                        self.alt_ai_task = None;
                         let fx = self
                             .ui
                             .open_alternatives_at(vid.clone(), single, active, spot);
                         if let Some(alt) = self.ui.active_alternatives_mut() {
                             alt.set_scope_vid(scope, vid);
+                            alt.phrase_span = phrase_span;
                         }
                         self.apply_effects(fx, w, cx);
                     }
                 }
             }
             "alternatives.scope.word"
+            | "alternatives.scope.phrase"
             | "alternatives.scope.sentence"
             | "alternatives.scope.paragraph" => {
                 let scope = match command {
+                    "alternatives.scope.phrase" => Scope::Phrase,
                     "alternatives.scope.sentence" => Scope::Sentence,
                     "alternatives.scope.paragraph" => Scope::Paragraph,
                     _ => Scope::Word,
@@ -261,6 +267,7 @@ impl AppWindow {
                     remembered_target,
                     remembered_sentence,
                     remembered_para,
+                    remembered_phrase_span,
                 ) = match self.ui.active_alternatives() {
                     Some(alt) => (
                         Some(alt.vid.clone()),
@@ -268,8 +275,9 @@ impl AppWindow {
                         alt.scope_vid(scope).map(str::to_string),
                         alt.scope_vid(Scope::Sentence).map(str::to_string),
                         alt.scope_vid(Scope::Paragraph).map(str::to_string),
+                        alt.phrase_span,
                     ),
-                    None => (None, None, None, None, None),
+                    None => (None, None, None, None, None, None),
                 };
                 let already_same_scope = old_vid.as_deref().is_some_and(|vid| {
                     self.editor
@@ -291,6 +299,9 @@ impl AppWindow {
                             .map(|p| editor::Pos::new(p.block, p.start))
                     })
                 });
+                // Cancel any in-flight AI generation for the previous scope before switching tabs
+                // so a Word response can never land inside Sentence or vice versa.
+                self.alt_ai_task = None;
                 // Resolve/create the target scope BEFORE releasing any previous singleton so
                 // inner multi-variant groups remain intact and a failed lookup never leaves a
                 // dangling panel vid. `rescope_alternatives_at` releases `old_vid` if singleton.
@@ -306,6 +317,17 @@ impl AppWindow {
                     });
                     let id = match reused {
                         Some(vid) => vid,
+                        None if scope == Scope::Phrase => {
+                            if let Some((blk, start, end)) = remembered_phrase_span {
+                                ed.doc_mut().create_group_span_with_scope(
+                                    editor::Pos::new(blk, start),
+                                    editor::Pos::new(blk, end),
+                                    Scope::Phrase,
+                                )?
+                            } else {
+                                ed.doc_mut().create_group_with_scope(Scope::Phrase)?
+                            }
+                        }
                         None => match anchor_spot {
                             Some(mut pos) => {
                                 // When narrowing into Word/Sentence after an outer variant
@@ -313,7 +335,7 @@ impl AppWindow {
                                 // inside the active enclosing group so we never drift into
                                 // a following sentence or word.
                                 let enclosing = match scope {
-                                    Scope::Word => remembered_sentence
+                                    Scope::Word | Scope::Phrase => remembered_sentence
                                         .as_deref()
                                         .and_then(|v| ed.doc().group_place(v))
                                         .or_else(|| {

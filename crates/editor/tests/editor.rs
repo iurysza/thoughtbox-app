@@ -1070,3 +1070,82 @@ fn short_sentence_variant_with_deeper_spot_keeps_sentence_and_inner_word_intact(
         vec!["something", "anything"]
     );
 }
+
+#[test]
+fn phrase_scope_nests_inside_sentence_cycles_undoes_and_roundtrips_markdown() {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let mut e = Editor::new(text.into());
+
+    // Select a 5-word phrase strictly inside sentence 1 -> resolves to Scope::Phrase.
+    e.select(24..48);
+    let phrase_id = e.create_group().expect("phrase group");
+    assert_eq!(
+        e.groups().get(&phrase_id).unwrap().scope,
+        editor::Scope::Phrase
+    );
+    assert_eq!(
+        e.groups().get(&phrase_id).unwrap().shown(),
+        "the last thing you typed"
+    );
+    assert_eq!(e.add_variant(&phrase_id, "your most recent edit"), Some(1));
+    assert_eq!(
+        e.text(),
+        "Most writing tools keep your most recent edit. This one keeps the others too."
+    );
+
+    // Cycle back to original phrase, then nest inside Sentence scope cleanly.
+    assert!(e.activate(&phrase_id, 0));
+    let spot = editor::Pos::new(0, 24);
+    let sent_id = e
+        .create_group_at_with_scope(spot, editor::Scope::Sentence)
+        .expect("sentence group");
+    assert_eq!(
+        e.groups().get(&sent_id).unwrap().scope,
+        editor::Scope::Sentence
+    );
+    assert_eq!(
+        e.add_variant(&sent_id, "Ordinary editors save only your final line."),
+        Some(1)
+    );
+    assert_eq!(
+        e.text(),
+        "Ordinary editors save only your final line. This one keeps the others too."
+    );
+
+    // Switching Sentence back to variant 0 restores the nested Phrase group losslessly.
+    assert!(e.activate(&sent_id, 0));
+    assert_eq!(
+        e.groups().get(&phrase_id).unwrap().variants,
+        vec!["the last thing you typed", "your most recent edit"]
+    );
+
+    // Encode & decode roundtrip preserves `scope: "phrase"` and nested Sentence cleanly.
+    let encoded = e.encode();
+    let decoded = Editor::decode(&encoded);
+    assert_eq!(
+        decoded.groups().get(&phrase_id).unwrap().scope,
+        editor::Scope::Phrase
+    );
+    assert_eq!(
+        decoded.groups().get(&sent_id).unwrap().scope,
+        editor::Scope::Sentence
+    );
+
+    // Undo restores previous sentence variant cleanly.
+    assert!(e.undo());
+    assert!(e.text().starts_with("Most writing tools keep "));
+}
+
+#[test]
+fn selecting_sentence_without_trailing_period_targets_sentence_not_word() {
+    let text = "Most writing tools keep the last thing you typed. This one keeps the others too.";
+    let mut e = Editor::new(text.into());
+    e.select(0..48); // Stops right before `.`
+    let target = e.target().expect("target");
+    assert_eq!(target.scope, editor::Scope::Sentence);
+    assert_eq!(
+        target.text,
+        "Most writing tools keep the last thing you typed."
+    );
+    assert_eq!((target.start, target.end), (0, 49));
+}

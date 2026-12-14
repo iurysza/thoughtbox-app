@@ -2,7 +2,7 @@
 
 use crate::blocks::{Pos, expand_to_groups_for_scope, locate_group};
 use crate::model::{Block, Groups, Run, Scope};
-use crate::text::{scope_of_selection, sentence_at, word_at};
+use crate::text::{classify_selection, sentence_at, word_at};
 
 /// What the alternatives panel would work on: an existing group, or a fresh word, sentence
 /// or paragraph.
@@ -80,6 +80,7 @@ fn inline_group_over_any(
     end: usize,
 ) -> Option<String> {
     inline_group_over_scope(block, groups, start, end, Scope::Word)
+        .or_else(|| inline_group_over_scope(block, groups, start, end, Scope::Phrase))
         .or_else(|| inline_group_over_scope(block, groups, start, end, Scope::Sentence))
 }
 
@@ -130,6 +131,27 @@ pub fn resolve_target(
         if let Some(v) = inline_group_at_scope(block, groups, from, scope) {
             return existing(&v);
         }
+        if scope == Scope::Phrase {
+            if from < to {
+                let (kind, span) = classify_selection(&text, from, to)?;
+                if kind == Scope::Phrase {
+                    let grown = expand_to_groups_for_scope(
+                        block,
+                        groups,
+                        span.start,
+                        span.end,
+                        Scope::Phrase,
+                    );
+                    if let Some(v) =
+                        inline_group_over_scope(block, groups, grown.0, grown.1, Scope::Phrase)
+                    {
+                        return existing(&v);
+                    }
+                    return Some(fresh(Scope::Phrase, grown.0, grown.1));
+                }
+            }
+            return None;
+        }
         let around = if scope == Scope::Sentence {
             sentence_at(&text, from)
         } else {
@@ -143,6 +165,9 @@ pub fn resolve_target(
     }
     if from == to {
         if let Some(v) = inline_group_at_scope(block, groups, from, Scope::Word) {
+            return existing(&v);
+        }
+        if let Some(v) = inline_group_at_scope(block, groups, from, Scope::Phrase) {
             return existing(&v);
         }
         if let Some(v) = inline_group_at_scope(block, groups, from, Scope::Sentence) {
@@ -160,8 +185,14 @@ pub fn resolve_target(
     if to <= from {
         return None;
     }
-    let grown_word = expand_to_groups_for_scope(block, groups, from, to, Scope::Word);
-    if let Some(v) = inline_group_over_scope(block, groups, grown_word.0, grown_word.1, Scope::Word)
+    let grown_inline = expand_to_groups_for_scope(block, groups, from, to, Scope::Phrase);
+    if let Some(v) =
+        inline_group_over_scope(block, groups, grown_inline.0, grown_inline.1, Scope::Word)
+    {
+        return existing(&v);
+    }
+    if let Some(v) =
+        inline_group_over_scope(block, groups, grown_inline.0, grown_inline.1, Scope::Phrase)
     {
         return existing(&v);
     }
@@ -177,12 +208,56 @@ pub fn resolve_target(
     {
         return existing(&v);
     }
-    match scope_of_selection(&text, grown_word.0, grown_word.1) {
+    let (classified_scope, span) = classify_selection(&text, from, to)?;
+    match classified_scope {
         Scope::Paragraph => match block.vid.as_deref().filter(|v| groups.contains(v)) {
             Some(v) => existing(v),
             None => Some(fresh(Scope::Paragraph, 0, text.len())),
         },
-        kind => Some(fresh(kind, grown_word.0, grown_word.1)),
+        Scope::Sentence => {
+            let grown =
+                expand_to_groups_for_scope(block, groups, span.start, span.end, Scope::Sentence);
+            if let Some(v) =
+                inline_group_over_scope(block, groups, grown.0, grown.1, Scope::Sentence)
+            {
+                return existing(&v);
+            }
+            Some(fresh(Scope::Sentence, grown.0, grown.1))
+        }
+        Scope::Phrase => {
+            let grown =
+                expand_to_groups_for_scope(block, groups, span.start, span.end, Scope::Phrase);
+            if let Some((Scope::Sentence, full_sent)) = classify_selection(&text, grown.0, grown.1)
+            {
+                if let Some(v) = inline_group_over_scope(
+                    block,
+                    groups,
+                    full_sent.start,
+                    full_sent.end,
+                    Scope::Sentence,
+                ) {
+                    return existing(&v);
+                }
+                return Some(fresh(Scope::Sentence, full_sent.start, full_sent.end));
+            }
+            if let Some(v) = inline_group_over_scope(block, groups, grown.0, grown.1, Scope::Phrase)
+            {
+                return existing(&v);
+            }
+            Some(fresh(Scope::Phrase, grown.0, grown.1))
+        }
+        Scope::Word => {
+            let grown =
+                expand_to_groups_for_scope(block, groups, span.start, span.end, Scope::Phrase);
+            if let Some(v) = inline_group_over_scope(block, groups, grown.0, grown.1, Scope::Word) {
+                return existing(&v);
+            }
+            if let Some(v) = inline_group_over_scope(block, groups, grown.0, grown.1, Scope::Phrase)
+            {
+                return existing(&v);
+            }
+            Some(fresh(Scope::Word, grown.0, grown.1))
+        }
     }
 }
 
@@ -214,7 +289,7 @@ pub fn group_at_caret_filtered(
             groups.contains(v)
         }
     };
-    for scope in [Scope::Word, Scope::Sentence] {
+    for scope in [Scope::Word, Scope::Phrase, Scope::Sentence] {
         let mut at = 0;
         for piece in &block.runs {
             let end = at + piece.text.len();

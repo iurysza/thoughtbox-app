@@ -48,6 +48,19 @@ impl Editor {
         self.create_group_inner(clamped, clamped, Some(scope))
     }
 
+    /// Creates or resolves an alternative group over an explicit span `(start, end)` for `scope`
+    /// (used when returning to a remembered `Phrase` selection from a wider tab).
+    pub fn create_group_span_with_scope(
+        &mut self,
+        start: Pos,
+        end: Pos,
+        scope: Scope,
+    ) -> Option<String> {
+        let s = self.clamp(start);
+        let e = self.clamp(end);
+        self.create_group_inner(s, e, Some(scope))
+    }
+
     fn create_group_inner(
         &mut self,
         start: Pos,
@@ -103,7 +116,7 @@ impl Editor {
         let Some(scope) = groups.get(id).map(|g| g.scope) else {
             return;
         };
-        if scope == Scope::Word {
+        if scope.is_sub_sentence() {
             return;
         }
         let Some(raw_runs) = blocks::extract_group_runs(blocks, id) else {
@@ -124,7 +137,7 @@ impl Editor {
         let has_nested = match scope {
             Scope::Paragraph => runs.iter().any(crate::model::Run::any_vid),
             Scope::Sentence => runs.iter().any(|r| r.vid.is_some()),
-            Scope::Word => false,
+            Scope::Word | Scope::Phrase => false,
         };
         if let Some(group) = groups.get_mut(id) {
             if has_nested {
@@ -157,7 +170,7 @@ impl Editor {
         }
         let is_active = group.active == index;
         let scope = group.scope;
-        let agree = scope == Scope::Word;
+        let agree = scope.is_sub_sentence();
         let key = format!("edit:{id}:{index}");
         let value_owned = value.to_string();
         self.change(Some(&key), true, |d| {
@@ -214,7 +227,7 @@ impl Editor {
             grown.set_active(i);
             let shown = grown.variants[i].clone();
             let scope = grown.scope;
-            let agree = scope == Scope::Word;
+            let agree = scope.is_sub_sentence();
             d.blocks =
                 blocks::show_variant_with_runs(&d.blocks, id, Some(scope), &shown, agree, None).0;
         });
@@ -237,7 +250,7 @@ impl Editor {
             if showing {
                 let shown = kept.shown().to_string();
                 let scope = kept.scope;
-                let agree = scope == Scope::Word;
+                let agree = scope.is_sub_sentence();
                 let restored = kept.saved_runs_for(kept.active, &shown).map(Vec::from);
                 d.blocks = blocks::show_variant_with_runs(
                     &d.blocks,
@@ -270,7 +283,7 @@ impl Editor {
         let from = group.variants[group.active].clone();
         let to = group.variants[index].clone();
         let scope = group.scope;
-        let agree = scope == Scope::Word;
+        let agree = scope.is_sub_sentence();
         let was = blocks::locate_group(&self.blocks, id)?;
         let length = self.blocks[was.block].len();
         let loses = self.blocks[was.block]

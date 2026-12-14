@@ -112,6 +112,7 @@ impl Block {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     Word,
+    Phrase,
     Sentence,
     Paragraph,
 }
@@ -120,6 +121,7 @@ impl Scope {
     pub fn name(self) -> &'static str {
         match self {
             Scope::Word => "word",
+            Scope::Phrase => "phrase",
             Scope::Sentence => "sentence",
             Scope::Paragraph => "paragraph",
         }
@@ -127,10 +129,15 @@ impl Scope {
     pub fn from_name(name: &str) -> Option<Scope> {
         match name {
             "word" => Some(Scope::Word),
+            "phrase" => Some(Scope::Phrase),
             "sentence" => Some(Scope::Sentence),
             "paragraph" => Some(Scope::Paragraph),
             _ => None,
         }
+    }
+    /// True for sub-sentence inline groups (`Word` and `Phrase`) stored in `Run.vid`.
+    pub fn is_sub_sentence(self) -> bool {
+        matches!(self, Scope::Word | Scope::Phrase)
     }
 }
 
