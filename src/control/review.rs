@@ -11,7 +11,7 @@ use super::doc::{Block, utf16_len, utf16_offset};
 use editor::review::CONTEXT_CHARS;
 
 // The item model, its record form and anchor remapping live in the editor, which saves
-// reviews in the file's `write_on` record and remaps them on every edit.
+// reviews in the file's `thoughtbox` record and remaps them on every edit.
 pub use editor::review::{Anchor, Kind, ReviewItem, Scope, Status, remap_reviews};
 
 /// A refused review operation: the page's `{ ok: false, code, error, ...details }`.
@@ -37,7 +37,7 @@ impl Failure {
     }
 }
 
-/// An item as the CLI prints it: the same object the `write_on` record stores.
+/// An item as the CLI prints it: the same object the `thoughtbox` record stores.
 pub fn item_json(item: &ReviewItem) -> Value {
     serde_json::from_str(&editor::json::stringify(&item.to_json())).unwrap_or(Value::Null)
 }

@@ -1,4 +1,4 @@
-//! Public library seam for Thought Box RS.
+//! Public library seam for Thoughtbox.
 //!
 //! Only `app`, `prefs`, `state`, and `workspace::{LineBox, UiSnapshot, Workspace}` are
 //! exposed publicly; all internal shell modules remain crate-private.

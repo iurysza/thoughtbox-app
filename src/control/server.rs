@@ -1,4 +1,4 @@
-//! Local Unix-domain socket server for the `writeon` CLI, ported from the original
+//! Local Unix-domain socket server for the `thoughtbox` CLI.
 //! `ControlServer.swift`: newline-delimited JSON-RPC, one request per connection, a lock
 //! file that keeps a second instance off a live socket, replay of repeated mutating
 //! requests, and a drain on quit that refuses new requests while in-flight ones finish.
@@ -95,7 +95,7 @@ impl fmt::Display for StartError {
             StartError::AlreadyRunning(path) => {
                 write!(
                     f,
-                    "Another Write On is already listening at {}.",
+                    "Another Thoughtbox is already listening at {}.",
                     path.display()
                 )
             }
@@ -436,14 +436,14 @@ fn serve_client(mut stream: UnixStream, handler: &Handler, life: &Lifecycle, ded
 
     if !ALLOWED_METHODS.contains(&method.as_str()) {
         let message = format!(
-            "Method \"{method}\" is not supported. Write On's CLI only allows read and review operations."
+            "Method \"{method}\" is not supported. Thoughtbox's CLI only allows read and review operations."
         );
         refuse(&mut stream, id, "unknown_method", &message);
         return;
     }
 
     if !life.begin() {
-        refuse(&mut stream, id, "shutting_down", "Write On is quitting.");
+        refuse(&mut stream, id, "shutting_down", "Thoughtbox is quitting.");
         return;
     }
 

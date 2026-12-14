@@ -1,6 +1,6 @@
 //! Settings > Shortcuts: Vim switches, the app shortcut editor and the keybindings file.
 //!
-//! Port of `Sources/WriteOn/ShortcutsEditorView.swift`. The page owns its focus and banner
+//! Settings > Shortcuts editor view. The page owns its focus and banner
 //! state. Recording is a pure transition (`record`, `confirm`) over `Keybindings`; the entity
 //! only applies the outcome and commits prefs to every window.
 

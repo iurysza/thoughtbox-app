@@ -184,7 +184,7 @@ pub struct AppWindow {
     pub(crate) lab_hovered_mark: Option<usize>,
 }
 
-/// Public name for a Thought Box document window entity.
+/// Public name for a Thoughtbox document window entity.
 pub type Workspace = AppWindow;
 
 impl Drop for AppWindow {

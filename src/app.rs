@@ -23,7 +23,7 @@ use crate::ui::settings;
 use crate::window_init::{self, WindowInit};
 use crate::workspace::{AppWindow, Workspace};
 
-/// Configuration for opening a hermetic in-memory Thought Box window (no disk, network, or sound).
+/// Configuration for opening a hermetic in-memory Thoughtbox window (no disk, network, or sound).
 pub struct Launch {
     pub markdown: String,
     pub prefs: Prefs,
@@ -723,17 +723,11 @@ pub(crate) fn open_document_window(
 }
 
 pub(crate) fn app_support_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox RS")
+    storage::app_support_dir()
 }
 
 fn default_socket_path() -> PathBuf {
-    if let Ok(env) = std::env::var("WRITEON_SOCKET")
-        && !env.is_empty()
-    {
-        return PathBuf::from(env);
-    }
-    app_support_dir().join("control.sock")
+    storage::default_socket_path()
 }
 
 pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
@@ -743,7 +737,7 @@ pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
         .unwrap_or_default()
 }
 
-/// Runs the desktop Thought Box application (or headless `--smoke` PNG render).
+/// Runs the desktop Thoughtbox application (or headless `--smoke` PNG render).
 pub fn run_cli() {
     startup_trace::init();
     let opts = startup::parse_args();
@@ -751,9 +745,15 @@ pub fn run_cli() {
     let mut metal_prewarm = startup::MetalPrewarm::spawn();
     let is_smoke = opts.smoke.is_some();
     let support_dir = if is_smoke {
-        std::env::temp_dir().join(format!("thoughtbox-rs-smoke-{}", std::process::id()))
+        std::env::temp_dir().join(format!("thoughtbox-smoke-{}", std::process::id()))
     } else {
-        app_support_dir()
+        let dir = app_support_dir();
+        if let Err(err) =
+            storage::migrate_legacy_support_dir(&storage::legacy_app_support_dir(), &dir)
+        {
+            eprintln!("thoughtbox: legacy support directory migration failed: {err}");
+        }
+        dir
     };
     let prefs_path = (!is_smoke).then(|| support_dir.join("prefs.json"));
     let mut loaded_prefs = prefs_path.as_deref().map(load_prefs).unwrap_or_default();
@@ -996,7 +996,7 @@ pub fn run_cli() {
         let handle = match result {
             Ok(h) => h,
             Err(err) => {
-                eprintln!("open Thought Box failed: {err}");
+                eprintln!("open Thoughtbox failed: {err}");
                 cx.quit();
                 return;
             }

@@ -1,5 +1,5 @@
 //! Ported GPUI design primitives from `refs/quiet-md/src/design/` (MIT),
-//! backed by Thought Box's [`crate::chrome::ThemePalette`].
+//! backed by Thoughtbox's [`crate::chrome::ThemePalette`].
 
 pub mod dialog;
 pub mod focus;
@@ -12,10 +12,10 @@ use std::cell::Cell;
 
 use gpui::Hsla;
 
-use crate::chrome::{ThemePalette, WRITE_ON_DARK};
+use crate::chrome::{THOUGHTBOX_DARK, ThemePalette};
 
 thread_local! {
-    static ACTIVE_PALETTE: Cell<ThemePalette> = const { Cell::new(WRITE_ON_DARK) };
+    static ACTIVE_PALETTE: Cell<ThemePalette> = const { Cell::new(THOUGHTBOX_DARK) };
 }
 
 /// Sets the active palette for the current render pass so ported `design`

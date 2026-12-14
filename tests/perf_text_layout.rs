@@ -22,7 +22,7 @@ fn make_400_paragraph_doc() -> String {
         }
         out.push_str(&format!(
             "Paragraph {i:03} explores **careful prose** with *subtle cadence*, `inline code`, \
-and a [Thought Box](https://thoughtbox.app/docs/{i}) reference so wrapping, run building, \
+and a [Thoughtbox](https://thoughtbox.app/docs/{i}) reference so wrapping, run building, \
 and layout caching exercise real typography across multiple wrapped visual rows.\n\n"
         ));
     }

@@ -333,7 +333,7 @@ mod tests {
     }
 
     fn base_spec() -> TextSpec {
-        TextSpec::from_palette(&chrome::WRITE_ON_DARK, chrome::MONO_FONT, 20.0, 32.0)
+        TextSpec::from_palette(&chrome::THOUGHTBOX_DARK, chrome::MONO_FONT, 20.0, 32.0)
     }
 
     fn plain_run(len: usize, spec: &TextSpec) -> StyledRun {
@@ -349,7 +349,7 @@ mod tests {
     fn cache_hits_on_identical_key_and_invalidates_on_every_visual_input() {
         let mut lru = ShapedBlockLru::new(16);
         let spec = base_spec();
-        let text = SharedString::from("Hello Thought Box");
+        let text = SharedString::from("Hello Thoughtbox");
         let runs = vec![plain_run(text.len(), &spec)];
         let block = dummy_block(32.0);
 
@@ -370,7 +370,7 @@ mod tests {
 
         // 1. Text change misses.
         let mut q_text = ShapedLookup {
-            text: "Hello Thought Box!",
+            text: "Hello Thoughtbox!",
             ..q
         };
         assert!(lru.get(&q_text).is_none());
@@ -446,7 +446,7 @@ mod tests {
         let mut link_runs = runs.clone();
         link_runs[0].underline = Some(UnderlineStyle {
             thickness: px(1.5),
-            color: Some(chrome::WRITE_ON_DARK.accent_hsla()),
+            color: Some(chrome::THOUGHTBOX_DARK.accent_hsla()),
             ..Default::default()
         });
         let q_link = ShapedLookup {
@@ -577,7 +577,7 @@ mod tests {
             bounds, point, px, size,
         };
 
-        let md = "Plain prose line with no marks at all here.\n\nVisit [Thought Box](https://thoughtbox.app) and try quick words.";
+        let md = "Plain prose line with no marks at all here.\n\nVisit [Thoughtbox](https://thoughtbox.app) and try quick words.";
         let mut doc = Editor::decode(md);
         let quick_start = doc.text().find("quick").expect("alt word present");
         doc.select(quick_start..quick_start + "quick".len());
@@ -609,9 +609,9 @@ mod tests {
                 let lines = ed.visible_lines();
                 assert!(lines.len() >= 2, "expected at least 2 visible lines");
                 let text = ed.doc().text();
-                let link_start = text.find("Thought Box").expect("link text present");
+                let link_start = text.find("Thoughtbox").expect("link text present");
                 let link_rect = ed
-                    .text_bounds(link_start..link_start + "Thought Box".len())
+                    .text_bounds(link_start..link_start + "Thoughtbox".len())
                     .expect("link bounds present");
                 let alt_start = text.find("fast").expect("alt word present");
                 let alt_rect = ed
@@ -739,7 +739,7 @@ mod tests {
             }
             md.push_str(&format!(
                 "Paragraph {i:03} explores **careful prose** with *subtle cadence*, `inline code`, \
-and a [Thought Box](https://thoughtbox.app/docs/{i}) reference so wrapping, run building, \
+and a [Thoughtbox](https://thoughtbox.app/docs/{i}) reference so wrapping, run building, \
 and layout caching exercise real typography across multiple wrapped visual rows.\n\n"
             ));
         }

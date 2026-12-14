@@ -1,6 +1,5 @@
-//! writeon: read-and-review CLI for Thought Box, a port of the original
-//! `Sources/WriteOnCLI/main.swift`. It talks newline-delimited JSON-RPC to the app's control
-//! socket and never edits document text.
+//! thoughtbox: read-and-review CLI for Thoughtbox. It talks newline-delimited JSON-RPC
+//! to the app's control socket and never edits document text.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
@@ -37,19 +36,20 @@ struct SocketClient {
     request_id: String,
 }
 
-/// `--socket`, else `$WRITEON_SOCKET`, else the Rust app's own default. It differs from the
-/// original's `Write_On/control.sock` so this CLI never drives the installed app by accident.
+/// `--socket`, else `$THOUGHTBOX_SOCKET` (or legacy `$WRITEON_SOCKET`), else Thoughtbox's default.
 fn resolve_socket(explicit: Option<String>) -> PathBuf {
     if let Some(path) = explicit.filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
-    if let Ok(env) = std::env::var("WRITEON_SOCKET")
-        && !env.is_empty()
-    {
-        return PathBuf::from(env);
+    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
+        if let Ok(env) = std::env::var(key)
+            && !env.is_empty()
+        {
+            return PathBuf::from(env);
+        }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox RS/control.sock")
+    Path::new(&home).join("Library/Application Support/Thoughtbox/control.sock")
 }
 
 fn new_uuid() -> String {
@@ -86,9 +86,9 @@ impl SocketClient {
         }
         let mut stream = UnixStream::connect(&self.path).map_err(|err| match err.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => CliError::Connection(format!(
-                "Write On is not running or its control socket is unavailable at {path}. Launch Write On and try again."
+                "Thoughtbox is not running or its control socket is unavailable at {path}. Launch Thoughtbox and try again."
             )),
-            _ => CliError::Connection(format!("Failed to connect to Write On at {path}: {err}")),
+            _ => CliError::Connection(format!("Failed to connect to Thoughtbox at {path}: {err}")),
         })?;
         let timeout = Some(Duration::from_secs(15));
         let _ = stream.set_read_timeout(timeout);
@@ -117,13 +117,14 @@ impl SocketClient {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => {
                     return Err(CliError::Connection(format!(
-                        "Timed out or failed reading reply from Write On: {e}"
+                        "Timed out or failed reading reply from Thoughtbox: {e}"
                     )));
                 }
             }
         }
 
-        let invalid = || CliError::Connection("Received an invalid response from Write On.".into());
+        let invalid =
+            || CliError::Connection("Received an invalid response from Thoughtbox.".into());
         let parsed: Map<String, Value> = match serde_json::from_slice::<Value>(&response) {
             Ok(Value::Object(map)) if !response.is_empty() => map,
             _ => return Err(invalid()),
@@ -205,17 +206,17 @@ fn clip(text: &str, max: usize) -> String {
     cut
 }
 
-const MAIN_HELP: &str = r#"writeon — read-and-review CLI for Write On
+const MAIN_HELP: &str = r#"thoughtbox — read-and-review CLI for Thoughtbox
 
-Write On exposes strictly read-only document inspection and review annotations
+Thoughtbox exposes strictly read-only document inspection and review annotations
 over its local Unix socket. Direct text editing is intentionally disallowed.
 
 Usage:
-  writeon [--socket <path>] [--request-id <id>] <command> [options]
+  thoughtbox [--socket <path>] [--request-id <id>] <command> [options]
 
 Commands:
   windows [--json]
-      List open Write On document windows.
+      List open Thoughtbox document windows.
 
   read [--window <id>] [--format json|markdown|text] [--json]
       Read the frontmost (or specified) document and its indexed blocks.
@@ -229,7 +230,7 @@ Commands:
 
   review suggest [--window <id>] (--block <n> | --quote <text> [--block <n>] [--occurrence <n>])
                  --replace <text> [--body <text>] [--author <name>] [--json]
-      Add an in-place replacement suggestion (applied by the writer in Write On).
+      Add an in-place replacement suggestion (applied by the writer in Thoughtbox).
 
   review batch [--window <id>] [--json]
       Read a JSON array of comment/suggestion objects from stdin and add them atomically.
@@ -251,22 +252,22 @@ Commands:
       Open or close the Review sidebar.
 
 Global options:
-  --socket <path>   Override control socket path (default: $WRITEON_SOCKET or
-                    ~/Library/Application Support/Thoughtbox RS/control.sock)
+  --socket <path>   Override control socket path (default: $THOUGHTBOX_SOCKET or
+                    ~/Library/Application Support/Thoughtbox/control.sock)
   --request-id <id> Idempotency key for the request (default: a new UUID). Retrying a
                     review change with the same id returns the first answer and does
                     not apply it again.
-  --window <id>     Target window ID from `writeon windows` (default: frontmost)
+  --window <id>     Target window ID from `thoughtbox windows` (default: frontmost)
   --json            Emit JSON output
   -h, --help        Show this help
 
 Examples:
-  writeon windows --json
-  writeon read --format json
-  writeon review comment --general --body "Strong opening; tighten section 2." --author "Claude"
-  writeon review comment --block 2 --body "Consider splitting this paragraph."
-  writeon review suggest --quote "very good" --replace "sharp" --body "Stronger adjective"
-  echo '[{"general":true,"body":"Ready for a final pass."}]' | writeon review batch --json"#;
+  thoughtbox windows --json
+  thoughtbox read --format json
+  thoughtbox review comment --general --body "Strong opening; tighten section 2." --author "Claude"
+  thoughtbox review comment --block 2 --body "Consider splitting this paragraph."
+  thoughtbox review suggest --quote "very good" --replace "sharp" --body "Stronger adjective"
+  echo '[{"general":true,"body":"Ready for a final pass."}]' | thoughtbox review batch --json"#;
 
 #[derive(Default)]
 struct Flags {
@@ -442,7 +443,7 @@ fn run(raw: &[String]) -> Result<()> {
                 .cloned()
                 .unwrap_or_default();
             if windows.is_empty() {
-                out("No open Write On windows.");
+                out("No open Thoughtbox windows.");
             }
             for win in windows.iter().filter_map(Value::as_object) {
                 let id = str_of(win, "id").unwrap_or("?");
@@ -500,7 +501,7 @@ fn run(raw: &[String]) -> Result<()> {
             run_review(sub, rest, &client)
         }
         other => usage(format!(
-            "Unknown command \"{other}\". Write On's CLI only supports `windows`, `read`, and `review` (direct editing is not allowed). Run `writeon --help`."
+            "Unknown command \"{other}\". Thoughtbox's CLI only supports `windows`, `read`, and `review` (direct editing is not allowed). Run `thoughtbox --help`."
         )),
     }
 }

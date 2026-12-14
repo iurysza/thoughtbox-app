@@ -1,4 +1,4 @@
-# Clippy configuration for Thought Box RS.
+# Clippy configuration for Thoughtbox.
 # Enforces clean production boundaries while keeping test code ergonomic.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

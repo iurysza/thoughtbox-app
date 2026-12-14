@@ -405,13 +405,13 @@ impl Workspace {
             Some(requested) => self.window(requested).map(|w| w.id.clone()).ok_or_else(|| {
                 RpcError::new(
                     "unknown_window",
-                    format!("No open window with id \"{requested}\". Run `writeon windows` to list open windows."),
+                    format!("No open window with id \"{requested}\". Run `thoughtbox windows` to list open windows."),
                 )
             }),
             None => self
                 .front()
                 .map(str::to_string)
-                .ok_or_else(|| RpcError::new("no_window", "No document window is open in Write On.")),
+                .ok_or_else(|| RpcError::new("no_window", "No document window is open in Thoughtbox.")),
         }
     }
 
@@ -586,7 +586,7 @@ impl Workspace {
             other => Err(RpcError::new(
                 "unknown_method",
                 format!(
-                    "Method \"{other}\" is not supported. Write On's CLI only allows read and review operations."
+                    "Method \"{other}\" is not supported. Thoughtbox's CLI only allows read and review operations."
                 ),
             )),
         }

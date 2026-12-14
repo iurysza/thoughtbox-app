@@ -1,7 +1,7 @@
-//! Native macOS menu bar for Thought Box.
+//! Native macOS menu bar for Thoughtbox.
 //!
 //! Uses GPUI's `Menu` / `MenuItem` API so macOS renders the authentic top menu bar
-//! (Thought Box, File, Edit, Format, View, Tools, Window, Help) and dispatches every
+//! (Thoughtbox, File, Edit, Format, View, Tools, Window, Help) and dispatches every
 //! item directly to the frontmost `Page` or app handler.
 
 use gpui::{App, Menu, MenuItem, SystemMenuType, actions};
@@ -74,20 +74,20 @@ actions!(
 pub fn menu_bar() -> Vec<Menu> {
     vec![
         Menu {
-            name: "Thought Box".into(),
+            name: "Thoughtbox".into(),
             items: vec![
-                MenuItem::action("About Thought Box", AboutApp),
+                MenuItem::action("About Thoughtbox", AboutApp),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Thought Box", HideApp),
+                MenuItem::action("Hide Thoughtbox", HideApp),
                 MenuItem::action("Hide Others", HideOthers),
                 MenuItem::action("Show All", ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit Thought Box", QuitApp),
+                MenuItem::action("Quit Thoughtbox", QuitApp),
             ],
             disabled: false,
         },
@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "Thought Box",
+                "Thoughtbox",
                 "File",
                 "Edit",
                 "Format",

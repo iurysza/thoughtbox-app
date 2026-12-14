@@ -1,5 +1,5 @@
-//! The `writeon` control surface: read-only document inspection and review annotations over
-//! a local Unix socket. Shared by the `writeon-host` binary and, through `#[path]`, by any
+//! The `thoughtbox` control surface: read-only document inspection and review annotations over
+//! a local Unix socket. Shared by the `thoughtbox-host` binary and, through `#[path]`, by any
 //! other binary in this package that wants to serve the socket (the GUI app included).
 //!
 //! ```ignore

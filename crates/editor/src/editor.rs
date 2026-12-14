@@ -143,7 +143,7 @@ struct Keys {
     shift: bool,
 }
 
-/// The Thought Box editor.
+/// The Thoughtbox editor.
 #[derive(Clone, Debug)]
 pub struct Editor {
     doc_id: u64,
@@ -210,7 +210,7 @@ impl Editor {
         editor
     }
 
-    /// Reads a saved file (the original's Markdown with its `write_on` record).
+    /// Reads a saved file (Markdown with its optional `thoughtbox` or legacy `write_on` record).
     pub fn decode(file: &str) -> Editor {
         let parsed = format::parse(file);
         let mut editor = Editor::from_state(parsed.state, parsed.note);
@@ -995,7 +995,7 @@ impl Editor {
     }
 
     /// Pastes a clipboard payload (HTML or Markdown / plain text) seamlessly as formatted
-    /// Thought Box blocks/runs in one atomic undo step.
+    /// Thoughtbox blocks/runs in one atomic undo step.
     pub fn paste_rich(&mut self, payload: &crate::paste::ClipboardPayload) -> bool {
         if payload.is_empty() || self.mode == VimMode::Normal {
             return false;

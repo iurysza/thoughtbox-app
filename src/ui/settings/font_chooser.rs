@@ -230,7 +230,7 @@ pub(super) fn sheet(
                             .font_family(name.clone())
                             .text_size(px(14.0))
                             .text_color(look.note)
-                            .child("Write on"),
+                            .child("Thoughtbox"),
                     )
                     .on_click(move |e: &ClickEvent, window, cx: &mut App| {
                         let name = name.clone();

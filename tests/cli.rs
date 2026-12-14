@@ -1,5 +1,5 @@
-//! writeon CLI + control-socket integration tests. Each test starts a real `writeon-host`
-//! on a real Unix socket in an isolated scratch directory and drives it with the real `writeon` binary.
+//! thoughtbox CLI + control-socket integration tests. Each test starts a real `thoughtbox-host`
+//! on a real Unix socket in an isolated scratch directory and drives it with the real `thoughtbox` binary.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-const WRITEON: &str = env!("CARGO_BIN_EXE_writeon");
-const HOST: &str = env!("CARGO_BIN_EXE_writeon-host");
+const CLI: &str = env!("CARGO_BIN_EXE_thoughtbox");
+const HOST: &str = env!("CARGO_BIN_EXE_thoughtbox-host");
 
 const DRAFT: &str = "# CLI Integration Draft\n\nThis clear opening feels very good and sets a steady rhythm for readers.\n\nThe closing paragraph keeps a steady rhythm all the way to the end.\n";
 
@@ -56,7 +56,7 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("spawn writeon-host");
+            .expect("spawn thoughtbox-host");
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let mut host = Host {
@@ -97,14 +97,14 @@ impl Host {
     }
 
     fn cli(&self, args: &[&str]) -> Output {
-        writeon(&self.socket, args, None)
+        thoughtbox_cli(&self.socket, args, None)
     }
 
     fn ok(&self, args: &[&str]) -> String {
         let out = self.cli(args);
         assert!(
             out.status.success(),
-            "writeon {args:?} failed ({:?})\nstdout: {}\nstderr: {}",
+            "thoughtbox {args:?} failed ({:?})\nstdout: {}\nstderr: {}",
             out.status,
             text(&out.stdout),
             text(&out.stderr)
@@ -121,7 +121,7 @@ impl Host {
         let out = self.cli(args);
         assert!(
             !out.status.success(),
-            "expected failure: writeon {args:?}\nstdout: {}",
+            "expected failure: thoughtbox {args:?}\nstdout: {}",
             text(&out.stdout)
         );
         let err: Value = serde_json::from_str(&text(&out.stderr)).expect("JSON stderr");
@@ -155,11 +155,12 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn writeon(socket: &Path, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut child = Command::new(WRITEON)
+fn thoughtbox_cli(socket: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut child = Command::new(CLI)
         .arg("--socket")
         .arg(socket)
         .args(args)
+        .env_remove("THOUGHTBOX_SOCKET")
         .env_remove("WRITEON_SOCKET")
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -169,7 +170,7 @@ fn writeon(socket: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn writeon");
+        .expect("spawn thoughtbox");
     if let Some(input) = stdin {
         child
             .stdin
@@ -190,16 +191,16 @@ fn draft(dir: &Path) -> PathBuf {
 #[test]
 fn offline_socket_is_a_connection_error() {
     let dir = scratch();
-    let out = writeon(&dir.join("control.sock"), &["windows", "--json"], None);
+    let out = thoughtbox_cli(&dir.join("control.sock"), &["windows", "--json"], None);
     assert_eq!(out.status.code(), Some(1));
     let err: Value = serde_json::from_str(&text(&out.stderr)).unwrap();
     assert_eq!(err["error"]["code"], "connection_failed");
     assert!(out.stdout.is_empty());
 
-    let human = writeon(&dir.join("control.sock"), &["windows"], None);
+    let human = thoughtbox_cli(&dir.join("control.sock"), &["windows"], None);
     assert_eq!(human.status.code(), Some(1));
     assert!(
-        text(&human.stderr).starts_with("error: Write On is not running"),
+        text(&human.stderr).starts_with("error: Thoughtbox is not running"),
         "{}",
         text(&human.stderr)
     );
@@ -212,7 +213,7 @@ fn direct_edit_commands_are_usage_errors() {
     for bad in [
         "edit", "insert", "replace", "delete", "bold", "italic", "ghost",
     ] {
-        let out = writeon(&socket, &[bad], None);
+        let out = thoughtbox_cli(&socket, &[bad], None);
         assert_eq!(out.status.code(), Some(2), "{bad} must exit 2");
         assert!(
             text(&out.stderr).contains("direct editing is not allowed"),
@@ -220,7 +221,7 @@ fn direct_edit_commands_are_usage_errors() {
             text(&out.stderr)
         );
     }
-    let json = writeon(&socket, &["review", "comment", "--json"], None);
+    let json = thoughtbox_cli(&socket, &["review", "comment", "--json"], None);
     assert_eq!(json.status.code(), Some(2));
     let err: Value = serde_json::from_str(&text(&json.stderr)).unwrap();
     assert_eq!(err["error"]["code"], "usage");
@@ -229,7 +230,7 @@ fn direct_edit_commands_are_usage_errors() {
         "`review comment` requires --body <text>."
     );
 
-    let bad_int = writeon(
+    let bad_int = thoughtbox_cli(
         &socket,
         &["review", "comment", "--block", "two", "--body", "x"],
         None,
@@ -240,9 +241,9 @@ fn direct_edit_commands_are_usage_errors() {
         "error: Option --block expects an integer, got \"two\"."
     );
 
-    let help = writeon(&socket, &["--help"], None);
+    let help = thoughtbox_cli(&socket, &["--help"], None);
     assert!(help.status.success());
-    assert!(text(&help.stdout).starts_with("writeon — read-and-review CLI for Write On"));
+    assert!(text(&help.stdout).starts_with("thoughtbox — read-and-review CLI for Thoughtbox"));
 }
 
 #[test]
@@ -403,7 +404,7 @@ fn read_review_batch_focus_resolve_delete_clear_and_errors() {
         { "block": 4, "quote": "steady rhythm", "replace": "measured pace", "body": "Avoid repeating rhythm.", "author": "Reviewer" },
     ])
     .to_string();
-    let batch = writeon(
+    let batch = thoughtbox_cli(
         &host.socket,
         &["review", "batch", "--json"],
         Some(&batch_payload),
@@ -570,7 +571,7 @@ fn read_review_batch_focus_resolve_delete_clear_and_errors() {
         host.fails(&["read", "--window", "w999", "--format", "json"])["code"],
         "unknown_window"
     );
-    let bad_batch = writeon(
+    let bad_batch = thoughtbox_cli(
         &host.socket,
         &["review", "batch", "--json"],
         Some(r#"[{"general":true,"body":"ok"},{"block":1,"body":"blank"}]"#),
@@ -717,7 +718,7 @@ fn stale_socket_from_a_killed_host_is_replaced() {
     first.child.kill().unwrap();
     first.child.wait().unwrap();
     assert!(socket.exists(), "a killed host leaves its socket file");
-    let out = writeon(&socket, &["windows", "--json"], None);
+    let out = thoughtbox_cli(&socket, &["windows", "--json"], None);
     assert_eq!(out.status.code(), Some(1));
     let second = Host::start(&socket, &[]);
     let windows = second.json(&["windows", "--json"]);
@@ -737,7 +738,7 @@ fn in_flight_request_drains_before_quit_and_new_requests_are_refused() {
 
     let first_socket = socket.clone();
     let first = thread::spawn(move || {
-        writeon(
+        thoughtbox_cli(
             &first_socket,
             &[
                 "review",
@@ -782,7 +783,9 @@ fn in_flight_request_drains_before_quit_and_new_requests_are_refused() {
     assert!(host.wait_exit(Duration::from_secs(5)).success());
     assert!(!socket.exists(), "the socket is removed on quit");
     assert_eq!(
-        writeon(&socket, &["windows", "--json"], None).status.code(),
+        thoughtbox_cli(&socket, &["windows", "--json"], None)
+            .status
+            .code(),
         Some(1)
     );
 }
@@ -835,7 +838,7 @@ fn front_follows_the_window_brought_forward_last() {
     assert_eq!(host.send("close w2"), "closed w2");
     assert_eq!(host.send("close w1"), "closed w1");
     assert_eq!(host.fails(&["read", "--json"])["code"], "no_window");
-    assert_eq!(host.ok(&["windows"]).trim(), "No open Write On windows.");
+    assert_eq!(host.ok(&["windows"]).trim(), "No open Thoughtbox windows.");
 }
 
 #[test]
@@ -858,7 +861,7 @@ fn unicode_offsets_are_utf16_on_the_wire() {
 #[test]
 fn socket_path_too_long_is_reported() {
     let long = format!("/tmp/{}/control.sock", "x".repeat(110));
-    let out = writeon(Path::new(&long), &["windows", "--json"], None);
+    let out = thoughtbox_cli(Path::new(&long), &["windows", "--json"], None);
     assert_eq!(out.status.code(), Some(1));
     let err: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(err["error"]["code"], "connection_failed");

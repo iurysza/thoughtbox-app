@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pilot - one entry point for building, checking, testing and verifying Thought Box.
+# pilot - one entry point for building, checking, testing and verifying Thoughtbox.
 # Standalone native verification harness: every gate runs the real thing; nothing is skipped silently.
 set -uo pipefail
 
@@ -11,7 +11,7 @@ fi
 TOOLCHAIN="${PILOT_TOOLCHAIN:-1.100.1}"
 CARGO=(rustup run "$TOOLCHAIN" cargo)
 
-ROOT_HELP='pilot - build, check, test and verify Thought Box
+ROOT_HELP='pilot - build, check, test and verify Thoughtbox
 
 USAGE
   ./pilot [global flags] <command> [args]
@@ -23,14 +23,14 @@ COMMANDS
                            Static checks: rustfmt, arch boundaries, dead_code ratchet,
                            refs/quiet-md == base + patches/quiet-md, verification self-tests, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
-  test cli                 writeon CLI + control-socket integration tests (tests/cli.rs)
+  test cli                 thoughtbox CLI + control-socket integration tests (tests/cli.rs)
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
   test ui                  Headless GPUI interactive E2E tests (tests/ui_interactions.rs)
   test slice2              Headless GPUI Slice 2 sidebar tests (tests/slice2_sidebars.rs)
   test slice3              Headless GPUI Slice 3 overlay tests (tests/slice3_overlays.rs)
   test slice4              Headless GPUI Slice 4 native settings tests (tests/slice4_settings.rs)
   test slice5b             Headless GPUI Slice 5b chrome & read-mode tests (tests/slice5b_chrome.rs)
-  test smoke               Native UI smoke render: thoughtbox --smoke <png> (tests/smoke.rs)
+  test smoke               Native UI smoke render: thoughtbox-app --smoke <png> (tests/smoke.rs)
   test lab_core            Lab menu, walkthrough and card model tests (tests/lab_core.rs)
   test lab_card            Headless GPUI Lab card tests (tests/lab_card.rs)
   test <stem>              Any other tests/<stem>.rs is discovered automatically
@@ -433,14 +433,14 @@ cmd_doctor() {
   check_item "tests/visual_goldens/manifest.json" test -f "$ROOT/tests/visual_goldens/manifest.json"
   check_item "crates/editor" test -f "$ROOT/crates/editor/Cargo.toml"
   local stale=0 bin
-  for bin in thoughtbox writeon writeon-host pixel_diff; do
+  for bin in thoughtbox-app thoughtbox thoughtbox-host pixel_diff; do
     if [ ! -x "$ROOT/target/debug/$bin" ]; then stale=1
     elif [ -n "$(find "$ROOT/src" "$ROOT/Cargo.toml" -newer "$ROOT/target/debug/$bin" -print -quit 2>/dev/null)" ]; then stale=1; fi
   done
   if [ "$stale" = 0 ]; then info "$(paint 32 ✓) debug build is fresh"; else info "$(paint 33 '!') debug build is missing or older than src/ (run ./pilot build)"; fi
   local hosts
-  hosts=$(pgrep -fl 'writeon-host' 2>/dev/null | grep -v pgrep || true)
-  if [ -n "$hosts" ]; then info "$(paint 33 '!') running writeon-host: $hosts"; else info "$(paint 32 ✓) no writeon-host running"; fi
+  hosts=$(pgrep -fl 'thoughtbox-host' 2>/dev/null | grep -v pgrep || true)
+  if [ -n "$hosts" ]; then info "$(paint 33 '!') running thoughtbox-host: $hosts"; else info "$(paint 32 ✓) no thoughtbox-host running"; fi
   FAILED=$missing
   emit doctor "doctor" ",\"buildFresh\":$([ "$stale" = 0 ] && echo true || echo false)"
   [ "$missing" = 0 ] || exit 2

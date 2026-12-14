@@ -121,7 +121,7 @@ fn slice5_read_mode_toggle_hides_chrome_and_vim_badge_keeps_wordcount_clickable(
         vim_mode: true,
         ..Prefs::default()
     };
-    let (mut vcx, handle) = open_workspace(cx, "Hello world from Thought Box.", prefs);
+    let (mut vcx, handle) = open_workspace(cx, "Hello world from Thoughtbox.", prefs);
 
     let s0 = snap(&mut vcx, handle);
     assert!(!s0.chrome.read_mode);
@@ -521,7 +521,7 @@ fn slice5_exact_baseline_lab_menu_and_chrome_parity(cx: &mut TestAppContext) {
         linkedin_joke: true,
         ..Prefs::default()
     };
-    prefs.set_theme("write-on-light");
+    prefs.set_theme("thoughtbox-light");
     let (mut vcx_li, handle_li) = open_workspace(cx, "Light theme chrome check.", prefs);
     // Former LinkedIn slot (136, WIN_H - 32) is no longer near the shifted home slot.
     move_mouse(&mut vcx_li, point(px(136.0), px(WIN_H - 32.0)));

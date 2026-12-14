@@ -1,6 +1,6 @@
 //! Unified native macOS keycap and shortcut formatter & GPUI builder.
 //!
-//! Every shortcut surface across Thought Box RS (Keyboard Shortcuts card, Settings > Shortcuts,
+//! Every shortcut surface across Thoughtbox (Keyboard Shortcuts card, Settings > Shortcuts,
 //! Command Palette, Context Menu, Share popover, Link popover, Lab card, Review/Overflow footers,
 //! Export header, and Chrome hover tooltips) renders chords through this module so modifier
 //! glyphs (`⌃ ⌥ ⇧ ⌘`) and special keys (`↩ ⌫ ⌦ ⇥ Esc ↑ ↓ ← →`) always appear in Apple's
@@ -190,7 +190,7 @@ pub fn prefer_cmd_first(chords: &[String]) -> Vec<&str> {
     cmd_first
 }
 
-/// Returns `true` if `text` is a valid Thought Box keybinding chord or sequence
+/// Returns `true` if `text` is a valid Thoughtbox keybinding chord or sequence
 /// (and not a plain-text label like `"Share"` or a status note).
 pub fn is_chord(text: &str) -> bool {
     let trimmed = text.trim();

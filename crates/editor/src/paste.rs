@@ -2,7 +2,7 @@
 //!
 //! Pure, zero-dependency module:
 //! - Converts clipboard HTML (Safari, Chrome, Google Docs, Notion, Apple Notes, Word, Slack,
-//!   and Thought Box itself) into `Vec<Block>` with headings, bold, italic, underline, code,
+//!   and Thoughtbox itself) into `Vec<Block>` with headings, bold, italic, underline, code,
 //!   blockquotes, lists, and validated links (`safe_href`).
 //! - Detects syntax-highlighted code-editor / terminal HTML (VS Code, Cursor, Zed, JetBrains,
 //!   monospace `<div>` / `<pre>` wrappers without semantic formatting) and falls through to
@@ -68,7 +68,7 @@ impl ClipboardPayload {
 pub struct CopiedSelection {
     /// Markdown when the selection contains formatting, or exact plain text otherwise.
     pub plain: String,
-    /// Semantic HTML fragment for rich-text targets and lossless Thought Box round-trips.
+    /// Semantic HTML fragment for rich-text targets and lossless Thoughtbox round-trips.
     pub html: String,
 }
 

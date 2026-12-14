@@ -434,7 +434,7 @@ mod tests {
     #[test]
     #[ignore = "talks to the configured AI service"]
     fn live_lab_smoke() {
-        // `THOUGHTBOX_AI_PROVIDER` (plus `WRITEON_*`) points the smoke elsewhere; else prefs.
+        // `THOUGHTBOX_AI_PROVIDER` (plus `THOUGHTBOX_*` / legacy `WRITEON_*`) points the smoke elsewhere; else prefs.
         let env: std::collections::HashMap<String, String> = std::env::vars().collect();
         let cfg = if env.contains_key("THOUGHTBOX_AI_PROVIDER") {
             crate::ai_client::AiConfig::from_env(&env)

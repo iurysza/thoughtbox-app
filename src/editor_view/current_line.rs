@@ -68,7 +68,7 @@ impl CurrentLineColors {
                     a: 0.24,
                 }
             } else {
-                // Near-black opaque grounds (e.g. Write On Dark `#050a1c`) have almost no room
+                // Near-black opaque grounds (e.g. Thoughtbox Dark `#050a1c`) have almost no room
                 // darker than `#000000`, so lift gently toward the theme's recessed popover tone.
                 hsla_hex_alpha(palette.popover, 0.62)
             }
@@ -745,9 +745,9 @@ mod tests {
 
     #[test]
     fn colors_adapt_cleanly_to_light_dark_and_translucent_themes() {
-        let dark_wo = palette_from_theme(theme_by_id("write-on"));
+        let dark_wo = palette_from_theme(theme_by_id("thoughtbox"));
         let dark_mocha = palette_from_theme(theme_by_id("catppuccin-mocha"));
-        let light_wo = palette_from_theme(theme_by_id("write-on-light"));
+        let light_wo = palette_from_theme(theme_by_id("thoughtbox-light"));
 
         let c_wo_opaque = CurrentLineColors::from_palette(&dark_wo, false);
         let c_wo_glass = CurrentLineColors::from_palette(&dark_wo, true);

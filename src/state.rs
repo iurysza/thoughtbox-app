@@ -23,11 +23,11 @@ pub enum ReviewFilter {
 /// Exact CLI agent skill installation prompt copied by Review's `Skill` button
 /// (`web/src/doc/review-skill.ts:1-12`).
 pub const AGENT_SKILL_PROMPT: &str = concat!(
-    "Install the Write On CLI skill so you can read and review my open Write On drafts:\n\n",
-    "1. Install the `writeon` skill globally:\n",
-    "   `npx skills add https://github.com/iurysza/write-on-replica --skill writeon -g -y`\n",
-    "2. Make sure `writeon` is runnable: if it is not on PATH, symlink `/Applications/Write_On.app/Contents/SharedSupport/bin/writeon` to `~/.local/bin/writeon` (or invoke the bundle path directly).\n",
-    "3. Verify the connection by running `writeon windows --json` and confirm you are ready to review my open document."
+    "Install the Thoughtbox CLI skill so you can read and review my open Thoughtbox drafts:\n\n",
+    "1. Install the `thoughtbox` skill globally:\n",
+    "   `npx skills add https://github.com/iurysza/thoughtbox-app --skill thoughtbox -g -y`\n",
+    "2. Make sure `thoughtbox` is runnable: if it is not on PATH, symlink `/Applications/Thoughtbox.app/Contents/SharedSupport/bin/thoughtbox` to `~/.local/bin/thoughtbox` (or invoke the bundle path directly).\n",
+    "3. Verify the connection by running `thoughtbox windows --json` and confirm you are ready to review my open document."
 );
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -305,7 +305,7 @@ pub struct PaletteRow {
 /// One rendered row in the searchable Quick Picker (`Pick Theme` / `Pick Font`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerRow {
-    /// Theme id (`"write-on"`) or font family name (`"IBM Plex Mono"`).
+    /// Theme id (`"thoughtbox"`) or font family name (`"IBM Plex Mono"`).
     pub id: String,
     /// Human-readable display name.
     pub label: String,

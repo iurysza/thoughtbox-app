@@ -1,4 +1,4 @@
-//! Studio: the offline AI side of Thought Box.
+//! Studio: the offline AI side of Thoughtbox.
 //!
 //! Covers the Lab passes (trim and typos, whole piece or scoped to a selection), AI
 //! alternatives and Review in-place suggestions. Nothing here touches the network. A small
@@ -367,7 +367,7 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// The body paragraphs the Lab offers the AI: no headings and no `write_on` record,
+/// The body paragraphs the Lab offers the AI: no headings and no metadata record,
 /// clipped to `scope` when there is one. Paragraphs are numbered from 1.
 pub(crate) fn offered<'a>(text: &'a str, scope: Option<&Range<usize>>) -> Vec<Para<'a>> {
     let mut out = Vec::new();
@@ -1629,7 +1629,7 @@ pub enum ReviewError {
     NoChange,
 }
 
-/// An in-place suggestion anchored by quote, as `writeon review suggest --quote --replace`
+/// An in-place suggestion anchored by quote, as `thoughtbox review suggest --quote --replace`
 /// makes one: the quote must be in the text, once, or picked by `occurrence` (from 1).
 pub fn review_suggest(
     text: &str,

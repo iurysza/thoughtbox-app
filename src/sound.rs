@@ -1,6 +1,6 @@
 //! Sound effects: the tick as alternatives change, the boom, and the smooth ghost/revive pair.
 //!
-//! Ported from the original Write On (`web/src/fx/sound.ts`, `web/src/doc/tone.ts`).
+//! Tactile typing, edit, and Lab sound synthesis and scheduling for Thoughtbox.
 //!
 //! - [`ToneSession`] decides whether a change of variant ticks high or low. Within a
 //!   burst of changes the tick is low only when the text comes back to the variant the

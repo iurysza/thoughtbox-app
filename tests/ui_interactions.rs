@@ -3125,16 +3125,16 @@ fn scoped_lab_scan_stays_strictly_inside_middle_paragraph_and_switches_to_whole_
 
 #[gpui::test]
 fn link_hover_shows_pointing_hand_in_edit_and_read_mode_prose_shows_ibeam(cx: &mut TestAppContext) {
-    let md = "Read [Thought Box](https://example.com) in calm prose.";
+    let md = "Read [Thoughtbox](https://example.com) in calm prose.";
     let (mut vcx, handle) = open_test_workspace(cx, md);
     draw_frames(&mut vcx, 2);
 
-    // "Read " = 0..5, "Thought Box" = 5..16, " in calm prose." = 16..31
+    // "Read " = 0..5, "Thoughtbox" = 5..15, " in calm prose." = 15..30
     let (link_pt, prose_pt) = handle
         .read_with(&vcx, |ws, app_cx| {
-            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+            let link_b = test_support::editor_text_bounds(ws, 5..15, app_cx)
                 .expect("link span must be laid out");
-            let prose_b = test_support::editor_text_bounds(ws, 18..26, app_cx)
+            let prose_b = test_support::editor_text_bounds(ws, 17..25, app_cx)
                 .expect("prose span must be laid out");
             (link_b.center(), prose_b.center())
         })
@@ -3567,7 +3567,7 @@ fn partial_cross_paragraph_selection_uses_consistent_inline_pills_without_overla
 
 #[gpui::test]
 fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut TestAppContext) {
-    let md = "Read [Thought Box](https://thoughtbox.app/docs/) in calm prose.";
+    let md = "Read [Thoughtbox](https://thoughtbox.app/docs/) in calm prose.";
     let (mut vcx, handle) = open_test_workspace(cx, md);
     draw_frames(&mut vcx, 2);
 
@@ -3577,12 +3577,12 @@ fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut Tes
         "link tooltip must be hidden before hovering a link"
     );
 
-    // "Read " = 0..5, "Thought Box" = 5..16, " in calm prose." = 16..31
+    // "Read " = 0..5, "Thoughtbox" = 5..15, " in calm prose." = 15..30
     let (link_b, prose_pt) = handle
         .read_with(&vcx, |ws, app_cx| {
-            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+            let link_b = test_support::editor_text_bounds(ws, 5..15, app_cx)
                 .expect("link span must be laid out");
-            let prose_b = test_support::editor_text_bounds(ws, 18..26, app_cx)
+            let prose_b = test_support::editor_text_bounds(ws, 17..25, app_cx)
                 .expect("prose span must be laid out");
             (link_b, prose_b.center())
         })
@@ -3707,13 +3707,13 @@ fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut Tes
 
 #[gpui::test]
 fn cmd_click_on_link_opens_url_in_edit_and_read_mode_plain_click_does_not(cx: &mut TestAppContext) {
-    let md = "Read [Thought Box](https://thoughtbox.app/guide) in calm prose.";
+    let md = "Read [Thoughtbox](https://thoughtbox.app/guide) in calm prose.";
     let (mut vcx, handle) = open_test_workspace(cx, md);
     draw_frames(&mut vcx, 2);
 
     let (link_pt, read_word_pt) = handle
         .read_with(&vcx, |ws, app_cx| {
-            let link_b = test_support::editor_text_bounds(ws, 5..16, app_cx)
+            let link_b = test_support::editor_text_bounds(ws, 5..15, app_cx)
                 .expect("link span must be laid out");
             let read_b = test_support::editor_text_bounds(ws, 0..4, app_cx)
                 .expect("word span must be laid out");
@@ -4706,7 +4706,7 @@ fn selection_mode_morphs_smoothly_between_inline_pills_and_block_frame(cx: &mut 
 #[gpui::test]
 fn cmd_v_pastes_markdown_as_formatted_blocks_with_single_step_undo(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "");
-    let md = "# Welcome\n\nWrite with **bold**, *italic*, and [Thought Box](https://example.com).";
+    let md = "# Welcome\n\nWrite with **bold**, *italic*, and [Thoughtbox](https://example.com).";
     vcx.write_to_clipboard(gpui::ClipboardItem::new_string(md.to_string()));
     vcx.simulate_keystrokes("cmd-v");
     draw_frames(&mut vcx, 1);

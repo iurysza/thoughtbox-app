@@ -1,4 +1,4 @@
-//! Quantitative pixel comparison and geometry probe tool for Thought Box visual regression.
+//! Quantitative pixel comparison and geometry probe tool for Thoughtbox visual regression.
 //!
 //! Compares freshly rendered GPUI captures against canonical native golden frames
 //! at matching dimensions. Always reports full-frame metrics alongside any masked metrics so

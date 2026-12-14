@@ -511,4 +511,80 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(extended_attributes(&s.doc("missing.md")).is_err());
     }
+
+    #[test]
+    fn migrate_legacy_support_dir_copies_prefs_keys_and_drafts_losslessly() {
+        let s = Scratch::new("migrate-lossless");
+        let legacy = s.root().join("Thoughtbox RS");
+        let target = s.root().join("Thoughtbox");
+        fs::create_dir_all(legacy.join("Drafts")).unwrap();
+        fs::write(legacy.join("prefs.json"), "{\"theme\":\"write-on\"}").unwrap();
+        fs::write(legacy.join("keybindings.json"), "{\"keys\":{}}").unwrap();
+        fs::write(
+            legacy.join("Drafts/untitled-1.draft"),
+            "thoughtbox-draft 1\n\nhello",
+        )
+        .unwrap();
+        fs::write(legacy.join("control.sock.lock"), "pid").unwrap();
+        #[cfg(unix)]
+        {
+            let _sock = std::os::unix::net::UnixListener::bind(legacy.join("control.sock"));
+        }
+
+        let outcome = migrate_legacy_support_dir(&legacy, &target).unwrap();
+        assert_eq!(outcome, MigrationOutcome::Migrated { files_copied: 3 });
+        assert_eq!(
+            fs::read_to_string(target.join("prefs.json")).unwrap(),
+            "{\"theme\":\"write-on\"}"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("keybindings.json")).unwrap(),
+            "{\"keys\":{}}"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("Drafts/untitled-1.draft")).unwrap(),
+            "thoughtbox-draft 1\n\nhello"
+        );
+        // Transient runtime files are never copied.
+        assert!(!target.join("control.sock").exists());
+        assert!(!target.join("control.sock.lock").exists());
+        // Legacy directory remains untouched as a safety net.
+        assert!(legacy.join("prefs.json").is_file());
+        assert!(legacy.join("Drafts/untitled-1.draft").is_file());
+
+        // Subsequent runs are idempotent and never overwrite newer target edits.
+        fs::write(target.join("prefs.json"), "{\"theme\":\"thoughtbox\"}").unwrap();
+        let second = migrate_legacy_support_dir(&legacy, &target).unwrap();
+        assert_eq!(second, MigrationOutcome::AlreadyPopulated);
+        assert_eq!(
+            fs::read_to_string(target.join("prefs.json")).unwrap(),
+            "{\"theme\":\"thoughtbox\"}"
+        );
+    }
+
+    #[test]
+    fn migrate_legacy_support_dir_handles_missing_legacy_and_empty_target() {
+        let s = Scratch::new("migrate-edge");
+        let missing = s.root().join("NoLegacy");
+        let target = s.root().join("Thoughtbox");
+        assert_eq!(
+            migrate_legacy_support_dir(&missing, &target).unwrap(),
+            MigrationOutcome::NoLegacyDir
+        );
+
+        // Even if the target dir already exists empty (e.g. created for a socket),
+        // migration still copies legacy drafts when no user data is present yet.
+        let legacy = s.root().join("Thoughtbox RS");
+        fs::create_dir_all(legacy.join("Drafts")).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(legacy.join("Drafts/untitled-2.draft"), "saved draft").unwrap();
+        assert_eq!(
+            migrate_legacy_support_dir(&legacy, &target).unwrap(),
+            MigrationOutcome::Migrated { files_copied: 1 }
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("Drafts/untitled-2.draft")).unwrap(),
+            "saved draft"
+        );
+    }
 }

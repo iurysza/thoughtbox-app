@@ -301,7 +301,7 @@ impl Render for AppWindow {
             }))
             // Native macOS menu bar action dispatch.
             .on_action(cx.listener(|this, _: &menubar::AboutApp, _, cx| {
-                this.message = format!("Thought Box {}", env!("CARGO_PKG_VERSION"));
+                this.message = format!("Thoughtbox {}", env!("CARGO_PKG_VERSION"));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &menubar::CheckForUpdates, w, cx| {

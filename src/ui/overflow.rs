@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn overflow_thumb_color_is_soft_at_rest_and_brightens_on_hover_and_drag() {
-        for id in ["write-on", "write-on-light"] {
+        for id in ["thoughtbox", "thoughtbox-light"] {
             let p = palette_from_theme(theme_by_id(id));
             let rest = overflow_thumb_color(p, 0.0);
             let hover = overflow_thumb_color(p, 0.5);

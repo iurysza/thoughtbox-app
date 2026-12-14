@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn inline_link_keeps_prose_color_with_accent_underline_in_dark_and_light_themes() {
-        let text = "Read Thought Box today.";
+        let text = "Read Thoughtbox today.";
         let spans = vec![link_span(5..16)];
         let base_font = font(chrome::MONO_FONT);
 
@@ -533,10 +533,10 @@ mod tests {
 
     #[test]
     fn inline_link_in_heading_and_quote_preserves_block_text_color_with_accent_underline() {
-        let text = "Visit Thought Box now";
+        let text = "Visit Thoughtbox now";
         let spans = vec![link_span(6..17)];
         let base_font = font(chrome::MONO_FONT);
-        let palette = chrome::WRITE_ON_DARK;
+        let palette = chrome::THOUGHTBOX_DARK;
 
         let heading_runs = build_block_runs(BlockRunsInput {
             text,
@@ -724,7 +724,7 @@ mod tests {
         };
         let target = 106..121;
         let base_font = font(chrome::MONO_FONT);
-        let palette = chrome::WRITE_ON_DARK;
+        let palette = chrome::THOUGHTBOX_DARK;
 
         let runs = build_block_runs(BlockRunsInput {
             text,
@@ -800,7 +800,7 @@ mod tests {
             scope: None,
         };
         let base_font = font(chrome::MONO_FONT);
-        let palette = chrome::WRITE_ON_DARK;
+        let palette = chrome::THOUGHTBOX_DARK;
         let runs = build_block_runs(BlockRunsInput {
             text,
             block_start: 0,

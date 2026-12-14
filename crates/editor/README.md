@@ -1,6 +1,6 @@
 # editor
 
-Pure Rust document model and editor for Thought Box. Zero external dependencies.
+Pure Rust document model and editor for Thoughtbox. Zero external dependencies.
 
 ## API
 
@@ -14,7 +14,7 @@ let id = e.create_group().unwrap();     // Ctrl+Shift+A
 e.add_variant(&id, "trial");           // shows it
 e.cycle(1);                            // Ctrl+N; -1 is Ctrl+P
 e.insert("x"); e.undo(); e.redo();
-let file = e.encode();                 // Markdown + <!-- write_on {...} -->
+let file = e.encode();                 // Markdown + <!-- thoughtbox {...} -->
 let back = editor::Editor::decode(&file);
 ```
 
@@ -37,7 +37,7 @@ at the start of a paragraph change the line kind. Each is its own undo step, so 
 the typed markers back.
 
 Reviews: `reviews()` and `set_reviews(items)` (`review::ReviewItem`, UTF-16 anchors as on the
-`writeon` wire). They are saved in the `write_on` record and remapped on every edit, undo and
+`thoughtbox` wire). They are saved in the `thoughtbox` record and remapped on every edit, undo and
 redo; an item whose text is gone is marked detached and re-attaches if the text comes back.
 
 ## Checks

@@ -81,7 +81,7 @@ pub enum EditorViewEvent {
 
 /// Visual chrome/decor mode for [`EditorView`].
 ///
-/// Write On's Read Mode (`ReadMode`) is a distraction-free writing canvas: it hides
+/// Thoughtbox's Read Mode (`ReadMode`) is a distraction-free writing canvas: it hides
 /// alternative marks/hover, review bars/underlays, active-line highlight, and the
 /// context menu, while keeping the document fully editable (typing, backspace, delete,
 /// enter, cut/paste, undo/redo, Vim, and inline predictive text all stay active).

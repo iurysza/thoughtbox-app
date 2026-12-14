@@ -1,10 +1,10 @@
-//! Safe saving and draft recovery for Thought Box documents.
+//! Safe saving and draft recovery for Thoughtbox documents.
 //!
 //! A document is either named (backed by a file) or untitled. Edits that are
 //! not yet on disk live as drafts under `<root>/Drafts`, one file per
 //! document, so they survive a crash or a refused save.
 //!
-//! Rules, following the original Write On (`docs/using.md`, `FileStore.swift`):
+//! Rules:
 //!
 //! - Saving writes a temporary file beside the target, syncs it and renames
 //!   it into place. Symlinks are followed and the target's permissions kept.
@@ -825,6 +825,129 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Canonical Application Support directory for Thoughtbox (`~/Library/Application Support/Thoughtbox`).
+pub fn app_support_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    Path::new(&home).join("Library/Application Support/Thoughtbox")
+}
+
+/// Legacy Application Support directory from earlier builds (`Thoughtbox RS`).
+pub fn legacy_app_support_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    Path::new(&home).join("Library/Application Support/Thoughtbox RS")
+}
+
+/// Control socket path: `$THOUGHTBOX_SOCKET` (or legacy `$WRITEON_SOCKET`), else canonical App Support.
+pub fn default_socket_path() -> PathBuf {
+    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
+        if let Some(env) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
+            return PathBuf::from(env);
+        }
+    }
+    app_support_dir().join("control.sock")
+}
+
+/// Outcome of one-time legacy Application Support directory migration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationOutcome {
+    /// Legacy directory does not exist (fresh install or already cleaned up).
+    NoLegacyDir,
+    /// Target directory already holds user data (`prefs.json`, `keybindings.json`, or drafts).
+    AlreadyPopulated,
+    /// Copied legacy files losslessly into target without touching the legacy directory.
+    Migrated { files_copied: usize },
+}
+
+fn target_has_user_data(target: &Path) -> bool {
+    if target.join("prefs.json").is_file() || target.join("keybindings.json").is_file() {
+        return true;
+    }
+    let drafts = target.join(DRAFTS_DIR);
+    fs::read_dir(drafts)
+        .ok()
+        .is_some_and(|mut entries| entries.any(|entry| entry.is_ok()))
+}
+
+fn is_transient_runtime_name(name: &std::ffi::OsStr) -> bool {
+    matches!(name.to_str(), Some("control.sock" | "control.sock.lock"))
+}
+
+fn copy_file_preserving_metadata(src: &Path, dst: &Path) -> io::Result<()> {
+    if dst.exists() {
+        return Ok(());
+    }
+    let bytes = fs::read(src)?;
+    let perms = fs::metadata(src)?.permissions();
+    let attrs = xattr::read_all(src).unwrap_or_default();
+    let name = dst
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no name"))?;
+    let dir = dst.parent().unwrap_or_else(|| Path::new("."));
+    let temp = dir.join(format!(
+        ".{}.{}-{}.migrate.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(&bytes)?;
+        file.set_permissions(perms)?;
+        xattr::write_all(&file, &attrs);
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, dst)?;
+        Ok(())
+    })();
+    if result.is_err()
+        && let Err(err) = fs::remove_file(&temp)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(err);
+    }
+    result
+}
+
+fn copy_tree_lossless(src_dir: &Path, dst_dir: &Path) -> io::Result<usize> {
+    fs::create_dir_all(dst_dir)?;
+    let mut copied = 0usize;
+    for entry in fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if is_transient_runtime_name(&name) {
+            continue;
+        }
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(&name);
+        if file_type.is_dir() {
+            copied += copy_tree_lossless(&src_path, &dst_path)?;
+        } else if file_type.is_file() && !dst_path.exists() {
+            copy_file_preserving_metadata(&src_path, &dst_path)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// One-time, idempotent, lossless copy from the legacy Application Support directory
+/// (`Thoughtbox RS`) into the canonical `Thoughtbox` directory.
+///
+/// Leaves `legacy` untouched as a safety net and skips transient Unix socket/lock files.
+pub fn migrate_legacy_support_dir(legacy: &Path, target: &Path) -> io::Result<MigrationOutcome> {
+    if !legacy.is_dir() {
+        return Ok(MigrationOutcome::NoLegacyDir);
+    }
+    if target_has_user_data(target) {
+        return Ok(MigrationOutcome::AlreadyPopulated);
+    }
+    let files_copied = copy_tree_lossless(legacy, target)?;
+    Ok(MigrationOutcome::Migrated { files_copied })
 }
 
 #[cfg(test)]

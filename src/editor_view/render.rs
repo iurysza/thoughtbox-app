@@ -591,7 +591,7 @@ impl Render for EditorView {
         let (hovered_alt, hover_tint_alpha) =
             self.sync_hover_tint(&groups, &selection, editor_focused, is_smoke, now, w);
 
-        // Write On's Read Mode hides chrome/decor but remains a live editable canvas.
+        // Thoughtbox's Read Mode hides chrome/decor but remains a live editable canvas.
         let key_ctx = match self.doc.vim_mode() {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => "EditorVim",
             _ => "Editor",

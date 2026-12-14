@@ -1,5 +1,5 @@
 //! Rich text GPUI element ported from `refs/quiet-md/src/editor/text.rs` (MIT),
-//! adapted for Thought Box's typography and inline overlays.
+//! adapted for Thoughtbox's typography and inline overlays.
 //!
 //! Key guarantees inherited from `quiet-md`:
 //! - Text runs are NEVER split for selection, hover, review, or Lab washes, so selecting
@@ -1133,7 +1133,7 @@ impl Element for RichTextElement {
                 window,
             );
 
-            // 8. OVERLAY: Thought Box alternative underlines, paragraph gutter bar & variant dots.
+            // 8. OVERLAY: Thoughtbox alternative underlines, paragraph gutter bar & variant dots.
             if !self.alts.is_empty() {
                 paint_inline_alts(window, layout, &self.alts, self.decor_scale);
             }

@@ -7,7 +7,24 @@ exclude = ["refs", ".workers"]
 name = "thoughtbox"
 version = "0.1.0"
 edition = "2024"
-default-run = "thoughtbox"
+autobins = false
+default-run = "thoughtbox-app"
+
+[[bin]]
+name = "thoughtbox-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "thoughtbox"
+path = "src/bin/thoughtbox.rs"
+
+[[bin]]
+name = "thoughtbox-host"
+path = "src/bin/thoughtbox-host.rs"
+
+[[bin]]
+name = "pixel_diff"
+path = "src/bin/pixel_diff.rs"
 
 [features]
 test-support = []

@@ -746,7 +746,7 @@ mod tests {
 
     #[test]
     fn partition_reviews_splits_paragraph_margin_bars_and_inline_marks() {
-        use crate::chrome::WRITE_ON_DARK;
+        use crate::chrome::THOUGHTBOX_DARK;
         use crate::control::review::Anchor;
         use editor::LineKind;
 
@@ -805,7 +805,7 @@ mod tests {
             None,
             &lines,
             text,
-            &WRITE_ON_DARK,
+            &THOUGHTBOX_DARK,
         );
         assert_eq!(inline.len(), 1);
         assert_eq!(inline[0].range, 6..15);
@@ -830,7 +830,7 @@ mod tests {
             Some("r-para-open"),
             &lines,
             text,
-            &WRITE_ON_DARK,
+            &THOUGHTBOX_DARK,
         );
         assert!(para_hovered[0].1.wash.is_some());
         assert!((para_hovered[0].1.bar_color.a - 0.94).abs() < 0.01);

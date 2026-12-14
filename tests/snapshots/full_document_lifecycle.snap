@@ -18,7 +18,7 @@ Note: Second line stays intact.
 
 Cut paragraph saved for later.
 
-<!-- write_on {
+<!-- thoughtbox {
   "version": 1,
   "html": "
     <p>It is an <span data-vid="0mj5bjm">experiment</span> sentence.</p>
@@ -44,5 +44,5 @@ Note: Second line stays intact.
 
 Cut paragraph saved for later.
 
-<!-- write_on {"version":1,"html":"<p>It is an <span data-vid=\"0mj5bjm\">experiment</span> sentence.</p><p>Note: Second line <span data-ghost>stays</span> intact.</p>","groups":{"0mj5bjm":{"scope":"word","variants":["test","experiment"],"active":1}},"reviews":[{"id":"rev-1","kind":"suggestion","scope":"inline","body":"Tighten ending","status":"open","createdAt":1700000000000,"author":"reviewer","suggestion":"sharp","anchor":{"block":1,"start":24,"end":30,"quote":"intact","contentHash":"b799be1a","contextBefore":"Note: Second line stays ","contextAfter":"."}}]} -->
+<!-- thoughtbox {"version":1,"html":"<p>It is an <span data-vid=\"0mj5bjm\">experiment</span> sentence.</p><p>Note: Second line <span data-ghost>stays</span> intact.</p>","groups":{"0mj5bjm":{"scope":"word","variants":["test","experiment"],"active":1}},"reviews":[{"id":"rev-1","kind":"suggestion","scope":"inline","body":"Tighten ending","status":"open","createdAt":1700000000000,"author":"reviewer","suggestion":"sharp","anchor":{"block":1,"start":24,"end":30,"quote":"intact","contentHash":"b799be1a","contextBefore":"Note: Second line stays ","contextAfter":"."}}]} -->
 

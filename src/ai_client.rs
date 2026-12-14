@@ -1,8 +1,7 @@
 //! The AI service: who to ask, how to word it, and how to read the answer.
 //!
-//! Ported from the original Write On (`Sources/WriteOn/AIClient.swift`, `AIWire.swift`,
-//! `Credentials.swift`). Anything that speaks OpenAI's chat completions or Anthropic's
-//! messages can answer, streaming server-sent events or answering all at once.
+//! AI client wiring for Thoughtbox. Anything that speaks OpenAI's chat completions or
+//! Anthropic's messages can answer, streaming server-sent events or answering all at once.
 //!
 //! - [`AiConfig`] names a provider (Anthropic, OpenAI, a gateway such as LunaRoute, or
 //!   offline), the model, the address and where the key comes from: the keychain first,
@@ -33,6 +32,16 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+#[path = "ai_keychain.rs"]
+mod ai_keychain;
+#[cfg(test)]
+pub use ai_keychain::MemoryKeychain;
+use ai_keychain::find_key_with_migration;
+pub use ai_keychain::{
+    DEFAULT_KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, Keychain, LEGACY_KEYCHAIN_SERVICE, NoKeychain,
+    SystemKeychain,
+};
+
 use crate::studio;
 
 pub const DEFAULT_GATEWAY: &str = "https://gw.lunaroute.com/v1";
@@ -41,9 +50,6 @@ pub const ANTHROPIC_ADDRESS: &str = "https://api.anthropic.com";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5";
 pub const OPENAI_ADDRESS: &str = "https://api.openai.com/v1";
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-4.1-mini";
-/// The original app's keychain item, for a person who wants to reuse its key.
-pub const ORIGINAL_KEYCHAIN_SERVICE: &str = "dev.iurysouza.writeon";
-pub const DEFAULT_KEYCHAIN_ACCOUNT: &str = "LunaRoute API key";
 pub const NO_KEY: &str = "No API key \u{2014} add one in Settings (\u{2318},)";
 pub const IN_THE_CLEAR: &str =
     "Only an address on this Mac or its own network may be plain http. Use https.";
@@ -64,7 +70,7 @@ pub enum Provider {
     Anthropic,
     OpenAi,
     /// Any service at an address, LunaRoute unless one is named. Its wire is chosen by
-    /// `WRITEON_API_FORMAT` or guessed from the address.
+    /// `THOUGHTBOX_API_FORMAT` (or legacy `WRITEON_API_FORMAT`) or guessed from the address.
     Gateway,
     Offline,
 }
@@ -101,9 +107,9 @@ impl Provider {
     /// Environment variables that may hold the key, in the order they are read.
     pub fn default_key_env(self) -> Vec<String> {
         let names: &[&str] = match self {
-            Provider::Anthropic => &["WRITEON_API_KEY", "ANTHROPIC_API_KEY"],
-            Provider::OpenAi => &["WRITEON_API_KEY", "OPENAI_API_KEY"],
-            Provider::Gateway => &[LUNAROUTE_KEY, "WRITEON_API_KEY"],
+            Provider::Anthropic => &["THOUGHTBOX_API_KEY", "WRITEON_API_KEY", "ANTHROPIC_API_KEY"],
+            Provider::OpenAi => &["THOUGHTBOX_API_KEY", "WRITEON_API_KEY", "OPENAI_API_KEY"],
+            Provider::Gateway => &[LUNAROUTE_KEY, "THOUGHTBOX_API_KEY", "WRITEON_API_KEY"],
             Provider::Offline => &[],
         };
         names.iter().map(|n| n.to_string()).collect()
@@ -147,17 +153,20 @@ impl AiConfig {
     }
 
     /// Reads `THOUGHTBOX_AI_PROVIDER` (anthropic, openai, gateway, offline; gateway by
-    /// default, as the original), `WRITEON_BASE_URL` or `LUNAROUTE_BASE_URL`,
-    /// `WRITEON_MODEL`, `WRITEON_API_FORMAT` and `THOUGHTBOX_KEYCHAIN_SERVICE`.
+    /// default), `THOUGHTBOX_BASE_URL` / `LUNAROUTE_BASE_URL`, `THOUGHTBOX_MODEL`,
+    /// `THOUGHTBOX_API_FORMAT` (with legacy `WRITEON_*` fallbacks) and
+    /// `THOUGHTBOX_KEYCHAIN_SERVICE`.
     pub fn from_env(env: &HashMap<String, String>) -> AiConfig {
         let get = |name: &str| present(env.get(name).map(String::as_str));
         let provider = get("THOUGHTBOX_AI_PROVIDER")
             .and_then(|p| Provider::parse(&p))
             .unwrap_or(Provider::Gateway);
         let mut config = AiConfig::for_provider(provider);
-        config.endpoint = get("WRITEON_BASE_URL").or_else(|| get(LUNAROUTE_ADDRESS));
-        config.model = get("WRITEON_MODEL");
-        config.format = get("WRITEON_API_FORMAT");
+        config.endpoint = get("THOUGHTBOX_BASE_URL")
+            .or_else(|| get("WRITEON_BASE_URL"))
+            .or_else(|| get(LUNAROUTE_ADDRESS));
+        config.model = get("THOUGHTBOX_MODEL").or_else(|| get("WRITEON_MODEL"));
+        config.format = get("THOUGHTBOX_API_FORMAT").or_else(|| get("WRITEON_API_FORMAT"));
         config.keychain_service = get("THOUGHTBOX_KEYCHAIN_SERVICE");
         config
     }
@@ -198,73 +207,6 @@ impl Key {
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Key({:?}, <redacted>)", self.source)
-    }
-}
-
-/// A place keys are saved.
-pub trait Keychain: Send + Sync {
-    fn find(&self, service: &str, account: &str) -> Option<String>;
-}
-
-/// No keychain at all.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoKeychain;
-
-impl Keychain for NoKeychain {
-    fn find(&self, _service: &str, _account: &str) -> Option<String> {
-        None
-    }
-}
-
-/// Keys held in memory, for tests and scripted runs.
-#[derive(Debug, Clone, Default)]
-pub struct MemoryKeychain(pub HashMap<(String, String), String>);
-
-impl MemoryKeychain {
-    pub fn with(service: &str, account: &str, key: &str) -> MemoryKeychain {
-        let mut keys = HashMap::new();
-        keys.insert((service.to_string(), account.to_string()), key.to_string());
-        MemoryKeychain(keys)
-    }
-}
-
-impl Keychain for MemoryKeychain {
-    fn find(&self, service: &str, account: &str) -> Option<String> {
-        self.0
-            .get(&(service.to_string(), account.to_string()))
-            .cloned()
-    }
-}
-
-/// The macOS login keychain through `/usr/bin/security`. Never consulted under
-/// `cargo test`, off macOS, or with `THOUGHTBOX_KEYCHAIN=off`, so a test can never raise
-/// the system's "allow access" prompt. Gives up after ten seconds; the item's own access
-/// list decides whether macOS asks.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemKeychain;
-
-impl SystemKeychain {
-    pub fn enabled() -> bool {
-        let off = std::env::var("THOUGHTBOX_KEYCHAIN")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "no"));
-        !cfg!(test) && cfg!(target_os = "macos") && !off
-    }
-}
-
-impl Keychain for SystemKeychain {
-    fn find(&self, service: &str, account: &str) -> Option<String> {
-        if !SystemKeychain::enabled() {
-            return None;
-        }
-        let child = Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", service, "-a", account, "-w"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let output = wait_with_deadline(child, Duration::from_secs(10))?;
-        present(std::str::from_utf8(&output).ok())
     }
 }
 
@@ -1037,7 +979,7 @@ pub fn resolve(config: &AiConfig, env: &HashMap<String, String>, keychain: &dyn 
     let saved = config
         .keychain_service
         .as_deref()
-        .and_then(|service| present(keychain.find(service, &config.keychain_account).as_deref()))
+        .and_then(|service| find_key_with_migration(keychain, service, &config.keychain_account))
         .map(|v| Key::new(v, KeySource::Keychain));
     let key = saved.or_else(|| {
         config
@@ -1258,7 +1200,7 @@ fn exchange_plain(
     let target = if web.path.is_empty() { "/" } else { &web.path };
     let query = web.rest.split('#').next().unwrap_or("");
     let mut head = format!(
-        "{method} {target}{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: ThoughtBox\r\n",
+        "{method} {target}{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: Thoughtbox\r\n",
         web.host_header()
     );
     for (name, value) in headers {
@@ -1462,7 +1404,7 @@ fn exchange_curl(
             "--speed-time",
         ])
         .arg(&idle_seconds)
-        .args(["--user-agent", "ThoughtBox", "--config", "-"])
+        .args(["--user-agent", "Thoughtbox", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2203,8 +2145,12 @@ mod tests {
             panic!("live");
         };
         assert_eq!(live.key, Some(Key::new("env-key", KeySource::Environment)));
-        // WRITEON_API_KEY comes before the provider's own name; blank values are skipped.
-        let ordered = env(&[("WRITEON_API_KEY", " "), ("ANTHROPIC_API_KEY", "b")]);
+        // THOUGHTBOX_API_KEY > legacy WRITEON_API_KEY > provider env; blank values skipped.
+        let ordered = env(&[
+            ("THOUGHTBOX_API_KEY", " "),
+            ("WRITEON_API_KEY", " "),
+            ("ANTHROPIC_API_KEY", "b"),
+        ]);
         let Route::Live(live) = resolve(&config, &ordered, &NoKeychain) else {
             panic!("live");
         };
@@ -2216,7 +2162,7 @@ mod tests {
     fn the_system_keychain_is_never_asked_under_test() {
         assert!(!SystemKeychain::enabled());
         assert_eq!(
-            SystemKeychain.find(ORIGINAL_KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_ACCOUNT),
+            SystemKeychain.find(KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_ACCOUNT),
             None
         );
     }

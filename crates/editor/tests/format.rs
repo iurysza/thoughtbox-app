@@ -62,7 +62,7 @@ fn fixture_file() -> String {
         "",
         "https://example.com/x",
         "",
-        r#"<!-- write_on {"version":1,"html":"<p><br></p><p># <span data-vid=\"aaaaaa1\">Title here</span></p><p><br></p><p>It is a <span data-vid=\"bbbbbb2\">test</span> of things.</p><p><br></p><p data-vid=\"ccccccc\">Whole paragraph. Two sentences.</p>","groups":{"aaaaaa1":{"scope":"sentence","variants":["Title here","Other title"],"active":0},"bbbbbb2":{"scope":"word","variants":["test","trial"],"active":0,"ai":["trial"]},"ccccccc":{"scope":"paragraph","variants":["Whole paragraph. Two sentences.","One."],"active":0}}} -->"#,
+        r#"<!-- thoughtbox {"version":1,"html":"<p><br></p><p># <span data-vid=\"aaaaaa1\">Title here</span></p><p><br></p><p>It is a <span data-vid=\"bbbbbb2\">test</span> of things.</p><p><br></p><p data-vid=\"ccccccc\">Whole paragraph. Two sentences.</p>","groups":{"aaaaaa1":{"scope":"sentence","variants":["Title here","Other title"],"active":0},"bbbbbb2":{"scope":"word","variants":["test","trial"],"active":0,"ai":["trial"]},"ccccccc":{"scope":"paragraph","variants":["Whole paragraph. Two sentences.","One."],"active":0}}} -->"#,
         "",
     ]
     .join("\n")
@@ -144,7 +144,7 @@ fn blank_lines_at_top_are_written_at_end_are_not() {
     );
     let file = serialize(&s);
     assert!(
-        file.starts_with("\n\nA word.\n\n<!-- write_on "),
+        file.starts_with("\n\nA word.\n\n<!-- thoughtbox "),
         "{file:?}"
     );
     let back = parse(&file);
@@ -206,7 +206,8 @@ fn comment_cannot_be_closed_by_text() {
         "",
     );
     let file = serialize(&s);
-    let body = &file[file.find("<!-- write_on ").unwrap() + 14..file.rfind(" -->").unwrap()];
+    let open = "<!-- thoughtbox ";
+    let body = &file[file.find(open).unwrap() + open.len()..file.rfind(" -->").unwrap()];
     assert!(!body.contains("-->") && !body.contains("--!>"));
     assert_eq!(file.matches("-->").count(), 2);
 }
@@ -236,7 +237,7 @@ fn overflow_trimming_and_unknown_groups() {
     s.overflow = "  \n ".into();
     assert!(!serialize(&s).contains("<!-- overflow -->"));
     s.overflow = "\n\nKept.\n\n".into();
-    assert!(serialize(&s).contains("<!-- overflow -->\n\nKept.\n\n<!-- write_on"));
+    assert!(serialize(&s).contains("<!-- overflow -->\n\nKept.\n\n<!-- thoughtbox"));
     let mut s = fixture();
     s.groups.insert(
         "zzzzzzz",
@@ -255,9 +256,9 @@ fn overflow_trimming_and_unknown_groups() {
 fn readable_layout() {
     let text = readable(&fixture());
     assert!(text.starts_with("\n# Title here\n\nIt is a test of things.\n"));
-    let meta = &text[text.find("<!-- write_on {").unwrap()..];
+    let meta = &text[text.find("<!-- thoughtbox {").unwrap()..];
     let expected = [
-        "<!-- write_on {",
+        "<!-- thoughtbox {",
         "  \"version\": 1,",
         "  \"html\": \"",
         "    <p><br></p>",
@@ -485,4 +486,13 @@ fn rich_blocks_and_marks_round_trip() {
     let back = parse(md);
     assert_eq!(back.note, None);
     assert_eq!(serialize(&back.state), format!("{md}\n"));
+}
+
+#[test]
+fn parses_legacy_write_on_metadata_and_reserializes_as_thoughtbox() {
+    let legacy = fixture_file().replace("<!-- thoughtbox ", "<!-- write_on ");
+    let back = parse(&legacy);
+    assert_eq!(back.note, None);
+    same(&back.state, &fixture());
+    assert!(serialize(&back.state).contains("<!-- thoughtbox {"));
 }

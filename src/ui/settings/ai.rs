@@ -18,8 +18,9 @@ use super::widgets::{
     select_menu, setting_row, text_input_shell,
 };
 use crate::ai_client::{
-    self, AiConfig, DEFAULT_GATEWAY, DEFAULT_GATEWAY_MODEL, DEFAULT_KEYCHAIN_ACCOUNT, KeySource,
-    Keychain, NoKeychain, ORIGINAL_KEYCHAIN_SERVICE, Provider, Route, SystemKeychain, Wire,
+    self, AiConfig, DEFAULT_GATEWAY, DEFAULT_GATEWAY_MODEL, DEFAULT_KEYCHAIN_ACCOUNT,
+    KEYCHAIN_SERVICE, KeySource, Keychain, LEGACY_KEYCHAIN_SERVICE, NoKeychain, Provider, Route,
+    SystemKeychain, Wire,
 };
 use crate::app::SharedApp;
 use crate::chrome::palette_from_theme;
@@ -27,9 +28,13 @@ use crate::menubar;
 use crate::prefs::Prefs;
 use crate::text_field::{TextField, TextFieldEvent};
 
-/// `Credentials.keyNames`.
-const KEY_NAMES: [&str; 2] = ["WRITEON_API_KEY", "LUNAROUTE_API_KEY"];
-const ADDRESS_NAMES: [&str; 2] = ["WRITEON_BASE_URL", "LUNAROUTE_BASE_URL"];
+/// Canonical environment variable names (legacy `WRITEON_*` fallbacks are still accepted).
+const KEY_NAMES: [&str; 2] = ["THOUGHTBOX_API_KEY", "LUNAROUTE_API_KEY"];
+const ADDRESS_NAMES: [&str; 3] = [
+    "THOUGHTBOX_BASE_URL",
+    "WRITEON_BASE_URL",
+    "LUNAROUTE_BASE_URL",
+];
 /// The model the offline Studio reports; not a model to send to a service.
 const STUDIO_MODEL: &str = "offline-studio";
 const KEYCHAIN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -97,8 +102,8 @@ fn wire_id(wire: Wire) -> &'static str {
     }
 }
 
-/// The config requests use, read from Prefs. The saved key is looked for under the original
-/// app's keychain item, where Settings saves it.
+/// The config requests use, read from Prefs. The saved key is looked for under Thoughtbox's
+/// keychain service (with transparent fallback to legacy `dev.iurysouza.writeon`).
 pub(super) fn config(prefs: &Prefs) -> AiConfig {
     let provider = Provider::parse(&prefs.ai_provider).unwrap_or(Provider::Offline);
     let mut cfg = AiConfig::for_provider(provider);
@@ -111,7 +116,7 @@ pub(super) fn config(prefs: &Prefs) -> AiConfig {
         cfg.endpoint = Some(endpoint.to_string());
     }
     cfg.format = prefs.ai_format.clone();
-    cfg.keychain_service = Some(ORIGINAL_KEYCHAIN_SERVICE.to_string());
+    cfg.keychain_service = Some(KEYCHAIN_SERVICE.to_string());
     cfg
 }
 
@@ -229,14 +234,25 @@ impl Render for KeyInput {
     }
 }
 
-/// Saves (`Some`) or removes (`None`) the key in the login keychain, under the original
-/// app's item. The key goes through stdin, never the command line.
+/// Saves (`Some`) or removes (`None`) the key in the login keychain, under Thoughtbox's
+/// service. Removing also clears the legacy keychain item so it does not resurface via fallback.
+/// The key goes through stdin, never the command line.
 fn store_key(shared: &SharedApp, key: Option<&str>) -> Result<(), String> {
     if !shared.is_live() || !SystemKeychain::enabled() {
         return Err("the keychain is off in this window".into());
     }
-    let service = ORIGINAL_KEYCHAIN_SERVICE;
     let account = DEFAULT_KEYCHAIN_ACCOUNT;
+    let res = run_security_keychain(KEYCHAIN_SERVICE, account, key);
+    if key.is_none()
+        && res.is_ok()
+        && let Err(err) = run_security_keychain(LEGACY_KEYCHAIN_SERVICE, account, None)
+    {
+        eprintln!("thoughtbox: legacy keychain cleanup skipped: {err}");
+    }
+    res
+}
+
+fn run_security_keychain(service: &str, account: &str, key: Option<&str>) -> Result<(), String> {
     let mut command = Command::new("/usr/bin/security");
     match key {
         Some(_) => command.args([
@@ -310,9 +326,10 @@ fn report_key(cfg: &AiConfig, env: &HashMap<String, String>, keychain: &dyn Keyc
             .map(str::to_string)
     };
     let address = first(&ADDRESS_NAMES).unwrap_or_else(|| DEFAULT_GATEWAY.into());
-    let model = first(&["WRITEON_MODEL"]).unwrap_or_else(|| DEFAULT_GATEWAY_MODEL.into());
+    let model = first(&["THOUGHTBOX_MODEL", "WRITEON_MODEL"])
+        .unwrap_or_else(|| DEFAULT_GATEWAY_MODEL.into());
     let chosen = cfg.endpoint.clone().unwrap_or_else(|| address.clone());
-    let automatic = first(&["WRITEON_API_FORMAT"])
+    let automatic = first(&["THOUGHTBOX_API_FORMAT", "WRITEON_API_FORMAT"])
         .and_then(|f| Wire::named(&f))
         .unwrap_or_else(|| Wire::taken_for(&chosen));
     // Asked as the gateway would be, so an offline provider still reports the key.
@@ -965,19 +982,40 @@ mod tests {
     #[test]
     fn report_names_where_the_key_comes_from_and_never_the_key() {
         let prefs = Prefs::default();
-        let saved = MemoryKeychain::with(
-            ORIGINAL_KEYCHAIN_SERVICE,
-            DEFAULT_KEYCHAIN_ACCOUNT,
-            "sk-secret",
-        );
+        let saved = MemoryKeychain::with(KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_ACCOUNT, "sk-secret");
         let report = report_key(&config(&prefs), &HashMap::new(), &saved);
         assert_eq!(report.note, "Using the key saved here.");
         assert!(report.saved_here);
         assert!(!format!("{report:?}").contains("sk-secret"));
 
+        let mut legacy_saved = MemoryKeychain::with(
+            LEGACY_KEYCHAIN_SERVICE,
+            DEFAULT_KEYCHAIN_ACCOUNT,
+            "sk-legacy",
+        );
+        let report = report_key(&config(&prefs), &HashMap::new(), &legacy_saved);
+        assert_eq!(report.note, "Using the key saved here.");
+        assert!(report.saved_here);
+        // Canonical service takes precedence over legacy when both exist.
+        legacy_saved.0.insert(
+            (KEYCHAIN_SERVICE.into(), DEFAULT_KEYCHAIN_ACCOUNT.into()),
+            "sk-new".into(),
+        );
+        let mut online = prefs.clone();
+        go_online(&mut online);
+        let Route::Live(live) =
+            ai_client::resolve(&config(&online), &HashMap::new(), &legacy_saved)
+        else {
+            panic!("live");
+        };
+        assert_eq!(
+            live.key,
+            Some(ai_client::Key::new("sk-new", KeySource::Keychain))
+        );
+
         let report = report_key(
             &config(&prefs),
-            &env(&[("WRITEON_API_KEY", "sk-env")]),
+            &env(&[("THOUGHTBOX_API_KEY", "sk-env")]),
             &NoKeychain,
         );
         assert_eq!(
@@ -989,7 +1027,7 @@ mod tests {
         let report = report_key(&config(&prefs), &HashMap::new(), &NoKeychain);
         assert_eq!(
             report.note,
-            "No key yet. Paste one here, or set WRITEON_API_KEY."
+            "No key yet. Paste one here, or set THOUGHTBOX_API_KEY."
         );
     }
 

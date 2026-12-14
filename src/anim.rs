@@ -1,4 +1,4 @@
-//! Lightweight frame-driven UI animation primitives matching original Thought Box motion.
+//! Lightweight frame-driven UI animation primitives for Thoughtbox.
 //!
 //! Cubic-bezier curves mirror `web/styles/base.css`:
 //! - `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`

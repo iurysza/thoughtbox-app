@@ -173,7 +173,7 @@ fn alternatives_create_add_cycle_and_save() {
     assert_eq!(e.text(), "It is a trial of things.");
     let file = e.encode();
     assert!(
-        file.starts_with("It is a trial of things.\n\n<!-- write_on {\"version\":1,"),
+        file.starts_with("It is a trial of things.\n\n<!-- thoughtbox {\"version\":1,"),
         "{file}"
     );
     let mut back = Editor::decode(&file);
@@ -428,7 +428,10 @@ fn decode_reads_the_original_fixture() {
         alts.iter().map(|a| a.range.clone()).collect::<Vec<_>>(),
         vec![1..11, 21..25]
     );
-    assert_eq!(e.encode(), file);
+    assert_eq!(
+        e.encode(),
+        file.replace("<!-- write_on ", "<!-- thoughtbox ")
+    );
 }
 
 #[test]

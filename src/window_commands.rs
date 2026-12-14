@@ -40,7 +40,7 @@ impl AppWindow {
                         )
                         .await
                     } else {
-                        format!("Thought Box {current} (offline)")
+                        format!("Thoughtbox {current} (offline)")
                     };
                     if let Err(err) = this.update(cx, |win, cx| {
                         win.message = msg;
@@ -109,7 +109,7 @@ impl AppWindow {
                         .and_then(crate::storage::Storage::path)
                         .and_then(Path::file_stem)
                         .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Thought Box Note".to_string());
+                        .unwrap_or_else(|| "Thoughtbox Note".to_string());
                     let note = share::format_obsidian_note::<&str>(
                         &md,
                         &title,
@@ -119,7 +119,7 @@ impl AppWindow {
                     if self.app.is_live()
                         && let Some(folder) = &self.prefs.obsidian_folder
                     {
-                        match share::export_note(folder, Some(&title), "Thought Box Note", &note) {
+                        match share::export_note(folder, Some(&title), "Thoughtbox Note", &note) {
                             Ok(path) => {
                                 self.app
                                     .effects

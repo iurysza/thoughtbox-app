@@ -1010,7 +1010,7 @@ impl HtmlParser {
     }
 }
 
-/// Parses real-world clipboard HTML into Thought Box blocks.
+/// Parses real-world clipboard HTML into Thoughtbox blocks.
 pub fn parse_clipboard_html(html: &str) -> Vec<Block> {
     let is_thoughtbox = html.contains(THOUGHTBOX_CLIP_MARK);
     let src = extract_html_fragment(html);

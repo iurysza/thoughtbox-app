@@ -73,7 +73,7 @@ pub fn line_height_of(font_size: f32) -> f32 {
     (font_size_from(font_size) / DEFAULT_FONT_SIZE * DEFAULT_LINE).round()
 }
 
-/// Maps Thought Box's display font names for Apple's system faces (`SF Mono`, `New York`, `SF Pro`)
+/// Maps Thoughtbox's display font names for Apple's system faces (`SF Mono`, `New York`, `SF Pro`)
 /// to the CoreText family names GPUI resolves on macOS, passing all other family names through.
 pub fn resolve_font_family(name: &str) -> &str {
     #[cfg(target_os = "macos")]

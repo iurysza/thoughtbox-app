@@ -85,6 +85,7 @@ class CheckVisualGoldensUnitTests(unittest.TestCase):
                 "HOME": "/Users/someone",
                 "OPENAI_API_KEY": "sk-secret",
                 "ANTHROPIC_API_KEY": "sk-ant-secret",
+                "THOUGHTBOX_API_KEY": "secret-tb",
                 "WRITEON_API_KEY": "secret",
             }
             env = cvg.build_isolated_env(job_home, base_env=base_env)
@@ -92,6 +93,7 @@ class CheckVisualGoldensUnitTests(unittest.TestCase):
             self.assertEqual(env["SHELL"], "/usr/bin/false")
             self.assertNotIn("OPENAI_API_KEY", env)
             self.assertNotIn("ANTHROPIC_API_KEY", env)
+            self.assertNotIn("THOUGHTBOX_API_KEY", env)
             self.assertNotIn("WRITEON_API_KEY", env)
             cvg.verify_isolated_env(env, sandbox, pathlib.Path("/Users/someone"))
             with self.assertRaises(RuntimeError):

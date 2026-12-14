@@ -1,4 +1,4 @@
-//! writeon-host: serves the `writeon` control socket for documents loaded from disk, with no
+//! thoughtbox-host: serves the `thoughtbox` control socket for documents loaded from disk, with no
 //! window. It stands in for the GUI app in CLI integration tests and for agents that want to
 //! review a file headlessly. Document text is never written back.
 //!
@@ -24,16 +24,16 @@ use control::workspace::{SystemEntropy, Workspace};
 use editor::Editor;
 
 const HELP: &str = "\
-writeon-host - serve the writeon control socket for documents on disk (no window)
+thoughtbox-host - serve the thoughtbox control socket for documents on disk (no window)
 
 Usage:
-  writeon-host [--socket <path>] [--read] [--timeout <s>] [--slow <method>=<ms>] [<file>...]
+  thoughtbox-host [--socket <path>] [--read] [--timeout <s>] [--slow <method>=<ms>] [<file>...]
 
 Each <file> opens a read-only document window (w1, w2, ...); the last one is in front.
 With no files, one empty untitled window opens. Text is never written back to disk.
 
 Options:
-  --socket <path>         Socket path (default: $WRITEON_SOCKET or the app default)
+  --socket <path>         Socket path (default: $THOUGHTBOX_SOCKET or the app default)
   --read                  Start windows in read mode
   --timeout <s>           Quit after <s> seconds
   --slow <method>=<ms>    Delay answers to <method> (test harness for drain checks)
@@ -50,16 +50,17 @@ struct Options {
     files: Vec<PathBuf>,
 }
 
-/// `$WRITEON_SOCKET`, else `~/Library/Application Support/Thoughtbox RS/control.sock`. The
-/// Rust app keeps its own directory so it never takes over the installed app's socket.
+/// `$THOUGHTBOX_SOCKET` (or legacy `$WRITEON_SOCKET`), else `~/Library/Application Support/Thoughtbox/control.sock`.
 pub fn default_socket() -> PathBuf {
-    if let Ok(env) = std::env::var("WRITEON_SOCKET")
-        && !env.is_empty()
-    {
-        return PathBuf::from(env);
+    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
+        if let Ok(env) = std::env::var(key)
+            && !env.is_empty()
+        {
+            return PathBuf::from(env);
+        }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox RS/control.sock")
+    Path::new(&home).join("Library/Application Support/Thoughtbox/control.sock")
 }
 
 fn parse(args: Vec<String>) -> Result<Option<Options>, String> {
@@ -107,7 +108,7 @@ fn load(path: &Path) -> Result<(PathBuf, Editor), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    // The file is read in the app's own format (Markdown plus an optional write_on record).
+    // The file is read in the app's own format (Markdown plus an optional metadata record).
     let mut editor = Editor::decode(&text);
     editor.select(0..0);
     Ok((absolute, editor))

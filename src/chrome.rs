@@ -2,7 +2,7 @@
 //!
 //! Layout coordinates, typography, SVG vector paths, and dark/light theme palettes
 //! follow `web/styles/base.css`, `web/styles/chrome.css`, `web/index.html`,
-//! `web/themes/write-on.json`, `web/themes/write-on-light.json`, and `web/src/theme.ts`.
+//! Theme palette and chrome styling for Thoughtbox.
 
 pub use crate::chrome_fx::{
     ChromeControl, LinkedInEvent, LinkedInGag, TooltipState, WordCountCache,
@@ -114,7 +114,7 @@ pub struct ThemePalette {
     pub review_ins: u32,
 }
 
-pub const WRITE_ON_DARK: ThemePalette = ThemePalette {
+pub const THOUGHTBOX_DARK: ThemePalette = ThemePalette {
     dark: true,
     bg: BG_DARK,
     text: TEXT_DARK,
@@ -886,8 +886,8 @@ mod tests {
 
     #[test]
     fn dark_and_light_palettes_match_original_themes() {
-        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
-        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
+        let dark = palette_from_theme(crate::prefs::theme_by_id("thoughtbox"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("thoughtbox-light"));
 
         assert_eq!(dark.bg, 0x050a1c);
         assert_eq!(dark.text, 0xf5d1c0);
@@ -927,8 +927,8 @@ mod tests {
 
     #[test]
     fn toolbar_constructs_div_for_all_modes() {
-        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
-        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
+        let dark = palette_from_theme(crate::prefs::theme_by_id("thoughtbox"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("thoughtbox-light"));
         for (p, read) in [
             (&dark, true),
             (&dark, false),
@@ -960,8 +960,8 @@ mod tests {
 
     #[test]
     fn translucent_ground_alpha_preserves_readability() {
-        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
-        let light = palette_from_theme(crate::prefs::theme_by_id("write-on-light"));
+        let dark = palette_from_theme(crate::prefs::theme_by_id("thoughtbox"));
+        let light = palette_from_theme(crate::prefs::theme_by_id("thoughtbox-light"));
         assert_eq!(dark.translucent_ground_alpha(0.0), 1.0);
         assert_eq!(light.translucent_ground_alpha(0.0), 1.0);
         let d50 = dark.translucent_ground_alpha(50.0);
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn lab_pill_style_distinguishes_idle_menu_scanning_and_results() {
-        let dark = palette_from_theme(crate::prefs::theme_by_id("write-on"));
+        let dark = palette_from_theme(crate::prefs::theme_by_id("thoughtbox"));
         let idle = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, false, false);
         let hovered = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, true, false);
         let menu = resolve_lab_pill_style(&dark, &LabPhase::Closed, true, false, false);

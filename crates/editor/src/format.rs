@@ -11,7 +11,7 @@
 //!
 //! Overflow text.
 //!
-//! <!-- write_on {"version":1,"html":"<p># …</p>","groups":{…}} -->
+//! <!-- thoughtbox {"version":1,"html":"<p># …</p>","groups":{…}} -->
 //! ```
 //!
 //! `html` is the editor's own record: one `<p>` per block, `<p><br></p>` for a blank line,
@@ -31,7 +31,8 @@ use crate::model::{Block, BlockKind, Groups, Run, VariantGroup, is_id};
 use crate::review::{self, ReviewItem};
 
 const OVERFLOW_MARK: &str = "<!-- overflow -->";
-const META_OPEN: &str = "<!-- write_on ";
+const META_OPEN: &str = "<!-- thoughtbox ";
+const LEGACY_META_OPEN: &str = "<!-- write_on ";
 const META_CLOSE: &str = " -->";
 
 /// A document as the file holds it.
@@ -40,7 +41,7 @@ pub struct DocState {
     pub blocks: Vec<Block>,
     pub groups: Groups,
     pub overflow: String,
-    /// Review comments and suggestions, saved in the `write_on` record.
+    /// Review comments and suggestions, saved in the `thoughtbox` record.
     pub reviews: Vec<ReviewItem>,
 }
 
@@ -1138,19 +1139,27 @@ enum Meta {
     Read(FileMeta),
 }
 
+fn find_meta_open(text: &str) -> Option<(usize, &'static str)> {
+    [META_OPEN, LEGACY_META_OPEN]
+        .into_iter()
+        .filter_map(|tag| {
+            text.rfind(&format!("\n{tag}"))
+                .map(|at| (at + 1, tag))
+                .or_else(|| text.starts_with(tag).then_some((0, tag)))
+        })
+        .max_by_key(|(start, _)| *start)
+}
+
 fn split_meta(text: &str) -> (String, Meta) {
-    let start = match text.rfind(&format!("\n{META_OPEN}")) {
-        Some(at) => at + 1,
-        None if text.starts_with(META_OPEN) => 0,
-        None => return (text.to_string(), Meta::None),
+    let Some((start, open)) = find_meta_open(text) else {
+        return (text.to_string(), Meta::None);
     };
     let rest = text[..start].to_string();
-    let end = text[start + META_OPEN.len()..]
-        .find("-->")
-        .map(|e| e + start + META_OPEN.len());
+    let body_start = start + open.len();
+    let end = text[body_start..].find("-->").map(|e| e + body_start);
     let tail_ok = end.is_some_and(|e| crate::chars::trim(&text[e + 3..]).is_empty());
     if !tail_ok {
-        let after = &text[start + META_OPEN.len()..];
+        let after = &text[body_start..];
         let looks_ours = after
             .strip_prefix('{')
             .is_some_and(|a| crate::chars::trim_start(a).starts_with("\"version\""));
@@ -1163,7 +1172,7 @@ fn split_meta(text: &str) -> (String, Meta) {
     let Some(end) = end else {
         return (text.to_string(), Meta::None);
     };
-    match json::parse(&text[start + META_OPEN.len()..end]) {
+    match json::parse(&text[body_start..end]) {
         Some(value) => match value.get("html").and_then(Json::as_str) {
             Some(html) if value.is_object() => (
                 rest,
@@ -1404,7 +1413,7 @@ pub fn parse(file_text: &str) -> ParsedFile {
             }
             reviews = review::remap_reviews_blocks(&loaded_reviews, &recorded, &blocks);
             note = Some(format!(
-                "The text was changed outside Write On, so it was read as it is now. {kept_count} of {total} alternatives were kept."
+                "The text was changed outside Thoughtbox, so it was read as it is now. {kept_count} of {total} alternatives were kept."
             ));
         }
     }

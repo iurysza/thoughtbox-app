@@ -1,8 +1,8 @@
 //! Review comments and suggestions as the document keeps them (the original's
-//! `doc/review.ts`): the item model, its `write_on` record form and the anchor remapping that
+//! `doc/review.ts`): the item model, its `thoughtbox` record form and the anchor remapping that
 //! lets an item follow its text through edits.
 //!
-//! Anchors count UTF-16 code units in a block's text, as the original and the `writeon` CLI
+//! Anchors count UTF-16 code units in a block's text, matching the `thoughtbox` CLI
 //! do, so a file written by either reads the same here. An item's anchor is one of:
 //!
 //! - none: a document-level (`general`) note;
@@ -187,7 +187,7 @@ fn non_negative_integer(value: Option<&Json>) -> Option<usize> {
 }
 
 impl ReviewItem {
-    /// The item as the `write_on` record stores it (the original's `tidyReview` key order).
+    /// The item as the metadata record stores it (the original's `tidyReview` key order).
     pub fn to_json(&self) -> Json {
         let mut item = vec![
             ("id".to_string(), Json::String(self.id.clone())),

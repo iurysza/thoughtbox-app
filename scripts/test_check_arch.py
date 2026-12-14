@@ -128,7 +128,7 @@ mod tests {
     def test_ui_thread_scope(self) -> None:
         for rel in ("src/window_commands.rs", "src/ui/review.rs", "src/editor_view/view.rs", "src/chrome.rs"):
             self.assertTrue(check_arch.is_ui_thread_module(rel), rel)
-        for rel in ("src/storage.rs", "src/updates.rs", "src/control/server.rs", "src/bin/writeon.rs"):
+        for rel in ("src/storage.rs", "src/updates.rs", "src/control/server.rs", "src/bin/thoughtbox.rs"):
             self.assertFalse(check_arch.is_ui_thread_module(rel), rel)
 
     def test_blocking_io_in_ui_module_is_counted(self) -> None:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Self-contained native visual golden regression gate for Thought Box.
+"""Self-contained native visual golden regression gate for Thoughtbox.
 
-Captures Thought Box's own key screens deterministically in parallel via offscreen
-Metal (`thoughtbox --smoke`) inside isolated per-job temporary HOME directories
+Captures Thoughtbox's own key screens deterministically in parallel via offscreen
+Metal (`thoughtbox-app --smoke`) inside isolated per-job temporary HOME directories
 (zero dependency on any external app, zero screen takeover, never touches real
 `~/Library`), and compares each PNG against canonical goldens under
 `tests/visual_goldens/` using `target/debug/pixel_diff`.
@@ -38,7 +38,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_GOLDENS_DIR = ROOT / "tests" / "visual_goldens"
 DEFAULT_ACTUAL_DIR = ROOT / "build" / "results" / "visual" / "actual"
 DEFAULT_DIFF_DIR = ROOT / "build" / "results" / "verify" / "visual-diffs"
-DEFAULT_APP_BIN = ROOT / "target" / "debug" / "thoughtbox"
+DEFAULT_APP_BIN = ROOT / "target" / "debug" / "thoughtbox-app"
 DEFAULT_DIFF_BIN = ROOT / "target" / "debug" / "pixel_diff"
 
 DEFAULT_THRESHOLDS: dict[str, Any] = {
@@ -50,6 +50,10 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
 }
 
 UNSET_AI_ENV = (
+    "THOUGHTBOX_API_KEY",
+    "THOUGHTBOX_BASE_URL",
+    "THOUGHTBOX_API_FORMAT",
+    "THOUGHTBOX_MODEL",
     "WRITEON_API_KEY",
     "WRITEON_BASE_URL",
     "WRITEON_API_FORMAT",
@@ -129,7 +133,7 @@ class ScreenSpec:
 SCREENS: tuple[ScreenSpec, ...] = (
     ScreenSpec(
         "01-editor-dark",
-        "Main editor in Edit mode (Write On Dark)",
+        "Main editor in Edit mode (Thoughtbox Dark)",
         "1280x800",
         "1280x800",
         "welcome",
@@ -137,11 +141,11 @@ SCREENS: tuple[ScreenSpec, ...] = (
     ),
     ScreenSpec(
         "02-editor-light",
-        "Main editor in Edit mode (Write On Light)",
+        "Main editor in Edit mode (Thoughtbox Light)",
         "1280x800",
         "1280x800",
         "light",
-        ("--font-size", "24", "--edit", "--theme", "write-on-light", "--no-caret"),
+        ("--font-size", "24", "--edit", "--theme", "thoughtbox-light", "--no-caret"),
     ),
     ScreenSpec(
         "03-read-mode",
@@ -430,7 +434,7 @@ def capture_screens(
     welcome_path: pathlib.Path,
 ) -> float:
     if not app_bin.exists():
-        raise FileNotFoundError(f"thoughtbox binary not found at {app_bin}; run ./pilot build first")
+        raise FileNotFoundError(f"thoughtbox-app binary not found at {app_bin}; run ./pilot build first")
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix=f"thoughtbox-visual-{os.getpid()}-"))
     real_home = pathlib.Path(os.path.expanduser("~")).resolve()
@@ -657,7 +661,7 @@ def write_manifest(goldens_dir: pathlib.Path, screens: list[ScreenSpec], existin
     ordered = {k: prev_screens[k] for k in sorted(prev_screens)}
     manifest = {
         "schema_version": 1,
-        "comment": "Canonical native visual regression goldens for Thought Box. Update intentionally with ./pilot visual --update.",
+        "comment": "Canonical native visual regression goldens for Thoughtbox. Update intentionally with ./pilot visual --update.",
         "thresholds": thresholds,
         "screens": ordered,
     }
@@ -704,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-capture", action="store_true", help="Skip rendering and compare existing actual PNGs against goldens")
     parser.add_argument("--only", action="append", default=[], help="Restrict to one or more screen IDs (repeatable)")
     parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 4), help="Parallel offscreen render workers")
-    parser.add_argument("--app-bin", type=pathlib.Path, default=DEFAULT_APP_BIN, help="Path to thoughtbox binary")
+    parser.add_argument("--app-bin", type=pathlib.Path, default=DEFAULT_APP_BIN, help="Path to thoughtbox-app binary")
     parser.add_argument("--diff-bin", type=pathlib.Path, default=DEFAULT_DIFF_BIN, help="Path to pixel_diff binary")
     parser.add_argument("--goldens-dir", type=pathlib.Path, default=DEFAULT_GOLDENS_DIR, help="Directory holding canonical golden PNGs and manifest.json")
     parser.add_argument("--actual-dir", type=pathlib.Path, default=DEFAULT_ACTUAL_DIR, help="Directory for freshly captured actual PNGs")

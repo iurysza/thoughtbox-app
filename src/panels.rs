@@ -1,4 +1,4 @@
-//! Shared panel action dispatch type and command grouping for Thought Box RS.
+//! Shared panel action dispatch type and command grouping for Thoughtbox.
 
 use std::sync::Arc;
 

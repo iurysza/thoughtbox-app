@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn sidebar_fade_surface_matches_opaque_and_translucent_frosted_glass() {
-        for id in ["write-on", "write-on-light"] {
+        for id in ["thoughtbox", "thoughtbox-light"] {
             let palette = palette_from_theme(theme_by_id(id));
 
             // Opaque mode must remain fully opaque (a == 1.0).

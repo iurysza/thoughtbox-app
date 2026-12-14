@@ -1285,7 +1285,7 @@ fn slice3_share_short_doc_click_opens_prefilled_intent_url(cx: &mut TestAppConte
 fn slice3_share_medium_long_doc_disables_twitter_in_popover_and_palette(cx: &mut TestAppContext) {
     let body = [
         "Most writing tools keep only the last sentence you typed, so every edit feels like a small gamble.",
-        "Thought Box keeps your other phrasings nearby in place. You can cycle through words, sentences, or whole paragraphs until the rhythm lands cleanly.",
+        "Thoughtbox keeps your other phrasings nearby in place. You can cycle through words, sentences, or whole paragraphs until the rhythm lands cleanly.",
         "When a draft grows longer than a single X post, a direct intent link silently drops the text and opens an empty box.",
         "Instead, Share keeps the popover calm and tells you it is too long without hijacking your clipboard.",
         "Every short note still opens X in one click.",
@@ -2032,7 +2032,7 @@ fn pick_theme_navigates_without_applying_applies_on_enter_stays_open_and_esc_clo
         }
         other => panic!("expected QuickPicker(Theme), got {other:?}"),
     }
-    assert!(opened.picker_rows[0].active && opened.picker_rows[0].id == "write-on");
+    assert!(opened.picker_rows[0].active && opened.picker_rows[0].id == "thoughtbox");
 
     // Navigating with Down and Ctrl+N moves highlight WITHOUT changing prefs.theme.
     vcx.simulate_keystrokes("down");
@@ -2046,7 +2046,7 @@ fn pick_theme_navigates_without_applying_applies_on_enter_stays_open_and_esc_clo
         .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
     assert_eq!(
-        prefs_before.theme, "write-on",
+        prefs_before.theme, "thoughtbox",
         "arrow navigation must not apply theme before Enter"
     );
 

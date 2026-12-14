@@ -1,5 +1,5 @@
 //! Editor typography, layout, and mark metrics sourced directly from the original
-//! Thought Box stylesheets (`web/styles/base.css`, `web/styles/editor.css`, `web/styles/lab.css`).
+//! Thoughtbox stylesheets (`web/styles/base.css`, `web/styles/editor.css`, `web/styles/lab.css`).
 //!
 //! Every constant cites its exact CSS source line so layout and visual parity never drift
 //! into ad-hoc magic numbers.
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn scroll_fade_background_passes_exact_window_ground_alpha() {
-        for theme_id in ["write-on", "write-on-light"] {
+        for theme_id in ["thoughtbox", "thoughtbox-light"] {
             let palette = palette_from_theme(theme_by_id(theme_id));
             let opaque = scroll_fade_background(&palette, false, DEFAULT_TRANSLUCENCY);
             assert_eq!(opaque, palette.bg_hsla());

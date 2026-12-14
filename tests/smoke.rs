@@ -1,4 +1,4 @@
-//! Native UI smoke check: `thoughtbox --smoke <png>` must open the real GPUI window, render
+//! Native UI smoke check: `thoughtbox-app --smoke <png>` must open the real GPUI window, render
 //! it, write a PNG of what it drew and exit 0. A missing, empty or single-colour image fails.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const APP: &str = env!("CARGO_BIN_EXE_thoughtbox");
+const APP: &str = env!("CARGO_BIN_EXE_thoughtbox-app");
 
 #[test]
 fn smoke_renders_a_real_window_to_png() {
@@ -173,7 +173,7 @@ fn smoke_ghosted_heading_visibly_fades_tracked_glyphs() {
         "# Bright Normal Heading\n\n",
         "# Fully Ghosted Heading\n\n",
         "## Keep Ghosted Word\n\n",
-        "<!-- write_on {\"version\":1,\"html\":\"<p># Bright Normal Heading</p><p><br></p>",
+        "<!-- thoughtbox {\"version\":1,\"html\":\"<p># Bright Normal Heading</p><p><br></p>",
         "<p># <span data-ghost>Fully Ghosted Heading</span></p><p><br></p>",
         "<p>## Keep <span data-ghost>Ghosted</span> Word</p>\",\"groups\":{}} -->\n",
     );
@@ -268,7 +268,7 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
         0.2126 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.0722 * f32::from(px[2])
     };
 
-    // 1. Mid-transition: Write On Dark -> Write On Light at t = 0.42 from picker origin (0.5, 0.30).
+    // 1. Mid-transition: Thoughtbox Dark -> Thoughtbox Light at t = 0.42 from picker origin (0.5, 0.30).
     let status = Command::new(APP)
         .args([
             "--edit",
@@ -276,9 +276,9 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
             "--size",
             "960x640",
             "--theme",
-            "write-on-light",
+            "thoughtbox-light",
             "--theme-transition-from",
-            "write-on",
+            "thoughtbox",
             "--theme-transition-preview",
             "0.42",
             "--smoke",
@@ -308,18 +308,18 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
     let l_far = luma(far_corner);
     assert!(
         l_near > 200.0,
-        "expected bright Write On Light near iris origin, got {near_origin:?} (luma={l_near:.1})"
+        "expected bright Thoughtbox Light near iris origin, got {near_origin:?} (luma={l_near:.1})"
     );
     assert!(
         l_far < 70.0,
-        "expected dark Write On near far corner at t=0.42, got {far_corner:?} (luma={l_far:.1})"
+        "expected dark Thoughtbox near far corner at t=0.42, got {far_corner:?} (luma={l_far:.1})"
     );
     assert!(
         l_mid > l_far + 20.0 && l_mid < l_near - 20.0,
         "expected soft feathered mid-wave between corner and origin: near={l_near:.1} mid={l_mid:.1} far={l_far:.1}"
     );
 
-    // 2. Settled (t = 1.0): crisp Write On Light everywhere, zero leftover halo or dark tint.
+    // 2. Settled (t = 1.0): crisp Thoughtbox Light everywhere, zero leftover halo or dark tint.
     let status = Command::new(APP)
         .args([
             "--edit",
@@ -327,9 +327,9 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
             "--size",
             "960x640",
             "--theme",
-            "write-on-light",
+            "thoughtbox-light",
             "--theme-transition-from",
-            "write-on",
+            "thoughtbox",
             "--theme-transition-preview",
             "1.0",
             "--smoke",
@@ -356,7 +356,7 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
             .unwrap_or(0);
         assert!(
             diff <= 2,
-            "expected crisp settled Write On Light {expected_bg:?} at {label}, got {px:?}"
+            "expected crisp settled Thoughtbox Light {expected_bg:?} at {label}, got {px:?}"
         );
     }
 
@@ -369,9 +369,9 @@ fn smoke_theme_iris_transition_renders_feathered_radial_bloom_and_settles() {
             "--size",
             "960x640",
             "--theme",
-            "write-on-light",
+            "thoughtbox-light",
             "--theme-transition-from",
-            "write-on",
+            "thoughtbox",
             "--theme-transition-preview",
             "0.42",
             "--smoke",
@@ -420,7 +420,7 @@ fn smoke_rich_markdown_and_html_paste_renders_formatted_prose() {
     let pasted_md = concat!(
         "# Seamless Rich & Markdown Paste\n\n",
         "Pasted Markdown renders with **bold emphasis**, *italic voice*, `inline code`, ",
-        "and a clean [Thought Box link](https://example.com/thoughtbox) — zero raw syntax tags.\n\n",
+        "and a clean [Thoughtbox link](https://example.com/thoughtbox) — zero raw syntax tags.\n\n",
         "- First bulleted idea with **key point**\n",
         "- Second bulleted idea with *gentle cadence*"
     );

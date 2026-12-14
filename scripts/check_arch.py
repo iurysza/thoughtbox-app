@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static architecture, import-boundary, dependency, dead-code, and safety verifier.
 
-Enforces Thought Box's Functional Core / Imperative Shell boundaries:
+Enforces Thoughtbox's Functional Core / Imperative Shell boundaries:
   1. Pure Core (`crates/editor`, `src/state.rs`, `src/prefs.rs`, `src/studio.rs`,
      `src/share.rs`, `src/sound.rs`, `src/storage.rs`, `src/updates.rs`,
      `src/ai_client.rs`, `src/anim.rs`, `src/control/**`) must not import `gpui`

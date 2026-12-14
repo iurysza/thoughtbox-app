@@ -1,9 +1,9 @@
-//! The Thought Box document model and editor, in pure Rust.
+//! The Thoughtbox document model and editor, in pure Rust.
 //!
 //! It follows the original Swift and TypeScript app (`thoughtbox-app`): the same blocks and
 //! runs, alternative groups, formatting, history, Vim bindings and the same saved file:
 //! Markdown, an optional `<!-- overflow -->` section and a trailing
-//! `<!-- write_on {...} -->` record. Offsets are UTF-8 bytes; convert at input boundaries.
+//! `<!-- thoughtbox {...} -->` record (and legacy `<!-- write_on {...} -->`). Offsets are UTF-8 bytes; convert at input boundaries.
 //!
 //! ```
 //! let mut editor = editor::Editor::new("It is a test.".to_string());

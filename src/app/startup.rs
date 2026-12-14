@@ -1,7 +1,7 @@
 //! Startup helpers: CLI launch option parsing (`LaunchOptions`, `parse_args`) and
 //! parallel warm-up for macOS Metal device, shader library, and render pipelines.
 //!
-//! Because Thought Box uses `gpui_apple/runtime_shaders` (so builds succeed on
+//! Because Thoughtbox uses `gpui_apple/runtime_shaders` (so builds succeed on
 //! CommandLineTools-only Macs without Xcode's `metal` compiler), the first `MetalRenderer::new`
 //! pays Metal device discovery, `newLibraryWithSource`, and 12 render pipeline compilations.
 //! Running this on a background thread at process entry overlaps it with main-thread Carbon TIS

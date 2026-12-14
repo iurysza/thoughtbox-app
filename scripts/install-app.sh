@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Thought Box and install it as a native macOS .app bundle.
+# Build Thoughtbox and install it as a native macOS .app bundle.
 # Uses Cargo's `dist` profile (fat LTO, single codegen unit) by default.
 # Pass --fast (or --release) for quicker thin-LTO dev installs.
 set -euo pipefail
@@ -31,18 +31,23 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-DEST="${DEST:-$HOME/Applications/Thought Box.app}"
-BIN="$ROOT/target/${PROFILE}/thoughtbox"
+DEST="${DEST:-$HOME/Applications/Thoughtbox.app}"
+APP_BIN="$ROOT/target/${PROFILE}/thoughtbox-app"
+CLI_BIN="$ROOT/target/${PROFILE}/thoughtbox"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 VERSION="${VERSION:-0.1.0}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 
-echo "==> Building thoughtbox (${PROFILE} profile)..."
-./pilot build "--${PROFILE}" --bin thoughtbox
+echo "==> Building thoughtbox-app and thoughtbox CLI (${PROFILE} profile)..."
+./pilot build "--${PROFILE}" --bin thoughtbox-app --bin thoughtbox
 
-if [ ! -x "$BIN" ]; then
-  echo "error: ${PROFILE} binary missing at $BIN" >&2
+if [ ! -x "$APP_BIN" ]; then
+  echo "error: ${PROFILE} app binary missing at $APP_BIN" >&2
+  exit 1
+fi
+if [ ! -x "$CLI_BIN" ]; then
+  echo "error: ${PROFILE} CLI binary missing at $CLI_BIN" >&2
   exit 1
 fi
 
@@ -51,10 +56,12 @@ mkdir -p "$(dirname "$DEST")"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/thoughtbox-bundle.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-APP="$STAGE/Thought Box.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/ThoughtBox"
-chmod +x "$APP/Contents/MacOS/ThoughtBox"
+APP="$STAGE/Thoughtbox.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/SharedSupport/bin"
+cp "$APP_BIN" "$APP/Contents/MacOS/Thoughtbox"
+chmod +x "$APP/Contents/MacOS/Thoughtbox"
+cp "$CLI_BIN" "$APP/Contents/SharedSupport/bin/thoughtbox"
+chmod +x "$APP/Contents/SharedSupport/bin/thoughtbox"
 
 if [ ! -f "$ROOT/assets/AppIcon.icns" ]; then
   echo "error: app icon missing at $ROOT/assets/AppIcon.icns" >&2
@@ -70,7 +77,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Thought Box</string>
+	<string>Thoughtbox</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -87,15 +94,15 @@ cat >"$APP/Contents/Info.plist" <<EOF
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>ThoughtBox</string>
+	<string>Thoughtbox</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.iurysouza.thoughtbox-rs</string>
+	<string>dev.iurysouza.thoughtbox</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Thought Box</string>
+	<string>Thoughtbox</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -114,12 +121,12 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Thought Box reaches your local network only to ask an AI model served there, and only if the address in its Settings names one.</string>
+	<string>Thoughtbox reaches your local network only to ask an AI model served there, and only if the address in its Settings names one.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
-	<key>ThoughtBoxCommit</key>
+	<key>ThoughtboxCommit</key>
 	<string>${COMMIT}</string>
 </dict>
 </plist>
@@ -137,7 +144,7 @@ fi
 
 echo "==> Installed: $DEST (v${VERSION}, build ${BUILD_NUM}, commit ${COMMIT}, profile ${PROFILE})"
 
-RUNNING_PIDS="$(pgrep -f 'Thought Box\.app/Contents/MacOS/ThoughtBox' || true)"
+RUNNING_PIDS="$(pgrep -f 'Thoughtbox\.app/Contents/MacOS/Thoughtbox' || true)"
 if [ -n "$RUNNING_PIDS" ]; then
-  echo "==> Note: an older Thought Box process is still running (PID: $(echo "$RUNNING_PIDS" | tr '\n' ' ' | sed 's/ $//')). Quit and relaunch Thought Box to pick up build ${BUILD_NUM} (${COMMIT})."
+  echo "==> Note: an older Thoughtbox process is still running (PID: $(echo "$RUNNING_PIDS" | tr '\n' ' ' | sed 's/ $//')). Quit and relaunch Thoughtbox to pick up build ${BUILD_NUM} (${COMMIT})."
 fi

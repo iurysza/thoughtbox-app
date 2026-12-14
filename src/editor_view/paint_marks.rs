@@ -1093,7 +1093,7 @@ mod tests {
 
     #[test]
     fn singleton_inline_alt_resolves_for_word_and_sentence_when_panel_has_two_rows() {
-        use crate::chrome::WRITE_ON_DARK;
+        use crate::chrome::THOUGHTBOX_DARK;
         use editor::{Groups, VariantGroup};
 
         let mut groups = Groups::default();
@@ -1126,7 +1126,7 @@ mod tests {
             Some(10..15),
             0,
             30,
-            &WRITE_ON_DARK,
+            &THOUGHTBOX_DARK,
         )
         .expect("singleton word group should paint with 2 dots");
         assert_eq!(word_mark.range, 10..15);
@@ -1142,7 +1142,7 @@ mod tests {
             Some(0..12),
             0,
             30,
-            &WRITE_ON_DARK,
+            &THOUGHTBOX_DARK,
         )
         .expect("singleton sentence group should paint with 3 dots");
         assert_eq!(sent_mark.scope, Scope::Sentence);
@@ -1158,7 +1158,7 @@ mod tests {
                 Some(10..15),
                 0,
                 30,
-                &WRITE_ON_DARK,
+                &THOUGHTBOX_DARK,
             )
             .is_none()
         );

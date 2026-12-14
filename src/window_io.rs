@@ -24,7 +24,7 @@ pub(crate) async fn check_updates_message(
 /// The status line for a finished update check.
 pub(crate) fn update_message(state: &UpdateState, current: &str) -> String {
     match state {
-        UpdateState::UpToDate => format!("Thought Box {current} is up to date."),
+        UpdateState::UpToDate => format!("Thoughtbox {current} is up to date."),
         UpdateState::Available { version, .. } => {
             format!("Update {version} available on GitHub Releases.")
         }
@@ -103,7 +103,7 @@ mod tests {
     fn update_messages_cover_every_outcome() {
         assert_eq!(
             update_message(&UpdateState::UpToDate, "1.2.3"),
-            "Thought Box 1.2.3 is up to date."
+            "Thoughtbox 1.2.3 is up to date."
         );
         assert_eq!(
             update_message(

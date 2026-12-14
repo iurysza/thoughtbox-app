@@ -403,8 +403,8 @@ pub fn iris_halo_envelope(progress: f32) -> f32 {
 /// when `--theme-transition-from` is omitted.
 pub(crate) fn default_preview_from_theme(target_theme_id: &str) -> &'static str {
     match theme_by_id(target_theme_id).kind {
-        ThemeKind::Light => "write-on",
-        ThemeKind::Dark => "write-on-light",
+        ThemeKind::Light => "thoughtbox",
+        ThemeKind::Dark => "thoughtbox-light",
     }
 }
 
@@ -537,7 +537,7 @@ mod tests {
         let prev = Prefs::default();
         let mut st = ThemeTransitionState::new(&prev);
         let mut next = prev.clone();
-        next.set_theme("write-on-light");
+        next.set_theme("thoughtbox-light");
 
         st.sync_prefs(&next, true, PALETTE_ORIGIN_UV, false, false, t0);
         assert!(st.needs_snapshot());
@@ -576,7 +576,7 @@ mod tests {
         let p0 = Prefs::default();
         let mut st = ThemeTransitionState::new(&p0);
         let mut p1 = p0.clone();
-        p1.set_theme("write-on-light");
+        p1.set_theme("thoughtbox-light");
         let mut p2 = p1.clone();
         p2.set_theme("catppuccin-mocha");
 
@@ -607,7 +607,7 @@ mod tests {
         let t0 = Instant::now();
         let prev = Prefs::default();
         let mut next = prev.clone();
-        next.set_theme("write-on-light");
+        next.set_theme("thoughtbox-light");
 
         // Smoke mode never starts a live transition.
         let mut smoke_st = ThemeTransitionState::new(&prev);
