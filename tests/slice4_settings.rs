@@ -965,13 +965,34 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
     assert_eq!(p.ai_provider, "gemini");
     assert_eq!(p.ai_model, "gemini-4-hydrogen");
 
-    // Seed Ollama local server and switch to Local mode.
+    // Cloud mode exposes the Local fallback toggle (default ON) and persists changes cleanly.
+    assert!(ui.debug_bounds("ai-local-fallback").is_some());
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert!(p.ai_local_fallback);
+    click_control(&mut ui, "ai-local-fallback");
+    assert!(
+        !editor
+            .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws)
+                .ai_local_fallback)
+            .unwrap()
+    );
+    click_control(&mut ui, "ai-local-fallback");
+    assert!(
+        editor
+            .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws)
+                .ai_local_fallback)
+            .unwrap()
+    );
+
+    // Seed Ollama local server with a single model (qwen3.5:27b) and switch Cloud -> Local.
     drop(ui);
     cx.update(|cx| {
         test_support::seed_settings_ai_local_ollama(
             settings,
             "http://127.0.0.1:11434/v1".to_string(),
-            vec!["llama3.2:latest".to_string(), "qwen2.5:14b".to_string()],
+            vec!["qwen3.5:27b".to_string()],
             cx,
         )
         .unwrap()
@@ -983,22 +1004,47 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
     assert!(ui.debug_bounds("ai-local-status").is_some());
     assert!(ui.debug_bounds("ai-local-model").is_some());
     assert!(ui.debug_bounds("ai-provider").is_none());
+    assert!(ui.debug_bounds("ai-local-fallback").is_none());
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
     assert_eq!(p.ai_provider, "local");
     assert_eq!(p.ai_endpoint, "http://127.0.0.1:11434/v1");
-    assert_eq!(p.ai_model, "llama3.2:latest");
+    assert_eq!(p.ai_model, "qwen3.5:27b");
 
-    // Switching back to Cloud restores Gemini cleanly without leaking the loopback URL.
+    // Selecting the local model and clicking Test must NEVER overwrite ai_model with Cloud's gemini-4-hydrogen.
+    click_control(&mut ui, "ai-local-model");
+    click_control(&mut ui, "ai-local-model-item-0");
+    click_control(&mut ui, "ai-test");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "local");
+    assert_eq!(p.ai_endpoint, "http://127.0.0.1:11434/v1");
+    assert_eq!(
+        p.ai_model, "qwen3.5:27b",
+        "clicking Test in Local mode must never leak Cloud model gemini-4-hydrogen into Local prefs"
+    );
+
+    // Switching back to Cloud restores Gemini cleanly without leaking the loopback URL or local model.
     click_control(&mut ui, "ai-mode-0");
     assert!(ui.debug_bounds("ai-provider").is_some());
+    assert!(ui.debug_bounds("ai-local-fallback").is_some());
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
     assert_eq!(p.ai_provider, "gemini");
     assert!(p.ai_endpoint.is_empty());
     assert_eq!(p.ai_model, "gemini-4-hydrogen");
+
+    // Switching back to Local again restores qwen3.5:27b cleanly.
+    click_control(&mut ui, "ai-mode-1");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "local");
+    assert_eq!(p.ai_endpoint, "http://127.0.0.1:11434/v1");
+    assert_eq!(p.ai_model, "qwen3.5:27b");
 }
 
 #[gpui::test]
@@ -1014,8 +1060,36 @@ fn ai_key_input_saves_on_paste_and_blur_and_renders_masked_saved_state(cx: &mut 
     assert!(ui.debug_bounds("ai-key-input").is_some());
     assert!(ui.debug_bounds("ai-key-saved-display").is_none());
 
-    // Paste into KeyInput -> auto-saves immediately and shows masked filled box + Saved badge.
+    // Focusing an empty KeyInput places the caret at the left edge BEFORE the placeholder text.
     click_control(&mut ui, "ai-key-input");
+    let input_box = ui.debug_bounds("ai-key-input").expect("ai-key-input");
+    let caret_box = ui.debug_bounds("ai-key-caret").expect("ai-key-caret");
+    let text_box = ui.debug_bounds("ai-key-text").expect("ai-key-text");
+    assert!(
+        (f32::from(caret_box.origin.x) - f32::from(input_box.origin.x)).abs() < 1.0,
+        "empty focused caret must sit at the left edge of the input"
+    );
+    assert!(
+        caret_box.origin.x < text_box.origin.x,
+        "empty focused caret must render before placeholder text, not after it"
+    );
+
+    // Typing places the caret after the masked bullets.
+    ui.simulate_input("ab");
+    let caret_after = ui
+        .debug_bounds("ai-key-caret")
+        .expect("ai-key-caret after typing");
+    let bullets_box = ui
+        .debug_bounds("ai-key-text")
+        .expect("ai-key-text after typing");
+    assert!(
+        caret_after.origin.x >= bullets_box.right() - px(1.0),
+        "non-empty caret must render after typed bullets"
+    );
+    ui.simulate_keystrokes("cmd-backspace");
+    ui.run_until_parked();
+
+    // Paste into KeyInput -> auto-saves immediately into one calm row: masked box + neutral check + ×.
     ui.update(|_, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
             "AIza-test-paste-key".into(),
@@ -1027,24 +1101,55 @@ fn ai_key_input_saves_on_paste_and_blur_and_renders_masked_saved_state(cx: &mut 
         ui.debug_bounds("ai-key-saved-display").is_some(),
         "pasting a key must save immediately and show the masked filled key box"
     );
-    assert!(ui.debug_bounds("ai-key-saved-badge").is_some());
-    assert!(ui.debug_bounds("ai-change-key").is_some());
-    assert!(ui.debug_bounds("ai-remove-key").is_some());
-
-    // Change -> focuses empty editable KeyInput; Esc cancels back to masked saved state.
-    click_control(&mut ui, "ai-change-key");
-    assert!(ui.debug_bounds("ai-key-input").is_some());
-    assert!(ui.debug_bounds("ai-cancel-key").is_some());
-    ui.simulate_keystrokes("escape");
-    ui.run_until_parked();
     assert!(
-        ui.debug_bounds("ai-key-saved-display").is_some(),
-        "Esc during Change must return to the masked saved view"
+        ui.debug_bounds("ai-key-saved-check").is_some(),
+        "saved key field must show the neutral check glyph"
+    );
+    assert!(ui.debug_bounds("ai-remove-key").is_some());
+    assert!(
+        ui.debug_bounds("ai-key-saved-badge").is_none(),
+        "green Saved pill badge must not appear"
+    );
+    assert!(
+        ui.debug_bounds("ai-change-key").is_none(),
+        "extra Change button must not appear"
     );
 
-    // Remove -> clears saved state back to empty KeyInput.
+    // Click directly in the masked field to edit; no Cancel button; caret starts at left edge.
+    click_control(&mut ui, "ai-key-saved-display");
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+    assert!(ui.debug_bounds("ai-key-saved-display").is_none());
+    assert!(ui.debug_bounds("ai-cancel-key").is_none());
+    let edit_caret = ui
+        .debug_bounds("ai-key-caret")
+        .expect("edit caret at start");
+    let edit_text = ui.debug_bounds("ai-key-text").expect("edit placeholder");
+    assert!(edit_caret.origin.x < edit_text.origin.x);
+
+    // Esc quietly restores the saved masked key without closing Settings.
+    ui.simulate_keystrokes("escape");
+    ui.run_until_parked();
+    assert!(cx.update(|cx| test_support::settings_window(cx).is_some()));
+    assert!(
+        ui.debug_bounds("ai-key-saved-display").is_some(),
+        "Esc during direct edit must restore the masked saved key"
+    );
+    assert!(ui.debug_bounds("ai-key-saved-check").is_some());
+
+    // Direct click-to-edit followed by empty blur quietly keeps the existing saved key.
+    click_control(&mut ui, "ai-key-saved-display");
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+    click_control(&mut ui, "ai-model-display");
+    assert!(
+        ui.debug_bounds("ai-key-saved-display").is_some(),
+        "blurring empty replacement edit must keep the existing saved key"
+    );
+    assert!(ui.debug_bounds("ai-key-saved-check").is_some());
+
+    // Compact × button removes the saved key back to empty KeyInput.
     click_control(&mut ui, "ai-remove-key");
     assert!(ui.debug_bounds("ai-key-saved-display").is_none());
+    assert!(ui.debug_bounds("ai-remove-key").is_none());
     assert!(ui.debug_bounds("ai-key-input").is_some());
 
     // Typing a key and blurring the input saves automatically without pressing Return or Test.
@@ -1055,7 +1160,8 @@ fn ai_key_input_saves_on_paste_and_blur_and_renders_masked_saved_state(cx: &mut 
         ui.debug_bounds("ai-key-saved-display").is_some(),
         "blurring KeyInput with a typed key must auto-save and show masked saved state"
     );
-    assert!(ui.debug_bounds("ai-key-saved-badge").is_some());
+    assert!(ui.debug_bounds("ai-key-saved-check").is_some());
+    assert!(ui.debug_bounds("ai-remove-key").is_some());
 }
 
 #[gpui::test]

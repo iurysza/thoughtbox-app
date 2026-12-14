@@ -11,9 +11,13 @@ use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
 use super::ai_key::{
-    KeyEvent, KeyInput, KeyReport, can_persist_real_keychain, report_key, store_key_blocking,
+    KeyEvent, KeyInput, KeyReport, can_persist_real_keychain, cancel_key_edit, handle_key_blur,
+    report_key, save_key, start_key_edit, store_key_blocking,
 };
-use super::ai_views::{render_cloud_rows, render_connection_banner, render_local_rows};
+use super::ai_views::{
+    active_engine_subtitle, local_testing_status, plural_model, render_cloud_rows,
+    render_connection_banner, render_local_rows, resolve_local_model,
+};
 use super::general::closed;
 use super::widgets::{ButtonVariant, Look, action_button, card, segmented_control, setting_row};
 use crate::ai_client::{
@@ -48,6 +52,7 @@ pub(super) fn config(prefs: &Prefs) -> AiConfig {
             cfg.model = Some(model.to_string());
         }
         cfg.format = Some("openai".to_string());
+        cfg.local_fallback = false;
         return cfg;
     }
 
@@ -63,6 +68,7 @@ pub(super) fn config(prefs: &Prefs) -> AiConfig {
     }
     cfg.format = prefs.ai_format.clone();
     cfg.keychain_service = Some(KEYCHAIN_SERVICE.to_string());
+    cfg.local_fallback = prefs.ai_local_fallback;
     cfg
 }
 
@@ -77,7 +83,10 @@ pub(super) enum Menu {
 
 pub(super) enum Connection {
     Idle,
-    Testing,
+    Testing {
+        headline: String,
+        detail: Option<String>,
+    },
     Report(ConnectionDiagnostic),
 }
 
@@ -101,12 +110,14 @@ pub(super) struct AiPage {
     pub(super) key_editing: bool,
     pub(super) key_error: Option<String>,
     /// In-memory saved key flag used only when Keychain is disabled (hermetic tests/smoke).
-    hermetic_key_saved: bool,
+    pub(super) hermetic_key_saved: bool,
     pub(super) endpoint_expanded: bool,
     last_cloud_preset: CloudPreset,
     last_cloud_endpoint: String,
     last_cloud_model: String,
-    local_detection: LocalDetection,
+    last_local_endpoint: String,
+    last_local_model: String,
+    pub(super) local_detection: LocalDetection,
     local_scanning: bool,
     local_auto_note: Option<String>,
     pub(super) connection: Connection,
@@ -138,7 +149,7 @@ impl AiPage {
             prefs.ai_endpoint.as_str()
         };
         let address = text_field(shown_address, &report.address, cx);
-        let shown_model = if prefs.ai_model.trim() == STUDIO_MODEL {
+        let shown_model = if mode == AiMode::Local || prefs.ai_model.trim() == STUDIO_MODEL {
             ""
         } else {
             prefs.ai_model.as_str()
@@ -213,6 +224,16 @@ impl AiPage {
             } else {
                 shown_model.to_string()
             },
+            last_local_endpoint: if mode == AiMode::Local && is_on_this_mac(&prefs.ai_endpoint) {
+                prefs.ai_endpoint.clone()
+            } else {
+                String::new()
+            },
+            last_local_model: if mode == AiMode::Local && prefs.ai_model.trim() != STUDIO_MODEL {
+                prefs.ai_model.clone()
+            } else {
+                String::new()
+            },
             local_detection: LocalDetection::default(),
             local_scanning: false,
             local_auto_note: None,
@@ -271,7 +292,10 @@ impl AiPage {
         }
         if self.key_editing {
             self.key_editing = false;
-            self.key.update(cx, |k, cx| k.clear(cx));
+            self.key.update(cx, |k, cx| {
+                k.clear(cx);
+                k.set_placeholder("Paste API key", cx);
+            });
             return true;
         }
         false
@@ -290,6 +314,7 @@ fn snapshot(view: &SettingsWindow) -> Prefs {
 pub(super) fn open_smoke_menu(
     view: &mut SettingsWindow,
     name: &str,
+    w: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) {
     let seed_models = |page: &mut AiPage, cx: &mut Context<SettingsWindow>| {
@@ -324,10 +349,28 @@ pub(super) fn open_smoke_menu(
             seed_models(&mut view.ai, cx);
             Menu::Closed
         }
+        "key-focused" => {
+            view.ai.key.read(cx).focus_handle().focus(w, cx);
+            Menu::Closed
+        }
+        "key-editing" => {
+            view.ai.hermetic_key_saved = true;
+            view.ai.report.saved_here = true;
+            view.ai.report.note.clear();
+            start_key_edit(view, w, cx);
+            Menu::Closed
+        }
         "saved-key" => {
             view.ai.hermetic_key_saved = true;
             view.ai.report.saved_here = true;
-            view.ai.report.note = "Active from Keychain.".to_string();
+            view.ai.report.note.clear();
+            view.ai.local_detection = LocalDetection {
+                servers: vec![DetectedLocalServer {
+                    kind: LocalServerKind::Ollama,
+                    base_url: "http://127.0.0.1:11434/v1".to_string(),
+                    models: vec!["qwen3.5:27b".to_string()],
+                }],
+            };
             view.ai.model_auto_note = Some("Auto-selected from 38 models".to_string());
             view.ai.model.update(cx, |f, cx| {
                 f.set_text_to_end(DEFAULT_GEMINI_MODEL.to_string(), cx);
@@ -342,10 +385,37 @@ pub(super) fn open_smoke_menu(
             });
             Menu::Closed
         }
+        "local-testing" => {
+            let ollama = DetectedLocalServer {
+                kind: LocalServerKind::Ollama,
+                base_url: "http://127.0.0.1:11434/v1".to_string(),
+                models: vec!["qwen3.5:27b".to_string()],
+            };
+            let (headline, detail) = local_testing_status(Some(&ollama), "qwen3.5:27b");
+            view.ai.local_detection = LocalDetection {
+                servers: vec![ollama],
+            };
+            view.ai.local_scanning = false;
+            view.ai.connection = Connection::Testing { headline, detail };
+            match view.shared.prefs.lock() {
+                Ok(mut p) => {
+                    p.ai_provider = "local".to_string();
+                    p.ai_endpoint = "http://127.0.0.1:11434/v1".to_string();
+                    p.ai_model = "qwen3.5:27b".to_string();
+                    p.ai_format = Some("openai".to_string());
+                }
+                Err(err) => {
+                    eprintln!(
+                        "thoughtbox: prefs lock poisoned during local-testing smoke setup: {err}"
+                    );
+                }
+            }
+            Menu::Closed
+        }
         "model-404" => {
             view.ai.hermetic_key_saved = true;
             view.ai.report.saved_here = true;
-            view.ai.report.note = "Active from Keychain.".to_string();
+            view.ai.report.note.clear();
             view.ai
                 .model
                 .update(cx, |f, cx| f.set_text_to_end("glm-5.3".to_string(), cx));
@@ -396,6 +466,7 @@ pub(super) fn refresh(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
         AiMode::Cloud => {
             show_key(view, cx);
             show_models(view, cx);
+            scan_local(view, cx);
         }
         AiMode::Local => {
             scan_local(view, cx);
@@ -403,7 +474,7 @@ pub(super) fn refresh(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
     }
 }
 
-fn show_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn show_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     view.ai.lookups += 1;
     let mine = view.ai.lookups;
     let prefs = snapshot(view);
@@ -425,7 +496,7 @@ fn show_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             .await;
         if !live && hermetic_saved {
             report.saved_here = true;
-            report.note = "Active from Keychain.".to_string();
+            report.note.clear();
         }
         let updated = this.update(cx, |view, cx| {
             if view.ai.lookups != mine {
@@ -447,7 +518,7 @@ fn show_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     .detach();
 }
 
-fn show_models(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+pub(super) fn show_models(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     view.ai.listings += 1;
     let mine = view.ai.listings;
     if !view.shared.is_live() {
@@ -503,7 +574,10 @@ pub(super) fn apply_fetched_models(
                 .model
                 .update(cx, |f, cx| f.set_text_to_end(best.clone(), cx));
             view.change(cx, |p| p.ai_model = best);
-            view.ai.model_auto_note = Some(format!("Auto-selected from {total} models"));
+            view.ai.model_auto_note = Some(format!(
+                "Auto-selected from {total} {}",
+                plural_model(total)
+            ));
         }
     } else {
         view.ai.model_auto_note = None;
@@ -576,9 +650,10 @@ fn sync_local_server_selection(
         view.ai.local_auto_note = None;
         current.to_string()
     } else if let Some(first) = server.models.first() {
+        let count = server.models.len();
         view.ai.local_auto_note = Some(format!(
-            "Auto-selected from {} local models",
-            server.models.len()
+            "Auto-selected from {count} local {}",
+            plural_model(count)
         ));
         first.clone()
     } else {
@@ -586,6 +661,8 @@ fn sync_local_server_selection(
         String::new()
     };
     let next_endpoint = server.base_url.clone();
+    view.ai.last_local_endpoint = next_endpoint.clone();
+    view.ai.last_local_model = next_model.clone();
     if prefs.ai_endpoint != next_endpoint
         || prefs.ai_model != next_model
         || prefs.ai_format.as_deref() != Some("openai")
@@ -598,131 +675,6 @@ fn sync_local_server_selection(
         });
     }
     cx.notify();
-}
-
-/// Saves the key from [`KeyInput`] asynchronously to Keychain, then refreshes key report and
-/// fetches `/models` strictly AFTER persistence finishes (avoiding the save/fetch race).
-fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
-    let Some(typed) = view.ai.key.update(cx, |k, cx| k.take(cx)) else {
-        return false;
-    };
-    view.ai.key_error = None;
-    view.ai.key_editing = false;
-    view.ai.connection = Connection::Idle;
-    if !can_persist_real_keychain(&view.shared) {
-        view.ai.hermetic_key_saved = true;
-        view.ai.report.saved_here = true;
-        view.ai.report.note = "Active from Keychain.".to_string();
-        cx.notify();
-        return true;
-    }
-    let live = view.shared.is_live();
-    cx.spawn(async move |this, cx| {
-        let res = cx
-            .background_executor()
-            .spawn(async move { store_key_blocking(live, Some(&typed)) })
-            .await;
-        let updated = this.update(cx, |view, cx| match res {
-            Ok(()) => {
-                view.ai.key_error = None;
-                view.ai.report.saved_here = true;
-                view.ai.report.note = "Active from Keychain.".to_string();
-                show_key(view, cx);
-                show_models(view, cx);
-                cx.notify();
-            }
-            Err(why) => {
-                view.ai.key_error = Some(format!("Could not save key to Keychain: {why}"));
-                cx.notify();
-            }
-        });
-        closed("the API key was saved", updated);
-    })
-    .detach();
-    true
-}
-
-fn handle_key_blur(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if save_key(view, cx) {
-        return;
-    }
-    if view.ai.key_editing {
-        view.ai.key_editing = false;
-        view.ai.key.update(cx, |k, cx| k.clear(cx));
-        cx.notify();
-    }
-}
-
-pub(super) fn start_key_edit(
-    view: &mut SettingsWindow,
-    w: &mut Window,
-    cx: &mut Context<SettingsWindow>,
-) {
-    view.ai.key_editing = true;
-    view.ai.key_error = None;
-    view.ai.key.update(cx, |k, cx| {
-        k.clear(cx);
-        k.set_placeholder("Paste new API key", cx);
-        k.focus_handle().focus(w, cx);
-    });
-    cx.notify();
-}
-
-pub(super) fn cancel_key_edit(
-    view: &mut SettingsWindow,
-    w: &mut Window,
-    cx: &mut Context<SettingsWindow>,
-) {
-    view.ai.key_editing = false;
-    view.ai.key_error = None;
-    view.ai.key.update(cx, |k, cx| {
-        k.clear(cx);
-        k.set_placeholder("Paste API key", cx);
-    });
-    if view.ai.key.read(cx).focus_handle().is_focused(w) {
-        view.focus.focus(w, cx);
-    }
-    cx.notify();
-}
-
-pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    view.ai.key_error = None;
-    view.ai.key_editing = false;
-    view.ai.connection = Connection::Idle;
-    view.ai.models.clear();
-    view.ai.model_auto_note = None;
-    if !can_persist_real_keychain(&view.shared) {
-        view.ai.hermetic_key_saved = false;
-        view.ai.report.saved_here = false;
-        let prefs = snapshot(view);
-        let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
-        view.ai.report.note = format!(
-            "No key saved for {}. Paste one above to connect.",
-            preset.label()
-        );
-        cx.notify();
-        return;
-    }
-    let live = view.shared.is_live();
-    cx.spawn(async move |this, cx| {
-        let res = cx
-            .background_executor()
-            .spawn(async move { store_key_blocking(live, None) })
-            .await;
-        let updated = this.update(cx, |view, cx| match res {
-            Ok(()) => {
-                view.ai.report.saved_here = false;
-                show_key(view, cx);
-                cx.notify();
-            }
-            Err(why) => {
-                view.ai.key_error = Some(format!("Could not remove key from Keychain: {why}"));
-                cx.notify();
-            }
-        });
-        closed("the API key was removed", updated);
-    })
-    .detach();
 }
 
 fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsWindow>) {
@@ -743,16 +695,39 @@ fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsW
             if !prefs.ai_model.trim().is_empty() {
                 view.ai.last_cloud_model = prefs.ai_model.clone();
             }
+            let server = view
+                .ai
+                .local_detection
+                .server_for_endpoint(&view.ai.last_local_endpoint)
+                .filter(|s| !s.models.is_empty())
+                .or_else(|| view.ai.local_detection.primary_with_models())
+                .cloned();
+            let (next_endpoint, next_model) = if let Some(srv) = server {
+                let picked = resolve_local_model(&srv, &view.ai.last_local_model)
+                    .unwrap_or_default()
+                    .to_string();
+                (srv.base_url, picked)
+            } else {
+                (
+                    view.ai.last_local_endpoint.clone(),
+                    view.ai.last_local_model.clone(),
+                )
+            };
             view.change(cx, |p| {
                 p.ai_provider = "local".to_string();
-                if !is_on_this_mac(&p.ai_endpoint) {
-                    p.ai_endpoint.clear();
-                }
+                p.ai_endpoint = next_endpoint;
+                p.ai_model = next_model;
                 p.ai_format = Some("openai".to_string());
             });
             scan_local(view, cx);
         }
         AiMode::Cloud => {
+            if is_on_this_mac(&prefs.ai_endpoint) {
+                view.ai.last_local_endpoint = prefs.ai_endpoint.clone();
+            }
+            if !prefs.ai_model.trim().is_empty() {
+                view.ai.last_local_model = prefs.ai_model.clone();
+            }
             let preset = view.ai.last_cloud_preset;
             let restored_endpoint = if is_on_this_mac(&view.ai.last_cloud_endpoint) {
                 String::new()
@@ -780,7 +755,7 @@ fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsW
             view.ai.report = KeyReport::pending(preset);
             if view.ai.hermetic_key_saved {
                 view.ai.report.saved_here = true;
-                view.ai.report.note = "Active from Keychain.".to_string();
+                view.ai.report.note.clear();
             }
             view.change(cx, |p| {
                 p.ai_provider = preset.id().to_string();
@@ -940,50 +915,68 @@ fn pick_local_server(view: &mut SettingsWindow, index: usize, cx: &mut Context<S
 
 fn pick_local_model(view: &mut SettingsWindow, name: String, cx: &mut Context<SettingsWindow>) {
     view.ai.local_auto_note = None;
+    view.ai.last_local_model = name.clone();
     view.ai.connection = Connection::Idle;
     view.change(cx, |p| p.ai_model = name);
     cx.notify();
 }
 
-/// Runs split connection diagnostics off the UI thread (flushing any unsaved key/address/model
-/// first so Test never races with Keychain save).
+/// Runs split connection diagnostics off the UI thread (flushing any unsaved Cloud key/address/model
+/// first so Test never races with Keychain save — and never touching Cloud fields in Local mode).
 fn test_connection(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    if matches!(view.ai.connection, Connection::Testing) {
+    if matches!(view.ai.connection, Connection::Testing { .. }) {
         return;
     }
-    let pending_key = view.ai.key.update(cx, |k, cx| k.take(cx));
-    save_address(view, cx);
-    save_model(view, cx);
+    let initial_mode = AiMode::from_provider_str(&snapshot(view).ai_provider);
+    let pending_key = if initial_mode == AiMode::Cloud {
+        let key = view.ai.key.update(cx, |k, cx| k.take(cx));
+        save_address(view, cx);
+        save_model(view, cx);
+        key
+    } else {
+        None
+    };
 
     let prefs = snapshot(view);
     let mode = AiMode::from_provider_str(&prefs.ai_provider);
     let preset = (mode == AiMode::Cloud)
         .then(|| CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint));
-    let provider_label = match preset {
-        Some(p) => p.label().to_string(),
-        None => view
-            .ai
+    let active_local = (mode == AiMode::Local).then(|| {
+        view.ai
             .local_detection
             .server_for_endpoint(&prefs.ai_endpoint)
             .or_else(|| view.ai.local_detection.primary())
+    });
+    let active_local = active_local.flatten();
+    let provider_label = match preset {
+        Some(p) => p.label().to_string(),
+        None => active_local
             .map_or("Local server", |s| s.kind.name())
             .to_string(),
     };
     let cached_models = match mode {
         AiMode::Cloud => view.ai.models.clone(),
-        AiMode::Local => view
-            .ai
-            .local_detection
-            .server_for_endpoint(&prefs.ai_endpoint)
-            .map(|s| s.models.clone())
-            .unwrap_or_default(),
+        AiMode::Local => active_local.map(|s| s.models.clone()).unwrap_or_default(),
+    };
+    let (testing_headline, testing_detail) = match mode {
+        AiMode::Cloud => ("Checking connection\u{2026}".to_string(), None),
+        AiMode::Local => local_testing_status(active_local, &prefs.ai_model),
     };
 
     view.ai.key_editing = false;
-    view.ai.connection = Connection::Testing;
+    view.ai.connection = Connection::Testing {
+        headline: testing_headline,
+        detail: testing_detail,
+    };
     cx.notify();
 
-    let cfg = config(&prefs);
+    let mut cfg = config(&prefs);
+    if mode == AiMode::Local
+        && let Some(server) = active_local
+    {
+        cfg.endpoint = Some(server.base_url.clone());
+        cfg.model = resolve_local_model(server, &prefs.ai_model).map(str::to_string);
+    }
     let effects = view.shared.effects.clone();
     let persist_keychain = can_persist_real_keychain(&view.shared);
     let live = view.shared.is_live();
@@ -1049,14 +1042,16 @@ pub(super) fn render(
         AiMode::Cloud => 0,
         AiMode::Local => 1,
     };
-    let mode_note = match mode {
-        AiMode::Cloud => "Use a hosted AI provider with your API key.",
-        AiMode::Local => "Run models on this Mac via Ollama or LM Studio.",
-    };
+    let use_note = active_engine_subtitle(
+        prefs,
+        &page.report,
+        &page.local_detection,
+        page.local_scanning,
+    );
     let mut service_rows = vec![setting_row(
         look,
-        "Mode",
-        mode_note,
+        "Use",
+        use_note,
         segmented_control(
             look,
             "ai-mode",
@@ -1099,10 +1094,10 @@ pub(super) fn render(
         }
     }
 
-    let testing = matches!(page.connection, Connection::Testing);
+    let testing = matches!(page.connection, Connection::Testing { .. });
     let test_note = match mode {
-        AiMode::Cloud => "Checks your API key, endpoint, and model separately.",
-        AiMode::Local => "Verifies your local server and selected model respond.",
+        AiMode::Cloud => "Verify key, endpoint, and model.",
+        AiMode::Local => "Verify server and model.",
     };
     let test_button = action_button(
         look,

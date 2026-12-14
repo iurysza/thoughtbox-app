@@ -2,14 +2,15 @@
 //! fallback when Cloud credentials are not configured.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::{
-    AiConfig, Keychain, Live, OfflineReason, Provider, Route, Web, Wire, exchange_plain,
+    AiClient, AiConfig, Keychain, Live, OfflineReason, Provider, Route, Web, Wire, exchange_plain,
     resolve_direct, usable_models,
 };
 
@@ -246,6 +247,83 @@ fn route_for_local_server(
     }))
 }
 
+/// Returns a ready-to-call local loopback [`Live`] route from the primary running server, if any.
+pub(super) fn fallback_live(detection: &LocalDetection) -> Option<Live> {
+    let server = detection.primary_with_models()?;
+    match route_for_local_server(server, None)? {
+        Route::Live(live) => Some(live),
+        Route::Offline(_) => None,
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct LocalFallbackProbe(pub(super) Arc<dyn Fn() -> LocalDetection + Send + Sync>);
+
+impl fmt::Debug for LocalFallbackProbe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LocalFallbackProbe(..)")
+    }
+}
+
+/// Runs `ask_live` against the primary route, retrying once on a running local Ollama / LM Studio
+/// server if runtime local fallback is enabled and Cloud failed before streaming any text.
+pub(super) fn ask_with_fallback(
+    client: &AiClient,
+    asked: &super::Asked,
+    on_text: &mut dyn FnMut(&str),
+) -> Result<super::Answer, super::AiError> {
+    let live = client.live()?;
+    let (result, heard) = client.ask_live(live, asked, on_text);
+    match result {
+        Ok(answer) => Ok(answer),
+        Err(cloud_err) => {
+            if !heard
+                && let Some(probe) = &client.local_fallback_probe
+                && let Some(local_live) = fallback_live(&probe.0())
+                && let (Ok(answer), _) = client.ask_live(&local_live, asked, on_text)
+            {
+                return Ok(answer);
+            }
+            Err(cloud_err)
+        }
+    }
+}
+
+/// Resolves a runtime [`AiClient`] respecting `config.local_fallback`:
+/// - When `local_fallback` is `true` in Cloud mode: unconfigured Cloud routes to running local
+///   Ollama/LM Studio, and configured Cloud attaches a runtime fallback probe if Cloud fails.
+/// - When `local_fallback` is `false`: Cloud never probes or spins up local servers.
+pub(super) fn resolve_runtime_client(
+    config: &AiConfig,
+    env: &HashMap<String, String>,
+    keychain: &dyn Keychain,
+    probe: Arc<dyn Fn() -> LocalDetection + Send + Sync>,
+) -> AiClient {
+    if matches!(config.provider, Provider::Local | Provider::Offline) {
+        let route = resolve_with_local_fallback(config, env, keychain, false, || probe());
+        return AiClient::with_route(route);
+    }
+    let direct = resolve_direct(config, env, keychain);
+    if !config.local_fallback {
+        return AiClient::with_route(direct);
+    }
+    match direct {
+        Route::Offline(OfflineReason::NoKey) => {
+            if let Some(local_live) = fallback_live(&probe()) {
+                AiClient::with_route(Route::Live(local_live))
+            } else {
+                AiClient::with_route(Route::Offline(OfflineReason::NoKey))
+            }
+        }
+        Route::Live(live) => {
+            let mut client = AiClient::with_route(Route::Live(live));
+            client.local_fallback_probe = Some(LocalFallbackProbe(probe));
+            client
+        }
+        other => AiClient::with_route(other),
+    }
+}
+
 /// Full runtime resolution order:
 /// 1. Explicit `Provider::Local` -> configured or auto-detected Ollama / LM Studio.
 /// 2. Cloud provider with key/valid endpoint -> Cloud route.
@@ -432,5 +510,142 @@ mod tests {
             ),
             Route::Offline(OfflineReason::NoKey)
         );
+    }
+
+    #[test]
+    fn runtime_client_respects_local_fallback_for_unconfigured_and_failed_cloud() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let serve_status = |status: &'static str, body: &'static str| -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                        line.clear();
+                    }
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                }
+            });
+            origin
+        };
+
+        let mock_local_ok = || {
+            let local_origin = serve_status(
+                "200 OK",
+                r#"{"model":"qwen3.5:27b","choices":[{"message":{"content":"local-ok"},"finish_reason":"stop"}]}"#,
+            );
+            LocalDetection {
+                servers: vec![DetectedLocalServer {
+                    kind: LocalServerKind::Ollama,
+                    base_url: format!("{local_origin}/v1"),
+                    models: vec!["qwen3.5:27b".to_string()],
+                }],
+            }
+        };
+
+        // 1. Unconfigured Cloud + ai_local_fallback = false -> never probes local servers.
+        let mut cfg_off = AiConfig::for_provider(Provider::Gemini);
+        cfg_off.local_fallback = false;
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let counter = probe_calls.clone();
+        let client_off = resolve_runtime_client(
+            &cfg_off,
+            &HashMap::new(),
+            &NoKeychain,
+            Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                LocalDetection::default()
+            }),
+        );
+        assert_eq!(client_off.route(), &Route::Offline(OfflineReason::NoKey));
+        assert_eq!(
+            probe_calls.load(Ordering::SeqCst),
+            0,
+            "ai_local_fallback=false must never probe local servers"
+        );
+
+        // 2. Unconfigured Cloud + ai_local_fallback = true -> resolves to running Ollama.
+        let mut cfg_on = AiConfig::for_provider(Provider::Gemini);
+        cfg_on.local_fallback = true;
+        let client_on = resolve_runtime_client(
+            &cfg_on,
+            &HashMap::new(),
+            &NoKeychain,
+            Arc::new(|| LocalDetection {
+                servers: vec![DetectedLocalServer {
+                    kind: LocalServerKind::Ollama,
+                    base_url: "http://127.0.0.1:11434/v1".to_string(),
+                    models: vec!["qwen3.5:27b".to_string()],
+                }],
+            }),
+        );
+        assert_eq!(client_on.model(), Some("qwen3.5:27b"));
+
+        // 3. Configured Cloud that fails (HTTP 500) + ai_local_fallback = true -> falls back to Ollama.
+        let failing_cloud = serve_status(
+            "500 Internal Server Error",
+            r#"{"error":{"message":"upstream down"}}"#,
+        );
+        let mut cloud_cfg = AiConfig::for_provider(Provider::Custom);
+        cloud_cfg.endpoint = Some(format!("{failing_cloud}/v1"));
+        cloud_cfg.model = Some("gemini-4-hydrogen".to_string());
+        cloud_cfg.format = Some("openai".to_string());
+        cloud_cfg.local_fallback = true;
+        let mut env = HashMap::new();
+        env.insert("THOUGHTBOX_API_KEY".to_string(), "sk-test".to_string());
+
+        let local_det = mock_local_ok();
+        let client = resolve_runtime_client(
+            &cloud_cfg,
+            &env,
+            &NoKeychain,
+            Arc::new(move || local_det.clone()),
+        );
+        let asked = crate::ai_client::Asked {
+            messages: vec![crate::ai_client::Message::user("hi")],
+            max_tokens: Some(32),
+            effort: None,
+            schema: None,
+        };
+        let mut text = String::new();
+        let answer = client.ask(&asked, &mut |t| text.push_str(t)).unwrap();
+        assert_eq!(text, "local-ok");
+        assert_eq!(answer.model, "qwen3.5:27b");
+
+        // 4. Configured Cloud that fails (HTTP 500) + ai_local_fallback = false -> returns error, never probes local.
+        let failing_cloud_2 = serve_status(
+            "500 Internal Server Error",
+            r#"{"error":{"message":"upstream down"}}"#,
+        );
+        cloud_cfg.endpoint = Some(format!("{failing_cloud_2}/v1"));
+        cloud_cfg.local_fallback = false;
+        let probe_calls_2 = Arc::new(AtomicUsize::new(0));
+        let counter_2 = probe_calls_2.clone();
+        let client_no_fb = resolve_runtime_client(
+            &cloud_cfg,
+            &env,
+            &NoKeychain,
+            Arc::new(move || {
+                counter_2.fetch_add(1, Ordering::SeqCst);
+                LocalDetection::default()
+            }),
+        );
+        let mut text2 = String::new();
+        assert!(
+            client_no_fb
+                .ask(&asked, &mut |t| text2.push_str(t))
+                .is_err()
+        );
+        assert_eq!(probe_calls_2.load(Ordering::SeqCst), 0);
     }
 }

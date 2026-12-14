@@ -162,6 +162,9 @@ pub struct AiConfig {
     pub keychain_account: String,
     /// `openai` or `anthropic`, for a gateway; guessed from the address when `None`.
     pub format: Option<String>,
+    /// When `true` in Cloud mode, unconfigured or failed Cloud runtime calls fall back to a
+    /// running local Ollama / LM Studio server.
+    pub local_fallback: bool,
 }
 
 impl AiConfig {
@@ -175,6 +178,7 @@ impl AiConfig {
             keychain_service: None,
             keychain_account: DEFAULT_KEYCHAIN_ACCOUNT.to_string(),
             format: None,
+            local_fallback: true,
         }
     }
 
@@ -1587,6 +1591,8 @@ pub struct AiClient {
     idle: Duration,
     /// Parts each service refuses, by `endpoint model`, for as long as the client lives.
     ways: Mutex<HashMap<String, Vec<Part>>>,
+    /// Optional loopback probe used at runtime to fall back to Ollama/LM Studio if Cloud fails.
+    local_fallback_probe: Option<ai_local::LocalFallbackProbe>,
 }
 
 impl AiClient {
@@ -1611,16 +1617,15 @@ impl AiClient {
         ))
     }
 
-    /// Runtime resolution with automatic local fallback when Cloud has no key configured.
+    /// Runtime resolution respecting `config.local_fallback`.
     pub fn from_environment_with_local_fallback(config: &AiConfig) -> AiClient {
         let env: HashMap<String, String> = std::env::vars().collect();
-        AiClient::with_route(resolve_with_local_fallback(
+        ai_local::resolve_runtime_client(
             config,
             &env,
             &SystemKeychain,
-            true,
-            detect_local_cached,
-        ))
+            std::sync::Arc::new(detect_local_cached),
+        )
     }
 
     pub fn with_route(route: Route) -> AiClient {
@@ -1628,6 +1633,7 @@ impl AiClient {
             route,
             idle: DEFAULT_IDLE,
             ways: Mutex::new(HashMap::new()),
+            local_fallback_probe: None,
         }
     }
 
@@ -1657,7 +1663,7 @@ impl AiClient {
         }
     }
 
-    fn live(&self) -> Result<&Live, AiError> {
+    pub(super) fn live(&self) -> Result<&Live, AiError> {
         match &self.route {
             Route::Live(live) => Ok(live),
             Route::Offline(reason) => Err(AiError::Offline(*reason)),
@@ -1667,7 +1673,15 @@ impl AiClient {
     /// Asks, handing on the answer's text as it streams in. Retries without parts the
     /// service refuses, and with more room when a model ran out before saying a word.
     pub fn ask(&self, asked: &Asked, on_text: &mut dyn FnMut(&str)) -> Result<Answer, AiError> {
-        let live = self.live()?;
+        ai_local::ask_with_fallback(self, asked, on_text)
+    }
+
+    pub(super) fn ask_live(
+        &self,
+        live: &Live,
+        asked: &Asked,
+        on_text: &mut dyn FnMut(&str),
+    ) -> (Result<Answer, AiError>, bool) {
         let wire = live.wire;
         let service = format!("{} {}", live.endpoint, live.model);
         let mut known = self.known(&service);
@@ -1696,10 +1710,13 @@ impl AiClient {
                     if parts != known {
                         self.learn(&service, &parts);
                     }
-                    return Ok(Answer {
-                        model: live.model.clone(),
-                        key_source: live.key.as_ref().map(|k| k.source),
-                    });
+                    return (
+                        Ok(Answer {
+                            model: live.model.clone(),
+                            key_source: live.key.as_ref().map(|k| k.source),
+                        }),
+                        heard,
+                    );
                 }
                 Err(AiError::Refused(refusal)) => {
                     let of_the_request = matches!(refusal.status, 400 | 422);
@@ -1712,27 +1729,27 @@ impl AiClient {
                         parts.push(*part);
                     } else if of_the_request && room > 1 {
                         // It had run out of room and will not take more.
-                        return Err(AiError::CutShort);
+                        return (Err(AiError::CutShort), heard);
                     } else if of_the_request && !known.is_empty() {
                         known.clear();
                         parts.clear();
                         self.learn(&service, &[]);
                     } else {
-                        return Err(AiError::Refused(refusal));
+                        return (Err(AiError::Refused(refusal)), heard);
                     }
                     body = worded(&parts, room);
                 }
                 Err(AiError::CutShort) => {
                     let Some(most) = asked.max_tokens else {
-                        return Err(AiError::CutShort);
+                        return (Err(AiError::CutShort), heard);
                     };
                     if heard || room >= 4 || most.saturating_mul(room) >= MOST_ROOM {
-                        return Err(AiError::CutShort);
+                        return (Err(AiError::CutShort), heard);
                     }
                     room *= 2;
                     body = worded(&parts, room);
                 }
-                Err(error) => return Err(error),
+                Err(error) => return (Err(error), heard),
             }
         }
     }
@@ -1785,19 +1802,17 @@ impl AiClient {
                 suggestions: Vec::new(),
             });
         };
-        let live = match &self.route {
-            Route::Offline(reason) => {
-                return Ok(Alternatives {
-                    source: Source::Offline(*reason),
-                    suggestions: crate::alt_ai::offline_alternatives_for_scope(
-                        paragraph, range, scope, existing,
-                    ),
-                });
-            }
-            Route::Live(live) => live,
-        };
+        if let Route::Offline(reason) = &self.route {
+            return Ok(Alternatives {
+                source: Source::Offline(*reason),
+                suggestions: crate::alt_ai::offline_alternatives_for_scope(
+                    paragraph, range, scope, existing,
+                ),
+            });
+        }
         let asked = alternatives_request(paragraph, range.clone(), scope, existing);
-        let answer = self.complete(&asked)?;
+        let mut answer = String::new();
+        let meta = self.ask(&asked, &mut |piece| answer.push_str(piece))?;
         let target = &paragraph[range.clone()];
         let lines: Vec<&str> = answer.lines().collect();
         let reason = format!("AI alternative for \u{201C}{target}\u{201D}.");
@@ -1811,9 +1826,7 @@ impl AiClient {
                 })
                 .collect();
         Ok(Alternatives {
-            source: Source::Live {
-                model: live.model.clone(),
-            },
+            source: Source::Live { model: meta.model },
             suggestions,
         })
     }

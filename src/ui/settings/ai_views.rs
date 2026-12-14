@@ -4,18 +4,16 @@
 use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
-use super::ai::{
-    Connection, Menu, cancel_key_edit, forget_key, pick_cloud_preset, pick_model, save_format,
-    start_key_edit,
-};
-use super::ai_key::render_api_key_row;
+use super::ai::{Connection, Menu, pick_cloud_preset, pick_model, save_format};
+use super::ai_key::{KeyReport, forget_key, render_api_key_row, start_key_edit};
 use super::widgets::{
     ButtonVariant, FIELD_WIDTH, Look, RADIUS_CONTROL, SelectItem, action_button, chevron_down_icon,
     chevron_right_icon, segmented_control, select, select_menu, setting_row, text_input_shell,
+    toggle_switch,
 };
 use crate::ai_client::{
-    CloudPreset, ConnectionDiagnostic, DetectedLocalServer, DiagnosticTone, LocalDetection, Wire,
-    host_summary, model_in_list, strip_models_prefix,
+    AiMode, CloudPreset, ConnectionDiagnostic, DetectedLocalServer, DiagnosticTone, LocalDetection,
+    Wire, host_summary, model_in_list, strip_models_prefix,
 };
 use crate::prefs::Prefs;
 
@@ -24,6 +22,110 @@ fn wire_title(wire: Wire) -> &'static str {
         Wire::OpenAi => "OpenAI-style",
         Wire::Anthropic => "Anthropic-style",
     }
+}
+
+pub(super) fn plural_model(count: usize) -> &'static str {
+    if count == 1 { "model" } else { "models" }
+}
+
+/// Resolves which model a detected Local server should display/use: matches `selected_model` only
+/// when it is actually installed on `server`, otherwise falls back to the server's first model so
+/// Cloud model IDs (e.g. `gemini-4-hydrogen`) can never leak into the Local Model picker.
+pub(super) fn resolve_local_model<'a>(
+    server: &'a DetectedLocalServer,
+    selected_model: &str,
+) -> Option<&'a str> {
+    let trimmed = selected_model.trim();
+    if !trimmed.is_empty()
+        && let Some(found) = server.models.iter().find(|m| m.as_str() == trimmed)
+    {
+        return Some(found.as_str());
+    }
+    server.models.first().map(String::as_str)
+}
+
+/// Dynamic subtitle for the active `[Cloud | Local]` `Use` row so it reads as the live engine.
+pub(super) fn active_engine_subtitle(
+    prefs: &Prefs,
+    report: &KeyReport,
+    local_detection: &LocalDetection,
+    local_scanning: bool,
+) -> String {
+    match AiMode::from_provider_str(&prefs.ai_provider) {
+        AiMode::Cloud => {
+            let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
+            let label = preset.label();
+            let has_key = report.saved_here || report.from_env;
+            if !has_key {
+                return format!("Using {label} \u{00b7} add an API key");
+            }
+            let raw_model = prefs.ai_model.trim();
+            let model = if raw_model.is_empty() || raw_model.eq_ignore_ascii_case("offline-studio")
+            {
+                preset.default_model().unwrap_or(report.model.as_str())
+            } else {
+                raw_model
+            };
+            let shown = strip_models_prefix(model);
+            if shown.is_empty() {
+                format!("Using {label}")
+            } else {
+                format!("Using {label} \u{00b7} {shown}")
+            }
+        }
+        AiMode::Local => {
+            let active = local_detection
+                .server_for_endpoint(&prefs.ai_endpoint)
+                .or_else(|| local_detection.primary());
+            if local_scanning && active.is_none() {
+                "Scanning for Ollama or LM Studio\u{2026}".to_string()
+            } else if let Some(server) = active {
+                if let Some(model) = resolve_local_model(server, &prefs.ai_model) {
+                    format!("Using {} \u{00b7} {model} on this Mac", server.kind.name())
+                } else {
+                    format!(
+                        "{} running \u{00b7} no models installed",
+                        server.kind.name()
+                    )
+                }
+            } else {
+                "No local server running".to_string()
+            }
+        }
+    }
+}
+
+/// Dynamic subtitle for the Cloud `Local fallback` toggle row.
+pub(super) fn local_fallback_subtitle(detection: &LocalDetection) -> String {
+    if let Some(server) = detection.primary_with_models()
+        && let Some(model) = server.models.first()
+    {
+        format!(
+            "Use {} ({model}) if Cloud is unavailable.",
+            server.kind.name()
+        )
+    } else {
+        "Use Ollama or LM Studio if Cloud is unavailable.".to_string()
+    }
+}
+
+/// In-progress Test banner copy for Local mode (never mentions credentials; warns first load may
+/// take a moment while Ollama / LM Studio loads the model into memory).
+pub(super) fn local_testing_status(
+    active_server: Option<&DetectedLocalServer>,
+    selected_model: &str,
+) -> (String, Option<String>) {
+    let detail = Some("First run may take a moment while loading the model.".to_string());
+    if let Some(server) = active_server {
+        if let Some(model) = resolve_local_model(server, selected_model) {
+            return (
+                format!("Testing {model} on {}\u{2026}", server.kind.name()),
+                detail,
+            );
+        }
+        return (format!("Testing {}\u{2026}", server.kind.name()), detail);
+    }
+    ("Testing local server\u{2026}".to_string(), detail)
 }
 
 /// Character budget for model rows inside the 230px `select_menu` popover (leaves room for the
@@ -250,9 +352,9 @@ pub(super) fn render_cloud_rows(
         })
         .collect();
     let provider_note = if preset == CloudPreset::Custom {
-        "Configure any OpenAI- or Anthropic-compatible endpoint below."
+        "Any OpenAI- or Anthropic-compatible endpoint."
     } else {
-        "Configures base URL, protocol, and default model automatically."
+        "Choose your AI provider."
     };
     rows.push(setting_row(
         look,
@@ -281,7 +383,6 @@ pub(super) fn render_cloud_rows(
         w,
         cx,
         start_key_edit,
-        cancel_key_edit,
         forget_key,
     ));
 
@@ -292,29 +393,18 @@ pub(super) fn render_cloud_rows(
     let (model_note, model_note_color) = if let Some(auto) = page.model_auto_note.as_deref() {
         (auto.to_string(), Some(look.success))
     } else if page.models_loading {
-        ("Fetching available models\u{2026}".to_string(), None)
+        ("Fetching models\u{2026}".to_string(), None)
     } else if model_mismatch {
+        let count = page.models.len();
         (
-            format!(
-                "Not found in {} available models \u{2014} pick one here.",
-                page.models.len()
-            ),
+            format!("Not found in {count} {}.", plural_model(count)),
             Some(look.warning),
         )
     } else if !page.models.is_empty() {
-        (
-            format!(
-                "{} models available from {}.",
-                page.models.len(),
-                preset.label()
-            ),
-            None,
-        )
+        let count = page.models.len();
+        (format!("{count} {} available.", plural_model(count)), None)
     } else {
-        (
-            "Auto-fetches models after saving your API key.".to_string(),
-            None,
-        )
+        ("Loads after adding a key.".to_string(), None)
     };
     let model_row = if let Some(tint) = model_note_color {
         div()
@@ -369,6 +459,22 @@ pub(super) fn render_cloud_rows(
     };
     rows.push(model_row);
 
+    rows.push(setting_row(
+        look,
+        "Local fallback",
+        local_fallback_subtitle(&page.local_detection),
+        toggle_switch(
+            look,
+            "ai-local-fallback",
+            prefs.ai_local_fallback,
+            true,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.change(cx, |p| p.ai_local_fallback = !p.ai_local_fallback);
+            }),
+        )
+        .debug_selector(|| "ai-local-fallback".to_string()),
+    ));
+
     let show_endpoint_fields = preset == CloudPreset::Custom || page.endpoint_expanded;
     if preset != CloudPreset::Custom {
         let effective_url = if prefs.ai_endpoint.trim().is_empty() {
@@ -411,9 +517,9 @@ pub(super) fn render_cloud_rows(
             look,
             "Address",
             if preset == CloudPreset::Custom {
-                "API base URL (https:// or local http://)."
+                "Base URL for API requests."
             } else {
-                "Leave blank to use the provider default."
+                "Leave blank for provider default."
             },
             text_input_shell(look, address_focused, page.address.clone()).w(px(FIELD_WIDTH)),
         ));
@@ -468,12 +574,7 @@ pub(super) fn render_local_rows(
         };
         (server.status_summary(), Some(color), "Refresh")
     } else {
-        (
-            "No local server detected \u{2014} start Ollama or LM Studio to run models locally"
-                .to_string(),
-            None,
-            "Rescan",
-        )
+        ("No Ollama or LM Studio found.".to_string(), None, "Rescan")
     };
     let status_row = div()
         .flex()
@@ -549,7 +650,7 @@ pub(super) fn render_local_rows(
         rows.push(setting_row(
             look,
             "Server",
-            "Multiple local servers are running on this Mac.",
+            "Choose a running local server.",
             segmented_control(
                 look,
                 "ai-local-server",
@@ -562,13 +663,8 @@ pub(super) fn render_local_rows(
     }
 
     if let Some(server) = active_server
-        && !server.models.is_empty()
+        && let Some(shown) = resolve_local_model(server, selected_model)
     {
-        let shown = if selected_model.trim().is_empty() {
-            server.models[0].as_str()
-        } else {
-            selected_model.trim()
-        };
         let title: SharedString = format_model_display_name(shown, MODEL_TRIGGER_MAX_CHARS).into();
         let items: Vec<SelectItem<SettingsWindow>> = server
             .models
@@ -622,7 +718,7 @@ pub(super) fn render_connection_banner(
 ) -> Option<Stateful<Div>> {
     match connection {
         Connection::Idle => None,
-        Connection::Testing => Some(
+        Connection::Testing { headline, detail } => Some(
             div()
                 .id("ai-connection-banner")
                 .debug_selector(|| "ai-connection-banner".to_string())
@@ -634,9 +730,26 @@ pub(super) fn render_connection_banner(
                 .border_1()
                 .border_color(look.edge)
                 .bg(look.hover_surface)
-                .text_size(px(12.0))
-                .text_color(look.note)
-                .child("Checking endpoint, credentials, and model\u{2026}"),
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.text)
+                        .child(headline.clone()),
+                )
+                .when_some(detail.clone(), |d, note| {
+                    d.child(
+                        div()
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(look.note)
+                            .child(note),
+                    )
+                }),
         ),
         Connection::Report(diag) => Some(render_diagnostic_box(look, diag, cx, on_apply_suggested)),
     }
@@ -844,5 +957,78 @@ mod tests {
             None
         );
         assert_eq!(model_tooltip_text("models/", MODEL_MENU_MAX_CHARS), None);
+    }
+
+    #[test]
+    fn active_engine_local_model_fallback_and_testing_copy_stay_accurate() {
+        use crate::ai_client::LocalServerKind;
+
+        let ollama = DetectedLocalServer {
+            kind: LocalServerKind::Ollama,
+            base_url: "http://127.0.0.1:11434/v1".to_string(),
+            models: vec!["qwen3.5:27b".to_string()],
+        };
+        let detected = LocalDetection {
+            servers: vec![ollama.clone()],
+        };
+
+        // Local picker never leaks a Cloud model name when switching from Cloud.
+        assert_eq!(
+            resolve_local_model(&ollama, "gemini-4-hydrogen"),
+            Some("qwen3.5:27b")
+        );
+        assert_eq!(resolve_local_model(&ollama, ""), Some("qwen3.5:27b"));
+
+        // Dynamic `Use` subtitle for Cloud without/with key and Local without/with server.
+        let mut prefs = Prefs::default();
+        let mut report = KeyReport::pending(CloudPreset::Gemini);
+        assert_eq!(
+            active_engine_subtitle(&prefs, &report, &LocalDetection::default(), false),
+            "Using Google Gemini · add an API key"
+        );
+        report.saved_here = true;
+        assert_eq!(
+            active_engine_subtitle(&prefs, &report, &LocalDetection::default(), false),
+            "Using Google Gemini · gemini-4-hydrogen"
+        );
+        prefs.ai_model = "models/gemini-4-neon".to_string();
+        assert_eq!(
+            active_engine_subtitle(&prefs, &report, &LocalDetection::default(), false),
+            "Using Google Gemini · gemini-4-neon"
+        );
+
+        prefs.ai_provider = "local".to_string();
+        prefs.ai_endpoint = "http://127.0.0.1:11434/v1".to_string();
+        prefs.ai_model = "gemini-4-hydrogen".to_string();
+        assert_eq!(
+            active_engine_subtitle(&prefs, &report, &detected, false),
+            "Using Ollama · qwen3.5:27b on this Mac"
+        );
+        assert_eq!(
+            active_engine_subtitle(&prefs, &report, &LocalDetection::default(), false),
+            "No local server running"
+        );
+
+        // Dynamic Local fallback subtitle in Cloud mode.
+        assert_eq!(
+            local_fallback_subtitle(&detected),
+            "Use Ollama (qwen3.5:27b) if Cloud is unavailable."
+        );
+        assert_eq!(
+            local_fallback_subtitle(&LocalDetection::default()),
+            "Use Ollama or LM Studio if Cloud is unavailable."
+        );
+
+        // Local Test banner copy mentions model & server, never "credentials".
+        let (headline, detail) = local_testing_status(Some(&ollama), "gemini-4-hydrogen");
+        assert_eq!(headline, "Testing qwen3.5:27b on Ollama…");
+        assert!(!headline.to_lowercase().contains("credential"));
+        assert_eq!(
+            detail.as_deref(),
+            Some("First run may take a moment while loading the model.")
+        );
+
+        assert_eq!(plural_model(1), "model");
+        assert_eq!(plural_model(2), "models");
     }
 }

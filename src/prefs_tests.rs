@@ -394,5 +394,12 @@ mod tests {
         .unwrap();
         assert_eq!(local.ai_provider, "local");
         assert_eq!(local.ai_model, "llama3.2:latest");
+        assert!(
+            local.ai_local_fallback,
+            "missing ai_local_fallback must default to true for backwards compatibility"
+        );
+
+        let disabled = Prefs::from_json(r#"{"ai_local_fallback":false}"#).unwrap();
+        assert!(!disabled.ai_local_fallback);
     }
 }

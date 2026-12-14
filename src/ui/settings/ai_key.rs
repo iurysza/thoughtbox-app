@@ -11,10 +11,11 @@ use std::process::{Command, Stdio};
 use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
-use super::general::finish;
+use super::ai::{Connection, show_key, show_models};
+use super::general::{closed, finish};
 use super::widgets::{
-    ButtonVariant, CONTROL_HEIGHT, FIELD_WIDTH, Look, RADIUS_CONTROL, action_button, setting_row,
-    text_input_shell,
+    ButtonVariant, CONTROL_HEIGHT, FIELD_WIDTH, Look, RADIUS_CONTROL, action_button, check_icon,
+    setting_row, text_input_shell,
 };
 use crate::ai_client::{
     self, AiConfig, CloudPreset, DEFAULT_GATEWAY, DEFAULT_GATEWAY_MODEL, DEFAULT_GEMINI_MODEL,
@@ -117,11 +118,21 @@ impl KeyInput {
 impl Render for KeyInput {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(w);
+        let empty = self.value.is_empty();
         let palette = crate::design::palette();
-        let shown: SharedString = if self.value.is_empty() {
+        let shown: SharedString = if empty {
             self.placeholder.clone()
         } else {
             "\u{2022}".repeat(self.value.chars().count()).into()
+        };
+        let caret = || {
+            div()
+                .id("ai-key-caret")
+                .debug_selector(|| "ai-key-caret".to_string())
+                .flex_none()
+                .w(px(1.5))
+                .h(px(15.0))
+                .bg(palette.accent_hsla())
         };
         div()
             .id("ai-key-input")
@@ -135,7 +146,7 @@ impl Render for KeyInput {
             .track_focus(&self.focus)
             .key_context("SecureField")
             .text_size(px(13.0))
-            .text_color(if self.value.is_empty() {
+            .text_color(if empty {
                 palette.dim_text_hsla()
             } else {
                 palette.text_hsla()
@@ -172,10 +183,16 @@ impl Render for KeyInput {
                 cx.stop_propagation();
             }))
             .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.focus.focus(w, cx)))
-            .child(div().truncate().child(shown))
-            .when(focused, |d| {
-                d.child(div().w(px(1.5)).h(px(15.0)).bg(palette.accent_hsla()))
-            })
+            .when(focused && empty, |d| d.child(caret()))
+            .child(
+                div()
+                    .id("ai-key-text")
+                    .debug_selector(|| "ai-key-text".to_string())
+                    .min_w_0()
+                    .truncate()
+                    .child(shown),
+            )
+            .when(focused && !empty, |d| d.child(caret()))
     }
 }
 
@@ -319,17 +336,13 @@ pub(super) fn report_key(
         Route::Offline(_) => None,
     };
     let note = match source {
-        Some(KeySource::Keychain) => "Active from Keychain.".to_string(),
-        Some(KeySource::Environment) => "Active from the app\u{2019}s environment.".to_string(),
+        Some(KeySource::Keychain | KeySource::Environment) => String::new(),
         None if preset != CloudPreset::LunaRoute && first(&KEY_NAMES[1..]).is_some() => format!(
-            "The key in {} is LunaRoute\u{2019}s and is not sent to {}. Paste a key above.",
+            "The key in {} is LunaRoute\u{2019}s and is not sent to {}.",
             KEY_NAMES[1],
             preset.label()
         ),
-        None => format!(
-            "No key saved for {}. Paste one above to connect.",
-            preset.label()
-        ),
+        None => String::new(),
     };
     KeyReport {
         note,
@@ -341,8 +354,9 @@ pub(super) fn report_key(
     }
 }
 
-/// Renders the API key row: visibly filled masked box + crisp `Saved` badge + `Change`/`Remove`
-/// when stored in Keychain, or editable `KeyInput` (saving automatically on paste/blur/Enter).
+/// Renders the API key row: one calm single row with masked dots + neutral check glyph + compact
+/// `×` remove button when stored in Keychain, or direct-click editable `KeyInput` (saving on
+/// paste/blur/Enter, quietly keeping the existing key on Esc or empty blur).
 #[allow(clippy::too_many_arguments)]
 // Groups the key row state, callbacks, and look tokens cleanly without duplicating SettingsWindow borrows.
 pub(super) fn render_api_key_row(
@@ -355,42 +369,52 @@ pub(super) fn render_api_key_row(
     w: &Window,
     cx: &mut Context<SettingsWindow>,
     on_start_edit: impl Fn(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
-    on_cancel_edit: impl Fn(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
     on_remove: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> Div {
     let show_saved_mask = report.saved_here && !key_editing;
+    let remove_button = || {
+        crate::design::motion::with_tooltip(
+            action_button(
+                look,
+                "ai-remove-key",
+                ButtonVariant::IconSquare,
+                true,
+                "\u{00d7}",
+                cx.listener(move |this, _: &ClickEvent, _, cx| on_remove(this, cx)),
+            )
+            .debug_selector(|| "ai-remove-key".to_string()),
+            "Remove API key",
+        )
+    };
     if show_saved_mask {
-        let (border_color, badge_bg, badge_edge, badge_fg, badge_text) = if key_rejected {
-            (
-                look.danger_edge,
-                look.danger_bg,
-                look.danger_edge,
-                look.danger,
-                "Invalid",
-            )
+        let border_color = if key_rejected {
+            look.danger_edge
         } else {
-            (
-                look.success_edge,
-                look.success_bg,
-                look.success_edge,
-                look.success,
-                "Saved",
-            )
+            look.control_edge
+        };
+        let hover_border = if key_rejected {
+            look.danger
+        } else {
+            look.control_hover_edge
         };
         let masked_box = div()
             .id("ai-key-saved-display")
             .debug_selector(|| "ai-key-saved-display".to_string())
-            .w(px(FIELD_WIDTH))
+            .flex_1()
+            .min_w_0()
             .h(px(CONTROL_HEIGHT))
             .px(px(9.0))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .rounded(px(RADIUS_CONTROL))
             .border_1()
             .border_color(border_color)
             .bg(look.input_bg)
+            .cursor_text()
+            .hover(move |s| s.border_color(hover_border))
+            .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| on_start_edit(this, w, cx)))
             .child(
                 div()
                     .flex_1()
@@ -401,114 +425,70 @@ pub(super) fn render_api_key_row(
                     .text_color(look.text)
                     .child("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}"),
             )
-            .child(
-                div()
-                    .id("ai-key-saved-badge")
-                    .debug_selector(|| "ai-key-saved-badge".to_string())
-                    .flex_none()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(badge_edge)
-                    .bg(badge_bg)
-                    .text_size(px(10.5))
-                    .line_height(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(badge_fg)
-                    .child(badge_text),
-            );
-        let subtitle = if key_rejected {
-            "Rejected by endpoint. Click Change to replace it."
-        } else {
-            "Stored in macOS Keychain \u{00b7} never shown again."
-        };
-        let sub_note = key_error.unwrap_or(&report.note).to_string();
-        let sub_color = if key_error.is_some() || key_rejected {
-            look.danger
-        } else {
-            look.note
-        };
-        let sub_row = div()
+            .when(!key_rejected, |d| {
+                d.child(
+                    div()
+                        .id("ai-key-saved-check")
+                        .debug_selector(|| "ai-key-saved-check".to_string())
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(check_icon(look.note)),
+                )
+            });
+        let control = div()
+            .w(px(FIELD_WIDTH))
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .px(px(14.0))
-            .pb(px(11.0))
-            .text_size(px(11.0))
-            .text_color(sub_color)
-            .child(div().flex_1().min_w_0().child(sub_note))
-            .child(
-                action_button(
-                    look,
-                    "ai-change-key",
-                    ButtonVariant::Secondary,
-                    true,
-                    "Change",
-                    cx.listener(move |this, _: &ClickEvent, w, cx| on_start_edit(this, w, cx)),
-                )
-                .debug_selector(|| "ai-change-key".to_string()),
-            )
-            .child(
-                action_button(
-                    look,
-                    "ai-remove-key",
-                    ButtonVariant::Destructive,
-                    true,
-                    "Remove",
-                    cx.listener(move |this, _: &ClickEvent, _, cx| on_remove(this, cx)),
-                )
-                .debug_selector(|| "ai-remove-key".to_string()),
-            );
+            .gap(px(4.0))
+            .child(masked_box)
+            .child(remove_button());
+        let subtitle = if key_rejected {
+            "Rejected by endpoint. Click to replace."
+        } else {
+            "Stored in Keychain."
+        };
         return div()
             .flex()
             .flex_col()
-            .child(setting_row(look, "API key", subtitle, masked_box))
-            .child(sub_row);
+            .child(setting_row(look, "API key", subtitle, control))
+            .when_some(key_error.map(str::to_string), |d, err| {
+                d.child(
+                    div()
+                        .px(px(14.0))
+                        .pb(px(11.0))
+                        .text_size(px(11.0))
+                        .text_color(look.danger)
+                        .child(err),
+                )
+            });
     }
 
     let key_focused = key_entity.read(cx).focus_handle().is_focused(w);
-    let control = if key_editing {
+    let control = if report.saved_here {
         div()
             .w(px(FIELD_WIDTH))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .child(
                 text_input_shell(look, key_focused, key_entity)
                     .flex_1()
                     .min_w_0(),
             )
-            .child(
-                action_button(
-                    look,
-                    "ai-cancel-key",
-                    ButtonVariant::Secondary,
-                    true,
-                    "Cancel",
-                    cx.listener(move |this, _: &ClickEvent, w, cx| on_cancel_edit(this, w, cx)),
-                )
-                .debug_selector(|| "ai-cancel-key".to_string()),
-            )
+            .child(remove_button())
     } else {
         text_input_shell(look, key_focused, key_entity).w(px(FIELD_WIDTH))
     };
-    let subtitle = if key_editing {
-        "Paste a replacement key. Saves on paste, blur, or Return."
-    } else if report.from_env {
-        "Using key from environment. Paste one to save in Keychain."
+    let subtitle = if !key_editing && report.from_env {
+        "Using key from environment."
     } else {
-        "Stored in macOS Keychain. Saves automatically on paste."
+        "Stored in Keychain."
     };
-    let sub_text = key_error.map(str::to_string).or_else(|| {
-        if key_editing {
-            Some("Press Esc to keep your existing key.".to_string())
-        } else if report.from_env || !report.note.is_empty() {
-            Some(report.note.clone())
-        } else {
-            None
-        }
-    });
+    let sub_text = key_error
+        .map(str::to_string)
+        .or_else(|| (!key_editing && !report.note.is_empty()).then(|| report.note.clone()));
     let sub_color = if key_error.is_some() {
         look.danger
     } else {
@@ -528,6 +508,139 @@ pub(super) fn render_api_key_row(
                     .child(note),
             )
         })
+}
+
+/// Saves the key from [`KeyInput`] asynchronously to Keychain, then refreshes key report and
+/// fetches `/models` strictly AFTER persistence finishes (avoiding the save/fetch race).
+pub(super) fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
+    let Some(typed) = view.ai.key.update(cx, |k, cx| {
+        let taken = k.take(cx);
+        if taken.is_some() {
+            k.set_placeholder("Paste API key", cx);
+        }
+        taken
+    }) else {
+        return false;
+    };
+    view.ai.key_error = None;
+    view.ai.key_editing = false;
+    view.ai.connection = Connection::Idle;
+    if !can_persist_real_keychain(&view.shared) {
+        view.ai.hermetic_key_saved = true;
+        view.ai.report.saved_here = true;
+        view.ai.report.note.clear();
+        cx.notify();
+        return true;
+    }
+    let live = view.shared.is_live();
+    cx.spawn(async move |this, cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move { store_key_blocking(live, Some(&typed)) })
+            .await;
+        let updated = this.update(cx, |view, cx| match res {
+            Ok(()) => {
+                view.ai.key_error = None;
+                view.ai.report.saved_here = true;
+                view.ai.report.note.clear();
+                show_key(view, cx);
+                show_models(view, cx);
+                cx.notify();
+            }
+            Err(why) => {
+                view.ai.key_error = Some(format!("Could not save key to Keychain: {why}"));
+                cx.notify();
+            }
+        });
+        closed("the API key was saved", updated);
+    })
+    .detach();
+    true
+}
+
+pub(super) fn handle_key_blur(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    if save_key(view, cx) {
+        return;
+    }
+    if view.ai.key_editing {
+        view.ai.key_editing = false;
+        view.ai.key.update(cx, |k, cx| {
+            k.clear(cx);
+            k.set_placeholder("Paste API key", cx);
+        });
+        cx.notify();
+    }
+}
+
+pub(super) fn start_key_edit(
+    view: &mut SettingsWindow,
+    w: &mut Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    view.ai.key_editing = true;
+    view.ai.key_error = None;
+    view.ai.key.update(cx, |k, cx| {
+        k.clear(cx);
+        k.set_placeholder("Paste new API key", cx);
+        k.focus_handle().focus(w, cx);
+    });
+    cx.notify();
+}
+
+pub(super) fn cancel_key_edit(
+    view: &mut SettingsWindow,
+    w: &mut Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    view.ai.key_editing = false;
+    view.ai.key_error = None;
+    view.ai.key.update(cx, |k, cx| {
+        k.clear(cx);
+        k.set_placeholder("Paste API key", cx);
+    });
+    if view.ai.key.read(cx).focus_handle().is_focused(w) {
+        view.focus.focus(w, cx);
+    }
+    cx.notify();
+}
+
+pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    view.ai.key_error = None;
+    view.ai.key_editing = false;
+    view.ai.connection = Connection::Idle;
+    view.ai.models.clear();
+    view.ai.model_auto_note = None;
+    view.ai.key.update(cx, |k, cx| {
+        k.clear(cx);
+        k.set_placeholder("Paste API key", cx);
+    });
+    if !can_persist_real_keychain(&view.shared) {
+        view.ai.hermetic_key_saved = false;
+        view.ai.report.saved_here = false;
+        view.ai.report.note.clear();
+        cx.notify();
+        return;
+    }
+    let live = view.shared.is_live();
+    cx.spawn(async move |this, cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move { store_key_blocking(live, None) })
+            .await;
+        let updated = this.update(cx, |view, cx| match res {
+            Ok(()) => {
+                view.ai.report.saved_here = false;
+                show_key(view, cx);
+                cx.notify();
+            }
+            Err(why) => {
+                view.ai.key_error = Some(format!("Could not remove key from Keychain: {why}"));
+                cx.notify();
+            }
+        });
+        closed("the API key was removed", updated);
+    })
+    .detach();
 }
 
 #[cfg(test)]
@@ -555,7 +668,7 @@ mod tests {
             &HashMap::new(),
             &saved,
         );
-        assert_eq!(report.note, "Active from Keychain.");
+        assert!(report.note.is_empty());
         assert!(report.saved_here);
         assert!(!format!("{report:?}").contains("sk-secret"));
         assert_eq!(report.address, GEMINI_ADDRESS);
@@ -573,6 +686,7 @@ mod tests {
             &legacy_saved,
         );
         assert!(report.saved_here);
+        assert!(report.note.is_empty());
         legacy_saved.0.insert(
             (KEYCHAIN_SERVICE.into(), DEFAULT_KEYCHAIN_ACCOUNT.into()),
             "sk-new".into(),
@@ -594,6 +708,7 @@ mod tests {
         );
         assert!(report.from_env);
         assert!(!report.saved_here);
+        assert!(report.note.is_empty());
 
         let report = report_key(
             &config(&prefs),
@@ -601,7 +716,9 @@ mod tests {
             &HashMap::new(),
             &NoKeychain,
         );
-        assert!(report.note.contains("Google Gemini"));
+        assert!(!report.saved_here);
+        assert!(!report.from_env);
+        assert!(report.note.is_empty());
     }
 
     #[test]

@@ -178,7 +178,7 @@ pub(crate) fn smoke(
     let handle = build(shared, section, Some(offscreen), false, cx)?;
     if scroll_y > 0.0 || open_menu.is_some() {
         let menu_name = open_menu.map(str::to_owned);
-        handle.update(cx, |view, _, cx| {
+        handle.update(cx, |view, w, cx| {
             if scroll_y > 0.0 {
                 view.scroll.set_offset(point(px(0.), px(-scroll_y)));
             }
@@ -186,7 +186,7 @@ pub(crate) fn smoke(
                 match section {
                     Section::Appearance => view.appearance.open_smoke_menu(name),
                     Section::General => view.general.open_smoke_menu(name),
-                    Section::Ai => ai::open_smoke_menu(view, name, cx),
+                    Section::Ai => ai::open_smoke_menu(view, name, w, cx),
                     Section::Shortcuts => view
                         .shortcuts
                         .update(cx, |page, cx| page.open_smoke_state(name, cx)),

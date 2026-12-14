@@ -198,7 +198,8 @@ pub fn diagnose_connection(
                 }
             };
             let headline = if count > 0 {
-                format!("Connected · {shown} ({count} models available)")
+                let noun = if count == 1 { "model" } else { "models" };
+                format!("Connected · {shown} ({count} {noun} available)")
             } else {
                 format!("Connected · {shown}")
             };
@@ -249,9 +250,10 @@ fn diagnose_model_not_found(
     match client.fetch_models() {
         Ok(models) if !models.is_empty() => {
             let suggested = pick_best_model(preset, &models);
+            let count = models.len();
+            let noun = if count == 1 { "model" } else { "models" };
             let headline = format!(
-                "Key & URL are valid ({} models found), but model \"{display_model}\" was not found — pick a model above",
-                models.len()
+                "Key & URL are valid ({count} {noun} found), but model \"{display_model}\" was not found — pick a model above",
             );
             ConnectionDiagnostic::warning(headline, refusal.said, suggested, Some(models))
         }
@@ -487,6 +489,22 @@ mod tests {
         assert_eq!(
             diag.headline,
             "Connected · gemini-4-hydrogen (2 models available)"
+        );
+
+        // 5. Connected with single cached local model uses singular grammar ("1 model available").
+        let base_single = serve_script(vec![json_http(
+            "200 OK",
+            &json!({"model":"qwen3.5:27b","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}),
+        )]);
+        let diag_single = mock_client(&base_single, "qwen3.5:27b").diagnose_connection(
+            "Ollama",
+            None,
+            &["qwen3.5:27b".to_string()],
+        );
+        assert_eq!(diag_single.tone, DiagnosticTone::Ok);
+        assert_eq!(
+            diag_single.headline,
+            "Connected · qwen3.5:27b (1 model available)"
         );
     }
 }

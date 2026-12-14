@@ -846,11 +846,10 @@ pub(super) fn select<V: 'static>(
 pub(super) enum ButtonVariant {
     Secondary,
     Primary,
-    Destructive,
     IconSquare,
 }
 
-/// Canonical 28px action button with Secondary, Primary, Destructive, and IconSquare variants.
+/// Canonical 28px action button with Secondary, Primary, and IconSquare variants.
 pub(super) fn action_button(
     look: Look,
     id: impl Into<ElementId>,
@@ -874,13 +873,6 @@ pub(super) fn action_button(
             look.accent.opacity(0.88),
             look.accent,
         ),
-        ButtonVariant::Destructive => (
-            look.danger_bg,
-            look.danger_edge,
-            look.danger,
-            look.danger.opacity(if look.dark { 0.22 } else { 0.14 }),
-            look.danger,
-        ),
     };
     let mut base = div()
         .id(id)
@@ -900,9 +892,7 @@ pub(super) fn action_button(
         .child(content);
     base = match variant {
         ButtonVariant::IconSquare => base.w(px(CONTROL_HEIGHT)),
-        ButtonVariant::Secondary | ButtonVariant::Primary | ButtonVariant::Destructive => {
-            base.px(px(11.0))
-        }
+        ButtonVariant::Secondary | ButtonVariant::Primary => base.px(px(11.0)),
     };
     if enabled {
         base.hover(move |s| s.bg(hover_bg).border_color(hover_edge))

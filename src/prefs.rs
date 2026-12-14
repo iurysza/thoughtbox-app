@@ -460,6 +460,8 @@ pub struct Prefs {
     pub ai_model: String,
     pub ai_endpoint: String,
     pub ai_format: Option<String>,
+    #[serde(default = "default_true")]
+    pub ai_local_fallback: bool,
     pub keybindings: Keybindings,
     pub motion: Motion,
 }
@@ -505,6 +507,7 @@ impl Default for Prefs {
             ai_model: String::new(),
             ai_endpoint: String::new(),
             ai_format: None,
+            ai_local_fallback: true,
             keybindings: Keybindings::default(),
             motion: Motion::Full,
         }
