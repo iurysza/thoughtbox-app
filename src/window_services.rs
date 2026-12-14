@@ -237,8 +237,6 @@ impl AppWindow {
     }
 
     pub(crate) fn sync_sidebar_props(&mut self, cx: &mut App) {
-        self.tooltip
-            .set_right_drawer_open(self.ui.right_drawer != RightDrawer::None && !self.ui.read);
         let now = cx.background_executor().now();
         let alt_want_open = self.ui.left_drawer.is_some() && !self.ui.read;
         let alt_active = alt_want_open || {

@@ -168,6 +168,7 @@ pub struct AppWindow {
     pub(crate) overlay_motion: Motion,
     pub(crate) tooltip: crate::chrome::TooltipState,
     pub(crate) _tooltip_timer: Option<gpui::Task<()>>,
+    pub(crate) tooltip_wake_at: Option<Instant>,
     pub(crate) linkedin: crate::chrome::LinkedInGag,
     pub(crate) explosions: crate::fx_explosion::ExplosionFx,
     pub(crate) theme_transition: crate::theme_transition::ThemeTransitionState,

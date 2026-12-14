@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::anim::{Easing, TOOLTIP_DELAY, TOOLTIP_FADE, Tween};
+use crate::anim::{CHROME_TOOLTIP_DELAY, Easing, TOOLTIP_FADE, Tween};
 use crate::chrome::{
     ALTERNATES_BOTTOM, ALTERNATES_CENTER_OFFSET_X, BOTTOM_LEFT_OFFSET, BOTTOM_RIGHT_OFFSET,
     ICON_SQUARE_SIZE, ICON_WIDE_HEIGHT, ICON_WIDE_WIDTH, LAB_BOTTOM, LAB_CENTER_OFFSET_X,
@@ -32,15 +32,17 @@ pub enum ChromeControl {
 }
 
 impl ChromeControl {
-    /// Returns the hover tooltip label matching `web/src/features/shortcuts.ts:78-88,295,309-320`.
+    /// Returns the hover tooltip label for a chrome control.
     ///
-    /// Uses `keysFor(cmd)[0]` (first binding). Only Share has a fallback (`"Share"`).
-    /// WordCount uses a native title and Shortcuts has no custom `#tooltip`.
+    /// Uses the primary macOS chord from `prefs.keybindings` whenever bound. `Share` and
+    /// `Shortcuts` have no default keybinding so they fall back to their name until bound.
+    /// `WordCount` uses no custom `#tooltip`.
     pub fn tip_label(self, bindings: &Keybindings) -> Option<String> {
         let first_key =
             |cmd: &str| -> Option<String> { crate::design::keycap::primary_chord(bindings, cmd) };
         match self {
-            Self::WordCount | Self::Shortcuts => None,
+            Self::WordCount => None,
+            Self::Shortcuts => first_key("shortcuts").or_else(|| Some("Shortcuts".to_string())),
             Self::Share => first_key("share").or_else(|| Some("Share".to_string())),
             Self::Lab => first_key("lab"),
             Self::Alternates => first_key("alternates"),
@@ -98,7 +100,7 @@ enum TooltipPhase {
     Hidden {
         last_hidden_at: Option<Instant>,
     },
-    /// Waiting for `TOOLTIP_DELAY` (3 s) of steady hover before showing the tooltip.
+    /// Waiting for `CHROME_TOOLTIP_DELAY` (600 ms) of steady hover before showing the tooltip.
     Pending {
         show_at: Instant,
     },
@@ -124,16 +126,6 @@ pub struct TooltipState {
     hovered: Option<ChromeControl>,
     note: Option<TooltipNote>,
     phase: TooltipPhase,
-    /// A right drawer (Review / Overflow) covers the bottom-right corner: the Review and
-    /// Overflow keybinding tips would land on top of its controls & key hint, so they hide.
-    corner: CornerCover,
-}
-
-/// Whether a right drawer currently covers the bottom-right chrome corner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CornerCover {
-    Clear,
-    Drawer,
 }
 
 impl TooltipState {
@@ -144,44 +136,30 @@ impl TooltipState {
             phase: TooltipPhase::Hidden {
                 last_hidden_at: None,
             },
-            corner: CornerCover::Clear,
         }
-    }
-
-    pub fn set_right_drawer_open(&mut self, open: bool) {
-        self.corner = if open {
-            CornerCover::Drawer
-        } else {
-            CornerCover::Clear
-        };
-    }
-
-    /// Hover tips for controls sitting under an open right drawer are suppressed so they
-    /// never fight Review's Next/Apply/Resolve row or its key hint.
-    fn hover_tip_suppressed(&self, control: ChromeControl) -> bool {
-        self.corner == CornerCover::Drawer
-            && matches!(control, ChromeControl::Review | ChromeControl::Overflow)
     }
 
     pub fn hovered(&self) -> Option<ChromeControl> {
         self.hovered
     }
 
-    fn prune_expired(&mut self, now: Instant) {
+    fn prune_expired(&mut self, now: Instant) -> bool {
         if let Some(note) = &self.note
             && now >= note.expires_at
         {
             self.note = None;
-            if self.hovered.is_none() {
+            if self.hovered.is_none() || self.hovered == Some(ChromeControl::WordCount) {
                 self.phase = TooltipPhase::Hidden {
                     last_hidden_at: None,
                 };
-            } else if matches!(self.phase, TooltipPhase::Showing { .. }) {
+            } else {
                 self.phase = TooltipPhase::Pending {
-                    show_at: now + TOOLTIP_DELAY,
+                    show_at: now + CHROME_TOOLTIP_DELAY,
                 };
             }
+            return true;
         }
+        false
     }
 
     fn show_note_phase(&mut self, now: Instant) {
@@ -205,7 +183,7 @@ impl TooltipState {
                 instant: true,
                 fade: Tween::settled_at(1.0, now),
             };
-        } else if TOOLTIP_DELAY.is_zero() {
+        } else if CHROME_TOOLTIP_DELAY.is_zero() {
             let mut fade = Tween::settled_at(0.0, now);
             fade.animate_to_at(1.0, TOOLTIP_FADE, Easing::EaseOut, now);
             self.phase = TooltipPhase::Showing {
@@ -214,7 +192,7 @@ impl TooltipState {
             };
         } else {
             self.phase = TooltipPhase::Pending {
-                show_at: now + TOOLTIP_DELAY,
+                show_at: now + CHROME_TOOLTIP_DELAY,
             };
         }
     }
@@ -234,14 +212,20 @@ impl TooltipState {
         }
     }
 
-    pub fn attend_enter(&mut self, control: ChromeControl, bindings: &Keybindings, now: Instant) {
-        self.prune_expired(now);
+    /// Handles pointer enter on `control`. Returns `true` if hover or tooltip state changed.
+    pub fn attend_enter(
+        &mut self,
+        control: ChromeControl,
+        bindings: &Keybindings,
+        now: Instant,
+    ) -> bool {
+        let pruned = self.prune_expired(now);
         if self.hovered == Some(control) {
-            return;
+            return pruned;
         }
         self.hovered = Some(control);
         if self.note.is_some() {
-            return;
+            return true;
         }
         if control.tip_label(bindings).is_some() {
             self.begin_hover_phase(now);
@@ -251,23 +235,36 @@ impl TooltipState {
                 TooltipPhase::Pending { show_at } => now >= show_at,
                 TooltipPhase::Hidden { .. } => false,
             };
-            // Hovering a control with no `data-tip` (e.g. WordCount or Shortcuts) hides `#tooltip` (`tooltips.ts:29`).
+            // Hovering a control with no `data-tip` (e.g. WordCount) hides `#tooltip` (`tooltips.ts:29`).
             self.phase = TooltipPhase::Hidden {
                 last_hidden_at: was_visible.then_some(now),
             };
         }
+        true
     }
 
-    pub fn attend_leave(&mut self, control: ChromeControl, now: Instant) {
-        self.prune_expired(now);
+    /// Handles pointer leave from `control`. Returns `true` if hover or tooltip state changed.
+    pub fn attend_leave(&mut self, control: ChromeControl, now: Instant) -> bool {
+        let pruned = self.prune_expired(now);
         if self.hovered != Some(control) {
-            return;
+            return pruned;
         }
         self.hovered = None;
         self.hide_if_idle(now);
+        true
     }
 
-    /// Clears any active hover state (e.g. when Read Mode unmounts chrome controls or on click).
+    /// Dismisses any visible/pending tooltip or status note on click while keeping `hovered`
+    /// synchronized with GPUI's `on_hover` element state so leaving and re-entering stays clean.
+    pub fn dismiss_for_click(&mut self, now: Instant) {
+        self.prune_expired(now);
+        self.note = None;
+        self.phase = TooltipPhase::Hidden {
+            last_hidden_at: None,
+        };
+    }
+
+    /// Clears any active hover state (e.g. when Read Mode unmounts chrome controls).
     pub fn clear_hover(&mut self, now: Instant) {
         self.prune_expired(now);
         if self.hovered.take().is_some() && self.note.is_none() {
@@ -275,6 +272,16 @@ impl TooltipState {
                 last_hidden_at: None,
             };
         }
+    }
+
+    /// Clears hover state only when `control` is the active hover target (e.g. when a right
+    /// drawer slides over the top-right Shortcuts icon).
+    pub fn clear_hover_control(&mut self, control: ChromeControl, now: Instant) -> bool {
+        if self.hovered != Some(control) {
+            return false;
+        }
+        self.clear_hover(now);
+        true
     }
 
     pub fn say(
@@ -293,16 +300,21 @@ impl TooltipState {
         self.show_note_phase(now);
     }
 
-    pub fn clear_note(&mut self, now: Instant) {
-        self.prune_expired(now);
-        if self.note.take().is_some() && self.hovered.is_none() {
-            self.phase = TooltipPhase::Hidden {
-                last_hidden_at: None,
-            };
+    /// Next deadline at which the window must wake to either expire an active status note
+    /// or promote a pending hover tooltip to `Showing`.
+    pub fn next_wake_at(&self, now: Instant) -> Option<Instant> {
+        if let Some(note) = &self.note {
+            return (note.expires_at > now).then_some(note.expires_at);
+        }
+        self.hovered?;
+        match self.phase {
+            TooltipPhase::Pending { show_at } if show_at > now => Some(show_at),
+            _ => None,
         }
     }
 
     /// Remaining hover delay before a pending chrome tooltip should appear, or `None` when idle.
+    #[cfg(test)]
     pub fn pending_delay(&self, now: Instant) -> Option<Duration> {
         if self.note.is_some() || self.hovered.is_none() {
             return None;
@@ -313,11 +325,11 @@ impl TooltipState {
         }
     }
 
-    /// Promotes a pending hover tooltip to `Showing` once `TOOLTIP_DELAY` has elapsed.
+    /// Prunes expired status notes and promotes a due pending hover tooltip to `Showing`.
     pub fn tick(&mut self, now: Instant) -> bool {
-        self.prune_expired(now);
+        let mut changed = self.prune_expired(now);
         if self.note.is_some() || self.hovered.is_none() {
-            return false;
+            return changed;
         }
         if let TooltipPhase::Pending { show_at } = self.phase
             && now >= show_at
@@ -328,9 +340,9 @@ impl TooltipState {
                 instant: false,
                 fade,
             };
-            return true;
+            changed = true;
         }
-        false
+        changed
     }
 
     pub fn is_animating(&self, now: Instant) -> bool {
@@ -387,9 +399,6 @@ impl TooltipState {
             TooltipPhase::Hidden { .. } => return None,
         };
         let control = self.hovered?;
-        if self.hover_tip_suppressed(control) {
-            return None;
-        }
         let text = control.tip_label(bindings)?;
         Some(VisibleTooltip {
             control,
@@ -712,7 +721,8 @@ pub fn tooltip_view(
     let est_width = (display_len as f32 * font_size * 0.72).max(24.0);
     let (cx, cy) = tip.control.anchor_center(viewport);
     let vw = f32::from(viewport.width);
-    let above = cy - TOOLTIP_ABOVE_OFFSET - line_height * 0.5 >= 0.0;
+    // Keep tooltips clear of the macOS titlebar: bottom icons place above, top-right Shortcuts below.
+    let above = cy - TOOLTIP_ABOVE_OFFSET - line_height * 0.5 >= TITLEBAR_HEIGHT + 4.0;
     let top_center = if above {
         cy - TOOLTIP_ABOVE_OFFSET
     } else {
@@ -734,6 +744,7 @@ pub fn tooltip_view(
         hsla_hex(palette.tip)
     };
     let base = div()
+        .debug_selector(|| "chrome-hover-tooltip".into())
         .absolute()
         .left(px(left))
         .top(px(top_center - line_height * 0.5 + slide_dy))
@@ -874,305 +885,5 @@ pub fn format_vim_badge(mode: crate::chrome::VimModeLabel, pending: &str) -> Str
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{point, px, size};
-
-    #[test]
-    fn tip_label_matches_shortcuts_ts_rules() {
-        let bindings = Keybindings::default();
-        // WordCount and Shortcuts never show `#tooltip`.
-        assert_eq!(ChromeControl::WordCount.tip_label(&bindings), None);
-        assert_eq!(ChromeControl::Shortcuts.tip_label(&bindings), None);
-        // Bound chrome buttons use keysFor[0] (first binding, e.g. Cmd+K / Ctrl+Shift+M).
-        assert_eq!(
-            ChromeControl::Lab.tip_label(&bindings),
-            bindings.keys_for("lab").into_iter().next()
-        );
-        assert_eq!(
-            ChromeControl::Alternates.tip_label(&bindings),
-            bindings.keys_for("alternates").into_iter().next()
-        );
-        // Only Share has a fallback ("Share") when unbound.
-        assert_eq!(
-            ChromeControl::Share.tip_label(&bindings).as_deref(),
-            Some("Share")
-        );
-        // Unbinding a non-Share control yields None (no invented fallback).
-        let mut custom = Keybindings::default();
-        custom.set("lab", &[]).expect("unbind lab");
-        assert_eq!(ChromeControl::Lab.tip_label(&custom), None);
-    }
-
-    #[test]
-    fn right_drawer_hides_corner_tips_that_collide_with_review_controls() {
-        let bindings = Keybindings::default();
-        let t0 = Instant::now();
-        let t_shown = t0 + TOOLTIP_DELAY;
-        let mut tip = TooltipState::new(t0);
-        tip.attend_enter(ChromeControl::Review, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t_shown)
-                .is_some()
-        );
-        tip.set_right_drawer_open(true);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t_shown)
-                .is_none()
-        );
-        tip.attend_leave(ChromeControl::Review, t_shown);
-        tip.attend_enter(ChromeControl::Overflow, &bindings, t_shown);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t_shown)
-                .is_none()
-        );
-        // Controls outside the drawer keep their tips.
-        tip.attend_leave(ChromeControl::Overflow, t_shown);
-        tip.attend_enter(ChromeControl::Share, &bindings, t_shown);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t_shown)
-                .is_some()
-        );
-        tip.set_right_drawer_open(false);
-        tip.attend_leave(ChromeControl::Share, t_shown);
-        tip.attend_enter(ChromeControl::Review, &bindings, t_shown);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t_shown)
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn tooltip_state_waits_three_seconds_resets_on_target_change_and_cancels_on_leave() {
-        let bindings = Keybindings::default();
-        let t0 = Instant::now();
-        let mut tip = TooltipState::new(t0);
-
-        tip.attend_enter(ChromeControl::Share, &bindings, t0);
-        assert_eq!(tip.pending_delay(t0), Some(Duration::from_secs(3)));
-        assert!(!tip.is_animating(t0));
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t0 + Duration::from_millis(2999))
-                .is_none(),
-            "hover tooltip must stay hidden before 3 seconds"
-        );
-
-        // Moving to another control before 3s resets the 3s timer cleanly.
-        let t1 = t0 + Duration::from_secs(2);
-        tip.attend_leave(ChromeControl::Share, t1);
-        assert_eq!(tip.pending_delay(t1), None);
-        tip.attend_enter(
-            ChromeControl::Lab,
-            &bindings,
-            t1 + Duration::from_millis(50),
-        );
-        assert_eq!(
-            tip.pending_delay(t1 + Duration::from_millis(50)),
-            Some(Duration::from_secs(3))
-        );
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t1 + Duration::from_millis(2999),)
-                .is_none(),
-            "switching controls before 3s must reset the delay and never instant-sweep"
-        );
-
-        // Leaving before 3s cancels cleanly so it never appears even after 3s elapses.
-        let t2 = t1 + Duration::from_secs(1);
-        tip.attend_leave(ChromeControl::Lab, t2);
-        assert_eq!(tip.pending_delay(t2), None);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, t2 + Duration::from_secs(5))
-                .is_none(),
-            "cancelled hover must stay hidden"
-        );
-
-        // Fresh hover shows after 3 seconds via tick().
-        let t3 = t2 + Duration::from_secs(1);
-        tip.attend_enter(ChromeControl::Share, &bindings, t3);
-        assert!(!tip.tick(t3 + Duration::from_millis(2999)));
-        assert!(tip.tick(t3 + TOOLTIP_DELAY));
-        let shown = tip
-            .visible_tooltip(false, false, &bindings, t3 + TOOLTIP_DELAY)
-            .expect("tooltip shows after 3s");
-        assert_eq!(shown.text, "Share");
-        assert!(!shown.instant);
-    }
-
-    #[test]
-    fn tooltip_state_instant_sweep_expiry_and_suppression() {
-        let bindings = Keybindings::default();
-        let t0 = Instant::now();
-        let mut tip = TooltipState::new(t0);
-
-        tip.attend_enter(ChromeControl::Share, &bindings, t0);
-        assert!(tip.visible_tooltip(false, false, &bindings, t0).is_none());
-        let t_shown = t0 + TOOLTIP_DELAY;
-        assert!(tip.tick(t_shown));
-        let v1 = tip
-            .visible_tooltip(false, false, &bindings, t_shown)
-            .expect("hover tooltip");
-        assert!(!v1.instant);
-
-        // Leave a visible tooltip and re-enter another control within 200 ms -> instant sweep.
-        tip.attend_leave(ChromeControl::Share, t_shown + Duration::from_millis(20));
-        tip.attend_enter(
-            ChromeControl::Lab,
-            &bindings,
-            t_shown + Duration::from_millis(100),
-        );
-        let v2 = tip
-            .visible_tooltip(
-                false,
-                false,
-                &bindings,
-                t_shown + Duration::from_millis(100),
-            )
-            .expect("sweep tooltip");
-        assert!(v2.instant);
-
-        // Suppressed in Read Mode & Share menu, while status notes show immediately and survive both.
-        assert!(
-            tip.visible_tooltip(true, false, &bindings, t_shown + Duration::from_millis(110))
-                .is_none()
-        );
-        assert!(
-            tip.visible_tooltip(false, true, &bindings, t_shown + Duration::from_millis(110))
-                .is_none()
-        );
-        tip.say(
-            ChromeControl::Share,
-            "Too long",
-            Duration::from_secs(4),
-            t_shown + Duration::from_millis(120),
-        );
-        let note = tip
-            .visible_tooltip(true, true, &bindings, t_shown + Duration::from_millis(130))
-            .expect("status note shows immediately and survives read mode and share menu");
-        assert!(note.is_note);
-        assert_eq!(note.text, "Too long");
-
-        // After note expires, a new hover must wait the full 3s and NOT be forced instant.
-        tip.clear_hover(t_shown + Duration::from_millis(140));
-        let after_expiry = t_shown + Duration::from_secs(5);
-        tip.attend_enter(ChromeControl::Lab, &bindings, after_expiry);
-        assert!(
-            tip.visible_tooltip(false, false, &bindings, after_expiry)
-                .is_none()
-        );
-        let v3 = tip
-            .visible_tooltip(false, false, &bindings, after_expiry + TOOLTIP_DELAY)
-            .expect("fresh hover after note expiry");
-        assert!(!v3.instant);
-    }
-
-    #[test]
-    fn linkedin_gag_flees_six_times_then_blows_up_and_respects_reduced_motion() {
-        let t0 = Instant::now();
-        let vp = size(px(1280.0), px(807.0));
-        let mut li = LinkedInGag::new(true, t0);
-        assert!(li.is_visible(false));
-        assert!(!li.is_visible(true));
-        // Home slot sits right next to Share (21..41) at left=56, bottom=22.
-        assert_eq!(
-            li.position(vp, t0),
-            Some((LINKEDIN_DEFAULT_CENTER_X - 10.0, LINKEDIN_DEFAULT_UP - 10.0))
-        );
-
-        let mut now = t0;
-        for step in 0..LINKEDIN_ESCAPES {
-            let (left, bottom) = li.position(vp, now).expect("visible before blowup");
-            let pt = point(px(left + 10.0), px(807.0 - bottom - 10.0));
-            let ev = li.on_mouse_move(pt, vp, false, false, now);
-            assert_eq!(ev, LinkedInEvent::Fled, "escape #{step}");
-            assert!(li.is_animating(now));
-            now += Duration::from_millis(320);
-        }
-        let (left, bottom) = li.position(vp, now).expect("visible on final approach");
-        let pt = point(px(left + 10.0), px(807.0 - bottom - 10.0));
-        assert_eq!(
-            li.on_mouse_move(pt, vp, false, false, now),
-            LinkedInEvent::BlownUp
-        );
-        assert!(!li.is_visible(false));
-
-        // Reduced motion snaps position without starting a hop tween.
-        let mut li_rm = LinkedInGag::new(true, t0);
-        let (left, bottom) = li_rm.position(vp, t0).expect("visible");
-        let pt = point(px(left + 10.0), px(807.0 - bottom - 10.0));
-        assert_eq!(
-            li_rm.on_mouse_move(pt, vp, false, true, t0),
-            LinkedInEvent::Fled
-        );
-        assert!(!li_rm.is_animating(t0));
-    }
-
-    fn reference_count(doc: &editor::Editor) -> (usize, usize, bool) {
-        let sel = doc.selection();
-        if !sel.is_empty() {
-            let slice = &doc.text()[sel];
-            let words = slice.split_whitespace().count();
-            let chars = slice.chars().filter(|&c| c != '\n').count();
-            (words, chars, true)
-        } else {
-            let words: usize = doc
-                .blocks()
-                .iter()
-                .map(|b| b.text().split_whitespace().count())
-                .sum();
-            let chars: usize = doc
-                .blocks()
-                .iter()
-                .map(|b| b.text().chars().filter(|&c| c != '\n').count())
-                .sum();
-            (words, chars, false)
-        }
-    }
-
-    #[test]
-    fn word_count_cache_matches_reference_across_split_runs_edits_and_selections() {
-        let mut cache = WordCountCache::default();
-        let mut doc = editor::Editor::new(String::new());
-        assert_eq!(cache.count(&doc), (0, 0, false));
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        assert_eq!(cache.count(&doc), count_document_and_selection(&doc));
-
-        // Multi-paragraph text with a word split mid-word across styled runs ("hel" + bold "lo").
-        doc = editor::Editor::new("hello world\nsecond   line — café\n\nlast".into());
-        doc.select(3..5);
-        assert!(doc.toggle_bold());
-        doc.select(0..0);
-        let expected = reference_count(&doc);
-        assert_eq!(expected, (7, 35, false));
-        assert_eq!(cache.count(&doc), expected);
-        assert_eq!(count_document_and_selection(&doc), expected);
-
-        // Moving caret without editing hits cache and still matches.
-        doc.select(5..5);
-        assert_eq!(cache.count(&doc), expected);
-
-        // Multi-line selection excludes '\n' from char count and does not corrupt doc cache.
-        doc.select(6..18);
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        assert_eq!(cache.count(&doc), count_document_and_selection(&doc));
-
-        // Collapsing selection returns exact whole-document count.
-        doc.select(0..0);
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-
-        // Edits, enter, backspace, undo, and redo all invalidate cache via text_rev.
-        doc.set_time_ms(1_000);
-        doc.insert("prefix ");
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        doc.set_time_ms(2_000);
-        doc.enter();
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        doc.set_time_ms(3_000);
-        doc.backspace();
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        doc.undo();
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-        doc.redo();
-        assert_eq!(cache.count(&doc), reference_count(&doc));
-    }
-}
+#[path = "chrome_fx_tests.rs"]
+mod chrome_fx_tests;

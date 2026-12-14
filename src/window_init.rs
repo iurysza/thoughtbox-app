@@ -957,6 +957,7 @@ pub(crate) fn build_app_window(
             overlay_motion: Motion::Hidden,
             tooltip: chrome::TooltipState::new(init_now),
             _tooltip_timer: None,
+            tooltip_wake_at: None,
             linkedin: chrome::LinkedInGag::new(loaded_prefs.linkedin_joke, init_now),
             explosions: crate::fx_explosion::ExplosionFx::new(),
             theme_transition: crate::theme_transition::ThemeTransitionState::new(&loaded_prefs),

@@ -369,28 +369,28 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     move_mouse(&mut vcx, former_share_slot_center());
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
-    // First hover on Lab -> stays hidden before 3 seconds, then shows keysFor[0] ("Cmd+K") with normal entrance.
+    // First hover on Lab -> stays hidden before 600 ms, then shows keysFor[0] ("Cmd+K") with normal entrance.
     move_mouse(&mut vcx, lab_center());
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text,
         None,
         "hover tooltip must not appear immediately"
     );
-    advance_ms(&mut vcx, 2900);
+    advance_ms(&mut vcx, 550);
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text,
         None,
-        "hover tooltip must stay hidden before 3 seconds"
+        "hover tooltip must stay hidden before 600 ms"
     );
-    // Moving off before 3s cancels the pending hover cleanly.
+    // Moving off before 600 ms cancels the pending hover cleanly.
     move_mouse(&mut vcx, neutral_center());
-    advance_ms(&mut vcx, 500);
+    advance_ms(&mut vcx, 300);
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
-    // Steady 3s hover on Lab -> shows "Cmd+K" with normal entrance (not instant).
+    // Steady 600 ms hover on Lab -> shows "Cmd+K" with normal entrance (not instant).
     move_mouse(&mut vcx, lab_center());
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
-    advance_ms(&mut vcx, 3000);
+    advance_ms(&mut vcx, 600);
     let s1 = snap(&mut vcx, handle);
     assert_eq!(s1.chrome.tooltip_text.as_deref(), Some("Cmd+K"));
     assert!(!s1.chrome.tooltip_instant);
@@ -403,12 +403,12 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Cmd+Shift+M"));
     assert!(s2.chrome.tooltip_instant);
 
-    // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> waits 3s, then fresh non-instant entrance ("Share").
+    // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> waits 600 ms, then fresh non-instant entrance ("Share").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 250);
     move_mouse(&mut vcx, share_center());
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
-    advance_ms(&mut vcx, 3000);
+    advance_ms(&mut vcx, 600);
     let s3 = snap(&mut vcx, handle);
     assert_eq!(s3.chrome.tooltip_text.as_deref(), Some("Share"));
     assert!(!s3.chrome.tooltip_instant);
@@ -420,7 +420,7 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     // Entering Read Mode clears stale hover and suppresses hover tooltips.
     advance_ms(&mut vcx, 250);
     move_mouse(&mut vcx, share_center());
-    advance_ms(&mut vcx, 3000);
+    advance_ms(&mut vcx, 600);
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
         Some("Share")
@@ -624,4 +624,213 @@ fn slice5_shortcuts_behind_right_drawers_and_editor_stays_stationary(cx: &mut Te
         ActiveOverlay::Shortcuts,
         "Shortcuts icon must be clickable again once right drawers close"
     );
+}
+
+// ============================================================================
+// #21: All 6 chrome icons show live keybinding tooltips reliably across caret
+// blinks, direct A->B hops, badge hover, right drawers, clicks, and rebinds.
+// ============================================================================
+
+#[gpui::test]
+fn slice5_all_chrome_icons_show_live_tooltips_across_blinks_drawers_clicks_and_rebinds(
+    cx: &mut TestAppContext,
+) {
+    let prefs = Prefs {
+        blink_caret: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_workspace(cx, "Steady chrome tooltip verification.", prefs);
+
+    // 1. Hover every one of the 6 chrome icons with caret blinking active; verify
+    //    each tooltip appears reliably and paints within safe viewport bounds.
+    let icons = [
+        ("Share", share_center(), "Share", false),
+        ("Lens", lab_center(), "Cmd+K", false),
+        ("Alternates", alternates_center(), "Cmd+Shift+M", false),
+        ("Review", review_center(), "Cmd+Shift+C", false),
+        ("Overflow", overflow_center(), "Cmd+Shift+D", false),
+        ("Shortcuts", shortcuts_center(), "Shortcuts", true),
+    ];
+    for (name, pos, expected, below_titlebar) in icons {
+        move_mouse(&mut vcx, neutral_center());
+        advance_ms(&mut vcx, 250);
+        move_mouse(&mut vcx, pos);
+        // Step through several caret-blink redraw ticks before the 600 ms dwell completes.
+        for _ in 0..5 {
+            advance_ms(&mut vcx, 100);
+        }
+        assert_eq!(
+            snap(&mut vcx, handle).chrome.tooltip_text,
+            None,
+            "{name} tooltip must stay hidden before 600 ms"
+        );
+        advance_ms(&mut vcx, 120);
+        vcx.refresh().expect("refresh painted tooltip");
+        assert_eq!(
+            snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+            Some(expected),
+            "{name} tooltip must show reliably even across caret blink redraws"
+        );
+        let tip_bounds = vcx
+            .debug_bounds("chrome-hover-tooltip")
+            .expect("chrome-hover-tooltip must paint");
+        if below_titlebar {
+            assert!(
+                f32::from(tip_bounds.origin.y) >= 69.0,
+                "Shortcuts tooltip ({tip_bounds:?}) must sit cleanly below the top-right icon & titlebar"
+            );
+        } else {
+            assert!(
+                f32::from(tip_bounds.bottom()) <= WIN_H - 36.0,
+                "{name} tooltip ({tip_bounds:?}) must sit cleanly above the bottom chrome icon"
+            );
+        }
+    }
+
+    // 2. Direct A -> B hop (Review -> Overflow and Overflow -> Review without touching neutral)
+    //    must NEVER drop icon B's tooltip due to icon A's leave event.
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 250);
+    move_mouse(&mut vcx, review_center());
+    advance_ms(&mut vcx, 200);
+    move_mouse(&mut vcx, overflow_center());
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+D"),
+        "direct Review -> Overflow hop must reliably show Overflow tooltip"
+    );
+    // Direct hop while visible switches instantly to Review.
+    move_mouse(&mut vcx, review_center());
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+C"),
+        "direct Overflow -> Review hop while visible must switch to Review tooltip"
+    );
+
+    // 3. Re-hovering the same icon multiple times works every single time.
+    for round in 0..3 {
+        move_mouse(&mut vcx, neutral_center());
+        assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
+        advance_ms(&mut vcx, 250);
+        move_mouse(&mut vcx, alternates_center());
+        advance_ms(&mut vcx, 620);
+        assert_eq!(
+            snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+            Some("Cmd+Shift+M"),
+            "re-hover round {round} on Alternates must show tooltip"
+        );
+    }
+
+    // 4. Clicking an icon dismisses its tooltip immediately, and leaving + re-entering
+    //    shows the tooltip reliably again (no GPUI hover_listener_state desync).
+    click_at(&mut vcx, alternates_center(), 1);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text,
+        None,
+        "clicking Alternates must dismiss its tooltip immediately"
+    );
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 250);
+    move_mouse(&mut vcx, alternates_center());
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+M"),
+        "re-hovering Alternates after clicking it must show tooltip again"
+    );
+
+    // 5. Seed an open Review item -> Review drawer opens automatically; verify Review & Overflow
+    //    keep their tooltips above the drawer, badge region hits Review, and Shortcuts stays occluded.
+    handle
+        .update(&mut vcx, |ws, window, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![SeedReview {
+                    quote: Some("Steady".into()),
+                    replace: None,
+                    body: "Check badge hitbox".into(),
+                    author: Some("Editor".into()),
+                }],
+                window,
+                app_cx,
+            );
+        })
+        .expect("seed review");
+    advance_ms(&mut vcx, 260);
+    vcx.refresh().expect("refresh open review drawer");
+    assert!(snap(&mut vcx, handle).chrome.review_active);
+
+    // Upper-right edge of the amber badge sits above the 18px icon at y = WIN_H - 23 - 18 - 3.
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 250);
+    let badge_top = point(px(WIN_W - 60.0 - 2.0), px(WIN_H - 23.0 - 18.0 - 3.0));
+    move_mouse(&mut vcx, badge_top);
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+C"),
+        "hovering the Review open-count badge must show the Review keybinding tooltip even with Review drawer open"
+    );
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 250);
+    move_mouse(&mut vcx, overflow_center());
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+D"),
+        "Overflow tooltip must still work while Review drawer is open"
+    );
+    move_mouse(&mut vcx, shortcuts_center());
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text,
+        None,
+        "Shortcuts tooltip must stay suppressed while occluded behind Review drawer"
+    );
+    // Close Review drawer: badge hover continues working cleanly when closed too.
+    click_at(&mut vcx, review_center(), 1);
+    advance_ms(&mut vcx, 220);
+    assert!(!snap(&mut vcx, handle).chrome.review_active);
+    move_mouse(&mut vcx, neutral_center());
+    advance_ms(&mut vcx, 250);
+    move_mouse(&mut vcx, badge_top);
+    advance_ms(&mut vcx, 620);
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
+        Some("Cmd+Shift+C"),
+        "hovering the Review badge with drawer closed must show the Review keybinding tooltip"
+    );
+
+    // 6. Live keybinding rebinds immediately update every chrome icon's tooltip.
+    let mut custom_prefs = Prefs::default();
+    custom_prefs
+        .keybindings
+        .set("shortcuts", &["Cmd+Alt+/"])
+        .unwrap();
+    custom_prefs
+        .keybindings
+        .set("share", &["Cmd+Alt+S"])
+        .unwrap();
+    custom_prefs.keybindings.set("lab", &["Cmd+Alt+L"]).unwrap();
+    let (mut vcx_rebind, handle_rebind) =
+        open_workspace(cx, "Live rebind tooltip check.", custom_prefs);
+    for (pos, expected) in [
+        (shortcuts_center(), "Cmd+Alt+/"),
+        (share_center(), "Cmd+Alt+S"),
+        (lab_center(), "Cmd+Alt+L"),
+    ] {
+        move_mouse(&mut vcx_rebind, neutral_center());
+        advance_ms(&mut vcx_rebind, 250);
+        move_mouse(&mut vcx_rebind, pos);
+        advance_ms(&mut vcx_rebind, 620);
+        assert_eq!(
+            snap(&mut vcx_rebind, handle_rebind)
+                .chrome
+                .tooltip_text
+                .as_deref(),
+            Some(expected),
+            "rebound chrome icon tooltip must reflect live prefs.keybindings"
+        );
+    }
 }

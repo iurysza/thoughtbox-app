@@ -150,6 +150,7 @@ impl AppWindow {
                                 std::time::Duration::from_secs(4),
                                 now,
                             );
+                            self.schedule_tooltip_wake(cx);
                             self.message = notice.to_string();
                         }
                         share::ShareAction::TooLong { notice } => {
@@ -160,6 +161,7 @@ impl AppWindow {
                                 std::time::Duration::from_secs(4),
                                 now,
                             );
+                            self.schedule_tooltip_wake(cx);
                             self.message = notice;
                         }
                     }
@@ -211,7 +213,7 @@ impl AppWindow {
                 if self.ui.read {
                     let now = cx.background_executor().now();
                     self.tooltip.clear_hover(now);
-                    self._tooltip_timer = None;
+                    self.schedule_tooltip_wake(cx);
                 }
                 self.apply_effects(fx, w, cx);
             }
@@ -572,8 +574,6 @@ impl AppWindow {
             "stash" => self.stash_selection(w, cx),
             "overflow" => {
                 let fx = self.ui.toggle_overflow(cur_focus);
-                self.tooltip
-                    .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);
             }
             "use" => {
@@ -582,8 +582,6 @@ impl AppWindow {
             }
             "review" => {
                 let fx = self.ui.toggle_review(cur_focus);
-                self.tooltip
-                    .set_right_drawer_open(self.ui.right_drawer != crate::state::RightDrawer::None);
                 self.apply_effects(fx, w, cx);
             }
             "review.next" | "review.previous" => {

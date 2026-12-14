@@ -21,13 +21,15 @@ fn chrome_hover_listener(
 ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     cx.listener(move |this, &hovered: &bool, _, cx| {
         let now = cx.background_executor().now();
-        if hovered {
-            this.tooltip.attend_enter(ctl, &this.prefs.keybindings, now);
+        let changed = if hovered {
+            this.tooltip.attend_enter(ctl, &this.prefs.keybindings, now)
         } else {
-            this.tooltip.attend_leave(ctl, now);
+            this.tooltip.attend_leave(ctl, now)
+        };
+        if changed {
+            this.schedule_tooltip_wake(cx);
+            cx.notify();
         }
-        this.schedule_tooltip_wake(cx);
-        cx.notify();
     })
 }
 
@@ -37,9 +39,8 @@ fn chrome_click_listener(
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this, _, w, cx| {
         let now = cx.background_executor().now();
-        this.tooltip.clear_note(now);
-        this.tooltip.clear_hover(now);
-        this._tooltip_timer = None;
+        this.tooltip.dismiss_for_click(now);
+        this.schedule_tooltip_wake(cx);
         w.prevent_default();
         cx.stop_propagation();
         this.run_command(cmd, w, cx);
@@ -50,16 +51,27 @@ fn chrome_click_listener(
 impl AppWindow {
     pub(crate) fn schedule_tooltip_wake(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let Some(delay) = self.tooltip.pending_delay(now) else {
+        self.tooltip.tick(now);
+        let Some(wake_at) = self.tooltip.next_wake_at(now) else {
             self._tooltip_timer = None;
+            self.tooltip_wake_at = None;
             return;
         };
+        if self.tooltip_wake_at == Some(wake_at) && self._tooltip_timer.is_some() {
+            return;
+        }
+        let delay = wake_at.saturating_duration_since(now);
+        self.tooltip_wake_at = Some(wake_at);
         self._tooltip_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             if let Err(err) = this.update(cx, |win, cx| {
                 let now = cx.background_executor().now();
-                win.tooltip.tick(now);
                 win._tooltip_timer = None;
+                win.tooltip_wake_at = None;
+                win.tooltip.tick(now);
+                // Re-arm immediately if the OS timer woke slightly early or if an expired
+                // status note just transitioned an active hover into `Pending`.
+                win.schedule_tooltip_wake(cx);
                 cx.notify();
             }) {
                 eprintln!("thoughtbox: tooltip wake skipped closed window: {err}");
@@ -71,6 +83,12 @@ impl AppWindow {
 impl Render for AppWindow {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
+        self.tooltip.tick(now);
+        if self.tooltip.next_wake_at(now) != self.tooltip_wake_at
+            || (self.tooltip_wake_at.is_some() && self._tooltip_timer.is_none())
+        {
+            self.schedule_tooltip_wake(cx);
+        }
         let fallback_origin = if self.ui.overlay.is_open() {
             crate::theme_transition::PALETTE_ORIGIN_UV
         } else {
@@ -512,6 +530,13 @@ impl Render for AppWindow {
             .visible_width(now)
             .max(self.review_panel.read(cx).visible_width(now));
         let shortcuts_alpha = chrome::shortcuts_visibility_alpha(right_drawer_cover);
+        if shortcuts_alpha <= 0.001
+            && self
+                .tooltip
+                .clear_hover_control(ChromeControl::Shortcuts, now)
+        {
+            self.schedule_tooltip_wake(cx);
+        }
 
         root = root
             .child(
@@ -546,10 +571,10 @@ impl Render for AppWindow {
                 div()
                     .id("chrome-shortcuts-btn")
                     .absolute()
-                    .right(px(chrome::SHORTCUTS_RIGHT))
-                    .top(px(chrome::SHORTCUTS_TOP))
-                    .w(px(chrome::ICON_WIDE_WIDTH))
-                    .h(px(chrome::ICON_WIDE_HEIGHT))
+                    .right(px(chrome::SHORTCUTS_RIGHT - 4.0))
+                    .top(px(chrome::SHORTCUTS_TOP - 4.0))
+                    .w(px(chrome::ICON_WIDE_WIDTH + 8.0))
+                    .h(px(chrome::ICON_WIDE_HEIGHT + 8.0))
                     .cursor_pointer()
                     .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
                     .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
@@ -668,10 +693,10 @@ impl Render for AppWindow {
                     div()
                         .id("chrome-share-btn")
                         .absolute()
-                        .left(px(chrome::SHARE_LEFT))
-                        .bottom(px(chrome::BOTTOM_LEFT_OFFSET))
-                        .w(px(chrome::ICON_SQUARE_SIZE))
-                        .h(px(chrome::ICON_SQUARE_SIZE))
+                        .left(px(chrome::SHARE_LEFT - 4.0))
+                        .bottom(px(chrome::BOTTOM_LEFT_OFFSET - 4.0))
+                        .w(px(chrome::ICON_SQUARE_SIZE + 8.0))
+                        .h(px(chrome::ICON_SQUARE_SIZE + 8.0))
                         .cursor_pointer()
                         .on_hover(chrome_hover_listener(ChromeControl::Share, cx))
                         .on_mouse_down(MouseButton::Left, chrome_click_listener("share", cx)),
@@ -694,10 +719,10 @@ impl Render for AppWindow {
                         .id("chrome-alternates-btn")
                         .absolute()
                         .left(relative(0.5))
-                        .ml(px(chrome::ALTERNATES_CENTER_OFFSET_X))
-                        .bottom(px(chrome::ALTERNATES_BOTTOM))
-                        .w(px(chrome::ICON_WIDE_WIDTH))
-                        .h(px(chrome::ICON_WIDE_HEIGHT))
+                        .ml(px(chrome::ALTERNATES_CENTER_OFFSET_X - 4.0))
+                        .bottom(px(chrome::ALTERNATES_BOTTOM - 4.0))
+                        .w(px(chrome::ICON_WIDE_WIDTH + 8.0))
+                        .h(px(chrome::ICON_WIDE_HEIGHT + 8.0))
                         .cursor_pointer()
                         .on_hover(chrome_hover_listener(ChromeControl::Alternates, cx))
                         .on_mouse_down(MouseButton::Left, chrome_click_listener("alternates", cx)),
@@ -706,10 +731,11 @@ impl Render for AppWindow {
                     div()
                         .id("chrome-review-btn")
                         .absolute()
-                        .right(px(chrome::REVIEW_RIGHT))
-                        .bottom(px(chrome::BOTTOM_RIGHT_OFFSET))
-                        .w(px(chrome::ICON_WIDE_WIDTH))
-                        .h(px(chrome::ICON_WIDE_HEIGHT))
+                        .right(px(chrome::REVIEW_RIGHT - 4.0))
+                        .bottom(px(chrome::BOTTOM_RIGHT_OFFSET - 4.0))
+                        .w(px(chrome::ICON_WIDE_WIDTH + 8.0))
+                        // Extra +2px top reach covers the open-count amber badge cleanly.
+                        .h(px(chrome::ICON_WIDE_HEIGHT + 10.0))
                         .cursor_pointer()
                         .on_hover(chrome_hover_listener(ChromeControl::Review, cx))
                         .on_mouse_down(MouseButton::Left, chrome_click_listener("review", cx)),
@@ -718,10 +744,10 @@ impl Render for AppWindow {
                     div()
                         .id("chrome-overflow-btn")
                         .absolute()
-                        .right(px(chrome::OVERFLOW_RIGHT))
-                        .bottom(px(chrome::BOTTOM_RIGHT_OFFSET))
-                        .w(px(chrome::ICON_WIDE_WIDTH))
-                        .h(px(chrome::ICON_WIDE_HEIGHT))
+                        .right(px(chrome::OVERFLOW_RIGHT - 4.0))
+                        .bottom(px(chrome::BOTTOM_RIGHT_OFFSET - 4.0))
+                        .w(px(chrome::ICON_WIDE_WIDTH + 8.0))
+                        .h(px(chrome::ICON_WIDE_HEIGHT + 8.0))
                         .cursor_pointer()
                         .on_hover(chrome_hover_listener(ChromeControl::Overflow, cx))
                         .on_mouse_down(MouseButton::Left, chrome_click_listener("overflow", cx)),
