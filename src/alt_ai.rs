@@ -80,13 +80,26 @@ pub fn studio_scope(scope: editor::Scope) -> Scope {
     }
 }
 
-/// Builds the scope-specific LLM prompt for `paragraph[range]` at `scope`, instructing the
-/// model to rewrite the exact marked span at the right granularity and skip `existing`.
+/// Builds the scope-specific LLM prompt for `paragraph[range]` at `scope` (cloud default),
+/// instructing the model to rewrite the exact marked span at the right granularity and skip `existing`.
+#[cfg(test)]
 pub fn build_alternatives_request(
     paragraph: &str,
     range: Range<usize>,
     scope: Scope,
     existing: &[&str],
+) -> Asked {
+    build_alternatives_request_for_route(paragraph, range, scope, existing, false)
+}
+
+/// Builds the scope-specific LLM prompt for either cloud or local endpoints.
+/// Local endpoints disable reasoning (`"none"`) and omit thinking-token inflation.
+pub fn build_alternatives_request_for_route(
+    paragraph: &str,
+    range: Range<usize>,
+    scope: Scope,
+    existing: &[&str],
+    is_local: bool,
 ) -> Asked {
     let defuse = |text: &str| text.replace("[[", "[ [").replace("]]", "] ]");
     let count = scope.count();
@@ -170,15 +183,21 @@ pub fn build_alternatives_request(
     };
     let target_len = target.encode_utf16().count() as f64;
     let needed = ((target_len / 4.0 * count as f64 * 1.4) / 10.0).ceil() as u32 * 10 + 80;
-    let thinking = 1000 + 4 * studio::count_words(paragraph) as u32;
+    let max_tokens = if is_local {
+        floor.max(needed).min(2048)
+    } else {
+        let thinking = 1000 + 4 * studio::count_words(paragraph) as u32;
+        floor.max(needed) + thinking
+    };
     Asked {
         messages: vec![
             Message::system(ALTERNATIVES_SYSTEM),
             Message::user(lines.join("\n").trim_end()),
         ],
-        max_tokens: Some(floor.max(needed) + thinking),
-        effort: Some("low".into()),
+        max_tokens: Some(max_tokens),
+        effort: Some(if is_local { "none" } else { "low" }.into()),
         schema: None,
+        temperature: None,
     }
 }
 
@@ -554,6 +573,26 @@ mod tests {
         let para_prompt = &para_req.messages[1].content;
         assert!(para_prompt.contains(&format!("[[{para}]]")));
         assert!(para_prompt.contains("Give 3 other versions of the paragraph."));
+    }
+
+    #[test]
+    fn local_alternatives_request_disables_reasoning_and_drops_thinking_inflation() {
+        let para =
+            "Most writing tools keep the last thing you typed. This one keeps the others too.";
+        for (range, scope) in [
+            (43..48, Scope::Word),
+            (24..48, Scope::Phrase),
+            (0..49, Scope::Sentence),
+            (0..para.len(), Scope::Paragraph),
+        ] {
+            let cloud =
+                build_alternatives_request_for_route(para, range.clone(), scope, &[], false);
+            let local = build_alternatives_request_for_route(para, range, scope, &[], true);
+            assert_eq!(local.effort.as_deref(), Some("none"));
+            assert_eq!(cloud.effort.as_deref(), Some("low"));
+            assert!(local.max_tokens.unwrap() < cloud.max_tokens.unwrap());
+            assert!(local.max_tokens.unwrap() <= 2048);
+        }
     }
 
     #[test]

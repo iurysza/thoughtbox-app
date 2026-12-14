@@ -154,6 +154,7 @@ impl AppWindow {
             .map(|g| (g.variants.len(), g.active));
         match group_state {
             None => {
+                self.cancel_alt_ai();
                 let fx = self.ui.close_alternatives();
                 self.apply_effects(fx, w, cx);
             }
@@ -906,7 +907,9 @@ impl AppWindow {
             return;
         };
 
-        self.alt_ai_task = None;
+        self.cancel_alt_ai();
+        let cancel = ai_client::CancelToken::new();
+        self.alt_cancel = Some(cancel.clone());
         if let Some(alt) = self.ui.active_alternatives_mut() {
             alt.set_asking_request(request_id);
             alt.focused_row = variant_count;
@@ -934,17 +937,21 @@ impl AppWindow {
         let effects = self.app.effects.clone();
         let token_bg = token.clone();
         let bg_task = cx.background_executor().spawn(async move {
+            if cancel.is_cancelled() {
+                return Err(ai_client::AiError::Cancelled);
+            }
             let client = effects.ai_client_for_runtime(&cfg);
             let existing: Vec<&str> = token_bg
                 .existing_variants
                 .iter()
                 .map(String::as_str)
                 .collect();
-            client.alternatives_for_scope(
+            client.alternatives_for_scope_with_cancel(
                 &token_bg.paragraph_text,
                 token_bg.range_in_block.clone(),
                 alt_ai::studio_scope(token_bg.scope),
                 &existing,
+                &cancel,
             )
         });
         self.alt_ai_task = Some(cx.spawn_in(w, async move |this, cx| {
@@ -953,6 +960,7 @@ impl AppWindow {
                 if !win.is_alt_token_current(&token, cx) {
                     return;
                 }
+                win.alt_cancel = None;
                 win.alt_ai_task = None;
                 let fail_asking =
                     |win: &mut Self, reason: String, w: &mut Window, cx: &mut Context<Self>| {
@@ -967,6 +975,14 @@ impl AppWindow {
                     };
                 let alts = match result {
                     Ok(res) => res.suggestions,
+                    Err(ai_client::AiError::Cancelled) => {
+                        if let Some(alt) = win.ui.active_alternatives_mut() {
+                            alt.finish_asking(None);
+                        }
+                        win.sync_sidebar_props(cx);
+                        cx.notify();
+                        return;
+                    }
                     Err(err) => {
                         fail_asking(win, err.reason(), w, cx);
                         return;
@@ -1127,27 +1143,6 @@ impl AppWindow {
             cx.notify();
         });
         self.sync_sidebar_props(cx);
-    }
-
-    /// Dismisses the left Alternatives drawer when clicking anywhere outside it.
-    /// When `focus_editor` is true and no modal overlay is open, returns focus to the main editor.
-    pub(crate) fn dismiss_alternatives_on_outside_click(
-        &mut self,
-        focus_editor: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.ui.left_drawer.is_none() {
-            return;
-        }
-        self.alt_ai_task = None;
-        let fx = if focus_editor && !self.ui.overlay.is_open() {
-            self.ui.close_alternatives()
-        } else {
-            self.ui.close_alternatives_keeping_focus()
-        };
-        self.apply_effects(fx, w, cx);
-        cx.notify();
     }
 
     pub(crate) fn stash_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {

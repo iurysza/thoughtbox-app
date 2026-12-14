@@ -157,7 +157,7 @@ impl AppWindow {
         match decision {
             InputDecision::Consume => {}
             InputDecision::CloseAlternatives => {
-                self.alt_ai_task = None;
+                self.cancel_alt_ai();
                 let effects = self.ui.close_alternatives();
                 self.apply_effects(effects, w, cx);
                 self.sync_workspace(cx);

@@ -226,7 +226,7 @@ impl AppWindow {
             }
             "alternatives" => {
                 if self.ui.left_drawer.is_some() {
-                    self.alt_ai_task = None;
+                    self.cancel_alt_ai();
                     let fx = self.ui.close_alternatives();
                     self.apply_effects(fx, w, cx);
                 } else {
@@ -248,7 +248,7 @@ impl AppWindow {
                         Some((id, scope, single, active, spot, phrase_span))
                     });
                     if let Some((vid, scope, single, active, spot, phrase_span)) = created {
-                        self.alt_ai_task = None;
+                        self.cancel_alt_ai();
                         let fx = self
                             .ui
                             .open_alternatives_at(vid.clone(), single, active, spot);
@@ -310,7 +310,7 @@ impl AppWindow {
                 });
                 // Cancel any in-flight AI generation for the previous scope before switching tabs
                 // so a Word response can never land inside Sentence or vice versa.
-                self.alt_ai_task = None;
+                self.cancel_alt_ai();
                 // Resolve/create the target scope BEFORE releasing any previous singleton so
                 // inner multi-variant groups remain intact and a failed lookup never leaves a
                 // dangling panel vid. `rescope_alternatives_at` releases `old_vid` if singleton.

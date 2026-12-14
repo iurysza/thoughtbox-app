@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use super::ai_providers::{CloudPreset, pick_best_model, strip_models_prefix};
 use super::{
-    AiClient, AiError, Asked, Message, OfflineReason, Refusal, exchange, io_error, usable_models,
-    words_in,
+    AiClient, AiError, Asked, CancelToken, Message, OfflineReason, Refusal, RequestWatch, exchange,
+    io_error, usable_models, words_in,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +100,10 @@ pub(super) fn fetch_models(client: &AiClient) -> Result<Vec<String>, AiError> {
         &url,
         &headers,
         None,
-        client.idle.min(Duration::from_secs(15)),
+        RequestWatch::for_metadata(
+            client.timeouts.idle.min(Duration::from_secs(15)),
+            CancelToken::new(),
+        ),
     )?;
     let mut data = Vec::new();
     if !(200..300).contains(&response.status) {
@@ -169,9 +172,10 @@ pub fn diagnose_connection(
     let began = Instant::now();
     let asked = Asked {
         messages: vec![Message::user("Reply with the single word: ok")],
-        max_tokens: Some(1024),
-        effort: Some("low".into()),
+        max_tokens: Some(if live.is_local { 64 } else { 1024 }),
+        effort: Some(if live.is_local { "none" } else { "low" }.into()),
         schema: None,
+        temperature: live.is_local.then_some(0.2),
     };
     let mut said = String::new();
     match client.ask(&asked, &mut |t| said.push_str(t)) {
@@ -288,11 +292,13 @@ fn diagnose_model_not_found(
 #[cfg(test)]
 pub(super) fn test_connection_summary(client: &AiClient) -> String {
     let began = Instant::now();
+    let is_local = client.is_local();
     let asked = Asked {
         messages: vec![Message::user("Reply with the single word: ok")],
-        max_tokens: Some(1024),
-        effort: Some("low".into()),
+        max_tokens: Some(if is_local { 64 } else { 1024 }),
+        effort: Some(if is_local { "none" } else { "low" }.into()),
         schema: None,
+        temperature: is_local.then_some(0.2),
     };
     let mut said = String::new();
     match client.ask(&asked, &mut |t| said.push_str(t)) {
@@ -506,5 +512,61 @@ mod tests {
             diag_single.headline,
             "Connected · qwen3.5:27b (1 model available)"
         );
+    }
+
+    #[test]
+    fn diagnose_connection_local_disables_reasoning_with_compact_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            let responses = [
+                json_http(
+                    "200 OK",
+                    &json!({"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}),
+                ),
+                json_http("200 OK", &json!({"data":[{"id":"qwen3.5:27b"}]})),
+            ];
+            for answer in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                let content_len = head
+                    .lines()
+                    .find_map(|l| {
+                        let (n, v) = l.split_once(':')?;
+                        n.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0u8; content_len];
+                if content_len > 0 {
+                    let _ = reader.read_exact(&mut body);
+                }
+                let _ = tx.send(serde_json::from_slice::<serde_json::Value>(&body).ok());
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+
+        let mut cfg = AiConfig::for_provider(Provider::Local);
+        cfg.endpoint = Some(base);
+        cfg.model = Some("qwen3.5:27b".into());
+        let client = AiClient::new(&cfg, &HashMap::new(), &NoKeychain);
+        let diag = client.diagnose_connection("Ollama", None, &[]);
+        assert_eq!(diag.tone, DiagnosticTone::Ok);
+        let first_req = rx.recv().unwrap().expect("chat completion payload");
+        assert_eq!(first_req["reasoning_effort"], "none");
+        assert_eq!(first_req["max_tokens"], 64);
+        assert_eq!(first_req["temperature"], 0.2);
+        server.join().unwrap();
     }
 }

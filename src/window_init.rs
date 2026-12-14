@@ -566,7 +566,7 @@ pub(crate) fn build_app_window(
                         }
                     }
                     AlternativesEvent::Close => {
-                        win.alt_ai_task = None;
+                        win.cancel_alt_ai();
                         let fx = win.ui.close_alternatives();
                         win.apply_effects(fx, w, cx);
                     }
@@ -926,7 +926,9 @@ pub(crate) fn build_app_window(
             lab_card_view,
             _lab_card_sub: lab_card_sub,
             lab_run: 0,
+            lab_cancel: None,
             alt_request_seq: 0,
+            alt_cancel: None,
             alt_ai_task: None,
             #[cfg(feature = "test-support")]
             last_alt_request: None,

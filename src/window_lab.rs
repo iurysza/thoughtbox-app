@@ -128,6 +128,8 @@ impl AppWindow {
             // "Original" puts an active trim away without asking the model again.
             MenuChoice::Original => {
                 if matches!(self.ui.lab.kind(), Some(LabKind::Trim(_))) {
+                    self.cancel_lab_ai();
+                    self.lab_run = self.lab_run.wrapping_add(1);
                     self.ui.lab = LabPhase::Closed;
                     self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                     self.app.effects.stop_scan_bed(&self.sound);
@@ -146,6 +148,7 @@ impl AppWindow {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_lab_ai();
         let text = self.editor.read(cx).doc().text().to_string();
         self.lab_run = self.lab_run.wrapping_add(1);
         if text.trim().is_empty() {
@@ -156,6 +159,8 @@ impl AppWindow {
             self.sync_lab_views(cx);
             return;
         }
+        let cancel = crate::ai_client::CancelToken::new();
+        self.lab_cancel = Some(cancel.clone());
         self.ui.lab = LabPhase::Reading {
             kind,
             scope: scope.clone(),
@@ -208,16 +213,20 @@ impl AppWindow {
         let ask_scope = scope.clone();
         // Live: resolve and ask the service off the UI thread; unconfigured or on error, Studio heuristics.
         let asked = bg.spawn(async move {
+            if cancel.is_cancelled() {
+                return Some(Err(crate::lab_ai::LabRunError::Cancelled));
+            }
             let client = effects.ai_client_for_runtime(&cfg);
             if !client.is_live() {
                 return None;
             }
-            Some(crate::lab_ai::run(
+            Some(crate::lab_ai::run_with_cancel(
                 &client,
                 &text,
                 kind.id(),
                 percent,
                 ask_scope,
+                &cancel,
             ))
         });
         cx.spawn_in(w, async move |this, cx| {
@@ -228,10 +237,21 @@ impl AppWindow {
                 if win.lab_run != run {
                     return;
                 }
+                win.lab_cancel = None;
                 let text = win.editor.read(cx).doc().text().to_string();
                 let found = match live_found {
                     Some(Ok(found)) => found,
-                    Some(Err(reason)) => {
+                    Some(Err(crate::lab_ai::LabRunError::Cancelled)) => {
+                        if matches!(win.ui.lab, LabPhase::Reading { .. }) {
+                            win.ui.lab = LabPhase::Closed;
+                            win.editor.update(cx, |ed, _| ed.stop_lab_scan());
+                            win.app.effects.stop_scan_bed(&win.sound);
+                            win.sync_lab_views(cx);
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    Some(Err(crate::lab_ai::LabRunError::Failed(reason))) => {
                         eprintln!("thoughtbox: live Lab pass failed, using offline: {reason}");
                         win.set_error_note(format!("Lens used the offline model. {reason}"), cx);
                         crate::lab::offline_suggestions(&text, kind, scope)
@@ -307,6 +327,7 @@ impl AppWindow {
     /// `Esc` with no overlay or menu: walking summarizes, any other pass goes away.
     pub(crate) fn lab_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let was_walking = matches!(self.ui.lab, LabPhase::Walking { .. });
+        self.cancel_lab_ai();
         self.lab_run = self.lab_run.wrapping_add(1);
         self.lab_hovered_mark = None;
         self.ui.lab.escape();
@@ -359,6 +380,7 @@ impl AppWindow {
                 fx
             }
             CardActionKind::Dismiss => {
+                self.cancel_lab_ai();
                 self.lab_run = self.lab_run.wrapping_add(1);
                 self.lab_hovered_mark = None;
                 self.ui.lab = LabPhase::Closed;
@@ -492,6 +514,7 @@ impl AppWindow {
             other => !other.still_matches(self.editor.read(cx).doc().text()),
         };
         if reset {
+            self.cancel_lab_ai();
             self.lab_run = self.lab_run.wrapping_add(1);
             self.lab_hovered_mark = None;
             self.ui.lab = LabPhase::Closed;

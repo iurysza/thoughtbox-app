@@ -168,7 +168,9 @@ pub struct AppWindow {
     pub(crate) lab_card_view: Entity<LabCardView>,
     pub(crate) _lab_card_sub: Subscription,
     pub(crate) lab_run: u64,
+    pub(crate) lab_cancel: Option<crate::ai_client::CancelToken>,
     pub(crate) alt_request_seq: u64,
+    pub(crate) alt_cancel: Option<crate::ai_client::CancelToken>,
     pub(crate) alt_ai_task: Option<Task<()>>,
     #[cfg(feature = "test-support")]
     pub(crate) last_alt_request: Option<crate::alt_ai::AltGenerationToken>,
@@ -200,6 +202,8 @@ pub type Workspace = AppWindow;
 
 impl Drop for AppWindow {
     fn drop(&mut self) {
+        self.cancel_lab_ai();
+        self.cancel_alt_ai();
         if matches!(self.ui.lab, LabPhase::Reading { .. }) {
             self.app.effects.stop_scan_bed(&self.sound);
         }
@@ -207,6 +211,41 @@ impl Drop for AppWindow {
 }
 
 impl Workspace {
+    /// Trips and clears any in-flight Lab AI request token so its socket/curl stops immediately.
+    pub(crate) fn cancel_lab_ai(&mut self) {
+        if let Some(cancel) = self.lab_cancel.take() {
+            cancel.cancel();
+        }
+    }
+
+    /// Trips and clears any in-flight Alternatives AI request token and drops its foreground task.
+    pub(crate) fn cancel_alt_ai(&mut self) {
+        if let Some(cancel) = self.alt_cancel.take() {
+            cancel.cancel();
+        }
+        self.alt_ai_task = None;
+    }
+
+    /// Dismisses the left Alternatives drawer when clicking anywhere outside it.
+    /// When `focus_editor` is true and no modal overlay is open, returns focus to the main editor.
+    pub(crate) fn dismiss_alternatives_on_outside_click(
+        &mut self,
+        focus_editor: bool,
+        w: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.ui.left_drawer.is_none() {
+            return;
+        }
+        self.cancel_alt_ai();
+        let fx = if focus_editor && !self.ui.overlay.is_open() {
+            self.ui.close_alternatives()
+        } else {
+            self.ui.close_alternatives_keeping_focus()
+        };
+        self.apply_effects(fx, w, cx);
+        cx.notify();
+    }
     pub(crate) fn set_status_note(
         &mut self,
         text: impl Into<String>,
@@ -814,5 +853,167 @@ mod tests {
             !draft_path.exists(),
             "explicit save must clear draft and not let stale debounce recreate it"
         );
+    }
+
+    #[gpui::test]
+    fn lab_cancel_token_is_tripped_by_escape_dismiss_edit_rerun_and_drop(cx: &mut TestAppContext) {
+        use crate::lab::{CardActionKind, LabKind};
+
+        cx.update(init);
+        let handle = cx
+            .update(|app| {
+                open_window(
+                    app,
+                    Launch {
+                        markdown: "I kind of think the morning run was really good.".into(),
+                        prefs: Prefs::default(),
+                        size: size(px(900.0), px(640.0)),
+                    },
+                )
+            })
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+        // 1. lab_escape trips lab_cancel and emits no error/fallback toast.
+        let tok1 = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.start_lab(LabKind::Filler, None, w, cx);
+                let tok = win.lab_cancel.clone().expect("active lab_cancel");
+                assert!(!tok.is_cancelled());
+                win.lab_escape(w, cx);
+                assert!(win.lab_cancel.is_none());
+                assert!(win.status_note.text().is_none());
+                tok
+            })
+            .unwrap();
+        assert!(tok1.is_cancelled(), "lab_escape must trip lab_cancel");
+
+        // 2. CardActionKind::Dismiss trips lab_cancel with no toast.
+        let tok2 = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.start_lab(LabKind::Weak, None, w, cx);
+                let tok = win.lab_cancel.clone().expect("active lab_cancel");
+                win.lab_card_action(CardActionKind::Dismiss, w, cx);
+                assert!(win.lab_cancel.is_none());
+                assert!(win.status_note.text().is_none());
+                tok
+            })
+            .unwrap();
+        assert!(tok2.is_cancelled(), "Dismiss must trip lab_cancel");
+
+        // 3. lab_after_edit trips lab_cancel when typing during scan.
+        let tok3 = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.start_lab(LabKind::Typos, None, w, cx);
+                let tok = win.lab_cancel.clone().expect("active lab_cancel");
+                win.editor.update(cx, |ed, _| ed.doc_mut().insert(" extra"));
+                win.lab_after_edit(cx);
+                assert!(win.lab_cancel.is_none());
+                assert!(win.status_note.text().is_none());
+                tok
+            })
+            .unwrap();
+        assert!(tok3.is_cancelled(), "lab_after_edit must trip lab_cancel");
+
+        // 4. Re-entrant start_lab trips the previous token and installs a fresh one.
+        let (tok4, tok5) = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.start_lab(LabKind::Filler, None, w, cx);
+                let prev = win.lab_cancel.clone().expect("first token");
+                win.start_lab(LabKind::Typos, None, w, cx);
+                let next = win.lab_cancel.clone().expect("replacement token");
+                assert!(
+                    prev.is_cancelled(),
+                    "re-entrant start_lab must trip prior token"
+                );
+                assert!(!next.is_cancelled());
+                (prev, next)
+            })
+            .unwrap();
+        assert!(tok4.is_cancelled());
+        assert!(!tok5.is_cancelled());
+
+        // 5. Closing the window runs AppWindow::drop and trips the active token.
+        handle
+            .update(&mut vcx, |_win, w, _cx| {
+                w.remove_window();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(tok5.is_cancelled(), "AppWindow::drop must trip lab_cancel");
+    }
+
+    #[gpui::test]
+    fn alt_cancel_token_is_tripped_by_close_scope_switch_rerun_and_drop(cx: &mut TestAppContext) {
+        cx.update(init);
+        let handle = cx
+            .update(|app| {
+                open_window(
+                    app,
+                    Launch {
+                        markdown: "Most writing tools keep the last thing you typed.".into(),
+                        prefs: Prefs::default(),
+                        size: size(px(900.0), px(640.0)),
+                    },
+                )
+            })
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+        // 1. Trigger Alternatives AI, verify token is active, then re-run cancels the first.
+        let (tok1, tok2) = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.editor.update(cx, |ed, _| ed.doc_mut().select(5..12));
+                win.add_ai_alternatives(w, cx);
+                let t1 = win.alt_cancel.clone().expect("active alt_cancel");
+                assert!(!t1.is_cancelled());
+                win.add_ai_alternatives(w, cx);
+                let t2 = win.alt_cancel.clone().expect("replacement alt_cancel");
+                assert!(
+                    t1.is_cancelled(),
+                    "re-running alternatives must cancel prior token"
+                );
+                assert!(!t2.is_cancelled());
+                (t1, t2)
+            })
+            .unwrap();
+        assert!(tok1.is_cancelled());
+
+        // 2. Switching scope tab cancels active alt_cancel.
+        handle
+            .update(&mut vcx, |win, w, cx| {
+                win.run_command("alternatives.scope.sentence", w, cx);
+                assert!(win.alt_cancel.is_none());
+            })
+            .unwrap();
+        assert!(tok2.is_cancelled(), "scope switch must trip alt_cancel");
+
+        // 3. Closing drawer via outside click cancels active alt_cancel without error toast.
+        let tok3 = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.add_ai_alternatives(w, cx);
+                let t3 = win.alt_cancel.clone().expect("active alt_cancel");
+                win.dismiss_alternatives_on_outside_click(true, w, cx);
+                assert!(win.status_note.text().is_none());
+                t3
+            })
+            .unwrap();
+        assert!(
+            tok3.is_cancelled(),
+            "outside click dismiss must trip alt_cancel"
+        );
+
+        // 4. Closing window trips active alt_cancel via AppWindow::drop.
+        let tok4 = handle
+            .update(&mut vcx, |win, w, cx| {
+                win.editor.update(cx, |ed, _| ed.doc_mut().select(5..12));
+                win.add_ai_alternatives(w, cx);
+                let t4 = win.alt_cancel.clone().expect("active alt_cancel");
+                w.remove_window();
+                t4
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(tok4.is_cancelled(), "AppWindow::drop must trip alt_cancel");
     }
 }

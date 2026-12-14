@@ -22,10 +22,9 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::Read;
 use std::ops::Range;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -40,6 +39,8 @@ mod ai_keychain;
 mod ai_local;
 #[path = "ai_providers.rs"]
 mod ai_providers;
+#[path = "ai_transport.rs"]
+mod ai_transport;
 
 pub use ai_diagnostics::{ConnectionDiagnostic, DiagnosticTone};
 #[cfg(test)]
@@ -59,6 +60,10 @@ pub use ai_providers::{
     OPENAI_ADDRESS, host_summary, is_known_default_model, model_in_list, pick_best_model,
     strip_models_prefix,
 };
+pub use ai_transport::{CancelToken, RequestTimeouts};
+use ai_transport::{RequestWatch, exchange, exchange_plain, io_error};
+#[cfg(test)]
+use ai_transport::{curl_config, exchange_curl};
 
 use crate::studio;
 
@@ -67,6 +72,10 @@ pub const IN_THE_CLEAR: &str =
     "Only an address on this Mac or its own network may be plain http. Use https.";
 /// The most room a request is ever given.
 pub const MOST_ROOM: u32 = 32_000;
+/// Cap for local Ollama / LM Studio responses so reasoning-free JSON answers stay crisp.
+pub const LOCAL_MAX_TOKENS: u32 = 4096;
+/// Low temperature for structured JSON passes on local endpoints to avoid rambling.
+pub const LOCAL_JSON_TEMPERATURE: f64 = 0.2;
 /// How long the service may stay silent before the request gives up.
 pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);
 
@@ -447,9 +456,10 @@ impl Message {
 pub struct Asked {
     pub messages: Vec<Message>,
     pub max_tokens: Option<u32>,
-    /// How hard to think: low, medium, high.
+    /// How hard to think: none, low, medium, high.
     pub effort: Option<String>,
     pub schema: Option<Value>,
+    pub temperature: Option<f64>,
 }
 
 /// Parts of a request a service may refuse as the app words them.
@@ -458,6 +468,7 @@ pub enum Part {
     /// `max_tokens`, which OpenAI's reasoning models want as `max_completion_tokens`.
     Room,
     Effort,
+    Temperature,
     /// `reasoning_effort` in a request worded Anthropic's way, as LunaRoute takes it.
     EffortForLunaRoute,
     Shape,
@@ -468,6 +479,8 @@ pub enum Part {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Heard {
     pub text: Option<String>,
+    /// True when the chunk carried reasoning/thinking tokens rather than visible content.
+    pub reasoning: bool,
     /// The answer said it is finished.
     pub finished: bool,
     /// The answer ran out of room.
@@ -600,6 +613,9 @@ impl Wire {
                 if let Some(effort) = &asked.effort {
                     body.insert("reasoning_effort".into(), json!(effort));
                 }
+                if let Some(temp) = asked.temperature {
+                    body.insert("temperature".into(), json!(temp));
+                }
                 if let Some(schema) = &asked.schema {
                     body.insert(
                         "response_format".into(),
@@ -641,6 +657,9 @@ impl Wire {
                 if !config.is_empty() {
                     body.insert("output_config".into(), Value::Object(config));
                 }
+                if let Some(temp) = asked.temperature {
+                    body.insert("temperature".into(), json!(temp));
+                }
             }
         }
         Value::Object(body)
@@ -649,10 +668,11 @@ impl Wire {
     /// Parts that may be refused, narrowest first.
     pub fn parts(self) -> &'static [Part] {
         match self {
-            Wire::OpenAi => &[Part::Room, Part::Effort],
+            Wire::OpenAi => &[Part::Room, Part::Effort, Part::Temperature],
             Wire::Anthropic => &[
                 Part::EffortForLunaRoute,
                 Part::Effort,
+                Part::Temperature,
                 Part::Shape,
                 Part::Config,
             ],
@@ -689,6 +709,7 @@ impl Wire {
             (Wire::OpenAi, Part::Effort) | (Wire::Anthropic, Part::EffortForLunaRoute) => {
                 has("reasoning_effort") && said.contains("reasoning_effort")
             }
+            (_, Part::Temperature) => has("temperature") && said.contains("temperature"),
             (Wire::Anthropic, Part::Effort) => {
                 in_config("effort")
                     && names_word(&said, "effort", |c| c.is_ascii_alphabetic() || c == '-')
@@ -725,6 +746,9 @@ impl Wire {
             }
             (Wire::OpenAi, Part::Effort) | (Wire::Anthropic, Part::EffortForLunaRoute) => {
                 body.remove("reasoning_effort");
+            }
+            (_, Part::Temperature) => {
+                body.remove("temperature");
             }
             (Wire::Anthropic, Part::Effort) => leave_out(body, "effort"),
             (Wire::Anthropic, Part::Shape) => leave_out(body, "format"),
@@ -764,6 +788,15 @@ impl Wire {
                     .filter(|t| !t.is_empty())
                 {
                     heard.text = Some(text.to_string());
+                } else if choice
+                    .and_then(|c| {
+                        c.pointer("/delta/reasoning")
+                            .or_else(|| c.pointer("/delta/reasoning_content"))
+                    })
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.is_empty())
+                {
+                    heard.reasoning = true;
                 }
                 if let Some(reason) = choice
                     .and_then(|c| c.get("finish_reason"))
@@ -786,14 +819,16 @@ impl Wire {
                 match kind {
                     Some("content_block_delta") => {
                         let delta = event.get("delta");
-                        if delta.and_then(|d| d.get("type")).and_then(Value::as_str)
-                            == Some("text_delta")
+                        let delta_type = delta.and_then(|d| d.get("type")).and_then(Value::as_str);
+                        if delta_type == Some("text_delta")
                             && let Some(text) = delta
                                 .and_then(|d| d.get("text"))
                                 .and_then(Value::as_str)
                                 .filter(|t| !t.is_empty())
                         {
                             heard.text = Some(text.to_string());
+                        } else if delta_type == Some("thinking_delta") {
+                            heard.reasoning = true;
                         }
                     }
                     Some("message_delta") => {
@@ -989,6 +1024,8 @@ pub struct Live {
     pub model: String,
     pub key: Option<Key>,
     pub luna_routes: bool,
+    /// True for local Ollama / LM Studio routes (loopback or `Provider::Local`).
+    pub is_local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1068,12 +1105,16 @@ pub(crate) fn resolve_direct(
         .clone()
         .or_else(|| config.provider.default_model().map(str::to_string))
         .unwrap_or_else(|| DEFAULT_GATEWAY_MODEL.to_string());
+    let is_local = config.provider == Provider::Local
+        || (config.provider == Provider::Custom && is_on_this_mac(&endpoint))
+        || (!luna_routes && is_on_this_mac(&endpoint) && matches!(web.port, 11434 | 1234));
     Route::Live(Live {
         wire,
         endpoint,
         model,
         key,
         luna_routes,
+        is_local,
     })
 }
 
@@ -1110,6 +1151,8 @@ pub enum AiError {
     Failed(String),
     /// The answer ran out of room.
     CutShort,
+    /// The request was cancelled by the caller.
+    Cancelled,
     Timeout,
     Unreachable,
     Lost,
@@ -1149,6 +1192,7 @@ impl AiError {
             AiError::CutShort => {
                 "The AI ran out of room before it finished its answer. Try again.".into()
             }
+            AiError::Cancelled => "The request was cancelled.".into(),
             AiError::Timeout => "The AI took too long to answer.".into(),
             AiError::Unreachable => {
                 "Could not reach the AI service. Check the network, and the address in Settings (\u{2318},)."
@@ -1168,18 +1212,6 @@ impl fmt::Display for AiError {
 }
 
 impl std::error::Error for AiError {}
-
-fn io_error(error: &io::Error) -> AiError {
-    match error.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => AiError::Timeout,
-        io::ErrorKind::ConnectionRefused
-        | io::ErrorKind::NotFound
-        | io::ErrorKind::HostUnreachable
-        | io::ErrorKind::NetworkUnreachable
-        | io::ErrorKind::AddrNotAvailable => AiError::Unreachable,
-        _ => AiError::Lost,
-    }
-}
 
 /// The first line of an error's message, the key blanked, cut at 140 characters.
 fn words_of(error: &Value, key: Option<&str>) -> Option<String> {
@@ -1230,331 +1262,6 @@ pub(crate) fn words_in(body: &[u8], key: Option<&str>) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------
-// Transport
-
-pub(super) struct Response {
-    pub(super) status: u16,
-    mime: String,
-    pub(super) body: Box<dyn BufRead>,
-    /// curl, to be waited for once the body is read.
-    child: Option<Child>,
-}
-
-impl Response {
-    /// After the body: curl's exit says why a stream stopped early.
-    pub(super) fn finish(mut self) -> Option<AiError> {
-        let mut child = self.child.take()?;
-        drop(self.body);
-        let status = child.wait().ok()?;
-        curl_error(status.code(), "")
-    }
-}
-
-pub(super) fn exchange(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<&[u8]>,
-    idle: Duration,
-) -> Result<Response, AiError> {
-    let web = Web::parse(url).ok_or(AiError::Offline(OfflineReason::NotAnAddress))?;
-    if web.https {
-        exchange_curl(method, url, headers, body, idle, false)
-    } else if host_is_nearby(&web.host) {
-        exchange_plain(method, &web, headers, body, idle)
-    } else {
-        Err(AiError::Offline(OfflineReason::InTheClear))
-    }
-}
-
-fn exchange_plain(
-    method: &str,
-    web: &Web,
-    headers: &[(String, String)],
-    body: Option<&[u8]>,
-    idle: Duration,
-) -> Result<Response, AiError> {
-    let addresses: Vec<_> = (web.host.as_str(), web.port)
-        .to_socket_addrs()
-        .map_err(|_| AiError::Unreachable)?
-        .collect();
-    let mut stream = addresses
-        .iter()
-        .find_map(|a| TcpStream::connect_timeout(a, idle.min(Duration::from_secs(15))).ok())
-        .ok_or(AiError::Unreachable)?;
-    stream
-        .set_read_timeout(Some(idle))
-        .map_err(|e| io_error(&e))?;
-    stream
-        .set_write_timeout(Some(idle))
-        .map_err(|e| io_error(&e))?;
-    let target = if web.path.is_empty() { "/" } else { &web.path };
-    let query = web.rest.split('#').next().unwrap_or("");
-    let mut head = format!(
-        "{method} {target}{query} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: Thoughtbox\r\n",
-        web.host_header()
-    );
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    if let Some(body) = body {
-        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
-    }
-    head.push_str("\r\n");
-    stream
-        .write_all(head.as_bytes())
-        .map_err(|e| io_error(&e))?;
-    if let Some(body) = body {
-        stream.write_all(body).map_err(|e| io_error(&e))?;
-    }
-    let mut reader = BufReader::new(stream);
-    let (status, fields) = read_head(&mut reader)?.ok_or(AiError::Lost)?;
-    let field = |name: &str| {
-        fields
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    };
-    let mime = mime_of(field("content-type"));
-    let body: Box<dyn BufRead> =
-        if field("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
-            Box::new(BufReader::new(Chunked {
-                inner: reader,
-                left: 0,
-                done: false,
-            }))
-        } else if let Some(length) = field("content-length").and_then(|v| v.parse::<u64>().ok()) {
-            Box::new(reader.take(length))
-        } else {
-            Box::new(reader)
-        };
-    Ok(Response {
-        status,
-        mime,
-        body,
-        child: None,
-    })
-}
-
-fn mime_of(content_type: Option<&str>) -> String {
-    content_type
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase()
-}
-
-/// A status line and header fields, skipping any 1xx answers. `None` at a clean end.
-/// A status code and header fields.
-type Head = (u16, Vec<(String, String)>);
-
-fn read_head(reader: &mut impl BufRead) -> Result<Option<Head>, AiError> {
-    loop {
-        let mut line = String::new();
-        let read = reader.read_line(&mut line).map_err(|e| io_error(&e))?;
-        if read == 0 {
-            return Ok(None);
-        }
-        let status: u16 = line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .ok_or(AiError::Lost)?;
-        let mut fields = Vec::new();
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).map_err(|e| io_error(&e))? == 0 {
-                return Err(AiError::Lost);
-            }
-            let line = line.trim_end_matches(['\r', '\n']);
-            if line.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':') {
-                fields.push((name.trim().to_string(), value.trim().to_string()));
-            }
-        }
-        if !(100..200).contains(&status) {
-            return Ok(Some((status, fields)));
-        }
-    }
-}
-
-/// Reads a chunked body as it arrives.
-struct Chunked<R> {
-    inner: R,
-    left: usize,
-    done: bool,
-}
-
-impl<R: BufRead> Read for Chunked<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.done || buf.is_empty() {
-            return Ok(0);
-        }
-        if self.left == 0 {
-            let mut line = String::new();
-            if self.inner.read_line(&mut line)? == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-            let size = line.trim().split(';').next().unwrap_or("").trim();
-            self.left = usize::from_str_radix(size, 16)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad chunk size"))?;
-            if self.left == 0 {
-                self.done = true;
-                return Ok(0);
-            }
-        }
-        let want = buf.len().min(self.left);
-        let got = self.inner.read(&mut buf[..want])?;
-        if got == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        self.left -= got;
-        if self.left == 0 {
-            let mut end = [0u8; 2];
-            self.inner.read_exact(&mut end)?;
-        }
-        Ok(got)
-    }
-}
-
-/// curl's config syntax for one quoted value.
-fn curl_quote(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// What curl reads on its standard input: the address, headers (the key among them) and
-/// the body, so none of it shows in the process list.
-fn curl_config(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<&[u8]>,
-) -> String {
-    let mut config = format!(
-        "url = {}\nrequest = {}\n",
-        curl_quote(url),
-        curl_quote(method)
-    );
-    // No `Expect: 100-continue` pause before a large body.
-    config.push_str("header = \"Expect:\"\n");
-    for (name, value) in headers {
-        config.push_str(&format!(
-            "header = {}\n",
-            curl_quote(&format!("{name}: {value}"))
-        ));
-    }
-    if let Some(body) = body {
-        config.push_str(&format!(
-            "data-binary = {}\n",
-            curl_quote(&String::from_utf8_lossy(body))
-        ));
-    }
-    config
-}
-
-fn exchange_curl(
-    method: &str,
-    url: &str,
-    headers: &[(String, String)],
-    body: Option<&[u8]>,
-    idle: Duration,
-    allow_http: bool,
-) -> Result<Response, AiError> {
-    let idle_seconds = idle.as_secs().max(1).to_string();
-    let mut child = Command::new("/usr/bin/curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--no-buffer",
-            "--dump-header",
-            "-",
-        ])
-        .args(["--proto", if allow_http { "=http,https" } else { "=https" }])
-        .args([
-            "--connect-timeout",
-            "15",
-            "--speed-limit",
-            "1",
-            "--speed-time",
-        ])
-        .arg(&idle_seconds)
-        .args(["--user-agent", "Thoughtbox", "--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| AiError::Other(e.to_string()))?;
-    let config = curl_config(method, url, headers, body);
-    {
-        let mut stdin = child.stdin.take().ok_or(AiError::Lost)?;
-        stdin
-            .write_all(config.as_bytes())
-            .map_err(|e| io_error(&e))?;
-    }
-    let mut reader = BufReader::new(child.stdout.take().ok_or(AiError::Lost)?);
-    let head = read_head(&mut reader);
-    let (status, fields) = match head {
-        Ok(Some(head)) => head,
-        other => {
-            let status = child.wait().ok().and_then(|s| s.code());
-            let mut said = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut said);
-            }
-            return Err(curl_error(status, &said).unwrap_or(match other {
-                Err(error) => error,
-                _ => AiError::Lost,
-            }));
-        }
-    };
-    let mime = mime_of(
-        fields
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.as_str()),
-    );
-    Ok(Response {
-        status,
-        mime,
-        body: Box::new(reader),
-        child: Some(child),
-    })
-}
-
-fn curl_error(code: Option<i32>, said: &str) -> Option<AiError> {
-    match code? {
-        0 => None,
-        6 | 7 => Some(AiError::Unreachable),
-        28 => Some(AiError::Timeout),
-        35 | 51 | 53 | 54 | 58 | 59 | 60 | 64 | 66 | 77 | 80 | 82 | 83 | 90 | 91 => {
-            Some(AiError::Insecure)
-        }
-        18 | 52 | 55 | 56 | 92 => Some(AiError::Lost),
-        code => Some(AiError::Other(format!(
-            "curl exited {code}: {}",
-            said.trim()
-        ))),
-    }
-}
-
-// ---------------------------------------------------------------------------------------
 // The client
 
 /// What a finished request used.
@@ -1588,7 +1295,7 @@ pub struct Alternatives {
 #[derive(Debug)]
 pub struct AiClient {
     route: Route,
-    idle: Duration,
+    timeouts: RequestTimeouts,
     /// Parts each service refuses, by `endpoint model`, for as long as the client lives.
     ways: Mutex<HashMap<String, Vec<Part>>>,
     /// Optional loopback probe used at runtime to fall back to Ollama/LM Studio if Cloud fails.
@@ -1631,7 +1338,7 @@ impl AiClient {
     pub fn with_route(route: Route) -> AiClient {
         AiClient {
             route,
-            idle: DEFAULT_IDLE,
+            timeouts: RequestTimeouts::default(),
             ways: Mutex::new(HashMap::new()),
             local_fallback_probe: None,
         }
@@ -1643,7 +1350,14 @@ impl AiClient {
 
     /// How long the service may stay silent.
     pub fn with_idle(mut self, idle: Duration) -> AiClient {
-        self.idle = idle;
+        self.timeouts.idle = idle;
+        self
+    }
+
+    /// Overrides the full timeout budget (idle, total wall-clock, first-content, reasoning).
+    #[cfg(test)]
+    pub fn with_timeouts(mut self, timeouts: RequestTimeouts) -> AiClient {
+        self.timeouts = timeouts;
         self
     }
 
@@ -1653,6 +1367,10 @@ impl AiClient {
 
     pub fn is_live(&self) -> bool {
         matches!(self.route, Route::Live(_))
+    }
+
+    pub fn is_local(&self) -> bool {
+        matches!(&self.route, Route::Live(live) if live.is_local)
     }
 
     /// The model in force, never the key.
@@ -1671,15 +1389,27 @@ impl AiClient {
     }
 
     /// Asks, handing on the answer's text as it streams in. Retries without parts the
-    /// service refuses, and with more room when a model ran out before saying a word.
+    /// service refuses, and with more room when a cloud model ran out before saying a word.
     pub fn ask(&self, asked: &Asked, on_text: &mut dyn FnMut(&str)) -> Result<Answer, AiError> {
-        ai_local::ask_with_fallback(self, asked, on_text)
+        self.ask_with_cancel(asked, &CancelToken::new(), on_text)
+    }
+
+    /// Cancelable variant of [`AiClient::ask`] that aborts the underlying socket or `curl`
+    /// child immediately when `cancel` is tripped.
+    pub fn ask_with_cancel(
+        &self,
+        asked: &Asked,
+        cancel: &CancelToken,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Answer, AiError> {
+        ai_local::ask_with_fallback(self, asked, cancel, on_text)
     }
 
     pub(super) fn ask_live(
         &self,
         live: &Live,
         asked: &Asked,
+        cancel: &CancelToken,
         on_text: &mut dyn FnMut(&str),
     ) -> (Result<Answer, AiError>, bool) {
         let wire = live.wire;
@@ -1687,9 +1417,18 @@ impl AiClient {
         let mut known = self.known(&service);
         let mut parts = known.clone();
         let mut room = 1u32;
+        let started = Instant::now();
         let worded = |parts: &[Part], room: u32| {
             let mut asked = asked.clone();
-            if let Some(most) = asked.max_tokens {
+            if live.is_local {
+                asked.effort = Some("none".into());
+                if let Some(most) = asked.max_tokens {
+                    asked.max_tokens = Some(most.min(LOCAL_MAX_TOKENS));
+                }
+                if asked.schema.is_some() && asked.temperature.is_none() {
+                    asked.temperature = Some(LOCAL_JSON_TEMPERATURE);
+                }
+            } else if let Some(most) = asked.max_tokens {
                 asked.max_tokens = Some(most.max(most.saturating_mul(room).min(MOST_ROOM)));
             }
             let mut body = wire.body(&asked, &live.model, live.luna_routes);
@@ -1701,7 +1440,11 @@ impl AiClient {
         let mut body = worded(&parts, room);
         let mut heard = false;
         loop {
-            let result = self.send(&body, live, &mut |text: &str| {
+            if cancel.is_cancelled() {
+                return (Err(AiError::Cancelled), heard);
+            }
+            let watch = RequestWatch::with_start(self.timeouts, cancel.clone(), started);
+            let result = self.send(&body, live, watch, &mut |text: &str| {
                 heard = true;
                 on_text(text);
             });
@@ -1740,6 +1483,9 @@ impl AiClient {
                     body = worded(&parts, room);
                 }
                 Err(AiError::CutShort) => {
+                    if live.is_local {
+                        return (Err(AiError::CutShort), heard);
+                    }
                     let Some(most) = asked.max_tokens else {
                         return (Err(AiError::CutShort), heard);
                     };
@@ -1756,8 +1502,17 @@ impl AiClient {
 
     /// The whole answer as one string.
     pub fn complete(&self, asked: &Asked) -> Result<String, AiError> {
+        self.complete_with_cancel(asked, &CancelToken::new())
+    }
+
+    /// Cancelable variant of [`AiClient::complete`].
+    pub fn complete_with_cancel(
+        &self,
+        asked: &Asked,
+        cancel: &CancelToken,
+    ) -> Result<String, AiError> {
         let mut text = String::new();
-        self.ask(asked, &mut |piece| text.push_str(piece))?;
+        self.ask_with_cancel(asked, cancel, &mut |piece| text.push_str(piece))?;
         Ok(text)
     }
 
@@ -1784,6 +1539,7 @@ impl AiClient {
 
     /// Alternatives for an explicit `(range, scope)` in `paragraph`, never re-guessing scope
     /// from a raw selection and always enforcing scope-specific prompts & response guards.
+    #[cfg(test)]
     pub fn alternatives_for_scope(
         &self,
         paragraph: &str,
@@ -1791,6 +1547,27 @@ impl AiClient {
         scope: studio::Scope,
         existing: &[&str],
     ) -> Result<Alternatives, AiError> {
+        self.alternatives_for_scope_with_cancel(
+            paragraph,
+            range,
+            scope,
+            existing,
+            &CancelToken::new(),
+        )
+    }
+
+    /// Cancelable variant of `alternatives_for_scope`.
+    pub fn alternatives_for_scope_with_cancel(
+        &self,
+        paragraph: &str,
+        range: Range<usize>,
+        scope: studio::Scope,
+        existing: &[&str],
+        cancel: &CancelToken,
+    ) -> Result<Alternatives, AiError> {
+        if cancel.is_cancelled() {
+            return Err(AiError::Cancelled);
+        }
         let Some(range) = target_range(paragraph, range) else {
             return Ok(Alternatives {
                 source: match &self.route {
@@ -1802,17 +1579,26 @@ impl AiClient {
                 suggestions: Vec::new(),
             });
         };
-        if let Route::Offline(reason) = &self.route {
-            return Ok(Alternatives {
-                source: Source::Offline(*reason),
-                suggestions: crate::alt_ai::offline_alternatives_for_scope(
-                    paragraph, range, scope, existing,
-                ),
-            });
-        }
-        let asked = alternatives_request(paragraph, range.clone(), scope, existing);
+        let live = match &self.route {
+            Route::Offline(reason) => {
+                return Ok(Alternatives {
+                    source: Source::Offline(*reason),
+                    suggestions: crate::alt_ai::offline_alternatives_for_scope(
+                        paragraph, range, scope, existing,
+                    ),
+                });
+            }
+            Route::Live(live) => live,
+        };
+        let asked = crate::alt_ai::build_alternatives_request_for_route(
+            paragraph,
+            range.clone(),
+            scope,
+            existing,
+            live.is_local,
+        );
         let mut answer = String::new();
-        let meta = self.ask(&asked, &mut |piece| answer.push_str(piece))?;
+        let meta = self.ask_with_cancel(&asked, cancel, &mut |piece| answer.push_str(piece))?;
         let target = &paragraph[range.clone()];
         let lines: Vec<&str> = answer.lines().collect();
         let reason = format!("AI alternative for \u{201C}{target}\u{201D}.");
@@ -1907,12 +1693,13 @@ impl AiClient {
         &self,
         body: &Value,
         live: &Live,
+        watch: RequestWatch,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<(), AiError> {
         let key = live.key.as_ref().map(|k| k.value.as_str());
         let headers = live.wire.headers(key);
         let bytes = serde_json::to_vec(body).map_err(|e| AiError::Other(e.to_string()))?;
-        let mut response = exchange("POST", &live.endpoint, &headers, Some(&bytes), self.idle)?;
+        let mut response = exchange("POST", &live.endpoint, &headers, Some(&bytes), watch)?;
         if !(200..300).contains(&response.status) {
             let mut said = Vec::new();
             let _ = (&mut response.body).take(4096).read_to_end(&mut said);
@@ -1922,16 +1709,22 @@ impl AiClient {
                 keyed: key.is_some(),
                 whole: String::from_utf8_lossy(&said).into_owned(),
             };
-            let _ = response.finish();
+            if let Some(abort @ (AiError::Cancelled | AiError::Timeout)) = response.finish() {
+                return Err(abort);
+            }
             return Err(AiError::Refused(refusal));
         }
+        let watch = response.watch().clone();
         let mut finished = false;
         let mut take = |heard: Result<Heard, Failed>| -> Result<bool, AiError> {
             let heard = heard.map_err(|Failed(error)| {
                 AiError::Failed(words_of(&error, key).unwrap_or_else(|| "it gave no reason".into()))
             })?;
             if let Some(text) = heard.text.as_deref().filter(|t| !t.is_empty()) {
+                watch.note_content();
                 on_text(text);
+            } else if heard.reasoning {
+                watch.note_reasoning();
             }
             if heard.cut_short {
                 return Err(AiError::CutShort);
@@ -1942,24 +1735,30 @@ impl AiClient {
         if response.mime == "application/json" {
             // A service that takes no notice of "stream" and answers all at once.
             let mut whole = Vec::new();
-            response
-                .body
-                .read_to_end(&mut whole)
-                .map_err(|e| io_error(&e))?;
+            if let Err(err) = response.body.read_to_end(&mut whole) {
+                let fallback = io_error(&err);
+                return Err(response.finish().unwrap_or(fallback));
+            }
             take(live.wire.whole(&whole))?;
-            let _ = response.finish();
+            if let Some(err @ (AiError::Cancelled | AiError::Timeout)) = response.finish() {
+                return Err(err);
+            }
             return Ok(());
         }
         // Lines end at a line feed and nowhere else: JSON may carry U+2028 raw.
         let mut line = Vec::new();
         loop {
+            if let Some(abort) = watch.check() {
+                drop(response);
+                return Err(abort.into_error());
+            }
             line.clear();
             let read = response.body.read_until(b'\n', &mut line);
             let read = match read {
                 Ok(read) => read,
                 Err(error) => {
-                    let error = io_error(&error);
-                    return Err(response.finish().unwrap_or(error));
+                    let fallback = io_error(&error);
+                    return Err(response.finish().unwrap_or(fallback));
                 }
             };
             if read == 0 {
@@ -1976,11 +1775,18 @@ impl AiClient {
                 Ok(text) => take(live.wire.hear(text))?,
                 Err(_) => false,
             };
+            if let Some(abort) = watch.check() {
+                drop(response);
+                return Err(abort.into_error());
+            }
             if over || !ended {
                 break;
             }
         }
         let finish = response.finish();
+        if let Some(err @ (AiError::Cancelled | AiError::Timeout)) = finish {
+            return Err(err);
+        }
         if finished {
             Ok(())
         } else {
@@ -2022,6 +1828,7 @@ fn target_range(paragraph: &str, selection: Range<usize>) -> Option<Range<usize>
 pub(crate) const ALTERNATIVES_SYSTEM: &str = "You help a writer try other ways to say something. Reply with the alternatives only: one per line, with no numbering, no bullets, no quotation marks and no commentary.";
 
 /// The request for alternatives (`alternativesRequest` in `web/src/ai/prompts.ts`).
+#[cfg(test)]
 pub fn alternatives_request(
     paragraph: &str,
     range: Range<usize>,
@@ -2034,6 +1841,7 @@ pub fn alternatives_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::path::Path;
     use std::sync::mpsc;
@@ -2160,6 +1968,7 @@ mod tests {
             max_tokens: Some(100),
             effort: Some("low".into()),
             schema: None,
+            temperature: None,
         }
     }
 
@@ -3026,7 +2835,10 @@ mod tests {
             &url,
             &headers,
             Some(body),
-            Duration::from_secs(5),
+            RequestWatch::new(
+                RequestTimeouts::simple(Duration::from_secs(5)),
+                CancelToken::new(),
+            ),
             true,
         )
         .unwrap();

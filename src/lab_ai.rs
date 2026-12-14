@@ -8,10 +8,18 @@ use std::ops::Range;
 
 use serde_json::{Map, Value, json};
 
-use crate::ai_client::{AiClient, Asked, Message};
+use crate::ai_client::{AiClient, AiError, Asked, CancelToken, LOCAL_JSON_TEMPERATURE, Message};
 use crate::studio::{self, LabFix, LabSentence, Suggestion};
 
-/// Runs a live Lab pass. `Err` carries a reason to show the writer.
+/// Outcome error for a live Lab pass, distinguishing intentional cancellation from failures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabRunError {
+    Cancelled,
+    Failed(String),
+}
+
+/// Runs a live Lab pass without cancellation (test helper).
+#[cfg(test)]
 pub fn run(
     client: &AiClient,
     text: &str,
@@ -19,13 +27,38 @@ pub fn run(
     percent: u32,
     selection: Option<Range<usize>>,
 ) -> Result<Vec<Suggestion>, String> {
-    if !client.is_live() {
-        return Err("AI is not set up.".into());
+    run_with_cancel(client, text, kind, percent, selection, &CancelToken::new()).map_err(|err| {
+        match err {
+            LabRunError::Cancelled => AiError::Cancelled.reason(),
+            LabRunError::Failed(reason) => reason,
+        }
+    })
+}
+
+/// Runs a live Lab pass with cooperative cancellation.
+pub fn run_with_cancel(
+    client: &AiClient,
+    text: &str,
+    kind: &str,
+    percent: u32,
+    selection: Option<Range<usize>>,
+    cancel: &CancelToken,
+) -> Result<Vec<Suggestion>, LabRunError> {
+    if cancel.is_cancelled() {
+        return Err(LabRunError::Cancelled);
     }
-    let asked =
-        request(text, kind, selection.clone()).ok_or_else(|| format!("Unknown pass {kind}."))?;
-    let answer = client.complete(&asked).map_err(|e| e.reason())?;
-    parse(text, kind, percent, selection, &answer)
+    if !client.is_live() {
+        return Err(LabRunError::Failed("AI is not set up.".into()));
+    }
+    let asked = request_for_route(text, kind, selection.clone(), client.is_local())
+        .ok_or_else(|| LabRunError::Failed(format!("Unknown pass {kind}.")))?;
+    let answer = client
+        .complete_with_cancel(&asked, cancel)
+        .map_err(|err| match err {
+            AiError::Cancelled => LabRunError::Cancelled,
+            other => LabRunError::Failed(other.reason()),
+        })?;
+    parse(text, kind, percent, selection, &answer).map_err(LabRunError::Failed)
 }
 
 /// Checks a model's answer to a Lab request against the text.
@@ -160,17 +193,24 @@ fn schema(list: &str, fields: &[(&str, &str)]) -> Value {
 }
 
 const MOST_TOKENS: u32 = 32_000;
+const LOCAL_MARK_CAP: u32 = 2048;
+const LOCAL_TRIM_CAP: u32 = 4096;
 
 fn room(answer: u32, thinking: u32) -> u32 {
     MOST_TOKENS.min(answer.max(600) + thinking)
 }
 
-fn ask(system: &str, user: &[String], max: u32, schema: Value) -> Asked {
+fn local_room(answer: u32, cap: u32) -> u32 {
+    answer.clamp(512, cap)
+}
+
+fn ask(system: &str, user: &[String], max: u32, schema: Value, is_local: bool) -> Asked {
     Asked {
         messages: vec![Message::system(system), Message::user(user.join("\n"))],
         max_tokens: Some(max),
-        effort: Some("low".into()),
+        effort: Some(if is_local { "none" } else { "low" }.into()),
         schema: Some(schema),
+        temperature: is_local.then_some(LOCAL_JSON_TEMPERATURE),
     }
 }
 
@@ -219,8 +259,21 @@ fn mark_spec(kind: &str) -> Option<MarkSpec> {
     })
 }
 
-/// The original's Lab request, or `None` for an unknown pass.
+/// The original's Lab request (cloud default), or `None` for an unknown pass.
+#[cfg(test)]
 pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Option<Asked> {
+    request_for_route(text, kind, selection, false)
+}
+
+/// Builds a Lab request tailored for either cloud or local endpoints.
+/// Local endpoints use `reasoning_effort = "none"`, low temperature (`0.2`), and a compact
+/// answer-only token budget without thinking-token inflation.
+pub fn request_for_route(
+    text: &str,
+    kind: &str,
+    selection: Option<Range<usize>>,
+    is_local: bool,
+) -> Option<Asked> {
     let scope = studio::lab_scope(text, selection);
     let paras = studio::offered(text, scope.as_ref());
     let words: u32 = paras
@@ -264,8 +317,16 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
                 String::new(),
                 sentences,
             ],
-            room(chars.div_ceil(3) + 12 * units.len() as u32 + 400, 2000 + 6 * words),
+            if is_local {
+                local_room(chars.div_ceil(3) + 12 * units.len() as u32 + 400, LOCAL_TRIM_CAP)
+            } else {
+                room(
+                    chars.div_ceil(3) + 12 * units.len() as u32 + 400,
+                    2000 + 6 * words,
+                )
+            },
             schema("sentences", &[("s", "integer"), ("text", "string"), ("need", "integer")]),
+            is_local,
         ));
     }
     if kind == "typos" {
@@ -281,8 +342,13 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
                 String::new(),
                 draft,
             ],
-            room(chars.div_ceil(6) + 400, 1000 + 4 * words),
+            if is_local {
+                local_room(chars.div_ceil(6) + 400, LOCAL_MARK_CAP)
+            } else {
+                room(chars.div_ceil(6) + 400, 1000 + 4 * words)
+            },
             schema("fixes", &[("n", "integer"), ("find", "string"), ("replace", "string"), ("reason", "string")]),
+            is_local,
         ));
     }
     let spec = mark_spec(kind)?;
@@ -323,8 +389,13 @@ pub fn request(text: &str, kind: &str, selection: Option<Range<usize>>) -> Optio
             String::new(),
             draft,
         ],
-        room(chars.div_ceil(4) + 400, 1000 + 4 * words),
+        if is_local {
+            local_room(chars.div_ceil(4) + 400, LOCAL_MARK_CAP)
+        } else {
+            room(chars.div_ceil(4) + 400, 1000 + 4 * words)
+        },
         schema("marks", fields),
+        is_local,
     ))
 }
 
@@ -429,6 +500,67 @@ mod tests {
                 .content
                 .contains("Leave reason empty (\"\")")
         );
+    }
+
+    #[test]
+    fn local_requests_use_compact_budgets_reasoning_none_and_low_temperature() {
+        let draft = "The morning run was steady and quiet along the river path. ".repeat(30);
+        for kind in ["typos", "filler", "weak", "trim"] {
+            let cloud = request_for_route(&draft, kind, None, false).unwrap();
+            let local = request_for_route(&draft, kind, None, true).unwrap();
+            assert_eq!(local.effort.as_deref(), Some("none"), "{kind}");
+            assert_eq!(local.temperature, Some(LOCAL_JSON_TEMPERATURE), "{kind}");
+            assert_eq!(cloud.effort.as_deref(), Some("low"), "{kind}");
+            assert_eq!(cloud.temperature, None, "{kind}");
+            let local_max = local.max_tokens.unwrap();
+            let cloud_max = cloud.max_tokens.unwrap();
+            assert!(
+                local_max < cloud_max,
+                "{kind} local budget ({local_max}) must omit cloud thinking inflation ({cloud_max})"
+            );
+            let cap = if kind == "trim" { 4096 } else { 2048 };
+            assert!(
+                local_max <= cap,
+                "{kind} local budget {local_max} exceeded {cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_with_cancel_returns_cancelled_on_stalled_local_server() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut buf = [0u8; 512];
+            while matches!(stream.read(&mut buf), Ok(n) if n > 0) {}
+        });
+
+        let mut cfg = crate::ai_client::AiConfig::for_provider(crate::ai_client::Provider::Local);
+        cfg.endpoint = Some(base);
+        cfg.model = Some("qwen3.5:27b".into());
+        let client = AiClient::new(
+            &cfg,
+            &std::collections::HashMap::new(),
+            &crate::ai_client::NoKeychain,
+        );
+        let cancel = CancelToken::new();
+        let cancel_bg = cancel.clone();
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            cancel_bg.cancel();
+        });
+        let res = run_with_cancel(&client, TEXT, "typos", 10, None, &cancel);
+        assert_eq!(res, Err(LabRunError::Cancelled));
+        trigger.join().unwrap();
+        server.join().unwrap();
     }
 
     #[test]

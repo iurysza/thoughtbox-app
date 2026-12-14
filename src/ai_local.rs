@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::{
-    AiClient, AiConfig, Keychain, Live, OfflineReason, Provider, Route, Web, Wire, exchange_plain,
-    resolve_direct, usable_models,
+    AiClient, AiConfig, CancelToken, Keychain, Live, OfflineReason, Provider, RequestWatch, Route,
+    Web, Wire, exchange_plain, resolve_direct, usable_models,
 };
 
 pub const OLLAMA_ORIGIN: &str = "http://127.0.0.1:11434";
@@ -120,7 +120,14 @@ fn fetch_loopback_json(url: &str, timeout: Duration) -> Option<Vec<u8>> {
         return None;
     }
     let headers = vec![("Accept".to_string(), "application/json".to_string())];
-    let mut response = exchange_plain("GET", &web, &headers, None, timeout).ok()?;
+    let mut response = exchange_plain(
+        "GET",
+        &web,
+        &headers,
+        None,
+        RequestWatch::for_metadata(timeout, CancelToken::new()),
+    )
+    .ok()?;
     if response.status != 200 {
         return None;
     }
@@ -244,6 +251,7 @@ fn route_for_local_server(
         model,
         key: None,
         luna_routes: false,
+        is_local: true,
     }))
 }
 
@@ -270,19 +278,28 @@ impl fmt::Debug for LocalFallbackProbe {
 pub(super) fn ask_with_fallback(
     client: &AiClient,
     asked: &super::Asked,
+    cancel: &CancelToken,
     on_text: &mut dyn FnMut(&str),
 ) -> Result<super::Answer, super::AiError> {
+    if cancel.is_cancelled() {
+        return Err(super::AiError::Cancelled);
+    }
     let live = client.live()?;
-    let (result, heard) = client.ask_live(live, asked, on_text);
+    let (result, heard) = client.ask_live(live, asked, cancel, on_text);
     match result {
         Ok(answer) => Ok(answer),
+        Err(super::AiError::Cancelled) => Err(super::AiError::Cancelled),
         Err(cloud_err) => {
             if !heard
+                && !cancel.is_cancelled()
                 && let Some(probe) = &client.local_fallback_probe
                 && let Some(local_live) = fallback_live(&probe.0())
-                && let (Ok(answer), _) = client.ask_live(&local_live, asked, on_text)
+                && let (Ok(answer), _) = client.ask_live(&local_live, asked, cancel, on_text)
             {
                 return Ok(answer);
+            }
+            if cancel.is_cancelled() {
+                return Err(super::AiError::Cancelled);
             }
             Err(cloud_err)
         }
@@ -356,6 +373,7 @@ pub fn resolve_with_local_fallback(
                 model: model.to_string(),
                 key: None,
                 luna_routes: false,
+                is_local: true,
             });
         }
         let detected = probe_local();
@@ -616,6 +634,7 @@ mod tests {
             max_tokens: Some(32),
             effort: None,
             schema: None,
+            temperature: None,
         };
         let mut text = String::new();
         let answer = client.ask(&asked, &mut |t| text.push_str(t)).unwrap();
