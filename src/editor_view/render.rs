@@ -162,12 +162,13 @@ impl EditorView {
         }
 
         let mut el = RichTextElement::plain(block_idx, text.to_owned(), spec, self.cache.clone());
-        let decor_scale = self.opts.prefs.font_size / 20.0;
+        let body_decor_scale = self.opts.prefs.font_size / 20.0;
+        let block_decor_scale = fs / 20.0;
         el.runs = runs;
         el.code_ranges = code_ranges;
         el.link_ranges = link_ranges;
         el.heading_level = level;
-        el.decor_scale = decor_scale;
+        el.decor_scale = body_decor_scale;
         el.review_bars_out = Some(self.review_bars.clone());
         el.shaped_cache = Some(self.shaped_cache.clone());
         #[cfg(feature = "test-support")]
@@ -223,7 +224,7 @@ impl EditorView {
                         range: lo..hi,
                         scope: *scope,
                         color: tint_color,
-                        scale: decor_scale,
+                        body_scale: body_decor_scale,
                     }
                 }
             });
@@ -309,7 +310,7 @@ impl EditorView {
                         bar_color: hsla_hex(palette.paragraph_bar),
                         dot_color: hsla_hex(palette.paragraph_dot),
                         ring_color,
-                        scale: decor_scale,
+                        scale: block_decor_scale,
                     });
                 }
             }

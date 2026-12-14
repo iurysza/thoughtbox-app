@@ -117,7 +117,7 @@ impl TextLayout {
             return x;
         }
         let base = l.x_for_index(i);
-        if self.letter_spacing.abs() > 0.001 {
+        if self.letter_spacing.abs() > 0.001 && line.wrap_boundaries().is_empty() {
             let chars = line.text.get(..i).map_or(0, |s| s.chars().count());
             base + px(chars as f32 * self.letter_spacing)
         } else {
@@ -227,7 +227,8 @@ impl TextLayout {
         Some((top, baseline, bottom))
     }
 
-    pub fn baseline_for_y(&self, y: Pixels) -> f32 {
+    /// Returns `(glyph_top, baseline, glyph_bottom)` for the visual row closest to `y`.
+    pub fn row_metrics_for_y(&self, y: Pixels) -> (f32, f32, f32) {
         let target = f32::from(y);
         self.rows
             .iter()
@@ -237,10 +238,15 @@ impl TextLayout {
                 da.total_cmp(&db)
             })
             .and_then(|r| self.row_metrics(r))
-            .map_or_else(
-                || target + f32::from(self.line_height) * 0.72,
-                |(_, b, _)| b,
-            )
+            .unwrap_or_else(|| {
+                let lh = f32::from(self.line_height);
+                let baseline = target + lh * 0.72;
+                (target, baseline, target + lh)
+            })
+    }
+
+    pub fn baseline_for_y(&self, y: Pixels) -> f32 {
+        self.row_metrics_for_y(y).1
     }
 
     pub fn first_and_last_baselines(&self) -> Option<(f32, f32)> {

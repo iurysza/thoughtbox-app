@@ -1,6 +1,7 @@
 //! Native GPUI editor view layer ported from `refs/quiet-md/src/editor/`,
 //! driving the pure [`editor::Editor`] document model.
 
+mod alt_geom;
 pub mod bidi;
 mod clipboard_ops;
 mod current_line;

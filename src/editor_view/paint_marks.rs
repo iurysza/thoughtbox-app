@@ -9,6 +9,7 @@ use std::time::Instant;
 use editor::{GroupSpan, Line, Scope, Span, VimMode};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, WrappedLine, fill, point, px, size};
 
+use super::alt_geom::{InlineTintRowInput, compute_inline_tint_strips, inline_alt_metrics};
 use super::links::RunColorCursor;
 use super::metrics;
 use super::text::{StyledRun, TextLayout};
@@ -24,7 +25,7 @@ pub enum HoverTint {
         range: Range<usize>,
         scope: Scope,
         color: Hsla,
-        scale: f32,
+        body_scale: f32,
     },
     Paragraph {
         color: Hsla,
@@ -100,10 +101,6 @@ pub(crate) const PARAGRAPH_LEAD: f32 = 7.0;
 pub(crate) const PARAGRAPH_TRAIL: f32 = 7.0;
 pub(crate) const PARAGRAPH_AMP: f32 = 0.4;
 pub(crate) const PARAGRAPH_STROKE_W: f32 = 2.0;
-
-/// `web/src/editor/decor.ts:122-125` — hover/caret tint reach around baseline.
-const TINT_WORD: (f32, f32, f32, f32, f32, f32) = (1.0, 0.5, 20.45, 9.3, 8.0, 8.0);
-const TINT_SENTENCE: (f32, f32, f32, f32, f32, f32) = (0.0, -1.0, 20.55, 15.5, 13.0, 12.0);
 
 /// FNV-1a + mulberry32 deterministic RNG matching `web/src/editor/wobble.ts:1-20`.
 struct SeededRng {
@@ -411,29 +408,20 @@ fn paint_dot(
 }
 
 /// Paints inline word & sentence alternative underlines + variant dots (`decor.ts:324-352`).
-pub(super) fn paint_inline_alts(w: &mut Window, layout: &TextLayout, alts: &[AltMark], scale: f32) {
+pub(super) fn paint_inline_alts(
+    w: &mut Window,
+    layout: &TextLayout,
+    alts: &[AltMark],
+    body_scale: f32,
+) {
     let grid = DotGrid::for_scale(w.scale_factor());
     for alt in alts {
         let rects = layout.rects_for(alt.range.clone());
         if rects.is_empty() {
             continue;
         }
-        let (line_off, dots_off, amp, stroke_w, trail) = match alt.scope {
-            Scope::Word => (
-                WORD_LINE * scale,
-                WORD_DOTS * scale,
-                WORD_AMP,
-                WORD_STROKE_W,
-                WORD_TRAIL * scale,
-            ),
-            Scope::Sentence => (
-                SENTENCE_LINE * scale,
-                SENTENCE_DOTS * scale,
-                SENTENCE_AMP,
-                SENTENCE_STROKE_W,
-                SENTENCE_TRAIL * scale,
-            ),
-            Scope::Paragraph => continue,
+        let Some(m) = inline_alt_metrics(alt.scope, layout.font_size, body_scale) else {
+            continue;
         };
         for (ri, r) in rects.iter().enumerate() {
             let baseline = layout.baseline_for_y(r.origin.y);
@@ -442,16 +430,12 @@ pub(super) fn paint_inline_alts(w: &mut Window, layout: &TextLayout, alts: &[Alt
                 Scope::Word => (
                     f32::from(r.origin.x),
                     f32::from(r.origin.x + r.size.width) - 0.5,
-                    WORD_LEAD * scale,
+                    m.lead,
                 ),
                 Scope::Sentence => (
                     f32::from(r.origin.x),
                     f32::from(r.origin.x + r.size.width),
-                    if ri == 0 {
-                        SENTENCE_LEAD * scale
-                    } else {
-                        SENTENCE_TRAIL * scale
-                    },
+                    if ri == 0 { m.lead } else { m.trail },
                 ),
                 Scope::Paragraph => continue,
             };
@@ -460,12 +444,12 @@ pub(super) fn paint_inline_alts(w: &mut Window, layout: &TextLayout, alts: &[Alt
                 &WobbleStroke {
                     from,
                     to,
-                    across: baseline + line_off,
+                    across: baseline + m.line_off,
                     seed: &seed,
-                    amp,
-                    stroke_w,
+                    amp: m.amp,
+                    stroke_w: m.stroke_w,
                     lead,
-                    trail,
+                    trail: m.trail,
                     vertical: false,
                     color: alt.line_color,
                 },
@@ -475,7 +459,7 @@ pub(super) fn paint_inline_alts(w: &mut Window, layout: &TextLayout, alts: &[Alt
             && let Some(last_r) = rects.last()
         {
             let baseline = layout.baseline_for_y(last_r.origin.y);
-            let cy = grid.seat(baseline + dots_off);
+            let cy = grid.seat(baseline + m.dots_off);
             let mid_x = f32::from(last_r.origin.x) + f32::from(last_r.size.width) * 0.5;
             let first_x = mid_x - (alt.variants as f32 * DOT_PITCH) * 0.5 + DOT_SIZE * 0.5;
             for idx in 0..alt.variants {
@@ -575,52 +559,48 @@ pub(super) fn paint_hover_tint(
             range,
             scope,
             color,
-            scale,
+            body_scale,
         } => {
             let rects = layout.rects_for(range.clone());
             if rects.is_empty() {
                 return;
             }
-            let (before, after, above, below, lead, trail) = match scope {
-                Scope::Sentence => TINT_SENTENCE,
-                _ => TINT_WORD,
-            };
-            let last_idx = rects.len() - 1;
-            for (idx, r) in rects.iter().enumerate() {
-                let first = idx == 0;
-                let last = idx == last_idx;
-                let baseline = layout.baseline_for_y(r.origin.y);
-                let left = f32::from(r.origin.x) - if first { before * scale } else { 0.0 };
-                let right =
-                    f32::from(r.origin.x + r.size.width) + if last { after * scale } else { 0.0 };
-                let top = baseline - above * scale;
-                let bottom = baseline + below * scale;
-                let width = right - left;
-                let height = (bottom - top).max(8.0);
+            let lh = f32::from(layout.line_height);
+            let row_inputs: Vec<InlineTintRowInput> = rects
+                .iter()
+                .map(|r| {
+                    let (glyph_top, baseline, glyph_bottom) = layout.row_metrics_for_y(r.origin.y);
+                    let row_top = f32::from(r.origin.y);
+                    InlineTintRowInput {
+                        x0: f32::from(r.origin.x),
+                        x1: f32::from(r.origin.x + r.size.width),
+                        row_top,
+                        row_bottom: row_top + lh,
+                        glyph_top,
+                        baseline,
+                        glyph_bottom,
+                    }
+                })
+                .collect();
+            let strips =
+                compute_inline_tint_strips(*scope, &row_inputs, layout.font_size, lh, *body_scale);
+            for strip in strips {
+                let width = strip.right - strip.left;
+                let height = (strip.bottom - strip.top).max(8.0);
                 if width <= 0.5 {
                     continue;
                 }
-                let lead_w = if first {
-                    (lead * scale).min(width * 0.45)
-                } else {
-                    0.0
-                };
-                let trail_w = if last {
-                    (trail * scale).min(width * 0.45)
-                } else {
-                    0.0
-                };
-                let mid_left = left + lead_w;
-                let mid_right = (right - trail_w).max(mid_left);
+                let mid_left = strip.left + strip.lead_w;
+                let mid_right = (strip.right - strip.trail_w).max(mid_left);
 
-                if lead_w > 0.5 {
+                if strip.lead_w > 0.5 {
                     let steps = 6usize;
-                    let sw = lead_w / steps as f32;
+                    let sw = strip.lead_w / steps as f32;
                     for s in 0..steps {
                         let a = (s as f32 + 0.5) / steps as f32;
                         w.paint_quad(fill(
                             Bounds::new(
-                                point(px(left + s as f32 * sw), px(top)),
+                                point(px(strip.left + s as f32 * sw), px(strip.top)),
                                 size(px(sw + 0.25), px(height)),
                             ),
                             with_alpha_factor(*color, a),
@@ -630,20 +610,20 @@ pub(super) fn paint_hover_tint(
                 if mid_right > mid_left {
                     w.paint_quad(fill(
                         Bounds::new(
-                            point(px(mid_left), px(top)),
+                            point(px(mid_left), px(strip.top)),
                             size(px(mid_right - mid_left), px(height)),
                         ),
                         *color,
                     ));
                 }
-                if trail_w > 0.5 {
+                if strip.trail_w > 0.5 {
                     let steps = 6usize;
-                    let sw = trail_w / steps as f32;
+                    let sw = strip.trail_w / steps as f32;
                     for s in 0..steps {
                         let a = 1.0 - (s as f32 + 0.5) / steps as f32;
                         w.paint_quad(fill(
                             Bounds::new(
-                                point(px(mid_right + s as f32 * sw), px(top)),
+                                point(px(mid_right + s as f32 * sw), px(strip.top)),
                                 size(px(sw + 0.25), px(height)),
                             ),
                             with_alpha_factor(*color, a),
