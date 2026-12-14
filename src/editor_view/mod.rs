@@ -11,6 +11,7 @@ pub mod keymap;
 mod lab_hit;
 mod links;
 pub mod metrics;
+mod overflow_preview;
 mod paint_marks;
 mod render;
 mod review_fx;
@@ -25,12 +26,14 @@ mod wrap;
 
 pub use autocomplete::PredictionPolicy;
 pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};
+pub use overflow_preview::OverflowLanding;
 pub use view::{
     AlternateMarks, BlockSelection, CaretVisibility, ClipboardMode, EditorLabView, EditorMode,
     EditorView, EditorViewEvent, EditorViewOptions, LabPaintItem, LabPaintKind, RenderMode,
 };
 #[cfg(feature = "test-support")]
 pub use view::{FrameStats, PaintedInlineAlt};
+pub(crate) use vim_fx::keystroke_to_vim_chord;
 
 /// Registers bundled writing and UI fonts (`IBM Plex Mono` + `Caveat`) with GPUI,
 /// plus macOS's dot-prefixed system faces (`SF Mono` and `New York`) that CoreText

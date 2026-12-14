@@ -8,9 +8,62 @@
 
 use std::ops::Range;
 
-use gpui::{LineLayout, Pixels, Result, SharedString, TextRun, Window, WrappedLine, px};
+use gpui::{
+    Font, FontStyle, LineLayout, Pixels, Result, SharedString, TextRun, Window, WrappedLine, px,
+};
 
 use super::bidi;
+use super::text::{StyledRun, TextSpec};
+
+pub(super) fn build_hard_line_runs(
+    runs: &[StyledRun],
+    spec: &TextSpec,
+    hard_start: usize,
+    hard_end: usize,
+) -> Vec<TextRun> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    for sr in runs {
+        let run_start = pos;
+        let run_end = pos + sr.len;
+        pos = run_end;
+        if run_end <= hard_start || run_start >= hard_end {
+            continue;
+        }
+        let lo = run_start.max(hard_start);
+        let hi = run_end.min(hard_end);
+        if lo < hi {
+            out.push(TextRun {
+                len: hi - lo,
+                font: sr.font.clone(),
+                color: sr.color,
+                background_color: None,
+                underline: sr.underline,
+                strikethrough: None,
+            });
+        }
+    }
+    if out.is_empty() {
+        out.push(TextRun {
+            len: (hard_end - hard_start).max(1),
+            font: Font {
+                family: spec.font_family.clone(),
+                weight: spec.weight,
+                style: if spec.italic {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                },
+                ..Default::default()
+            },
+            color: spec.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    out
+}
 
 /// Returns `(byte_offset, x_position)` for the start of every wrapped visual row in `line`.
 pub(super) fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {

@@ -33,11 +33,15 @@ impl Editor {
         };
         let (start, end) = self.ordered();
         let edit = blocks::delete_range(&self.blocks, start, end);
-        self.change(None, true, |d| {
+        let changed = self.change(None, true, |d| {
             d.blocks = edit.blocks;
             d.overflow = next_overflow;
             d.selection = Some((edit.caret, edit.caret));
-        })
+        });
+        if changed {
+            self.sync_vim_cursor_to_head();
+        }
+        changed
     }
 
     /// Replaces Overflow with `remaining` and inserts `taken` at the current selection as one
@@ -54,10 +58,14 @@ impl Editor {
             (self.blocks.clone(), start)
         };
         let edit = blocks::insert_text(&base_blocks, insert_pos, taken);
-        self.change(None, true, |d| {
+        let changed = self.change(None, true, |d| {
             d.blocks = edit.blocks;
             d.overflow = remaining;
             d.selection = Some((edit.caret, edit.caret));
-        })
+        });
+        if changed {
+            self.sync_vim_cursor_to_head();
+        }
+        changed
     }
 }

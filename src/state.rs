@@ -119,9 +119,12 @@ impl ReviewSidebarState {
     }
 }
 
-/// Pure helper implementing Overflow `Ctrl+Return` ("use into page", `web/src/doc/overflow.ts`):
-/// takes the selected range (or the enclosing paragraph if selection is collapsed) and returns
-/// `(taken_text, remaining_overflow)`.
+/// Pure helper implementing Overflow `Cmd+Return` ("use into page", `web/src/doc/overflow.ts`):
+/// takes the selected range (or the enclosing non-blank paragraph if selection is collapsed on a
+/// non-empty line) and returns `(taken_text, remaining_overflow)`.
+///
+/// When the selection is collapsed on an empty/whitespace-only line, returns `None` so neither
+/// live preview nor `use` grabs an unrelated neighboring paragraph.
 pub fn take_overflow_selection(overflow: &str, range: Range<usize>) -> Option<(String, String)> {
     if overflow.trim().is_empty() {
         return None;
@@ -132,11 +135,34 @@ pub fn take_overflow_selection(overflow: &str, range: Range<usize>) -> Option<(S
     let (lo, hi) = if start < end {
         (start, end)
     } else {
-        // Collapsed caret: select the enclosing blank-line-delimited paragraph.
-        let before = &overflow[..start];
-        let para_start = before.rfind("\n\n").map_or(0, |i| i + 2);
-        let after = &overflow[start..];
-        let para_end = after.find("\n\n").map_or(len, |i| start + i);
+        // Collapsed caret: check the current hard line first. Empty/whitespace-only line -> None.
+        let cur_line_start = overflow[..start].rfind('\n').map_or(0, |i| i + 1);
+        let cur_line_end = overflow[start..].find('\n').map_or(len, |i| start + i);
+        if overflow[cur_line_start..cur_line_end].trim().is_empty() {
+            return None;
+        }
+        // Expand upward across consecutive non-blank lines.
+        let mut para_start = cur_line_start;
+        while para_start > 0 {
+            let prev_end = para_start - 1; // byte before '\n'
+            let prev_start = overflow[..prev_end].rfind('\n').map_or(0, |i| i + 1);
+            if overflow[prev_start..prev_end].trim().is_empty() {
+                break;
+            }
+            para_start = prev_start;
+        }
+        // Expand downward across consecutive non-blank lines.
+        let mut para_end = cur_line_end;
+        while para_end < len {
+            let next_start = para_end + 1; // byte after '\n'
+            let next_end = overflow[next_start..]
+                .find('\n')
+                .map_or(len, |i| next_start + i);
+            if overflow[next_start..next_end].trim().is_empty() {
+                break;
+            }
+            para_end = next_end;
+        }
         (para_start, para_end)
     };
     let taken = overflow[lo..hi].trim().to_string();
@@ -152,6 +178,13 @@ pub fn take_overflow_selection(overflow: &str, range: Range<usize>) -> Option<(S
         (false, false) => format!("{left}\n\n{right}"),
     };
     Some((taken, remaining))
+}
+
+/// Exact text that Overflow `use` (`Cmd+Return`) will insert onto the main page for the current
+/// Overflow buffer and selection/caret. Single source of truth shared by live inline preview and
+/// `use_overflow_selection`.
+pub fn overflow_preview_text(overflow: &str, range: Range<usize>) -> Option<String> {
+    take_overflow_selection(overflow, range).map(|(taken, _)| taken)
 }
 
 /// UI state for the Command Palette modal.
@@ -728,6 +761,31 @@ impl UiState {
         effects
     }
 
+    /// Closes the left Alternatives drawer without altering keyboard focus (e.g., when clicking
+    /// outside onto another focusable surface such as Overflow or a chrome button).
+    pub fn close_alternatives_keeping_focus(&mut self) -> Vec<UiEffect> {
+        let mut effects = Vec::new();
+        if let Some(alt) = self.left_drawer.take() {
+            effects.push(UiEffect::ReleaseSingletonGroup(alt.vid));
+        }
+        effects
+    }
+
+    /// Closes whichever right-hand drawer (`Overflow` or `Review`) is currently open, returning
+    /// focus to the main editor if focus was inside Overflow.
+    pub fn close_right_drawer(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
+        if self.right_drawer == RightDrawer::None {
+            return Vec::new();
+        }
+        let was_overflow = self.right_drawer == RightDrawer::Overflow;
+        self.right_drawer = RightDrawer::None;
+        if was_overflow && current_focus == FocusTarget::OverflowField {
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn toggle_overflow(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
         if self.right_drawer == RightDrawer::Overflow {
             self.right_drawer = RightDrawer::None;
@@ -958,8 +1016,64 @@ mod tests {
         let (taken2, rem2) = take_overflow_selection(text, 16..16).expect("enclosing paragraph");
         assert_eq!(taken2, "Second note.");
         assert_eq!(rem2, "First note.\n\nThird note.");
+        assert_eq!(
+            overflow_preview_text(text, 16..16).as_deref(),
+            Some("Second note.")
+        );
+        assert_eq!(
+            overflow_preview_text(text, 13..25).as_deref(),
+            Some("Second note.")
+        );
+
+        // Collapsed caret on an empty line between paragraphs yields None for both preview and use.
+        let blank_line_offset = "First note.\n".len();
+        assert_eq!(
+            take_overflow_selection(text, blank_line_offset..blank_line_offset),
+            None
+        );
+        assert_eq!(
+            overflow_preview_text(text, blank_line_offset..blank_line_offset),
+            None
+        );
+
+        // Multi-line soft-break paragraph preview matches commit identically.
+        let multiline = "Spare lines.\n\nLine one\nLine two\n\nEnd.";
+        let inside_line_two = multiline.find("two").expect("find two");
+        let (taken3, rem3) =
+            take_overflow_selection(multiline, inside_line_two..inside_line_two).expect("para");
+        assert_eq!(taken3, "Line one\nLine two");
+        assert_eq!(rem3, "Spare lines.\n\nEnd.");
+        assert_eq!(
+            overflow_preview_text(multiline, inside_line_two..inside_line_two).as_deref(),
+            Some("Line one\nLine two")
+        );
 
         assert_eq!(take_overflow_selection("   \n ", 0..0), None);
+        assert_eq!(overflow_preview_text("First.\n", 7..7), None);
+    }
+
+    #[test]
+    fn close_right_drawer_and_alternatives_keeping_focus_emit_exact_effects() {
+        let mut ui = UiState {
+            right_drawer: RightDrawer::Overflow,
+            ..UiState::default()
+        };
+        assert_eq!(
+            ui.close_right_drawer(FocusTarget::OverflowField),
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        );
+        assert_eq!(ui.right_drawer, RightDrawer::None);
+
+        ui.right_drawer = RightDrawer::Review;
+        assert!(ui.close_right_drawer(FocusTarget::Editor).is_empty());
+        assert_eq!(ui.right_drawer, RightDrawer::None);
+
+        let _ = ui.open_alternatives("g1".into(), true);
+        assert_eq!(
+            ui.close_alternatives_keeping_focus(),
+            vec![UiEffect::ReleaseSingletonGroup("g1".into())]
+        );
+        assert!(ui.left_drawer.is_none());
     }
 
     #[test]

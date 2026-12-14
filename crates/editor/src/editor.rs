@@ -410,6 +410,25 @@ impl Editor {
         }
     }
 
+    /// Syncs Vim Normal cursor/anchor to `self.head` (exiting Visual if active) after an
+    /// out-of-band edit such as Overflow stash or use.
+    pub(crate) fn sync_vim_cursor_to_head(&mut self) {
+        if matches!(
+            self.mode,
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+        ) {
+            let clamped = vim::clamp_normal(&self.blocks, self.head);
+            self.mode = VimMode::Normal;
+            self.vim = VimState {
+                cursor: clamped,
+                anchor: clamped,
+                ..VimState::default()
+            };
+            self.anchor = clamped;
+            self.head = clamped;
+        }
+    }
+
     /// True when the active selection (or Visual span) crosses more than one block.
     pub fn selection_spans_multiple_blocks(&self) -> bool {
         let (s, e) = match self.mode {

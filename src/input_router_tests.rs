@@ -94,6 +94,8 @@ fn context(
         lab,
         lab_menu,
         alternatives,
+        right_drawer: false,
+        has_inline_prediction: false,
         composing: false,
         key,
         command: (key.name == "k" && key.cmd).then_some("lab"),
@@ -576,5 +578,109 @@ fn unified_list_nav_and_rebound_modal_closes() {
     assert_eq!(
         InputRouter::overlay(Overlay::Link { existing: false }, f9, Some("link")),
         CloseOverlay
+    );
+}
+
+#[test]
+fn right_drawer_escape_precedence_and_overflow_smart_escape_matrix() {
+    use D::*;
+    use OverflowEscAction as O;
+
+    // Main editor focused while a right drawer (Overflow or Review) is open:
+    // Esc closes the right drawer ONLY when no higher-precedence layer/mode consumes it.
+    let mut ctx = context(Overlay::None, vim(VimMode::Off), LabInput::Idle, ESC);
+    ctx.right_drawer = true;
+    assert_eq!(InputRouter::intercept(ctx), CloseRightDrawer);
+
+    // Inline prediction beats right drawer in Vim Off.
+    ctx.has_inline_prediction = true;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    ctx.has_inline_prediction = false;
+
+    // Vim Normal (no pending) closes right drawer; Insert / Visual / VisualLine / pending yield to Vim first.
+    ctx.vim = vim(VimMode::Normal);
+    assert_eq!(InputRouter::intercept(ctx), CloseRightDrawer);
+    for mode in [
+        vim(VimMode::Insert),
+        vim(VimMode::Visual),
+        vim(VimMode::VisualLine),
+        VimInput {
+            mode: VimMode::Normal,
+            pending: true,
+        },
+    ] {
+        ctx.vim = mode;
+        assert_eq!(
+            InputRouter::intercept(ctx),
+            Pass,
+            "vim mode {mode:?} must consume Esc before right drawer"
+        );
+    }
+
+    // Alternatives left drawer closes before right drawer; Lab / LabMenu / Overlay / IME beat right drawer.
+    ctx.vim = vim(VimMode::Off);
+    ctx.alternatives = true;
+    assert_eq!(InputRouter::intercept(ctx), CloseAlternatives);
+    ctx.alternatives = false;
+
+    ctx.lab = LabInput::Scanning;
+    assert_eq!(InputRouter::intercept(ctx), LabEscape);
+    ctx.lab = LabInput::Idle;
+
+    ctx.lab_menu = true;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    ctx.lab_menu = false;
+
+    ctx.composing = true;
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    ctx.composing = false;
+
+    // Option+Esc (prediction trigger) never closes the right drawer on intercept or bubble.
+    ctx.key = InputKey { alt: true, ..ESC };
+    assert_eq!(InputRouter::intercept(ctx), Pass);
+    assert_eq!(InputRouter::bubble(ctx, None), Pass);
+
+    // Overflow smart Esc cascade (Vim ON vs OFF, selection vs no selection, pending vs idle).
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Insert), false),
+        O::VimEscape
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Insert), true),
+        O::VimEscape
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Visual), true),
+        O::VimEscape
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::VisualLine), true),
+        O::VimEscape
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(
+            VimInput {
+                mode: VimMode::Normal,
+                pending: true
+            },
+            false
+        ),
+        O::VimEscape
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Normal), true),
+        O::ClearSelection
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Normal), false),
+        O::CloseDrawer
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Off), true),
+        O::ClearSelection
+    );
+    assert_eq!(
+        InputRouter::overflow_escape(vim(VimMode::Off), false),
+        O::CloseDrawer
     );
 }

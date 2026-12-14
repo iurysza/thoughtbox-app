@@ -212,6 +212,7 @@ pub struct EditorViewOptions {
     pub render_mode: RenderMode,
     pub clipboard: ClipboardMode,
     pub predictions: super::autocomplete::PredictionPolicy,
+    pub overflow_landing: super::overflow_preview::OverflowLanding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,28 +465,6 @@ impl EditorView {
 
     pub fn caret_offset(&self) -> usize {
         self.caret_byte()
-    }
-
-    pub(super) fn compute_caret_alpha(&self, editor_focused: bool, now: Instant) -> f32 {
-        if !self.opts.caret.is_shown() || self.opts.active_panel_vid.is_some() {
-            return 0.0;
-        }
-        if self.opts.render_mode.is_smoke_snapshot() {
-            return 1.0;
-        }
-        let vim_block_caret = matches!(
-            self.doc.vim_mode(),
-            VimMode::Normal | VimMode::Visual | VimMode::VisualLine
-        );
-        if editor_focused && (self.doc.selection().is_empty() || vim_block_caret) {
-            if self.opts.prefs.blink_caret {
-                self.blink.alpha(now)
-            } else {
-                1.0
-            }
-        } else {
-            0.0
-        }
     }
 
     /// Resets the caret blink phase so toggling blinking on starts from a visible ON pulse.

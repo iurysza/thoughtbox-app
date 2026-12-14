@@ -203,7 +203,7 @@ impl VimLayout for CacheVimLayout<'_> {
 }
 
 /// Converts a GPUI [`Keystroke`] into the chord string expected by `editor::Editor::key`.
-pub(super) fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
+pub(crate) fn keystroke_to_vim_chord(ks: &Keystroke) -> String {
     let m = ks.modifiers;
     let special = match ks.key.as_str() {
         "enter" => Some("Enter"),

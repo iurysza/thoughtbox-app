@@ -42,6 +42,8 @@ actions!(
         Cancel,
         Up,
         Down,
+        SelectUp,
+        SelectDown,
         Undo,
         Redo,
         Tab,
@@ -83,6 +85,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Cancel, c),
         KeyBinding::new("up", Up, c),
         KeyBinding::new("down", Down, c),
+        KeyBinding::new("shift-up", SelectUp, c),
+        KeyBinding::new("shift-down", SelectDown, c),
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-tab", ShiftTab, c),
         KeyBinding::new("cmd-z", Undo, c),
@@ -280,7 +284,6 @@ pub struct TextField {
     placeholder: SharedString,
     placeholder_color: Hsla,
     spec: TextSpec,
-    multiline: bool,
     cache: LayoutCache,
     hscroll: Rc<Cell<Pixels>>,
     drag: DragMode,
@@ -309,7 +312,6 @@ impl TextField {
             placeholder: SharedString::default(),
             placeholder_color: palette.dim_text_hsla(),
             spec,
-            multiline: false,
             cache: Rc::new(RefCell::new(HashMap::new())),
             hscroll: Rc::new(Cell::new(px(0.0))),
             drag: DragMode::None,
@@ -341,6 +343,7 @@ impl TextField {
         &self.text
     }
 
+    #[cfg(feature = "test-support")]
     pub fn selection(&self) -> Range<usize> {
         self.sel.clone()
     }
@@ -364,25 +367,8 @@ impl TextField {
         cx.notify();
     }
 
-    /// Caret byte offset plus its painted window-space `(top, line_height)` from the last frame.
-    pub fn caret_paint_y(&self) -> Option<(usize, f32, f32)> {
-        let cache = self.cache.borrow();
-        let layout = cache.get(&0)?;
-        let c = self.caret();
-        let p = if self.at_row_end {
-            layout.position_at_row_end(c)
-        } else {
-            layout.position_for(c)
-        };
-        Some((c, f32::from(p.y), f32::from(layout.line_height)))
-    }
-
     pub fn set_placeholder(&mut self, ph: impl Into<SharedString>) {
         self.placeholder = ph.into();
-    }
-
-    pub fn set_multiline(&mut self, multiline: bool) {
-        self.multiline = multiline;
     }
 
     pub fn set_undo_policy(&mut self, policy: UndoPolicy) {
@@ -459,11 +445,7 @@ impl TextField {
     }
 
     fn edit_range(&mut self, range: Range<usize>, insert: &str, cx: &mut Context<Self>) {
-        let cleaned = if self.multiline {
-            insert.replace("\r\n", "\n").replace('\r', "\n")
-        } else {
-            insert.replace(['\r', '\n'], " ")
-        };
+        let cleaned = insert.replace(['\r', '\n'], " ");
         let r = clamp_range(&self.text, range);
         self.push_undo();
         self.text.replace_range(r.clone(), &cleaned);
@@ -483,30 +465,6 @@ impl TextField {
         };
         let (ix, end) = layout.caret_for(p);
         (self.text.floor_char_boundary(ix.min(self.text.len())), end)
-    }
-
-    fn vertical_move(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
-        let next = {
-            let cache = self.cache.borrow();
-            cache.get(&0).and_then(|layout| {
-                let c = self.caret();
-                let ri = layout.row_index_for_caret(c, self.at_row_end);
-                let target_ri = if down { ri + 1 } else { ri.checked_sub(1)? };
-                if target_ri >= layout.rows.len() {
-                    return None;
-                }
-                let cur_p = if self.at_row_end {
-                    layout.position_at_row_end(c)
-                } else {
-                    layout.position_for(c)
-                };
-                Some(layout.caret_in_row(target_ri, cur_p.x))
-            })
-        };
-        if let Some((ix, end)) = next {
-            self.set_cursor(ix, extend, end, cx);
-            cx.notify();
-        }
     }
 }
 
@@ -915,13 +873,8 @@ impl Render for TextField {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &Submit, _, cx| {
-                if this.multiline {
-                    let r = this.sel.clone();
-                    this.edit_range(r, "\n", cx);
-                } else {
-                    cx.emit(TextFieldEvent::Submit);
-                }
+            .on_action(cx.listener(|_, _: &Submit, _, cx| {
+                cx.emit(TextFieldEvent::Submit);
             }))
             .on_action(cx.listener(|_, _: &ShiftSubmit, _, cx| {
                 cx.emit(TextFieldEvent::ShiftSubmit);
@@ -929,19 +882,11 @@ impl Render for TextField {
             .on_action(cx.listener(|_, _: &Cancel, _, cx| {
                 cx.emit(TextFieldEvent::Cancel);
             }))
-            .on_action(cx.listener(|this, _: &Up, _, cx| {
-                if this.multiline {
-                    this.vertical_move(false, false, cx);
-                } else {
-                    cx.emit(TextFieldEvent::Up);
-                }
+            .on_action(cx.listener(|_, _: &Up, _, cx| {
+                cx.emit(TextFieldEvent::Up);
             }))
-            .on_action(cx.listener(|this, _: &Down, _, cx| {
-                if this.multiline {
-                    this.vertical_move(true, false, cx);
-                } else {
-                    cx.emit(TextFieldEvent::Down);
-                }
+            .on_action(cx.listener(|_, _: &Down, _, cx| {
+                cx.emit(TextFieldEvent::Down);
             }))
             .on_action(cx.listener(|_, _: &Tab, _, cx| {
                 cx.emit(TextFieldEvent::Tab);
@@ -965,11 +910,7 @@ impl Render for TextField {
                             this.drag = DragMode::Word(wr.start, wr.end);
                         }
                         c if c >= 3 => {
-                            let lr = if this.multiline {
-                                line_range_in(&this.text, i)
-                            } else {
-                                0..this.text.len()
-                            };
+                            let lr = 0..this.text.len();
                             this.sel = lr.clone();
                             this.reversed = false;
                             this.at_row_end = false;
@@ -1010,11 +951,7 @@ impl Render for TextField {
                         cx.notify();
                     }
                     DragMode::Line(a, b) => {
-                        let lr = if this.multiline {
-                            line_range_in(&this.text, i)
-                        } else {
-                            0..this.text.len()
-                        };
+                        let lr = 0..this.text.len();
                         let lo = a.min(lr.start);
                         let hi = b.max(lr.end);
                         this.reversed = i < a;

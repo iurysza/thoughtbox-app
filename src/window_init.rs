@@ -134,56 +134,17 @@ pub(crate) fn build_app_window(
                     win.on_lab_passage_clicked(*offset, w, cx);
                 }
                 EditorViewEvent::ClickedWhilePanelOpen => {
-                    if let Some(old_vid) = win.ui.active_alternatives().map(|a| a.vid.clone()) {
-                        // `web/src/features/panel.ts:493` — clicking inside the SAME already-open
-                        // Alternatives group (including a singleton group) returns early without
-                        // releasing/recreating it or resetting draft input.
-                        let still_same_group = win.editor.read_with(cx, |ed, _| {
-                            let caret = ed.doc().selection().start;
-                            ed.doc()
-                                .group_range(&old_vid)
-                                .is_some_and(|r| r.start <= caret && caret <= r.end)
-                        });
-                        if still_same_group {
-                            win.alternatives_panel
-                                .update(cx, |p, cx| p.focus_field(w, cx));
-                            cx.notify();
-                            return;
-                        }
-                        let created = win.editor.update(cx, |ed, _| {
-                            let id = ed.doc_mut().create_group()?;
-                            let (scope, single, active) = ed
-                                .doc()
-                                .groups()
-                                .get(&id)
-                                .map_or((editor::Scope::Word, true, 0), |g| {
-                                    (g.scope, g.variants.len() == 1, g.active)
-                                });
-                            let place = ed.doc().group_place(&id);
-                            let spot = place.map(|p| editor::Pos::new(p.block, p.start));
-                            let phrase_span = (scope == editor::Scope::Phrase)
-                                .then(|| place.map(|p| (p.block, p.start, p.end)))
-                                .flatten();
-                            Some((id, scope, single, active, spot, phrase_span))
-                        });
-                        if let Some((new_vid, scope, single, active, spot, phrase_span)) = created {
-                            win.alt_ai_task = None;
-                            let fx =
-                                win.ui
-                                    .open_alternatives_at(new_vid.clone(), single, active, spot);
-                            if let Some(alt) = win.ui.active_alternatives_mut() {
-                                alt.set_scope_vid(scope, new_vid);
-                                alt.phrase_span = phrase_span;
-                            }
-                            win.apply_effects(fx, w, cx);
-                        }
-                    }
+                    // Clicking anywhere on the main editor canvas outside the Alternatives drawer
+                    // closes Alternatives immediately without swallowing the editor's caret click.
+                    win.dismiss_alternatives_on_outside_click(false, w, cx);
                 }
                 EditorViewEvent::ContextMenu { position } => {
+                    win.dismiss_alternatives_on_outside_click(false, w, cx);
                     win.open_context_menu_at(*position, w, cx);
                 }
                 EditorViewEvent::HoveredLinkChanged => {}
                 EditorViewEvent::OpenLink(href) => {
+                    win.dismiss_alternatives_on_outside_click(false, w, cx);
                     win.app.effects.open_url(href, cx);
                 }
                 EditorViewEvent::HoveredReviewChanged(id) => {
@@ -193,6 +154,7 @@ pub(crate) fn build_app_window(
                     }
                 }
                 EditorViewEvent::ClickedReviewBar(id) => {
+                    win.dismiss_alternatives_on_outside_click(false, w, cx);
                     win.focus_review_by_id(id, cx);
                 }
             }
@@ -630,8 +592,19 @@ pub(crate) fn build_app_window(
                         });
                         win.after_edit(cx);
                     }
+                    OverflowEvent::SelectionChanged | OverflowEvent::FocusChanged => {
+                        // Re-render AppWindow so EditorView updates live Overflow landing preview.
+                    }
+                    OverflowEvent::PointerDown => {
+                        win.dismiss_alternatives_on_outside_click(false, w, cx);
+                    }
                     OverflowEvent::UseSelection(range) => {
                         win.use_overflow_selection(range.clone(), w, cx);
+                    }
+                    OverflowEvent::Close => {
+                        let fx = win.ui.close_right_drawer(crate::state::FocusTarget::OverflowField);
+                        win.apply_effects(fx, w, cx);
+                        win.sync_workspace(cx);
                     }
                     OverflowEvent::GlobalCommand(cmd) => {
                         win.run_command(cmd, w, cx);
@@ -672,6 +645,9 @@ pub(crate) fn build_app_window(
                     }
                     ReviewEvent::CopySkill => {
                         win.copy_review_skill(cx);
+                    }
+                    ReviewEvent::PointerDown => {
+                        win.dismiss_alternatives_on_outside_click(true, w, cx);
                     }
                 }
                 cx.notify();
@@ -753,6 +729,9 @@ pub(crate) fn build_app_window(
                 ui.left_drawer = Some(state::AltPanelState::open(vid, false));
             }
             Some("overflow") => ui.right_drawer = RightDrawer::Overflow,
+            Some("overflow-select" | "overflow-vim" | "overflow-vim-visual") => {
+                ui.right_drawer = RightDrawer::Overflow;
+            }
             Some("review") => ui.right_drawer = RightDrawer::Review,
             Some("palette") => {
                 // Place the caret on the leading empty block so no word target biases the
@@ -1028,6 +1007,39 @@ pub(crate) fn build_app_window(
             if initial_walk {
                 let fx = win.ui.lab.walk();
                 win.run_lab_effect(fx, cx);
+            }
+        }
+        if app.is_smoke {
+            match initial_panel.as_deref() {
+                Some("overflow-select") => {
+                    // Select "every sentence is a choice" inside the second Overflow paragraph.
+                    let ovf = win.overflow_panel.read(cx).input_text(cx);
+                    let sel = ovf
+                        .find("every sentence is a choice")
+                        .map(|s| s..(s + "every sentence is a choice".len()))
+                        .or_else(|| (!ovf.is_empty()).then_some(0..ovf.len().min(22)));
+                    win.overflow_panel.update(cx, |p, cx| {
+                        p.set_smoke_focus(true, sel, false, cx);
+                    });
+                }
+                Some("overflow-vim") => {
+                    let ovf = win.overflow_panel.read(cx).input_text(cx);
+                    let pos = ovf.find("An opening").unwrap_or(0);
+                    win.overflow_panel.update(cx, |p, cx| {
+                        p.set_smoke_focus(true, Some(pos..pos), false, cx);
+                    });
+                }
+                Some("overflow-vim-visual") => {
+                    let ovf = win.overflow_panel.read(cx).input_text(cx);
+                    let sel = ovf
+                        .find("Spare lines wait here.")
+                        .map(|s| s..(s + "Spare lines wait here.".len()))
+                        .or_else(|| (!ovf.is_empty()).then_some(0..ovf.len()));
+                    win.overflow_panel.update(cx, |p, cx| {
+                        p.set_smoke_focus(true, sel, true, cx);
+                    });
+                }
+                _ => {}
             }
         }
         win.sync_lab_views(cx);

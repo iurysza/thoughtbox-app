@@ -103,6 +103,16 @@ pub struct UiSnapshot {
     pub caret_alpha: f32,
     pub sidebar_input_text: Option<String>,
     #[cfg(feature = "test-support")]
+    pub overflow_preview: Option<String>,
+    #[cfg(feature = "test-support")]
+    pub overflow_vim_mode: editor::VimMode,
+    #[cfg(feature = "test-support")]
+    pub overflow_selection: Range<usize>,
+    #[cfg(feature = "test-support")]
+    pub doc_can_undo: bool,
+    #[cfg(feature = "test-support")]
+    pub doc_rev: u64,
+    #[cfg(feature = "test-support")]
     pub frame_stats: FrameStats,
     #[cfg(feature = "test-support")]
     pub drawer_motion: DrawerMotion,
@@ -223,11 +233,47 @@ impl Workspace {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn focus_editor_for_test(&mut self, w: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.editor.update(cx, |ed, cx| ed.focus(w, cx));
+        cx.notify();
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn select_range(&mut self, range: std::ops::Range<usize>, cx: &mut gpui::App) {
         self.editor.update(cx, |ed, cx| {
             ed.doc_mut().select(range);
             cx.notify();
         });
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn run_command_for_test(
+        &mut self,
+        cmd: &str,
+        w: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.run_command(cmd, w, cx);
+        cx.notify();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_overflow_for_test(&mut self, text: String, cx: &mut gpui::Context<Self>) {
+        self.editor.update(cx, |ed, _| {
+            ed.doc_mut().set_overflow(text);
+        });
+        self.sync_sidebar_props(cx);
+        cx.notify();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn select_overflow_for_test(&mut self, range: Range<usize>, cx: &mut gpui::Context<Self>) {
+        let ovf = self.overflow_panel.read(cx).editor();
+        ovf.update(cx, |ed, cx| {
+            ed.set_smoke_focus(false, Some(range), false, cx);
+            cx.emit(crate::ui::overflow_editor::OverflowEditorEvent::SelectionChanged);
+        });
+        cx.notify();
     }
 
     #[cfg(feature = "test-support")]
@@ -351,14 +397,22 @@ impl Workspace {
         let vim_badge = if self.ui.read {
             None
         } else {
-            let label = match ed.doc().vim_mode() {
+            let overflow_vim_focused = self.ui.right_drawer == RightDrawer::Overflow
+                && focus == FocusTarget::OverflowField
+                && self.prefs.vim_mode;
+            let (active_vim_mode, active_vim_pending) = if overflow_vim_focused {
+                (ovf_panel.vim_mode(cx), ovf_panel.vim_pending(cx))
+            } else {
+                (ed.doc().vim_mode(), ed.doc().vim_pending())
+            };
+            let label = match active_vim_mode {
                 editor::VimMode::Off => None,
                 editor::VimMode::Insert => Some(crate::chrome::VimModeLabel::Insert),
                 editor::VimMode::Normal => Some(crate::chrome::VimModeLabel::Normal),
                 editor::VimMode::Visual => Some(crate::chrome::VimModeLabel::Visual),
                 editor::VimMode::VisualLine => Some(crate::chrome::VimModeLabel::VisualLine),
             };
-            label.map(|m| crate::chrome::format_vim_badge(m, &ed.doc().vim_pending()))
+            label.map(|m| crate::chrome::format_vim_badge(m, &active_vim_pending))
         };
         let share_button_active = matches!(self.ui.overlay, ActiveOverlay::Share { .. });
         let visible_tip = self.tooltip.visible_tooltip(
@@ -478,6 +532,16 @@ impl Workspace {
             smooth_scroll_active,
             caret_alpha: ed.caret_alpha(),
             sidebar_input_text,
+            #[cfg(feature = "test-support")]
+            overflow_preview: ed.overflow_preview_text().map(str::to_string),
+            #[cfg(feature = "test-support")]
+            overflow_vim_mode: ovf_panel.vim_mode(cx),
+            #[cfg(feature = "test-support")]
+            overflow_selection: ovf_panel.selection(cx),
+            #[cfg(feature = "test-support")]
+            doc_can_undo: ed.doc().can_undo(),
+            #[cfg(feature = "test-support")]
+            doc_rev: ed.doc().doc_revision(),
             #[cfg(feature = "test-support")]
             frame_stats: ed.frame_stats(),
             #[cfg(feature = "test-support")]

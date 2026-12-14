@@ -508,7 +508,7 @@ fn paint_tracked_ghost(
     }
 }
 
-fn font_at_offset(runs: &[StyledRun], spec: &TextSpec, offset: usize) -> Font {
+pub(super) fn font_at_offset(runs: &[StyledRun], spec: &TextSpec, offset: usize) -> Font {
     let mut pos = 0usize;
     let mut matched = None;
     for run in runs {

@@ -10,6 +10,7 @@ pub mod lab;
 pub(crate) mod lab_guide;
 pub(crate) mod link;
 pub mod overflow;
+pub mod overflow_editor;
 pub(crate) mod overlay;
 pub(crate) mod palette;
 pub(crate) mod picker;

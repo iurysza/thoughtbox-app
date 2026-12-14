@@ -1129,6 +1129,27 @@ impl AppWindow {
         self.sync_sidebar_props(cx);
     }
 
+    /// Dismisses the left Alternatives drawer when clicking anywhere outside it.
+    /// When `focus_editor` is true and no modal overlay is open, returns focus to the main editor.
+    pub(crate) fn dismiss_alternatives_on_outside_click(
+        &mut self,
+        focus_editor: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ui.left_drawer.is_none() {
+            return;
+        }
+        self.alt_ai_task = None;
+        let fx = if focus_editor && !self.ui.overlay.is_open() {
+            self.ui.close_alternatives()
+        } else {
+            self.ui.close_alternatives_keeping_focus()
+        };
+        self.apply_effects(fx, w, cx);
+        cx.notify();
+    }
+
     pub(crate) fn stash_selection(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let stashed = self.editor.update(cx, |ed, cx| {
             let ok = ed.doc_mut().stash_selection();

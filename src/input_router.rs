@@ -126,6 +126,8 @@ pub(crate) struct InputContext<'a> {
     pub lab: LabInput,
     pub lab_menu: bool,
     pub alternatives: bool,
+    pub right_drawer: bool,
+    pub has_inline_prediction: bool,
     pub composing: bool,
     pub key: InputKey<'a>,
     pub command: Option<&'a str>,
@@ -164,6 +166,7 @@ pub(crate) enum InputDecision<'a> {
     Menu(MenuKey),
     Link(LinkKey),
     CloseAlternatives,
+    CloseRightDrawer,
     OverflowUse,
     CloseLabMenu,
     LabEscape,
@@ -207,6 +210,16 @@ impl ListNav {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverflowEscAction {
+    /// Transition Vim Insert / Visual / VisualLine / pending back to Normal.
+    VimEscape,
+    /// Clear/collapse an active text selection without closing Overflow.
+    ClearSelection,
+    /// Close the Overflow sidebar and return focus to the main editor.
+    CloseDrawer,
+}
+
 pub(crate) struct InputRouter;
 
 impl InputRouter {
@@ -230,10 +243,21 @@ impl InputRouter {
                 Pass
             };
         }
-        if !ctx.lab.active()
-            || !matches!(ctx.focus, FocusTarget::Editor | FocusTarget::LabCard)
-            || ctx.composing
-        {
+        if !ctx.lab.active() {
+            return if ctx.right_drawer
+                && ctx.focus == FocusTarget::Editor
+                && !ctx.composing
+                && k.plain()
+                && k.name == "escape"
+                && !ctx.vim.escape_first()
+                && !(ctx.vim.mode == VimMode::Off && ctx.has_inline_prediction)
+            {
+                CloseRightDrawer
+            } else {
+                Pass
+            };
+        }
+        if !matches!(ctx.focus, FocusTarget::Editor | FocusTarget::LabCard) || ctx.composing {
             return Pass;
         }
         let walking = matches!(ctx.lab, LabInput::Walking(_));
@@ -317,6 +341,8 @@ impl InputRouter {
             LabEscape
         } else if ctx.alternatives {
             CloseAlternatives
+        } else if ctx.right_drawer && ctx.key.plain() && ctx.focus != FocusTarget::OverflowField {
+            CloseRightDrawer
         } else {
             Pass
         }
@@ -518,6 +544,22 @@ impl InputRouter {
             InputDecision::Consume
         } else {
             InputDecision::Pass
+        }
+    }
+
+    pub fn overflow_escape(vim: VimInput, has_selection: bool) -> OverflowEscAction {
+        if vim.mode != VimMode::Off {
+            if vim.escape_first() {
+                OverflowEscAction::VimEscape
+            } else if has_selection {
+                OverflowEscAction::ClearSelection
+            } else {
+                OverflowEscAction::CloseDrawer
+            }
+        } else if has_selection {
+            OverflowEscAction::ClearSelection
+        } else {
+            OverflowEscAction::CloseDrawer
         }
     }
 

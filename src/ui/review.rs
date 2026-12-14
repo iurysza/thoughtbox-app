@@ -33,6 +33,7 @@ pub enum ReviewEvent {
     Resolve(String),
     ClearResolved,
     CopySkill,
+    PointerDown,
 }
 
 #[derive(Clone)]
@@ -1100,7 +1101,10 @@ impl Render for ReviewPanel {
             .track_focus(&self.focus)
         .key_context("ReviewDrawer")
         // Non-modal: mousedown inside Review never steals focus from the editor.
-        .capture_any_mouse_down(|_, w, _| w.prevent_default())
+        .capture_any_mouse_down(cx.listener(|_, _, w, cx| {
+            w.prevent_default();
+            cx.emit(ReviewEvent::PointerDown);
+        }))
         .into_any_element()
     }
 }

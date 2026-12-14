@@ -392,7 +392,6 @@ pub mod test_support {
             ws.picker_field.clone(),
             ws.link_field.clone(),
             ws.alternatives_panel.read(cx).field(),
-            ws.overflow_panel.read(cx).field(),
         ]
         .into_iter()
         .find(|f| f.read(cx).focus_handle().is_focused(window))
@@ -400,9 +399,14 @@ pub mod test_support {
 
     /// Drives real IME preedit (`replace_and_mark_text_in_range`) on the focused input handler.
     pub fn ime_mark(ws: &Workspace, preedit: &str, window: &mut Window, cx: &mut App) {
-        if let Some(field) = focused_text_field(ws, window, cx) {
-            field.update(cx, |f, cx| {
+        if let Some(f) = focused_text_field(ws, window, cx) {
+            f.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, preedit, None, window, cx)
+            });
+        } else if ws.overflow_panel.read(cx).is_focused(window, cx) {
+            let ovf = ws.overflow_panel.read(cx).editor();
+            ovf.update(cx, |ed, cx| {
+                ed.replace_and_mark_text_in_range(None, preedit, None, window, cx)
             });
         } else {
             ws.editor
@@ -412,8 +416,13 @@ pub mod test_support {
 
     /// Drives real IME commit (`replace_text_in_range`) on the focused input handler.
     pub fn ime_commit(ws: &Workspace, text: &str, window: &mut Window, cx: &mut App) {
-        if let Some(field) = focused_text_field(ws, window, cx) {
-            field.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        if let Some(f) = focused_text_field(ws, window, cx) {
+            f.update(cx, |f, cx| f.replace_text_in_range(None, text, window, cx));
+        } else if ws.overflow_panel.read(cx).is_focused(window, cx) {
+            let ovf = ws.overflow_panel.read(cx).editor();
+            ovf.update(cx, |ed, cx| {
+                ed.replace_text_in_range(None, text, window, cx)
+            });
         } else {
             ws.editor
                 .update(cx, |ed, cx| ed.simulate_ime_commit(text, window, cx));

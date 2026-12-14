@@ -176,15 +176,17 @@ impl EditorView {
             el.shaped_counter = Some(self.frame_blocks_shaped.clone());
         }
 
-        // Caret (hidden whenever the Alternatives panel is open, `panel.ts:352`).
+        // Caret (hidden whenever the Alternatives panel is open, `panel.ts:352`;
+        // kept as a steady landing indicator while Overflow is open even on blur).
         let caret_byte = if block_caret {
             self.doc.vim_cursor()
         } else {
             selection.start
         };
+        let show_caret_for_focus = ctx.editor_focused || self.opts.overflow_landing.is_active();
         if self.opts.caret.is_shown()
             && self.opts.active_panel_vid.is_none()
-            && ctx.editor_focused
+            && show_caret_for_focus
             && (block_caret || selection.is_empty())
             && (start..=block_end).contains(&caret_byte)
         {
@@ -194,7 +196,22 @@ impl EditorView {
             el.block_caret = block_caret;
             el.enclosing_pills = block_caret.then(|| self.painted_inline_pills.clone());
         }
-        if let Some(ghost) = self.block_ghost_text(el.caret, ctx.editor_focused, palette) {
+        let landing_byte = if block_caret {
+            self.doc.vim_cursor()
+        } else {
+            selection.start
+        };
+        if let Some(preview) = self.opts.overflow_landing.preview_text()
+            && self.opts.active_panel_vid.is_none()
+            && (start..=block_end).contains(&landing_byte)
+        {
+            super::overflow_preview::attach_overflow_preview(
+                &mut el,
+                landing_byte - start,
+                preview,
+                palette,
+            );
+        } else if let Some(ghost) = self.block_ghost_text(el.caret, ctx.editor_focused, palette) {
             super::autocomplete::attach_block_ghost(&mut el, ghost);
         }
 
@@ -480,8 +497,9 @@ impl Render for EditorView {
         self.step_smooth_scroll(now, w);
         let palette = chrome::palette_from_theme(self.opts.prefs.current_theme());
         let is_smoke = self.opts.render_mode.is_smoke_snapshot();
-        let editor_focused =
-            (self.focus.is_focused(w) || is_smoke) && self.opts.active_panel_vid.is_none();
+        let editor_focused = (self.focus.is_focused(w)
+            || (is_smoke && self.opts.overflow_landing.preview_text().is_none()))
+            && self.opts.active_panel_vid.is_none();
         let show_caret_now = self.doc.selection().is_empty()
             || matches!(
                 self.doc.vim_mode(),

@@ -24,7 +24,7 @@ use super::paint_marks::{
 pub use super::review_fx::{PaintedReviewBar, ParagraphReviewMark, ReviewFlashMark, ReviewMark};
 use super::review_fx::{paint_review_underlays, prepaint_review_bars};
 use super::shaped_cache::{ShapedBlock, ShapedBlockCache, ShapedLookup};
-use super::wrap::{row_starts, shape_css_wrapped_segments};
+use super::wrap::{build_hard_line_runs, row_starts, shape_css_wrapped_segments};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 use crate::prefs;
 
@@ -175,13 +175,23 @@ impl TextLayout {
 
     /// Exact window-space rectangles covering `range`, one per visual row, without splitting text runs.
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
-        let range = self.disp_idx(range.start)..self.disp_idx(range.end);
+        self.rects_for_display(self.disp_idx(range.start)..self.disp_idx(range.end), true)
+    }
+
+    /// Window-space rectangles covering a display-byte `range` (already mapped across `ghost_span`).
+    pub fn rects_for_display(
+        &self,
+        range: Range<usize>,
+        include_newline_tail: bool,
+    ) -> Vec<Bounds<Pixels>> {
         let mut out = Vec::new();
         for (ri, r) in self.rows.iter().enumerate() {
             let a = range.start.max(r.range.start);
             let b = range.end.min(r.range.end);
             let last_of_hard = self.rows.get(ri + 1).is_none_or(|n| n.hard != r.hard);
-            if a > b || (a == b && !(range.start <= r.range.start && range.end > r.range.end)) {
+            let empty_hard =
+                include_newline_tail && range.start <= r.range.start && range.end > r.range.end;
+            if a > b || (a == b && !empty_hard) {
                 continue;
             }
             let (start, line) = &self.lines[r.hard];
@@ -200,7 +210,7 @@ impl TextLayout {
                     let x = self.x_in_row(r, a);
                     parts.push((x, x));
                 }
-                if range.end > r.range.end && last_of_hard {
+                if include_newline_tail && range.end > r.range.end && last_of_hard {
                     if bidi::rtl_line(&line.text) {
                         if let Some(first) = parts
                             .iter_mut()
@@ -220,7 +230,7 @@ impl TextLayout {
             }
             let xa = self.x_in_row(r, a);
             let mut xb = self.x_in_row(r, b);
-            if range.end > r.range.end && last_of_hard {
+            if include_newline_tail && range.end > r.range.end && last_of_hard {
                 xb += px(5.0);
             }
             out.push(rect(xa, xb));
@@ -444,6 +454,7 @@ pub struct RichTextElement {
     pub marked: Option<Range<usize>>,
     pub ghost_span: Option<(usize, usize)>,
     pub ghost_overlay: Option<super::autocomplete::GhostText>,
+    pub overflow_preview_mark: Option<super::overflow_preview::OverflowPreviewMark>,
     pub hover_tint: Option<HoverTint>,
     pub code_ranges: Vec<Range<usize>>,
     pub link_ranges: Vec<Range<usize>>,
@@ -508,6 +519,7 @@ impl RichTextElement {
             marked: None,
             ghost_span: None,
             ghost_overlay: None,
+            overflow_preview_mark: None,
             hover_tint: None,
             code_ranges: Vec::new(),
             link_ranges: Vec::new(),
@@ -530,56 +542,6 @@ impl RichTextElement {
             cache,
         }
     }
-}
-
-fn build_hard_line_runs(
-    runs: &[StyledRun],
-    spec: &TextSpec,
-    hard_start: usize,
-    hard_end: usize,
-) -> Vec<TextRun> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    for sr in runs {
-        let run_start = pos;
-        let run_end = pos + sr.len;
-        pos = run_end;
-        if run_end <= hard_start || run_start >= hard_end {
-            continue;
-        }
-        let lo = run_start.max(hard_start);
-        let hi = run_end.min(hard_end);
-        if lo < hi {
-            out.push(TextRun {
-                len: hi - lo,
-                font: sr.font.clone(),
-                color: sr.color,
-                background_color: None,
-                underline: sr.underline,
-                strikethrough: None,
-            });
-        }
-    }
-    if out.is_empty() {
-        out.push(TextRun {
-            len: (hard_end - hard_start).max(1),
-            font: Font {
-                family: spec.font_family.clone(),
-                weight: spec.weight,
-                style: if spec.italic {
-                    FontStyle::Italic
-                } else {
-                    FontStyle::Normal
-                },
-                ..Default::default()
-            },
-            color: spec.color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        });
-    }
-    out
 }
 
 fn shape_block(
@@ -1133,9 +1095,17 @@ impl Element for RichTextElement {
                 window,
             );
 
-            // 8. OVERLAY: Thoughtbox alternative underlines, paragraph gutter bar & variant dots.
+            // 8. OVERLAY: Thoughtbox alternative underlines, Overflow preview underline, paragraph gutter bar & variant dots.
             if !self.alts.is_empty() {
                 paint_inline_alts(window, layout, &self.alts, self.decor_scale);
+            }
+            if let Some(mark) = &self.overflow_preview_mark {
+                super::overflow_preview::paint_overflow_preview_underline(
+                    window,
+                    layout,
+                    mark,
+                    self.decor_scale,
+                );
             }
             if let Some(para) = &self.paragraph_alt {
                 paint_paragraph_alt(window, layout, f32::from(text_origin.x), para);

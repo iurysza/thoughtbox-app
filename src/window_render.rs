@@ -8,11 +8,11 @@ use gpui::{prelude::*, *};
 use crate::chrome::{ChromeControl, ChromeState, LinkedInEvent, VimModeLabel};
 use crate::control::review::Status as ReviewStatus;
 use crate::editor_view::{
-    AlternateMarks, CaretVisibility, ClipboardMode, EditorMode, EditorViewOptions,
+    AlternateMarks, CaretVisibility, ClipboardMode, EditorMode, EditorViewOptions, OverflowLanding,
     PredictionPolicy, RenderMode,
 };
 use crate::panels::{PanelAction, PanelCallback};
-use crate::state::ActiveOverlay;
+use crate::state::{ActiveOverlay, RightDrawer};
 use crate::{AppWindow, chrome, design, menubar, open_document_window};
 
 fn chrome_hover_listener(
@@ -43,6 +43,9 @@ fn chrome_click_listener(
         this.schedule_tooltip_wake(cx);
         w.prevent_default();
         cx.stop_propagation();
+        if cmd != "alternatives" {
+            this.dismiss_alternatives_on_outside_click(false, w, cx);
+        }
         this.run_command(cmd, w, cx);
         cx.notify();
     })
@@ -163,6 +166,21 @@ impl Render for AppWindow {
         }
 
         // Push current render options into the EditorView entity.
+        let overflow_open = self.ui.right_drawer == RightDrawer::Overflow
+            && !self.ui.read
+            && !self.ui.overlay.is_open()
+            && self.ui.left_drawer.is_none();
+        let overflow_focused = overflow_open && self.overflow_panel.read(cx).is_focused(w, cx);
+        let overflow_landing = if overflow_open {
+            if overflow_focused && let Some(preview) = self.overflow_panel.read(cx).preview_text(cx)
+            {
+                OverflowLanding::Preview(preview)
+            } else {
+                OverflowLanding::CaretOnly
+            }
+        } else {
+            OverflowLanding::Inactive
+        };
         let lab_view = self.editor_lab_view();
         let opts = EditorViewOptions {
             prefs: self.prefs.clone(),
@@ -207,20 +225,23 @@ impl Render for AppWindow {
             } else {
                 PredictionPolicy::Enabled
             },
+            overflow_landing,
         };
         let is_smoke = self.app.is_smoke;
         let suppress_link_hover = self.ui.overlay.is_open() || self.ui.lab_menu.is_some();
         self.editor.update(cx, |ed, cx| {
+            let landing_changed = ed.overflow_landing() != &opts.overflow_landing;
             ed.set_options_silent(opts);
             if suppress_link_hover {
                 ed.clear_hovered_link_silent();
             }
-            if !is_smoke
-                && (ed.is_lab_scan_animating()
-                    || ed.is_yank_flash_animating(now)
-                    || ed.is_smooth_scroll_animating(now)
-                    || ed.is_review_flash_animating(now)
-                    || ed.is_hover_tint_animating(now))
+            if landing_changed
+                || (!is_smoke
+                    && (ed.is_lab_scan_animating()
+                        || ed.is_yank_flash_animating(now)
+                        || ed.is_smooth_scroll_animating(now)
+                        || ed.is_review_flash_animating(now)
+                        || ed.is_hover_tint_animating(now)))
             {
                 cx.notify();
             }
@@ -235,7 +256,13 @@ impl Render for AppWindow {
             let ed = self.editor.read(cx);
             let doc = ed.doc();
             let (words, chars, selection_active) = self.word_count_cache.count(doc);
-            let vim_mode = match doc.vim_mode() {
+            let (active_vim_mode, active_vim_pending) = if overflow_focused && self.prefs.vim_mode {
+                let ovf = self.overflow_panel.read(cx);
+                (ovf.vim_mode(cx), ovf.vim_pending(cx))
+            } else {
+                (doc.vim_mode(), doc.vim_pending())
+            };
+            let vim_mode = match active_vim_mode {
                 VimMode::Off => None,
                 VimMode::Insert => Some(VimModeLabel::Insert),
                 VimMode::Normal => Some(VimModeLabel::Normal),
@@ -247,7 +274,7 @@ impl Render for AppWindow {
                 chars,
                 selection_active,
                 vim_mode,
-                doc.vim_pending(),
+                active_vim_pending,
                 !doc.overflow().trim().is_empty(),
             )
         };
@@ -327,6 +354,18 @@ impl Render for AppWindow {
                     }
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, w, cx| {
+                    this.dismiss_alternatives_on_outside_click(true, w, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, w, cx| {
+                    this.dismiss_alternatives_on_outside_click(false, w, cx);
+                }),
+            )
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 this.bubble_input(&e.keystroke, w, cx);
             }))

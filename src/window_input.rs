@@ -9,7 +9,7 @@ use crate::input_router::{
 use crate::lab::LabPhase;
 use crate::panels::PanelAction;
 use crate::prefs::Prefs;
-use crate::state::{ActiveOverlay, PickerKind};
+use crate::state::{ActiveOverlay, PickerKind, RightDrawer};
 use crate::{AppWindow, keystroke_to_chord};
 
 impl<'a> From<&'a Keystroke> for InputKey<'a> {
@@ -95,6 +95,8 @@ impl AppWindow {
             lab,
             lab_menu: self.ui.lab_menu.is_some(),
             alternatives: self.ui.left_drawer.is_some(),
+            right_drawer: self.ui.right_drawer != RightDrawer::None,
+            has_inline_prediction: ed.has_inline_prediction(),
             composing: ed.has_marked_text(),
             key,
             command,
@@ -112,6 +114,7 @@ impl AppWindow {
         if overlay != Overlay::ContextMenu
             && !self.ui.lab.is_open()
             && self.ui.left_drawer.is_none()
+            && self.ui.right_drawer == RightDrawer::None
         {
             return;
         }
@@ -131,7 +134,11 @@ impl AppWindow {
     }
 
     pub(crate) fn bubble_input(&mut self, ks: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.ui.lab.is_open() && self.ui.lab_menu.is_none() && self.ui.left_drawer.is_none() {
+        if !self.ui.lab.is_open()
+            && self.ui.lab_menu.is_none()
+            && self.ui.left_drawer.is_none()
+            && self.ui.right_drawer == RightDrawer::None
+        {
             return;
         }
         let walk_key = self.lab_card_view.read(cx).walk_key(&ks.key);
@@ -150,8 +157,17 @@ impl AppWindow {
         match decision {
             InputDecision::Consume => {}
             InputDecision::CloseAlternatives => {
+                self.alt_ai_task = None;
                 let effects = self.ui.close_alternatives();
                 self.apply_effects(effects, w, cx);
+                self.sync_workspace(cx);
+                cx.notify();
+            }
+            InputDecision::CloseRightDrawer => {
+                let cur_focus = self.current_focus_target(w, cx);
+                let effects = self.ui.close_right_drawer(cur_focus);
+                self.apply_effects(effects, w, cx);
+                self.sync_workspace(cx);
                 cx.notify();
             }
             InputDecision::CloseLabMenu => self.close_lab_menu(w, cx),

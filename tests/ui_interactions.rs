@@ -1009,7 +1009,8 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
         after_up.sidebar_input_text
     );
 
-    // 3. Clicking another word ("Coffee") in the editor retargets the panel without closing it.
+    // 3. Clicking another word ("Coffee") in the editor closes Alternatives immediately and
+    //    naturally places the caret + focus on "Coffee" (never swallowing the click).
     click_at(
         &mut vcx,
         point(
@@ -1019,31 +1020,30 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
         1,
         Modifiers::none(),
     );
-    let retargeted = snap(&mut vcx, handle);
-    match &retargeted.left_drawer {
-        Some(st) => {
-            assert_ne!(
-                st.vid, opened_vid,
-                "clicking 'Coffee' must retarget Alternatives to a new group (vid stayed {opened_vid:?})"
-            );
-        }
-        other => panic!(
-            "oq5 regression: clicking another word closed Alternatives instead of retargeting (got {other:?})"
-        ),
-    }
+    let after_outside_click = snap(&mut vcx, handle);
     assert!(
-        matches!(retargeted.focus, FocusTarget::AlternativesRow(_)),
-        "retargeting Alternatives by clicking another word must focus its draft row, got {:?}",
-        retargeted.focus
+        after_outside_click.left_drawer.is_none(),
+        "clicking outside Alternatives on the editor canvas must close Alternatives immediately (got {:?})",
+        after_outside_click.left_drawer
     );
     assert_eq!(
-        retargeted.sidebar_input_text.as_deref(),
-        Some(""),
-        "retargeted Alternatives panel must open with an empty draft row, got {:?}",
-        retargeted.sidebar_input_text
+        after_outside_click.focus,
+        FocusTarget::Editor,
+        "clicking editor canvas outside Alternatives must focus Editor"
+    );
+    assert!(
+        after_outside_click.caret >= "Morning waits.".len(),
+        "caret should land on the clicked 'Coffee' paragraph, got offset {}",
+        after_outside_click.caret
     );
 
-    // 4. Esc closes the panel and returns focus + live caret to the editor.
+    // 4. Re-opening Alternatives on "Coffee" creates a fresh group and Esc closes it cleanly.
+    vcx.simulate_keystrokes("cmd-shift-a");
+    let reopened = snap(&mut vcx, handle);
+    match &reopened.left_drawer {
+        Some(st) => assert_ne!(st.vid, opened_vid),
+        other => panic!("expected Alternatives open on Coffee, got {other:?}"),
+    }
     vcx.simulate_keystrokes("escape");
     let closed = snap(&mut vcx, handle);
     assert!(closed.left_drawer.is_none());
@@ -1054,7 +1054,7 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
     );
     assert!(
         closed.caret >= "Morning waits.".len(),
-        "caret should return to the retargeted 'Coffee' paragraph, got offset {}",
+        "caret should remain on the 'Coffee' paragraph after Esc, got offset {}",
         closed.caret
     );
 
@@ -4336,20 +4336,12 @@ fn vim_escape_and_insert_np_priority_with_lab_alternatives_and_gd(cx: &mut TestA
     vcx.simulate_keystrokes("cmd-shift-a");
     draw_frames(&mut vcx, 3);
     assert!(snap(&mut vcx, handle).left_drawer.is_some());
-    // Click blank line so editor holds focus while Alternatives stays open, then enter Insert.
-    let blank_line = *snap(&mut vcx, handle)
-        .visible_lines
-        .last()
-        .expect("blank trailing line visible");
-    click_at(
-        &mut vcx,
-        point(
-            blank_line.origin.x + px(4.0),
-            blank_line.origin.y + blank_line.size.height * 0.5,
-        ),
-        1,
-        Modifiers::none(),
-    );
+    // Focus Editor programmatically while Alternatives stays open, then enter Insert.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.focus_editor_for_test(w, app_cx);
+        })
+        .expect("focus editor");
     draw_frames(&mut vcx, 2);
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
     assert!(snap(&mut vcx, handle).left_drawer.is_some());
@@ -5984,10 +5976,13 @@ fn p0_p1_undo_redo_rebind_routes_via_command_dispatcher_and_syncs_alternatives(
         "typing alternative variant must update document, got {:?}",
         snap(&mut vcx, handle).markdown
     );
-    // Return focus to Editor while keeping Alternatives open (toggle Overflow focus round-trip).
-    vcx.simulate_keystrokes("cmd-shift-d");
-    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
-    vcx.simulate_keystrokes("cmd-shift-d");
+    // Return focus to Editor programmatically while keeping Alternatives open.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.focus_editor_for_test(w, app_cx);
+        })
+        .expect("focus editor");
+    draw_frames(&mut vcx, 1);
     assert_eq!(
         snap(&mut vcx, handle).focus,
         FocusTarget::Editor,

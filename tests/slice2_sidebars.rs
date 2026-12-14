@@ -193,15 +193,8 @@ fn slice2_drawer_motion_review_220ms_in_160ms_out(cx: &mut TestAppContext) {
     advance_ms(&mut vcx, 140);
     assert!(!snap(&mut vcx, handle).drawer_motion.review_animating);
 
-    // Settled oq4: Esc must NOT close Review.
+    // Close Review via Esc (160 ms out) per smart right-sidebar Esc cascade.
     vcx.simulate_keystrokes("escape");
-    assert!(
-        is_review_open(&snap(&mut vcx, handle)),
-        "oq4 regression: Esc must not close Review drawer"
-    );
-
-    // Toggle Review closed via Ctrl+Shift+C (160 ms out).
-    vcx.simulate_keystrokes("cmd-shift-c");
     let closed = snap(&mut vcx, handle);
     assert_eq!(closed.right_drawer, RightDrawer::None);
     assert!(closed.drawer_motion.review_animating);
@@ -397,7 +390,6 @@ fn slice2_alternatives_retarget_fades_rows_130ms(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Morning waits.\n\nCoffee cools.");
     let initial = snap(&mut vcx, handle);
     let first = *initial.visible_lines.first().expect("line 0");
-    let last = *initial.visible_lines.last().expect("last line");
 
     click_at(
         &mut vcx,
@@ -414,20 +406,13 @@ fn slice2_alternatives_retarget_fades_rows_130ms(cx: &mut TestAppContext) {
         .expect("Alternatives must be open")
         .to_string();
 
-    click_at(
-        &mut vcx,
-        point(
-            last.origin.x + px(16.0),
-            last.origin.y + last.size.height * 0.5,
-        ),
-        1,
-        Modifiers::none(),
-    );
+    // Switching scope with Tab retargets Alternatives to a different group and runs the 130 ms fade.
+    vcx.simulate_keystrokes("tab");
     let retargeted = snap(&mut vcx, handle);
     assert_ne!(
         alternatives_vid(&retargeted),
         Some(before_vid.as_str()),
-        "clicking another word must retarget Alternatives to a different group"
+        "rescoping Alternatives must retarget to a different group"
     );
     assert!(
         retargeted.drawer_motion.rows_fading,
@@ -1318,20 +1303,24 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
         );
     };
 
-    // First prove Vim Normal-mode letters type literally into OverflowField without mutating editor.
+    // First prove Overflow runs its own Vim mode without mutating the main editor:
+    // Normal mode does not leak into the editor, and `i` enters Insert where letters type literally.
     focus_overflow(&mut vcx);
+    vcx.simulate_keystrokes("d d x j k");
+    vcx.simulate_keystrokes("i");
     vcx.simulate_input("ddxjk");
+    vcx.simulate_keystrokes("escape");
     let after_vim_letters = snap(&mut vcx, handle);
     assert_eq!(
         after_vim_letters.sidebar_input_text.as_deref(),
         Some("ddxjk"),
-        "Vim Normal-mode letters must type literally into focused sidebar field"
+        "Vim Insert letters must type literally into focused Overflow field"
     );
     assert!(
         after_vim_letters
             .markdown
             .contains("Second paragraph stays intact."),
-        "Vim letters in sidebar field must not mutate editor"
+        "Vim letters in Overflow field must not mutate editor"
     );
 
     // Now exercise EVERY default global binding from the table while OverflowField has focus.
@@ -1431,11 +1420,13 @@ fn slice2_esc_with_editor_focus_closes_alternatives(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("cmd-shift-a");
     assert!(has_alternatives(&snap(&mut vcx, handle)));
 
-    // Open Palette (Cmd+P) and close it (Esc) — restores focus to Editor while Alternatives stays open.
-    // (Alternatively, opening Overflow, focusing it, and closing it also returns focus to Editor.)
-    vcx.simulate_keystrokes("cmd-shift-d");
-    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
-    vcx.simulate_keystrokes("cmd-shift-d");
+    // Move focus programmatically back to Editor while Alternatives remains open on the left.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.focus_editor_for_test(w, app_cx);
+        })
+        .expect("focus editor");
+    vcx.run_until_parked();
     let editor_focused_with_alts = snap(&mut vcx, handle);
     assert_eq!(
         editor_focused_with_alts.focus,
@@ -1557,11 +1548,14 @@ fn slice2_alternatives_draft_text_survives_up_down(cx: &mut TestAppContext) {
     );
 }
 
-/// Opus non-blocking finding #5 (`web/src/features/panel.ts:493`): Clicking inside the SAME
-/// already-open Alternatives group must return early without releasing/recreating the group
-/// (same `vid`, in-progress draft text preserved).
+/// Requirement 1: Clicking anywhere outside the left Alternatives sidebar (including the main
+/// editor canvas, even on the same word, or margins / right sidebar) closes Alternatives
+/// immediately and naturally places the caret/focus where clicked, while clicking inside
+/// Alternatives keeps it open cleanly.
 #[gpui::test]
-fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppContext) {
+fn slice2_alternatives_click_outside_dismisses_and_click_inside_keeps_open(
+    cx: &mut TestAppContext,
+) {
     let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
     let initial = snap(&mut vcx, handle);
     let line0 = *initial.visible_lines.first().expect("visible line 0");
@@ -1572,10 +1566,12 @@ fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppCon
 
     click_at(&mut vcx, morning_pos, 1, Modifiers::none());
     vcx.simulate_keystrokes("cmd-shift-a");
+    advance_ms(&mut vcx, 260);
     let opened = snap(&mut vcx, handle);
-    let vid_before = alternatives_vid(&opened)
-        .expect("Alternatives drawer must be open")
-        .to_string();
+    assert!(
+        has_alternatives(&opened),
+        "Alternatives drawer must be open"
+    );
 
     vcx.simulate_input("Dawn");
     assert_eq!(
@@ -1583,27 +1579,52 @@ fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppCon
         Some("Dawn")
     );
 
-    // Click inside "Morning" again (slightly different x inside the same word).
-    click_at(
-        &mut vcx,
-        point(
-            line0.origin.x + px(28.0),
-            line0.origin.y + line0.size.height * 0.5,
-        ),
-        1,
-        Modifiers::none(),
+    // Clicking INSIDE the Alternatives drawer keeps it open and preserves rows/draft.
+    click_at(&mut vcx, point(px(120.0), px(340.0)), 1, Modifiers::none());
+    let after_inside = snap(&mut vcx, handle);
+    assert!(
+        has_alternatives(&after_inside),
+        "clicking inside Alternatives panel must keep it open"
     );
-    let after_same_click = snap(&mut vcx, handle);
+
+    // Clicking OUTSIDE on the main editor canvas closes Alternatives immediately and places caret.
+    let desk_pos = point(
+        line0.origin.x + px(240.0),
+        line0.origin.y + line0.size.height * 0.5,
+    );
+    click_at(&mut vcx, desk_pos, 1, Modifiers::none());
+    let after_outside = snap(&mut vcx, handle);
+    assert!(
+        !has_alternatives(&after_outside),
+        "clicking on editor canvas outside Alternatives must close it immediately"
+    );
     assert_eq!(
-        alternatives_vid(&after_same_click),
-        Some(vid_before.as_str()),
-        "clicking the same Alternatives group must not release/recreate it with a new vid"
+        after_outside.focus,
+        FocusTarget::Editor,
+        "clicking on editor canvas must naturally focus Editor"
     );
-    assert_eq!(
-        after_same_click.sidebar_input_text.as_deref(),
-        Some("Dawn"),
-        "clicking the same Alternatives group must preserve draft input instead of resetting"
+    assert!(
+        after_outside.caret > "Morning ".len(),
+        "editor click must not be swallowed; caret should land where clicked (got {})",
+        after_outside.caret
     );
+
+    // Re-open Alternatives alongside Overflow; clicking inside Overflow closes Alternatives
+    // while focusing Overflow cleanly.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-a");
+    assert!(has_alternatives(&snap(&mut vcx, handle)));
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    let after_right_click = snap(&mut vcx, handle);
+    assert!(
+        !has_alternatives(&after_right_click),
+        "clicking right sidebar outside Alternatives must close Alternatives"
+    );
+    assert!(
+        is_overflow_open(&after_right_click),
+        "clicking Overflow must keep Overflow open"
+    );
+    assert_eq!(after_right_click.focus, FocusTarget::OverflowField);
 }
 
 fn overflow_scroll(
@@ -1814,16 +1835,7 @@ fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAp
         "editor caret (including Vim block caret) must hide while Alternatives panel is open"
     );
 
-    // Clicking inside the same paragraph must keep the same group open and caret hidden.
-    click_at(&mut vcx, para_pt, 1, Modifiers::none());
-    let after_same_click = snap(&mut vcx, handle);
-    assert_eq!(
-        alternatives_vid(&after_same_click),
-        alternatives_vid(&opened)
-    );
-    assert_eq!(after_same_click.caret_alpha, 0.0);
-
-    // Pressing Enter adds a 5th draft row (which drives listed_rows / dotsFor).
+    // Pressing Enter adds a 5th draft row (which drives listed_rows / dotsFor) while keeping caret hidden.
     vcx.simulate_keystrokes("enter");
     let with_draft = snap(&mut vcx, handle);
     assert_eq!(with_draft.sidebar_rows.len(), 5);
@@ -2715,7 +2727,6 @@ fn slice2_alternatives_sentence_tab_targets_full_sentence_and_rejects_word_synon
     assert_eq!(painted[0].scope, editor::Scope::Sentence);
     assert_eq!(painted[0].range, 0..49);
 }
-
 /// Switching scope tabs invalidates any in-flight AI request so a stale `Word` response can
 /// NEVER land inside the `Sentence` tab.
 #[gpui::test]
@@ -2858,4 +2869,372 @@ fn slice2_alternatives_selecting_sentence_without_period_resolves_to_sentence_si
     assert_eq!(painted.len(), 1);
     assert_eq!(painted[0].scope, editor::Scope::Sentence);
     assert_eq!(painted[0].range, 0..49);
+}
+
+/// Requirement 2: Right sidebars (`Overflow` and `Review`) stay open on center editor clicks,
+/// and implement the smart `Esc` cascade (clearing selection or exiting Vim Insert/Visual first,
+/// then closing the right sidebar cleanly).
+#[gpui::test]
+fn slice2_right_sidebar_stays_open_on_center_click_and_smart_esc_cascade(cx: &mut TestAppContext) {
+    let (mut vcx, handle) =
+        open_test_workspace(cx, "Morning sunlight hits the desk.\n\nSecond line.");
+    let initial = snap(&mut vcx, handle);
+    let line0 = *initial.visible_lines.first().expect("line 0");
+    let line_last = *initial.visible_lines.last().expect("last line");
+    let center_click = point(
+        line_last.origin.x + px(24.0),
+        line_last.origin.y + line_last.size.height * 0.5,
+    );
+
+    // 1. Overflow stays open when clicking in the center editor canvas; caret moves freely.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(is_overflow_open(&snap(&mut vcx, handle)));
+    click_at(&mut vcx, center_click, 1, Modifiers::none());
+    let after_center = snap(&mut vcx, handle);
+    assert!(
+        is_overflow_open(&after_center),
+        "clicking center editor canvas MUST NOT close Overflow"
+    );
+    assert_eq!(after_center.focus, FocusTarget::Editor);
+    assert!(after_center.caret > "Morning sunlight".len());
+
+    // 2. Editor focused (Vim OFF) + Overflow open -> Esc closes Overflow cleanly.
+    vcx.simulate_keystrokes("escape");
+    let after_esc = snap(&mut vcx, handle);
+    assert!(
+        !is_overflow_open(&after_esc),
+        "Esc with Editor focused (no modal) must close Overflow"
+    );
+
+    // 3. Review stays open on center click, and Esc from Editor closes Review cleanly.
+    vcx.simulate_keystrokes("cmd-shift-c");
+    assert!(is_review_open(&snap(&mut vcx, handle)));
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    assert!(
+        is_review_open(&snap(&mut vcx, handle)),
+        "clicking center editor canvas MUST NOT close Review"
+    );
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        !is_review_open(&snap(&mut vcx, handle)),
+        "Esc with Editor focused must close Review"
+    );
+
+    // 4. Inside Overflow (Vim OFF): active selection -> first Esc clears selection, second closes.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    vcx.simulate_input("Spare note here.");
+    vcx.simulate_keystrokes("cmd-a");
+    let selected = snap(&mut vcx, handle);
+    assert_eq!(selected.focus, FocusTarget::OverflowField);
+    assert!(!selected.overflow_selection.is_empty());
+
+    vcx.simulate_keystrokes("escape");
+    let cleared = snap(&mut vcx, handle);
+    assert!(
+        is_overflow_open(&cleared),
+        "first Esc with active selection in Overflow must keep Overflow open"
+    );
+    assert_eq!(cleared.focus, FocusTarget::OverflowField);
+    assert!(
+        cleared.overflow_selection.is_empty(),
+        "first Esc must clear Overflow selection"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(
+        !is_overflow_open(&closed),
+        "second Esc with no selection in Overflow must close Overflow"
+    );
+    assert_eq!(
+        closed.focus,
+        FocusTarget::Editor,
+        "closing Overflow with Esc must return focus to main editor"
+    );
+
+    // 5. Editor focused with Vim ON (Insert mode): first Esc exits Insert -> Normal (Overflow stays
+    //    open), second Esc in Normal closes Overflow!
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("toggle vim");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-shift-d");
+    vcx.simulate_keystrokes("i");
+    assert_eq!(
+        snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
+        Some("INSERT")
+    );
+    vcx.simulate_keystrokes("escape");
+    let after_insert_esc = snap(&mut vcx, handle);
+    assert!(
+        is_overflow_open(&after_insert_esc),
+        "first Esc in Vim Insert must exit to Normal without closing Overflow"
+    );
+    assert_eq!(after_insert_esc.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        !is_overflow_open(&snap(&mut vcx, handle)),
+        "second Esc in Vim Normal must close Overflow"
+    );
+}
+
+/// Requirements 3 & 4: While Overflow is open and focused, the main editor keeps a persistent
+/// landing caret visible AND renders a live non-destructive inline preview matching either the
+/// selected text or current non-empty paragraph (none on an empty line), with zero Document or
+/// History mutation, matching `Cmd+Return` (`use`) identically.
+#[gpui::test]
+fn slice2_overflow_persistent_landing_caret_and_live_non_destructive_preview(
+    cx: &mut TestAppContext,
+) {
+    let initial_md = "Opening line.\n\nClosing line.";
+    let (mut vcx, handle) = open_test_workspace(cx, initial_md);
+    let overflow_text = "Spare lines wait here.\n\nSecond spare thought.";
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(overflow_text.into(), app_cx);
+            ws.select_range(13..13, app_cx);
+        })
+        .expect("seed overflow and place caret");
+    vcx.run_until_parked();
+    let rev_before = snap(&mut vcx, handle).doc_rev;
+    vcx.simulate_keystrokes("cmd-shift-d");
+
+    // Click inside Overflow to focus it.
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    let focused_ovf = snap(&mut vcx, handle);
+    assert_eq!(focused_ovf.focus, FocusTarget::OverflowField);
+    assert!(
+        focused_ovf.caret_alpha > 0.5,
+        "main-editor persistent landing caret must remain visible while Overflow is focused (got {})",
+        focused_ovf.caret_alpha
+    );
+    assert_eq!(
+        focused_ovf.markdown, initial_md,
+        "live preview must NEVER mutate Document"
+    );
+    assert_eq!(
+        focused_ovf.doc_rev, rev_before,
+        "live preview must NEVER mutate Document or push History entries"
+    );
+    assert!(
+        focused_ovf.overflow_preview.is_some(),
+        "cursor on non-empty Overflow paragraph must show live inline preview"
+    );
+
+    // Select exact phrase "wait here" in Overflow -> preview updates instantaneously to "wait here".
+    let phrase_pos = overflow_text.find("wait here").expect("phrase");
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_overflow_for_test(phrase_pos..(phrase_pos + "wait here".len()), app_cx);
+        })
+        .expect("select phrase in overflow");
+    vcx.run_until_parked();
+    let phrase_snap = snap(&mut vcx, handle);
+    assert_eq!(
+        phrase_snap.overflow_preview.as_deref(),
+        Some("wait here"),
+        "selected phrase in Overflow must preview that exact phrase on the main page"
+    );
+    assert_eq!(phrase_snap.markdown, initial_md);
+    assert_eq!(phrase_snap.doc_rev, rev_before);
+
+    // Move Overflow cursor onto the blank line between paragraphs -> preview disappears, caret stays.
+    let blank = "Spare lines wait here.\n".len();
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_overflow_for_test(blank..blank, app_cx);
+        })
+        .expect("move to blank line");
+    vcx.run_until_parked();
+    let blank_snap = snap(&mut vcx, handle);
+    assert_eq!(
+        blank_snap.overflow_preview, None,
+        "empty line in Overflow must show no preview text"
+    );
+    assert!(
+        blank_snap.caret_alpha > 0.5,
+        "persistent landing caret must still remain visible on empty Overflow line"
+    );
+
+    // Move Overflow cursor onto the second paragraph -> preview matches second paragraph.
+    let second = overflow_text.find("Second").expect("second para");
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_overflow_for_test(second..second, app_cx);
+        })
+        .expect("move to second para");
+    vcx.run_until_parked();
+    let para_snap = snap(&mut vcx, handle);
+    assert_eq!(
+        para_snap.overflow_preview.as_deref(),
+        Some("Second spare thought.")
+    );
+    assert_eq!(para_snap.doc_rev, rev_before);
+
+    // Commit with Cmd+Return -> commits the EXACT previewed text into the main document.
+    vcx.simulate_keystrokes("cmd-enter");
+    let committed = snap(&mut vcx, handle);
+    assert_eq!(committed.focus, FocusTarget::Editor);
+    assert_eq!(committed.overflow_preview, None);
+    assert!(
+        committed
+            .markdown
+            .contains("Opening line.Second spare thought."),
+        "Cmd+Return must commit the exact previewed text at the landing caret, got {:?}",
+        committed.markdown
+    );
+    assert!(committed.doc_rev > rev_before);
+    assert!(committed.doc_can_undo);
+}
+
+/// Requirement 5: Full Vim mode inside Overflow (Normal / Insert / Visual / VisualLine, motions,
+/// operators, undo/redo, live preview tracking Visual selection, Esc cascade, and immediate
+/// Settings Vim toggle sync).
+#[gpui::test]
+fn slice2_overflow_full_vim_mode_motions_visual_live_preview_and_settings_sync(
+    cx: &mut TestAppContext,
+) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Main draft.");
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.set_overflow_for_test("Alpha beta gamma.\n\nSecond line here.".into(), app_cx);
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("seed overflow + enable vim");
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("cmd-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    let focused = snap(&mut vcx, handle);
+    assert_eq!(focused.focus, FocusTarget::OverflowField);
+    assert_eq!(
+        focused.overflow_vim_mode,
+        editor::VimMode::Normal,
+        "Overflow must start in Vim Normal mode when prefs.vim_mode is enabled"
+    );
+    assert_eq!(focused.chrome.vim_badge.as_deref(), Some("NORMAL"));
+
+    // Navigate with `gg` to start of Overflow, `w` to "beta", enter Visual `v`, `e` to select "beta".
+    vcx.simulate_keystrokes("g g");
+    vcx.simulate_keystrokes("w");
+    vcx.simulate_keystrokes("v");
+    vcx.simulate_keystrokes("e");
+    let visual = snap(&mut vcx, handle);
+    assert_eq!(visual.overflow_vim_mode, editor::VimMode::Visual);
+    assert_eq!(visual.chrome.vim_badge.as_deref(), Some("VISUAL"));
+    assert_eq!(
+        visual.overflow_preview.as_deref(),
+        Some("beta"),
+        "Vim Visual selection in Overflow must live-update main-page inline preview"
+    );
+
+    // First Esc exits Visual back to Normal (keeping Overflow open).
+    vcx.simulate_keystrokes("escape");
+    let back_normal = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&back_normal));
+    assert_eq!(back_normal.overflow_vim_mode, editor::VimMode::Normal);
+    assert_eq!(
+        back_normal.overflow_preview.as_deref(),
+        Some("Alpha beta gamma.")
+    );
+
+    // Vim Insert + typing + Esc + `u` undo + `ctrl-r` redo inside Overflow.
+    // Note: after `ve` + `Esc`, the Vim Normal cursor sits on the final char `'a'` of `"beta"`,
+    // so `i` + `"X"` inserts before `'a'` -> `"betXa"`.
+    vcx.simulate_keystrokes("i");
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_vim_mode,
+        editor::VimMode::Insert
+    );
+    vcx.simulate_input("X");
+    vcx.simulate_keystrokes("escape");
+    let after_insert = snap(&mut vcx, handle);
+    assert_eq!(after_insert.overflow_vim_mode, editor::VimMode::Normal);
+    assert!(
+        after_insert
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("betXa"),
+        "Vim Insert typing in Overflow must edit text, got {:?}",
+        after_insert.sidebar_input_text
+    );
+    vcx.simulate_keystrokes("u");
+    assert!(
+        !snap(&mut vcx, handle)
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("betXa"),
+        "Vim `u` in Overflow Normal mode must undo"
+    );
+    vcx.simulate_keystrokes("ctrl-r");
+    assert!(
+        snap(&mut vcx, handle)
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("betXa"),
+        "Vim `Ctrl+R` in Overflow Normal mode must redo"
+    );
+    vcx.simulate_keystrokes("u");
+
+    // VisualLine (`V`) on first line + Cmd+Return drops that exact line onto the main page!
+    vcx.simulate_keystrokes("shift-v");
+    let vline = snap(&mut vcx, handle);
+    assert_eq!(vline.overflow_vim_mode, editor::VimMode::VisualLine);
+    assert_eq!(vline.chrome.vim_badge.as_deref(), Some("VISUAL LINE"));
+    assert_eq!(vline.overflow_preview.as_deref(), Some("Alpha beta gamma."));
+    vcx.simulate_keystrokes("cmd-enter");
+    let after_use = snap(&mut vcx, handle);
+    assert_eq!(after_use.focus, FocusTarget::Editor);
+    assert!(
+        after_use.markdown.contains("Alpha beta gamma."),
+        "Cmd+Return from Overflow Vim VisualLine must commit the selected line to the main page, got {:?}",
+        after_use.markdown
+    );
+
+    // Toggling Vim mode OFF updates Overflow immediately.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("disable vim");
+    vcx.run_until_parked();
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_vim_mode,
+        editor::VimMode::Off,
+        "toggling Vim mode in Settings/command must update Overflow immediately"
+    );
+
+    // Re-enable Vim mode, focus Overflow in Normal mode, and verify Esc closes Overflow cleanly.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("re-enable vim");
+    vcx.run_until_parked();
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_vim_mode,
+        editor::VimMode::Normal
+    );
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(
+        !is_overflow_open(&closed),
+        "Esc in Overflow Vim Normal mode (no selection) must close Overflow"
+    );
+    assert_eq!(closed.focus, FocusTarget::Editor);
 }

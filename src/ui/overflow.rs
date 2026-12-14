@@ -1,8 +1,9 @@
 //! Right-hand Overflow sidebar entity (`web/src/features/overflow.ts`, `web/styles/panels.css`).
 //!
 //! Non-modal scratchpad: opening NEVER steals focus from the editor, clicking inside focuses
-//! the multiline `TextField`, `Escape` NEVER closes it, `Ctrl+Return` moves selection/paragraph
-//! into the page, and there are ZERO invented buttons.
+//! the Vim-capable multiline `OverflowEditor`, `Esc` clears selection / exits Vim modes before
+//! closing Overflow, `Cmd+Return` moves selection/paragraph into the page, and there are ZERO
+//! invented buttons.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -12,6 +13,7 @@ use std::time::Instant;
 use gpui::{prelude::*, *};
 
 use super::DrawerVisibility;
+use super::overflow_editor::{OverflowEditor, OverflowEditorEvent};
 use crate::chrome::{HAND_FONT, ThemePalette};
 use crate::design::{
     dialog,
@@ -29,13 +31,16 @@ const SCROLLBAR_ALPHA_REST: f32 = 0.22;
 const SCROLLBAR_ALPHA_HOVER: f32 = 0.40;
 const SCROLLBAR_ALPHA_HELD: f32 = 0.56;
 use crate::prefs::Prefs;
-use crate::state::{RowKind, SidebarRow};
-use crate::text_field::{TextField, TextFieldEvent, UndoPolicy};
+use crate::state::{RowKind, SidebarRow, overflow_preview_text};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OverflowEvent {
     Changed(String),
+    SelectionChanged,
+    FocusChanged,
+    PointerDown,
     UseSelection(Range<usize>),
+    Close,
     GlobalCommand(String),
 }
 
@@ -64,8 +69,8 @@ impl Default for OverflowProps {
 
 pub struct OverflowPanel {
     focus: FocusHandle,
-    field: Entity<TextField>,
-    _field_sub: Subscription,
+    editor: Entity<OverflowEditor>,
+    _editor_sub: Subscription,
     props: OverflowProps,
     slide_anim: Tween,
     width_anim: Tween,
@@ -91,34 +96,12 @@ impl OverflowPanel {
     ) -> Self {
         let now = cx.background_executor().now();
         let focus = cx.focus_handle();
-        let scale = if prefs.ui_scale.is_finite() && prefs.ui_scale > 0.0 {
-            prefs.ui_scale
-        } else {
-            1.0
-        };
-        let field = cx.new(|cx| {
-            let mut tf = TextField::new(palette, cx);
-            tf.set_multiline(true);
-            tf.set_wrap(true);
-            tf.set_undo_policy(UndoPolicy::DelegateToOwner);
-            tf.apply_palette(
-                palette,
-                crate::prefs::resolve_font_family(&prefs.font),
-                15.0 * scale,
-                22.0 * scale,
-                palette.text_hsla(),
-                palette.dim_text_hsla(),
-            );
-            if !initial_text.is_empty() {
-                tf.set_text_to_end(initial_text.clone(), cx);
-            }
-            tf
-        });
-        let field_sub = cx.subscribe(&field, Self::on_field_event);
+        let editor = cx.new(|cx| OverflowEditor::new(prefs, palette, initial_text.clone(), cx));
+        let editor_sub = cx.subscribe(&editor, Self::on_editor_event);
         Self {
             focus,
-            field,
-            _field_sub: field_sub,
+            editor,
+            _editor_sub: editor_sub,
             props: OverflowProps {
                 prefs: prefs.clone(),
                 palette: *palette,
@@ -136,30 +119,56 @@ impl OverflowPanel {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn field(&self) -> Entity<TextField> {
-        self.field.clone()
+    pub fn editor(&self) -> Entity<OverflowEditor> {
+        self.editor.clone()
     }
 
     pub fn is_focused(&self, w: &Window, cx: &App) -> bool {
-        self.field.read(cx).focus_handle().is_focused(w) || self.focus.contains_focused(w, cx)
+        self.editor.read(cx).is_focused(w) || self.focus.contains_focused(w, cx)
     }
 
     pub fn input_text(&self, cx: &App) -> String {
-        self.field.read(cx).text().to_string()
+        self.editor.read(cx).text().to_string()
     }
 
     pub fn selection(&self, cx: &App) -> Range<usize> {
-        self.field.read(cx).selection()
+        self.editor.read(cx).selection()
+    }
+
+    pub fn vim_mode(&self, cx: &App) -> editor::VimMode {
+        self.editor.read(cx).vim_mode()
+    }
+
+    pub fn vim_pending(&self, cx: &App) -> String {
+        self.editor.read(cx).vim_pending()
+    }
+
+    /// Exact preview text that `use` (`Cmd+Return`) will insert onto the main page right now.
+    pub fn preview_text(&self, cx: &App) -> Option<String> {
+        let ed = self.editor.read(cx);
+        overflow_preview_text(ed.text(), ed.selection())
     }
 
     pub fn focus_field(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.field.update(cx, |f, cx| f.focus_end(w, cx));
+        self.editor.update(cx, |ed, cx| ed.focus_end(w, cx));
+    }
+
+    pub fn set_smoke_focus(
+        &mut self,
+        focused: bool,
+        selection: Option<Range<usize>>,
+        visual_line: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |ed, cx| {
+            ed.set_smoke_focus(focused, selection, visual_line, cx)
+        });
     }
 
     pub(crate) fn set_scroll_y(&self, y: f32, cx: &App) {
-        let f = self.field.read(cx);
-        let sel = f.selection();
-        self.followed.set(Some((sel.end, f.text().len())));
+        let ed = self.editor.read(cx);
+        let sel = ed.selection();
+        self.followed.set(Some((sel.end, ed.text().len())));
         let max = f32::from(self.scroll.max_offset().y).max(0.0);
         let clamped = y.max(0.0).min(max);
         self.scroll.set_offset(point(px(0.0), px(-clamped)));
@@ -190,23 +199,11 @@ impl OverflowPanel {
                 now,
             );
         }
-        let scale = if next.prefs.ui_scale.is_finite() && next.prefs.ui_scale > 0.0 {
-            next.prefs.ui_scale
-        } else {
-            1.0
-        };
-        let text_differs = self.field.read(cx).text() != next.text;
-        self.field.update(cx, |f, cx| {
-            f.apply_palette(
-                &next.palette,
-                crate::prefs::resolve_font_family(&next.prefs.font),
-                15.0 * scale,
-                22.0 * scale,
-                next.palette.text_hsla(),
-                next.palette.dim_text_hsla(),
-            );
+        let text_differs = self.editor.read(cx).text() != next.text;
+        self.editor.update(cx, |ed, cx| {
+            ed.apply_style_and_prefs(&next.prefs, &next.palette, cx);
             if text_differs {
-                f.set_text_to_end(next.text.clone(), cx);
+                ed.set_external_text(next.text.clone(), cx);
             }
         });
         self.props = next;
@@ -233,7 +230,7 @@ impl OverflowPanel {
 
     /// Non-empty overflow paragraphs rendered in the scratchpad.
     pub fn snapshot_rows(&self, cx: &App) -> Vec<SidebarRow> {
-        self.field
+        self.editor
             .read(cx)
             .text()
             .split("\n\n")
@@ -259,24 +256,32 @@ impl OverflowPanel {
         self.props.visibility.is_visible() || self.slide_anim.value_at(now) > 0.005
     }
 
-    fn on_field_event(
+    fn on_editor_event(
         &mut self,
-        _field: Entity<TextField>,
-        ev: &TextFieldEvent,
+        _editor: Entity<OverflowEditor>,
+        ev: &OverflowEditorEvent,
         cx: &mut Context<Self>,
     ) {
         match ev {
-            TextFieldEvent::Changed(text) => {
+            OverflowEditorEvent::Changed(text) => {
                 self.props.text = text.clone();
                 cx.emit(OverflowEvent::Changed(text.clone()));
             }
-            TextFieldEvent::Undo => {
+            OverflowEditorEvent::SelectionChanged => {
+                cx.emit(OverflowEvent::SelectionChanged);
+            }
+            OverflowEditorEvent::FocusChanged => {
+                cx.emit(OverflowEvent::FocusChanged);
+            }
+            OverflowEditorEvent::CloseDrawer => {
+                cx.emit(OverflowEvent::Close);
+            }
+            OverflowEditorEvent::Undo => {
                 cx.emit(OverflowEvent::GlobalCommand("undo".to_string()));
             }
-            TextFieldEvent::Redo => {
+            OverflowEditorEvent::Redo => {
                 cx.emit(OverflowEvent::GlobalCommand("redo".to_string()));
             }
-            _ => {}
         }
     }
 }
@@ -330,7 +335,7 @@ impl Render for OverflowPanel {
         // Scrollable scratchpad (`panels.css:319` `overflow-y: auto; scroll-padding-block`):
         // wheel scrolls the text, typing past the bottom follows the caret, and the drawer
         // surface swallows wheel events so the page never scrolls underneath.
-        let field_for_follow = self.field.clone();
+        let editor_for_follow = self.editor.clone();
         let scroll_for_follow = self.scroll.clone();
         let followed = self.followed.clone();
         let body = div()
@@ -348,7 +353,7 @@ impl Render for OverflowPanel {
                             .px(px(22.0))
                             .pt(px(11.0))
                             .pb(px(24.0))
-                            .child(self.field.clone()),
+                            .child(self.editor.clone()),
                     ),
             )
             .child(super::sidebar_fade::sidebar_scroll_fade(
@@ -363,7 +368,7 @@ impl Render for OverflowPanel {
                 canvas(
                     |_, _, _| (),
                     move |_, _, w, cx| {
-                        follow_caret(&field_for_follow, &scroll_for_follow, &followed, w, cx);
+                        follow_caret(&editor_for_follow, &scroll_for_follow, &followed, w, cx);
                     },
                 )
                 .absolute()
@@ -430,7 +435,8 @@ impl Render for OverflowPanel {
             .key_context("OverflowDrawer")
             .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, w, cx| {
                 this.cmd_dragging = e.modifiers.platform;
-                this.focus_field(w, cx);
+                this.editor.update(cx, |ed, cx| ed.focus_keep_cursor(w, cx));
+                cx.emit(OverflowEvent::PointerDown);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -439,7 +445,7 @@ impl Render for OverflowPanel {
                         this.cmd_dragging = false;
                         let drawer_left = f32::from(w.viewport_size().width) - width;
                         if f32::from(e.position.x) < drawer_left {
-                            let range = this.field.read(cx).selection();
+                            let range = this.editor.read(cx).selection();
                             cx.emit(OverflowEvent::UseSelection(range));
                         }
                     }
@@ -447,13 +453,29 @@ impl Render for OverflowPanel {
             )
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 use crate::input_router::InputDecision;
+                let vim_mode = this.editor.read(cx).vim_mode();
+                let m = e.keystroke.modifiers;
+                let ctrl_only = m.control && !m.platform && !m.alt && !m.shift;
+                let vim_modal = matches!(
+                    vim_mode,
+                    editor::VimMode::Normal | editor::VimMode::Visual | editor::VimMode::VisualLine
+                );
+                if (vim_modal
+                    && ctrl_only
+                    && matches!(e.keystroke.key.as_str(), "u" | "d" | "r" | "["))
+                    || (vim_mode == editor::VimMode::Insert
+                        && ctrl_only
+                        && matches!(e.keystroke.key.as_str(), "[" | "w"))
+                {
+                    return;
+                }
                 let event = match super::sidebar_input(
                     crate::state::FocusTarget::OverflowField,
                     &e.keystroke,
                     &this.props.prefs,
                 ) {
                     InputDecision::OverflowUse => {
-                        OverflowEvent::UseSelection(this.field.read(cx).selection())
+                        OverflowEvent::UseSelection(this.editor.read(cx).selection())
                     }
                     InputDecision::Command(cmd) => OverflowEvent::GlobalCommand(cmd.into()),
                     _ => return,
@@ -469,15 +491,15 @@ impl Render for OverflowPanel {
 /// Keeps the scratchpad caret inside the scroll viewport (with `scroll-padding-block`
 /// 22px / 28px) whenever the caret or text changed since the last follow.
 fn follow_caret(
-    field: &Entity<TextField>,
+    editor: &Entity<OverflowEditor>,
     scroll: &ScrollHandle,
     followed: &Rc<Cell<Option<(usize, usize)>>>,
     w: &mut Window,
     cx: &mut App,
 ) {
-    let f = field.read(cx);
-    let len = f.text().len();
-    let Some((caret, caret_y, lh)) = f.caret_paint_y() else {
+    let ed = editor.read(cx);
+    let len = ed.text().len();
+    let Some((caret, caret_y, lh)) = ed.caret_paint_y() else {
         return;
     };
     let key = Some((caret, len));
