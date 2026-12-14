@@ -26,9 +26,6 @@ impl EditorView {
 
     /// Cuts the active selection to the clipboard as both Markdown/plain text and semantic HTML.
     pub fn perform_cut(&mut self, cx: &mut Context<Self>) {
-        if self.opts.mode.is_read_only() {
-            return;
-        }
         let Some(copied) = self.doc.cut_rich() else {
             return;
         };
@@ -47,9 +44,6 @@ impl EditorView {
     /// Pastes from the clipboard: rich HTML/Markdown when `plain_only` is `false`, or literal
     /// raw plain text when `plain_only` is `true`. Returns `true` if the document changed.
     pub fn perform_paste(&mut self, plain_only: bool, cx: &mut Context<Self>) -> bool {
-        if self.opts.mode.is_read_only() {
-            return false;
-        }
         let live = self.opts.clipboard.is_live();
         let changed = if plain_only {
             clipboard::read_plain_clipboard(live, cx)

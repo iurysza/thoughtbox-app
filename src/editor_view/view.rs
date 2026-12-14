@@ -79,17 +79,22 @@ pub enum EditorViewEvent {
     ClickedReviewBar(String),
 }
 
-/// Edit vs Read-only mode for [`EditorView`].
+/// Visual chrome/decor mode for [`EditorView`].
+///
+/// Write On's Read Mode (`ReadMode`) is a distraction-free writing canvas: it hides
+/// alternative marks/hover, review bars/underlays, active-line highlight, and the
+/// context menu, while keeping the document fully editable (typing, backspace, delete,
+/// enter, cut/paste, undo/redo, Vim, and inline predictive text all stay active).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditorMode {
     #[default]
     Edit,
-    ReadOnly,
+    ReadMode,
 }
 
 impl EditorMode {
-    pub const fn is_read_only(self) -> bool {
-        matches!(self, Self::ReadOnly)
+    pub const fn is_read_mode(self) -> bool {
+        matches!(self, Self::ReadMode)
     }
 }
 
@@ -927,7 +932,7 @@ impl EditorView {
         let Some(h) = self.hover else {
             return false;
         };
-        if self.opts.mode.is_read_only() || !self.opts.marks.is_shown() {
+        if self.opts.mode.is_read_mode() || !self.opts.marks.is_shown() {
             return false;
         }
         let saved = self.doc.selection();
@@ -1007,7 +1012,7 @@ impl EditorView {
         &self,
         hover_byte: Option<usize>,
     ) -> Option<(Range<usize>, Scope)> {
-        if self.opts.mode.is_read_only()
+        if self.opts.mode.is_read_mode()
             || !self.opts.marks.is_shown()
             || self.opts.panel_dim_t >= 0.01
         {
@@ -1028,7 +1033,7 @@ impl EditorView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.opts.mode.is_read_only() {
+        if self.opts.mode.is_read_mode() {
             return false;
         }
         self.focus.focus(w, cx);

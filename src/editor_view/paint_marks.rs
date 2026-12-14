@@ -915,7 +915,7 @@ impl EditorView {
         now: Instant,
         w: &mut Window,
     ) -> (Option<(Range<usize>, Scope)>, f32) {
-        let hovered_alt = if !self.opts.mode.is_read_only()
+        let hovered_alt = if !self.opts.mode.is_read_mode()
             && self.opts.marks.is_shown()
             && self.opts.panel_dim_t < 0.01
         {

@@ -135,7 +135,7 @@ impl Render for AppWindow {
         let opts = EditorViewOptions {
             prefs: self.prefs.clone(),
             mode: if self.ui.read {
-                EditorMode::ReadOnly
+                EditorMode::ReadMode
             } else {
                 EditorMode::Edit
             },

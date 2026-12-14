@@ -76,7 +76,7 @@ pub(crate) fn build_app_window(
                 EditorViewOptions {
                     prefs: loaded_prefs.clone(),
                     mode: if initial_read {
-                        EditorMode::ReadOnly
+                        EditorMode::ReadMode
                     } else {
                         EditorMode::Edit
                     },

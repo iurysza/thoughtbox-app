@@ -5548,3 +5548,191 @@ fn inline_prediction_calls_provider_on_foreground_thread_and_drops_stale_async_r
         Some("g")
     );
 }
+
+#[gpui::test]
+fn read_mode_backspace_and_sibling_editing_keys_work_with_vim_off(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    let doc_text = |vcx: &mut VisualTestContext| {
+        snap(vcx, handle)
+            .markdown
+            .trim_end_matches('\n')
+            .to_string()
+    };
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::from_millis(50),
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+
+    // Enter Read Mode (the default launch mode in the real app).
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle).chrome.read_mode,
+        "test must run in Read Mode"
+    );
+
+    // 1. Type and press Backspace repeatedly ("back back back").
+    vcx.simulate_input("hello world");
+    assert_eq!(doc_text(&mut vcx), "hello world");
+    vcx.simulate_keystrokes("backspace backspace backspace");
+    assert_eq!(doc_text(&mut vcx), "hello wo");
+
+    // 2. Shift+Backspace and Ctrl+H delete backward.
+    vcx.simulate_keystrokes("shift-backspace");
+    assert_eq!(doc_text(&mut vcx), "hello w");
+    vcx.simulate_keystrokes("ctrl-h");
+    assert_eq!(doc_text(&mut vcx), "hello ");
+
+    // 3. Alt+Backspace deletes word backward; Cmd+Backspace deletes to line start.
+    vcx.simulate_input("again");
+    assert_eq!(doc_text(&mut vcx), "hello again");
+    vcx.simulate_keystrokes("alt-backspace");
+    assert_eq!(doc_text(&mut vcx), "hello ");
+    vcx.simulate_input("friend");
+    vcx.simulate_keystrokes("cmd-backspace");
+    assert_eq!(doc_text(&mut vcx), "");
+
+    // 4. Arrow Left + forward Delete + Alt+Delete + Enter + Backspace across block break.
+    vcx.simulate_input("ab cd");
+    vcx.simulate_keystrokes("left left left left");
+    vcx.simulate_keystrokes("delete");
+    assert_eq!(doc_text(&mut vcx), "a cd");
+    vcx.simulate_keystrokes("alt-delete");
+    assert_eq!(doc_text(&mut vcx), "a");
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("line2");
+    assert_eq!(doc_text(&mut vcx), "a\nline2");
+    vcx.simulate_keystrokes("backspace backspace backspace backspace backspace backspace");
+    assert_eq!(doc_text(&mut vcx), "a");
+
+    // 5. Cut, Paste, Undo, Redo work in Read Mode.
+    vcx.simulate_keystrokes("cmd-a");
+    vcx.simulate_keystrokes("cmd-x");
+    assert_eq!(doc_text(&mut vcx), "");
+    vcx.simulate_keystrokes("cmd-v");
+    assert_eq!(doc_text(&mut vcx), "a");
+    vcx.simulate_keystrokes("cmd-z");
+    assert_eq!(doc_text(&mut vcx), "");
+    vcx.simulate_keystrokes("cmd-shift-z");
+    assert_eq!(doc_text(&mut vcx), "a");
+
+    // 6. Inline predictive text works in Read Mode and Backspace deletes without being swallowed.
+    vcx.simulate_keystrokes("backspace");
+    vcx.simulate_input("meeti");
+    advance_ms(&mut vcx, 60);
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("ng")
+    );
+    vcx.simulate_keystrokes("backspace backspace");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(doc_text(&mut vcx), "mee");
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+    assert!(
+        snap(&mut vcx, handle).chrome.read_mode,
+        "editing keys must keep Read Mode active"
+    );
+}
+
+#[gpui::test]
+fn read_mode_with_vim_insert_repeated_backspace_and_sibling_keys_work(cx: &mut TestAppContext) {
+    // Exact reproduction of live user config: read_mode=true, vim_mode=true, predictive_text=true.
+    let prefs = Prefs {
+        read_mode: true,
+        vim_mode: true,
+        predictive_text: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "", prefs);
+    let doc_text = |vcx: &mut VisualTestContext| {
+        snap(vcx, handle)
+            .markdown
+            .trim_end_matches('\n')
+            .to_string()
+    };
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::from_millis(50),
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+
+    // Enter Read Mode (test harness starts with initial_read=false, real app starts with read_mode=true).
+    vcx.simulate_keystrokes("ctrl-shift-r");
+    draw_frames(&mut vcx, 1);
+    assert!(snap(&mut vcx, handle).chrome.read_mode);
+
+    // Enter Vim Insert mode, type, then press Backspace repeatedly ("back back back back").
+    vcx.simulate_keystrokes("i");
+    vcx.simulate_input("testing");
+    assert_eq!(doc_text(&mut vcx), "testing");
+    vcx.simulate_keystrokes("backspace backspace backspace backspace");
+    assert_eq!(doc_text(&mut vcx), "tes");
+
+    // Shift+Backspace, Ctrl+H, Ctrl+W, Alt+Backspace, Enter all work in Vim Insert + Read Mode.
+    vcx.simulate_keystrokes("shift-backspace");
+    assert_eq!(doc_text(&mut vcx), "te");
+    vcx.simulate_keystrokes("ctrl-h");
+    assert_eq!(doc_text(&mut vcx), "t");
+    vcx.simulate_input("wo words");
+    assert_eq!(doc_text(&mut vcx), "two words");
+    vcx.simulate_keystrokes("ctrl-w");
+    assert_eq!(doc_text(&mut vcx), "two ");
+    vcx.simulate_keystrokes("alt-backspace");
+    assert_eq!(doc_text(&mut vcx), "");
+
+    // Active ghost prediction in Vim Insert + Read Mode: Backspace deletes immediately and clears ghost.
+    vcx.simulate_input("meeti");
+    advance_ms(&mut vcx, 60);
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("ng")
+    );
+    vcx.simulate_keystrokes("backspace backspace");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(doc_text(&mut vcx), "mee");
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+
+    // Enter creates a newline; Escape exits to Normal where Vim editing continues cleanly.
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("next");
+    assert_eq!(doc_text(&mut vcx), "mee\nnext");
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("x");
+    assert_eq!(doc_text(&mut vcx), "mee\nnex");
+    vcx.simulate_keystrokes("u");
+    assert_eq!(doc_text(&mut vcx), "mee\nnext");
+}
+
+#[gpui::test]
+fn custom_ctrl_h_shortcut_takes_precedence_over_default_ctrl_h_backspace(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs
+        .keybindings
+        .set_replacing("read", &["Ctrl+H"])
+        .expect("bind Ctrl+H to read mode");
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "hello", prefs);
+    vcx.simulate_keystrokes("cmd-right");
+    assert!(!snap(&mut vcx, handle).chrome.read_mode);
+
+    vcx.simulate_keystrokes("ctrl-h");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle).chrome.read_mode,
+        "custom Ctrl+H binding must run its configured command instead of deleting backward"
+    );
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim_end_matches('\n'),
+        "hello"
+    );
+}

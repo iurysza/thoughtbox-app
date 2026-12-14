@@ -425,6 +425,29 @@ impl EditorView {
         })
     }
 
+    /// Performs a backward delete and refreshes inline predictive text.
+    pub(super) fn perform_backspace(&mut self, cx: &mut Context<Self>) {
+        self.doc.backspace();
+        self.finish_edit(true, cx);
+    }
+
+    /// Common post-edit state reset shared by keyboard delete/enter actions.
+    pub(super) fn finish_edit(&mut self, refresh_prediction: bool, cx: &mut Context<Self>) {
+        self.anchor = None;
+        self.at_row_end = false;
+        self.caret_lead = CaretLead::PointerOrTyping;
+        self.blink.reset_at(cx.background_executor().now());
+        self.sync_list_len();
+        if refresh_prediction {
+            self.on_backspace_prediction(cx);
+        } else {
+            self.dismiss_prediction();
+        }
+        self.reveal_caret();
+        cx.emit(EditorViewEvent::Edited);
+        cx.notify();
+    }
+
     pub(super) fn handle_key_down(
         &mut self,
         e: &KeyDownEvent,
@@ -530,6 +553,25 @@ impl EditorView {
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
+            }
+            crate::input_router::InputDecision::Pass => {
+                // Standard macOS/Emacs/Vim-Insert Ctrl+H backward delete when unbound by user shortcuts.
+                let m = e.keystroke.modifiers;
+                if self.marked.is_none()
+                    && !matches!(
+                        vim_mode,
+                        VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+                    )
+                    && m.control
+                    && !m.platform
+                    && !m.alt
+                    && !m.shift
+                    && e.keystroke.key == "h"
+                {
+                    self.perform_backspace(cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
             }
             _ => {}
         }

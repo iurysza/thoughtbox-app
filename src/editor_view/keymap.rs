@@ -1,6 +1,6 @@
 //! Focus-scoped GPUI actions and keybindings ported from `refs/quiet-md/src/editor/keymap.rs`.
 //!
-//! Each surface declares its own `key_context(...)` (`"Editor"`, `"EditorRO"`, `"EditorVim"`,
+//! Each surface declares its own `key_context(...)` (`"Editor"`, `"EditorVim"`,
 //! `"TextField"`, `"Dialog"`), so GPUI's focus tree guarantees keys only fire on the focused
 //! surface and never leak into the document editor when a sidebar or modal is active.
 
@@ -47,39 +47,38 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    // Movement, selection, and copy work in Editor and Read-Only Editor.
-    for c in [Some("Editor"), Some("EditorRO")] {
-        cx.bind_keys([
-            KeyBinding::new("left", MoveLeft, c),
-            KeyBinding::new("right", MoveRight, c),
-            KeyBinding::new("up", MoveUp, c),
-            KeyBinding::new("down", MoveDown, c),
-            KeyBinding::new("shift-left", SelectLeft, c),
-            KeyBinding::new("shift-right", SelectRight, c),
-            KeyBinding::new("shift-up", SelectUp, c),
-            KeyBinding::new("shift-down", SelectDown, c),
-            KeyBinding::new("alt-left", WordLeft, c),
-            KeyBinding::new("alt-right", WordRight, c),
-            KeyBinding::new("alt-shift-left", SelectWordLeft, c),
-            KeyBinding::new("alt-shift-right", SelectWordRight, c),
-            KeyBinding::new("cmd-left", LineStart, c),
-            KeyBinding::new("cmd-right", LineEnd, c),
-            KeyBinding::new("home", LineStart, c),
-            KeyBinding::new("end", LineEnd, c),
-            KeyBinding::new("cmd-shift-left", SelectLineStart, c),
-            KeyBinding::new("cmd-shift-right", SelectLineEnd, c),
-            KeyBinding::new("shift-home", SelectLineStart, c),
-            KeyBinding::new("shift-end", SelectLineEnd, c),
-            KeyBinding::new("cmd-up", DocStart, c),
-            KeyBinding::new("cmd-down", DocEnd, c),
-            KeyBinding::new("cmd-shift-up", SelectToDocStart, c),
-            KeyBinding::new("cmd-shift-down", SelectToDocEnd, c),
-            KeyBinding::new("pageup", PageUp, c),
-            KeyBinding::new("pagedown", PageDown, c),
-            KeyBinding::new("cmd-a", SelectAll, c),
-            KeyBinding::new("cmd-c", Copy, c),
-        ]);
-    }
+    // Movement, selection, and copy in `"Editor"` (both Edit Mode and distraction-free Read Mode).
+    let ed = Some("Editor");
+    cx.bind_keys([
+        KeyBinding::new("left", MoveLeft, ed),
+        KeyBinding::new("right", MoveRight, ed),
+        KeyBinding::new("up", MoveUp, ed),
+        KeyBinding::new("down", MoveDown, ed),
+        KeyBinding::new("shift-left", SelectLeft, ed),
+        KeyBinding::new("shift-right", SelectRight, ed),
+        KeyBinding::new("shift-up", SelectUp, ed),
+        KeyBinding::new("shift-down", SelectDown, ed),
+        KeyBinding::new("alt-left", WordLeft, ed),
+        KeyBinding::new("alt-right", WordRight, ed),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, ed),
+        KeyBinding::new("alt-shift-right", SelectWordRight, ed),
+        KeyBinding::new("cmd-left", LineStart, ed),
+        KeyBinding::new("cmd-right", LineEnd, ed),
+        KeyBinding::new("home", LineStart, ed),
+        KeyBinding::new("end", LineEnd, ed),
+        KeyBinding::new("cmd-shift-left", SelectLineStart, ed),
+        KeyBinding::new("cmd-shift-right", SelectLineEnd, ed),
+        KeyBinding::new("shift-home", SelectLineStart, ed),
+        KeyBinding::new("shift-end", SelectLineEnd, ed),
+        KeyBinding::new("cmd-up", DocStart, ed),
+        KeyBinding::new("cmd-down", DocEnd, ed),
+        KeyBinding::new("cmd-shift-up", SelectToDocStart, ed),
+        KeyBinding::new("cmd-shift-down", SelectToDocEnd, ed),
+        KeyBinding::new("pageup", PageUp, ed),
+        KeyBinding::new("pagedown", PageDown, ed),
+        KeyBinding::new("cmd-a", SelectAll, ed),
+        KeyBinding::new("cmd-c", Copy, ed),
+    ]);
 
     // Vim Normal/Visual/VisualLine keep standard Cmd+C/X/V/A without
     // swallowing other macOS Cmd+* chords (e.g., Cmd+H). `Editor` itself ignores
@@ -92,8 +91,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, vim),
     ]);
 
-    // Editing actions bind ONLY to `"Editor"` (never `"EditorRO"`, `"EditorVim"`, `"TextField"`, or `"Dialog"`).
-    let ed = Some("Editor");
+    // Editing actions bind ONLY to `"Editor"` (never `"EditorVim"`, `"TextField"`, or `"Dialog"`).
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ed),
         KeyBinding::new("shift-backspace", Backspace, ed),

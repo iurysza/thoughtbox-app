@@ -571,7 +571,7 @@ impl EditorView {
         now: Instant,
         w: &mut Window,
     ) -> Vec<(ReviewFxKind, ReviewFxTarget, ReviewFlashSample)> {
-        if is_smoke || self.opts.mode.is_read_only() {
+        if is_smoke || self.opts.mode.is_read_mode() {
             self.review_flashes.clear();
             return Vec::new();
         }
@@ -588,7 +588,7 @@ impl EditorView {
     /// Returns the review item id whose painted paragraph `.review-bar` hit zone (`inset: -4px -8px`)
     /// contains `p`, or `None` in Read Mode or inside scroll-fade bands.
     pub fn hit_review_bar_at(&self, p: Point<Pixels>) -> Option<String> {
-        if self.opts.mode.is_read_only() {
+        if self.opts.mode.is_read_mode() {
             return None;
         }
         let vb = self.list.viewport_bounds();
@@ -650,7 +650,7 @@ impl EditorView {
 
     /// Triggers a one-shot `review-pulse` ('focus') highlight on `item` (`decor.ts:723-752`).
     pub fn trigger_review_pulse(&mut self, item: &ReviewItem, cx: &mut Context<Self>) {
-        if self.opts.mode.is_read_only() || self.opts.render_mode.is_smoke_snapshot() {
+        if self.opts.mode.is_read_mode() || self.opts.render_mode.is_smoke_snapshot() {
             return;
         }
         let Some(anchor) = &item.anchor else {
@@ -694,7 +694,7 @@ impl EditorView {
         range: Option<Range<usize>>,
         cx: &mut Context<Self>,
     ) {
-        if self.opts.mode.is_read_only() || self.opts.render_mode.is_smoke_snapshot() {
+        if self.opts.mode.is_read_mode() || self.opts.render_mode.is_smoke_snapshot() {
             return;
         }
         let target = match range {

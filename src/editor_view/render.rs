@@ -60,7 +60,7 @@ impl EditorView {
         let (start, block_end) = (block.range.start, block.range.end);
         let text = &self.doc.text()[block.range.clone()];
         let selection = self.doc.selection();
-        let show_alts = !self.opts.mode.is_read_only() && self.opts.marks.is_shown();
+        let show_alts = !self.opts.mode.is_read_mode() && self.opts.marks.is_shown();
         let block_caret = matches!(
             self.doc.vim_mode(),
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine
@@ -553,7 +553,7 @@ impl Render for EditorView {
             .hovered_review
             .as_deref()
             .or(self.hovered_review_bar.as_deref());
-        let (inline_reviews_vec, paragraph_reviews_vec) = if !self.opts.mode.is_read_only() {
+        let (inline_reviews_vec, paragraph_reviews_vec) = if !self.opts.mode.is_read_mode() {
             partition_reviews(
                 &self.opts.reviews,
                 self.opts.active_review.as_deref(),
@@ -591,9 +591,9 @@ impl Render for EditorView {
         let (hovered_alt, hover_tint_alpha) =
             self.sync_hover_tint(&groups, &selection, editor_focused, is_smoke, now, w);
 
+        // Write On's Read Mode hides chrome/decor but remains a live editable canvas.
         let key_ctx = match self.doc.vim_mode() {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => "EditorVim",
-            _ if self.opts.mode.is_read_only() => "EditorRO",
             _ => "Editor",
         };
 
@@ -804,24 +804,11 @@ impl Render for EditorView {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &k::Backspace, _, cx| {
-                this.doc.backspace();
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.on_backspace_prediction(cx);
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.perform_backspace(cx);
             }))
             .on_action(cx.listener(|this, _: &k::Delete, _, cx| {
                 this.doc.delete_forward();
-                this.dismiss_prediction();
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.finish_edit(false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::DeleteWordBack, _, cx| {
                 if !this.doc.selection().is_empty() {
@@ -834,12 +821,7 @@ impl Render for EditorView {
                         this.doc.backspace();
                     }
                 }
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.finish_edit(false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::DeleteWordForward, _, cx| {
                 if !this.doc.selection().is_empty() {
@@ -852,12 +834,7 @@ impl Render for EditorView {
                         this.doc.delete_forward();
                     }
                 }
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.finish_edit(false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::DeleteToLineStart, _, cx| {
                 if !this.doc.selection().is_empty() {
@@ -870,22 +847,11 @@ impl Render for EditorView {
                         this.doc.backspace();
                     }
                 }
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.finish_edit(false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::Enter, _, cx| {
                 this.doc.enter();
-                this.dismiss_prediction();
-                this.caret_lead = CaretLead::PointerOrTyping;
-                this.blink.reset_at(cx.background_executor().now());
-                this.sync_list_len();
-                this.reveal_caret();
-                cx.emit(EditorViewEvent::Edited);
-                cx.notify();
+                this.finish_edit(false, cx);
             }))
             .on_action(cx.listener(|this, _: &k::SelectAll, _, cx| {
                 this.doc.select_all();

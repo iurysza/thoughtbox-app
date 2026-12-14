@@ -121,7 +121,7 @@ impl EditorView {
         );
         CurrentLinePaint {
             enabled: self.opts.prefs.highlight_current_line,
-            read_mode: self.opts.mode.is_read_only(),
+            read_mode: self.opts.mode.is_read_mode(),
             active_panel: self.opts.active_panel_vid.is_some(),
             selection: selection.clone(),
             vim_mode,

@@ -91,7 +91,6 @@ impl EditorView {
     pub(super) fn predictions_allowed(&self) -> bool {
         self.opts.prefs.predictive_text
             && self.opts.predictions == PredictionPolicy::Enabled
-            && !self.opts.mode.is_read_only()
             && matches!(self.doc.vim_mode(), VimMode::Off | VimMode::Insert)
             && self.doc.selection().is_empty()
             && self.marked.is_none()
@@ -540,6 +539,7 @@ fn font_at_offset(runs: &[StyledRun], spec: &TextSpec, offset: usize) -> Font {
 pub fn run_live_autocomplete_smoke(visible: bool) {
     gpui_platform::application().run(move |cx| {
         super::load_fonts(cx);
+        super::keymap::bind_keys(cx);
         let bounds = Bounds::new(point(px(80.0), px(80.0)), size(px(640.0), px(420.0)));
         let handle = match cx.open_window(
             WindowOptions {
@@ -552,6 +552,7 @@ pub fn run_live_autocomplete_smoke(visible: bool) {
                     EditorView::new(
                         Editor::new(String::new()),
                         EditorViewOptions {
+                            mode: super::view::EditorMode::ReadMode,
                             clipboard: ClipboardMode::Live,
                             ..EditorViewOptions::default()
                         },
@@ -787,6 +788,54 @@ pub fn run_live_autocomplete_smoke(visible: bool) {
                     "smoke-live-autocomplete: expected rapid-burst ghost Some(\"ng\"), got {burst_ghost:?}"
                 );
                 std::process::exit(1);
+            }
+
+            // 7. Live Read Mode repeated Backspace via real GPUI keystroke dispatch on NSWindow.
+            // Verifies Read Mode keeps `"Editor"` keybindings active and Backspace deletes every
+            // character while dismissing stale inline ghost text.
+            let bs = Keystroke::parse("backspace").unwrap_or_else(|err| {
+                eprintln!("smoke-live-autocomplete: invalid backspace keystroke: {err}");
+                std::process::exit(1);
+            });
+            let win_any: AnyWindowHandle = handle.into();
+            for press in 0..3usize {
+                let before_len = match handle.read_with(cx, |ed, _| ed.doc().text().len()) {
+                    Ok(len) => len,
+                    Err(err) => {
+                        eprintln!(
+                            "smoke-live-autocomplete: backspace #{press} read before failed: {err}"
+                        );
+                        std::process::exit(1);
+                    }
+                };
+                let handled = match cx.update_window(win_any, |_, w, cx| {
+                    w.dispatch_keystroke(bs.clone(), cx)
+                }) {
+                    Ok(h) => h,
+                    Err(err) => {
+                        eprintln!(
+                            "smoke-live-autocomplete: backspace #{press} dispatch failed: {err}"
+                        );
+                        std::process::exit(1);
+                    }
+                };
+                match handle.read_with(cx, |ed, _| (ed.doc().text().len(), ed.active_ghost_text()))
+                {
+                    Ok((after_len, ghost_after)) => {
+                        if !handled || after_len + 1 != before_len || ghost_after.is_some() {
+                            eprintln!(
+                                "smoke-live-autocomplete: backspace #{press} failed (handled={handled}, before={before_len}, after={after_len}, ghost={ghost_after:?})"
+                            );
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "smoke-live-autocomplete: backspace #{press} read after failed: {err}"
+                        );
+                        std::process::exit(1);
+                    }
+                }
             }
 
             let (main_ffi_calls, off_main_violations) = crate::autocomplete::ffi_main_queue_stats();
