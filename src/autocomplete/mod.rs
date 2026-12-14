@@ -196,10 +196,24 @@ where
 
 pub use crate::editor_view::autocomplete::run_live_autocomplete_smoke;
 
+/// Returns `(main_queue_ffi_entries, off_main_violations)` observed by the macOS
+/// `NSSpellChecker` bridge in this process (always `(0, 0)` on non-macOS).
+pub fn ffi_main_queue_stats() -> (usize, usize) {
+    #[cfg(target_os = "macos")]
+    {
+        macos::ffi_main_queue_stats()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (0, 0)
+    }
+}
+
 struct OneshotSlot<T> {
     value: Option<T>,
     waker: Option<Waker>,
     resolved: bool,
+    cancelled: bool,
 }
 
 /// Zero-dependency non-blocking oneshot channel used to bridge AppKit completion blocks to `Future`.
@@ -214,21 +228,42 @@ impl<T> OneshotState<T> {
                 value: None,
                 waker: None,
                 resolved: false,
+                cancelled: false,
             }),
         }
     }
 
     fn is_resolved(&self) -> bool {
         match self.inner.lock() {
-            Ok(slot) => slot.resolved,
+            Ok(slot) => slot.resolved || slot.cancelled,
             Err(_) => true,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn is_cancelled(&self) -> bool {
+        match self.inner.lock() {
+            Ok(slot) => slot.cancelled,
+            Err(_) => true,
+        }
+    }
+
+    fn cancel(&self) {
+        match self.inner.lock() {
+            Ok(mut slot) => {
+                slot.cancelled = true;
+                slot.waker = None;
+            }
+            Err(err) => {
+                eprintln!("thoughtbox: autocomplete oneshot cancel lock poisoned: {err}");
+            }
         }
     }
 
     fn resolve(&self, val: T) {
         let waker = match self.inner.lock() {
             Ok(mut slot) => {
-                if slot.resolved {
+                if slot.resolved || slot.cancelled {
                     return;
                 }
                 slot.resolved = true;
@@ -248,6 +283,12 @@ impl<T> OneshotState<T> {
 
 struct OneshotFuture<T> {
     state: Arc<OneshotState<T>>,
+}
+
+impl<T> Drop for OneshotFuture<T> {
+    fn drop(&mut self) {
+        self.state.cancel();
+    }
 }
 
 impl<T: Default> Future for OneshotFuture<T> {
@@ -641,22 +682,75 @@ mod tests {
         assert_eq!(poll_once(timed_out.as_mut()), Poll::Ready(None));
     }
 
+    #[test]
+    fn dropping_oneshot_future_marks_request_cancelled() {
+        let state = Arc::new(OneshotState::<Vec<CompletionCandidate>>::new());
+        let fut = OneshotFuture {
+            state: Arc::clone(&state),
+        };
+        assert!(!state.is_resolved());
+        drop(fut);
+        assert!(state.is_resolved());
+        state.resolve(vec![CompletionCandidate::suffix("ignored")]);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_spell_checker_refuses_direct_off_main_thread_invocation() {
-        // Running on a spawned worker thread guarantees `!is_main_thread()`.
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use crate::macos_main_thread::{MainThreadProof, dispatch_async_default_global_queue};
+
+        // 1. Running on a spawned worker thread guarantees `MainThreadProof::current().is_none()`.
         let cands = std::thread::spawn(|| {
-            assert!(!macos::is_main_thread());
+            assert!(MainThreadProof::current().is_none());
             let doc = "We should schedule a meeti";
             let ctx = extract_context(doc, 0..doc.len(), doc.len(), 1, false, false).unwrap();
             let tag = Mutex::new(macos::TagState::new());
             let state = Arc::new(OneshotState::new());
-            macos::start_spell_checker_on_main(&tag, ctx, Arc::clone(&state));
+            macos::start_spell_checker_checked(&tag, ctx, Arc::clone(&state));
             let mut fut = std::pin::pin!(OneshotFuture { state });
             poll_once(fut.as_mut())
         })
         .join()
         .expect("worker thread must not trap");
         assert_eq!(cands, Poll::Ready(Vec::new()));
+
+        // 2. Running on GCD `com.apple.root.default-qos` (exact queue from crash report) must
+        // NEVER invoke NSSpellChecker on the background thread, and dropping the returned future
+        // cancels cleanly without trapping.
+        let (tx, rx) = mpsc::channel();
+        dispatch_async_default_global_queue(move || {
+            let on_main = MainThreadProof::current().is_some();
+            let provider = macos::MacOsCompletionProvider::new();
+            let doc = "We should schedule a meeti";
+            let ctx = extract_context(doc, 0..doc.len(), doc.len(), 1, false, false).unwrap();
+            let fut = provider.complete(ctx);
+            drop(fut);
+            let _ = tx.send(on_main);
+        });
+        let on_main = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("GCD default queue work completes without SIGTRAP");
+        assert!(!on_main);
+        let (_main_calls, violations) = ffi_main_queue_stats();
+        assert_eq!(violations, 0, "NSSpellChecker must never execute off-main");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn utf8_to_utf16_handles_emoji_surrogates_and_mid_char_boundaries() {
+        // "😀" is 4 UTF-8 bytes and 2 UTF-16 code units (surrogate pair).
+        let s = "a😀b";
+        assert_eq!(macos::utf8_to_utf16(s, 0), 0);
+        assert_eq!(macos::utf8_to_utf16(s, 1), 1);
+        // Mid-char byte offsets inside "😀" (2, 3, 4) clamp cleanly to char boundary 1.
+        assert_eq!(macos::utf8_to_utf16(s, 2), 1);
+        assert_eq!(macos::utf8_to_utf16(s, 3), 1);
+        assert_eq!(macos::utf8_to_utf16(s, 4), 1);
+        assert_eq!(macos::utf8_to_utf16(s, 5), 3);
+        assert_eq!(macos::utf8_to_utf16(s, 6), 4);
+        assert_eq!(macos::utf8_to_utf16(s, 999), 4);
     }
 }

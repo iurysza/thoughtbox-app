@@ -23,8 +23,9 @@ use crate::input_router::PredictionKey;
 
 /// Debounce before launching a macOS `NSSpellChecker` lookup while typing.
 const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(75);
-/// Safety timeout for an in-flight async completion lookup.
-const REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
+/// Safety timeout for an in-flight async completion lookup (generous enough for AppleSpell
+/// cold-start / post-sleep XPC wake-up; user keystrokes still cancel immediately).
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Ghost text ink opacity (derived from active theme `palette.text`).
 const GHOST_TEXT_ALPHA: f32 = 0.38;
 
@@ -685,9 +686,11 @@ pub fn run_live_autocomplete_smoke(visible: bool) {
                 eprintln!("smoke-live-autocomplete: failed to extract context");
                 std::process::exit(1);
             };
+            let bg_provider = std::sync::Arc::clone(&provider);
+            let bg_req = req.clone();
             let bg_cands = cx
                 .background_executor()
-                .spawn(async move { provider.complete(req).await })
+                .spawn(async move { bg_provider.complete(bg_req).await })
                 .await;
             if !bg_cands
                 .iter()
@@ -699,8 +702,103 @@ pub fn run_live_autocomplete_smoke(visible: bool) {
                 std::process::exit(1);
             }
 
+            // 5. Direct GCD `com.apple.root.default-qos` concurrent & cancellation stress:
+            // initiate 6 completion futures directly from libdispatch's global default-QoS queue
+            // (the exact queue implicated in the HIToolbox crash), cancel half immediately, and
+            // verify the surviving futures resolve cleanly on the live runloop with zero SIGTRAP.
+            let mut surviving_futs = Vec::new();
+            for idx in 0..6usize {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let p = std::sync::Arc::clone(&provider);
+                let r = req.clone();
+                crate::macos_main_thread::dispatch_async_default_global_queue(move || {
+                    let fut = p.complete(r);
+                    if idx % 2 == 0 {
+                        // Immediate cancellation on the background queue.
+                        drop(fut);
+                        if tx.send(None).is_err() {
+                            eprintln!("smoke-live-autocomplete: cancelled channel closed");
+                        }
+                    } else if tx.send(Some(fut)).is_err() {
+                        eprintln!("smoke-live-autocomplete: active channel closed");
+                    }
+                });
+                let fut_opt = loop {
+                    match rx.try_recv() {
+                        Ok(val) => break val,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor().timer(Duration::from_millis(5)).await;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            eprintln!(
+                                "smoke-live-autocomplete: GCD default-qos worker disconnected"
+                            );
+                            std::process::exit(1);
+                        }
+                    }
+                };
+                if let Some(fut) = fut_opt {
+                    surviving_futs.push(fut);
+                }
+            }
+            for (idx, fut) in surviving_futs.into_iter().enumerate() {
+                let cands = with_timeout(fut, cx.background_executor().timer(Duration::from_secs(2)))
+                    .await
+                    .unwrap_or_default();
+                if !cands
+                    .iter()
+                    .any(|c| c.suffix == "ng" && c.replace_len == 0)
+                {
+                    eprintln!(
+                        "smoke-live-autocomplete: GCD default-qos hop #{idx} expected 'ng', got {cands:?}"
+                    );
+                    std::process::exit(1);
+                }
+            }
+
+            // 6. Rapid character-by-character typing, punctuation, spaces, and cancel/debounce churn.
+            let burst = ["\n", "Hello, ", "world! ", "We ", "should ", "schedule ", "a ", "m", "e", "e", "t", "i"];
+            for chunk in burst {
+                if let Err(err) = handle.update(cx, |ed, w, cx| {
+                    EntityInputHandler::replace_text_in_range(ed, None, chunk, w, cx);
+                }) {
+                    eprintln!("smoke-live-autocomplete: rapid typing failed on {chunk:?}: {err}");
+                    std::process::exit(1);
+                }
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+            }
+            let mut burst_ghost = None;
+            for _ in 0..80 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                match handle.update(cx, |ed, _w, _cx| ed.active_ghost_text()) {
+                    Ok(Some(g)) => {
+                        burst_ghost = Some(g);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("smoke-live-autocomplete: failed to read burst ghost: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            if burst_ghost.as_deref() != Some("ng") {
+                eprintln!(
+                    "smoke-live-autocomplete: expected rapid-burst ghost Some(\"ng\"), got {burst_ghost:?}"
+                );
+                std::process::exit(1);
+            }
+
+            let (main_ffi_calls, off_main_violations) = crate::autocomplete::ffi_main_queue_stats();
+            if main_ffi_calls == 0 || off_main_violations != 0 {
+                eprintln!(
+                    "smoke-live-autocomplete: invalid FFI stats main={main_ffi_calls} off_main={off_main_violations}"
+                );
+                std::process::exit(1);
+            }
+
             eprintln!(
-                "smoke-live-autocomplete: OK (mid={mid_ghost:?}, next={next_ghost:?}, explicit={explicit_ghost:?}, bg_hop_count={})",
+                "smoke-live-autocomplete: OK (mid={mid_ghost:?}, next={next_ghost:?}, explicit={explicit_ghost:?}, burst={burst_ghost:?}, bg_hop_count={}, main_ffi_calls={main_ffi_calls}, off_main_violations={off_main_violations})",
                 bg_cands.len()
             );
             cx.update(|cx| cx.quit());

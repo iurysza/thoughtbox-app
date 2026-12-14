@@ -183,6 +183,52 @@ mod tests {
         violations, _ = self._hygiene("src/storage.rs", src)
         self.assertEqual(violations, [])
 
+    def _macos_ffi(self, rel: str, src: str) -> list:
+        cleaned = check_arch.strip_comments_and_strings(src)
+        prod = check_arch.strip_cfg_test_blocks(cleaned)
+        prod_with_strings = check_arch.strip_cfg_test_blocks(
+            check_arch.strip_comments_keep_strings(src)
+        )
+        violations: list[check_arch.Violation] = []
+        check_arch.check_macos_ffi_hygiene(rel, prod, prod_with_strings, violations)
+        return violations
+
+    def test_macos_ffi_forbids_unvetted_appkit_and_unsafe_main_marker(self) -> None:
+        src = (
+            '#[link(name = "AppKit", kind = "framework")]\n'
+            'unsafe extern "C" { fn objc_msgSend(); }\n'
+            'fn f() {\n'
+            '    let _ = MainThreadMarker::new_unchecked();\n'
+            '    let _ = c"NSSpellChecker";\n'
+            '    dispatch_sync_f(q, ctx, work);\n'
+            '}\n'
+        )
+        violations = self._macos_ffi("src/ui/settings/mod.rs", src)
+        rules = {v.rule for v in violations}
+        self.assertIn("macos-ffi-unsafe-main-marker", rules)
+        self.assertIn("macos-ffi-dispatch-sync", rules)
+        self.assertIn("macos-ffi-unvetted-appkit", rules)
+
+    def test_macos_ffi_vetted_module_requires_proof_and_bans_raw_pthread_main(self) -> None:
+        bad = 'fn f() { unsafe { pthread_main_np(); objc_msgSend(); } }\n'
+        violations = self._macos_ffi("src/autocomplete/macos.rs", bad)
+        rules = {v.rule for v in violations}
+        self.assertIn("macos-ffi-missing-proof", rules)
+        self.assertIn("macos-ffi-raw-pthread-main", rules)
+
+        good = 'fn f(_p: MainThreadProof) { unsafe { objc_msgSend(); } }\n'
+        self.assertEqual(self._macos_ffi("src/autocomplete/macos.rs", good), [])
+
+        # Tests may still use dispatch_sync_f to prove MainThreadProof rejects secondary queues.
+        gate_with_test = (
+            "fn f() -> Option<MainThreadProof> { unsafe { pthread_main_np(); None } }\n"
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            "    fn t() { dispatch_sync_f(q, ctx, work); }\n"
+            "}\n"
+        )
+        self.assertEqual(self._macos_ffi("src/macos_main_thread.rs", gate_with_test), [])
+
 
 if __name__ == "__main__":
     unittest.main()

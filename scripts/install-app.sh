@@ -136,3 +136,8 @@ if [ -x "$LSREG" ]; then
 fi
 
 echo "==> Installed: $DEST (v${VERSION}, build ${BUILD_NUM}, commit ${COMMIT}, profile ${PROFILE})"
+
+RUNNING_PIDS="$(pgrep -f 'Thought Box\.app/Contents/MacOS/ThoughtBox' || true)"
+if [ -n "$RUNNING_PIDS" ]; then
+  echo "==> Note: an older Thought Box process is still running (PID: $(echo "$RUNNING_PIDS" | tr '\n' ' ' | sed 's/ $//')). Quit and relaunch Thought Box to pick up build ${BUILD_NUM} (${COMMIT})."
+fi

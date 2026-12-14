@@ -24,6 +24,7 @@ mod fx_explosion;
 mod input_router;
 mod lab_ai;
 mod lab_scan;
+mod macos_main_thread;
 mod menubar;
 mod panels;
 mod share;

@@ -68,6 +68,8 @@ fn extract_gpui_html(item: &ClipboardItem) -> Option<String> {
 mod macos {
     use std::ffi::{CStr, c_char, c_void};
 
+    use crate::macos_main_thread::MainThreadProof;
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct NsRange {
@@ -217,8 +219,9 @@ mod macos {
         }
     }
 
-    fn read_pasteboard_string(utis: &[&str]) -> Option<String> {
-        // SAFETY: Uses standard AppKit `NSPasteboard.generalPasteboard` inside an autorelease pool.
+    fn read_pasteboard_string(_proof: MainThreadProof, utis: &[&str]) -> Option<String> {
+        // SAFETY: Caller proved main-dispatch-queue execution via `MainThreadProof`;
+        // uses standard AppKit `NSPasteboard.generalPasteboard` inside an autorelease pool.
         unsafe {
             let pool = objc_autoreleasePoolPush();
             let result = (|| {
@@ -250,8 +253,9 @@ mod macos {
         }
     }
 
-    fn read_pasteboard_data(utis: &[&str]) -> Option<Vec<u8>> {
-        // SAFETY: Uses standard AppKit `NSPasteboard.generalPasteboard` inside an autorelease pool.
+    fn read_pasteboard_data(_proof: MainThreadProof, utis: &[&str]) -> Option<Vec<u8>> {
+        // SAFETY: Caller proved main-dispatch-queue execution via `MainThreadProof`;
+        // uses standard AppKit `NSPasteboard.generalPasteboard` inside an autorelease pool.
         unsafe {
             let pool = objc_autoreleasePoolPush();
             let result = (|| {
@@ -378,18 +382,29 @@ mod macos {
     }
 
     pub(crate) fn read_pasteboard_html_or_rtf() -> Option<String> {
-        if let Some(html) = read_pasteboard_string(&["public.html", "Apple HTML pasteboard type"])
-            .filter(|h| !h.trim().is_empty())
+        let Some(proof) = MainThreadProof::current() else {
+            eprintln!("thoughtbox: refusing off-main-queue NSPasteboard HTML/RTF read");
+            return None;
+        };
+        if let Some(html) =
+            read_pasteboard_string(proof, &["public.html", "Apple HTML pasteboard type"])
+                .filter(|h| !h.trim().is_empty())
         {
             return Some(html);
         }
-        let rtf =
-            read_pasteboard_data(&["public.rtf", "NeXT Rich Text Format v1.0 pasteboard type"])?;
+        let rtf = read_pasteboard_data(
+            proof,
+            &["public.rtf", "NeXT Rich Text Format v1.0 pasteboard type"],
+        )?;
         rtf_bytes_to_html(&rtf)
     }
 
     pub(crate) fn read_pasteboard_plain() -> Option<String> {
-        read_pasteboard_string(&["public.utf8-plain-text", "NSStringPboardType"])
+        let Some(proof) = MainThreadProof::current() else {
+            eprintln!("thoughtbox: refusing off-main-queue NSPasteboard plain-text read");
+            return None;
+        };
+        read_pasteboard_string(proof, &["public.utf8-plain-text", "NSStringPboardType"])
     }
 }
 
@@ -411,5 +426,32 @@ mod tests {
         assert!(runs.iter().any(|r| r.text == "Bold" && r.bold));
         assert!(runs.iter().any(|r| r.text == "Italic" && r.italic));
         assert!(runs.iter().any(|r| r.text == "Under" && r.underline));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pasteboard_reads_refuse_off_main_and_gcd_default_queue() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use super::macos::{read_pasteboard_html_or_rtf, read_pasteboard_plain};
+        use crate::macos_main_thread::dispatch_async_default_global_queue;
+
+        let (html, plain) =
+            std::thread::spawn(|| (read_pasteboard_html_or_rtf(), read_pasteboard_plain()))
+                .join()
+                .expect("worker thread must not trap");
+        assert!(html.is_none());
+        assert!(plain.is_none());
+
+        let (tx, rx) = mpsc::channel();
+        dispatch_async_default_global_queue(move || {
+            let _ = tx.send((read_pasteboard_html_or_rtf(), read_pasteboard_plain()));
+        });
+        let (gcd_html, gcd_plain) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("GCD work completes");
+        assert!(gcd_html.is_none());
+        assert!(gcd_plain.is_none());
     }
 }

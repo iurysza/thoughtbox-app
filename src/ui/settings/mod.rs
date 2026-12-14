@@ -644,33 +644,8 @@ impl Render for Sidebar {
 }
 
 // Read AppKit's accessibility setting rather than caching it for the lifetime of the app.
-#[cfg(target_os = "macos")]
 fn host_reduce_motion() -> bool {
-    use std::ffi::{c_char, c_void};
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn objc_getClass(name: *const c_char) -> *mut c_void;
-        fn sel_registerName(name: *const c_char) -> *const c_void;
-        fn objc_msgSend();
-    }
-    // AppKit is already loaded by GPUI. Each message uses the declared AppKit return ABI.
-    unsafe {
-        let send_object: unsafe extern "C" fn(*mut c_void, *const c_void) -> *mut c_void =
-            std::mem::transmute(objc_msgSend as *const ());
-        let send_bool: unsafe extern "C" fn(*mut c_void, *const c_void) -> bool =
-            std::mem::transmute(objc_msgSend as *const ());
-        let class = objc_getClass(c"NSWorkspace".as_ptr());
-        let workspace = send_object(class, sel_registerName(c"sharedWorkspace".as_ptr()));
-        send_bool(
-            workspace,
-            sel_registerName(c"accessibilityDisplayShouldReduceMotion".as_ptr()),
-        )
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn host_reduce_motion() -> bool {
-    false
+    crate::macos_main_thread::accessibility_reduce_motion()
 }
 
 #[cfg(feature = "test-support")]

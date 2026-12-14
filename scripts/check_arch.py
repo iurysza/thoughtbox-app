@@ -119,6 +119,21 @@ BLOCKING_IO_ALLOW = "arch:allow-blocking-io:"
 # `clone_without_history()` (see 54c862a).
 EDITOR_CLONE_RE = re.compile(r"\bEditor::clone\b|\bdoc(?:_mut)?(?:\s*\(\s*\))?\s*\.clone\s*\(\s*\)")
 EDITOR_CLONE_ALLOW = "arch:allow-editor-clone:"
+# Vetted macOS AppKit / ObjC FFI boundary modules; every one must gate entries with `MainThreadProof`.
+MACOS_APPKIT_FFI_ALLOWED = {
+    "src/macos_main_thread.rs",
+    "src/autocomplete/macos.rs",
+    "src/clipboard.rs",
+}
+UNSAFE_MAIN_MARKER_RE = re.compile(r"\bMainThreadMarker::new_unchecked\b")
+DISPATCH_SYNC_RE = re.compile(r"\bdispatch_sync(?:_f)?\s*\(")
+RAW_PTHREAD_MAIN_RE = re.compile(r"\bpthread_main_np\b")
+RAW_OBJC_IDENT_RE = re.compile(
+    r"\b(?:objc_msgSend|objc_getClass|msg_send!|TSMGetInputSource\w*|islGetInputSourceList\w*)\b"
+)
+RAW_APPKIT_SYMBOL_RE = re.compile(
+    r'(?:c?"(?:NSSpellChecker|NSPasteboard|NSWorkspace)"|name\s*=\s*"(?:AppKit|HIToolbox|Carbon)")'
+)
 ALLOW_RE = re.compile(r"#(!?)\[allow\(([^)]+)\)\]")
 BOOL_OPEN_RE = re.compile(r"\b([a-z0-9_]+_open)\s*:\s*bool\b")
 SILENT_ERR_RE = re.compile(
@@ -459,6 +474,120 @@ def check_ui_thread_hygiene(
         )
 
 
+def strip_comments_keep_strings(src: str) -> str:
+    """Replace Rust comments with spaces while preserving string literals and newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c == "/" and i + 1 < n and src[i + 1] == "/":
+            while i < n and src[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and src[i + 1] == "*":
+            depth = 1
+            out.extend([" ", " "])
+            i += 2
+            while i < n and depth > 0:
+                if src[i] == "/" and i + 1 < n and src[i + 1] == "*":
+                    depth += 1
+                    out.extend([" ", " "])
+                    i += 2
+                elif src[i] == "*" and i + 1 < n and src[i + 1] == "/":
+                    depth -= 1
+                    out.extend([" ", " "])
+                    i += 2
+                else:
+                    out.append("\n" if src[i] == "\n" else " ")
+                    i += 1
+            continue
+        if c == '"':
+            out.append(c)
+            i += 1
+            while i < n:
+                if src[i] == "\\" and i + 1 < n:
+                    out.append(src[i])
+                    out.append(src[i + 1])
+                    i += 2
+                elif src[i] == '"':
+                    out.append('"')
+                    i += 1
+                    break
+                else:
+                    out.append(src[i])
+                    i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def check_macos_ffi_hygiene(
+    rel: str, prod: str, prod_with_strings: str, violations: list[Violation]
+) -> None:
+    """Enforces main-dispatch-queue safety across all macOS AppKit / ObjC FFI callsites."""
+    for m in UNSAFE_MAIN_MARKER_RE.finditer(prod):
+        violations.append(
+            Violation(
+                "macos-ffi-unsafe-main-marker",
+                rel,
+                line_of(prod, m.start()),
+                "`MainThreadMarker::new_unchecked` is forbidden; prove main-queue execution via `MainThreadProof::current()`",
+            )
+        )
+    for m in DISPATCH_SYNC_RE.finditer(prod):
+        violations.append(
+            Violation(
+                "macos-ffi-dispatch-sync",
+                rel,
+                line_of(prod, m.start()),
+                "`dispatch_sync`/`dispatch_sync_f` is forbidden in production code (deadlock and queue-label hazard); use `dispatch_async_main`",
+            )
+        )
+    if rel in MACOS_APPKIT_FFI_ALLOWED:
+        if "MainThreadProof" not in prod:
+            violations.append(
+                Violation(
+                    "macos-ffi-missing-proof",
+                    rel,
+                    1,
+                    "vetted macOS AppKit FFI module must gate entries with `MainThreadProof`",
+                )
+            )
+        if rel != "src/macos_main_thread.rs":
+            for m in RAW_PTHREAD_MAIN_RE.finditer(prod):
+                violations.append(
+                    Violation(
+                        "macos-ffi-raw-pthread-main",
+                        rel,
+                        line_of(prod, m.start()),
+                        "use `MainThreadProof::current()` instead of raw `pthread_main_np()` (checks both main thread and `_dispatch_main_q`)",
+                    )
+                )
+        return
+
+    for m in RAW_OBJC_IDENT_RE.finditer(prod):
+        violations.append(
+            Violation(
+                "macos-ffi-unvetted-appkit",
+                rel,
+                line_of(prod, m.start()),
+                f"raw Objective-C/HIToolbox FFI (`{m.group(0)}`) is forbidden outside vetted main-queue boundary modules {sorted(MACOS_APPKIT_FFI_ALLOWED)}",
+            )
+        )
+    for m in RAW_APPKIT_SYMBOL_RE.finditer(prod_with_strings):
+        violations.append(
+            Violation(
+                "macos-ffi-unvetted-appkit",
+                rel,
+                line_of(prod_with_strings, m.start()),
+                f"AppKit/HIToolbox symbol (`{m.group(0)}`) is forbidden outside vetted main-queue boundary modules {sorted(MACOS_APPKIT_FFI_ALLOWED)}",
+            )
+        )
+
+
 def check_cargo_dependencies(violations: list[Violation]) -> None:
     editor_toml = (ROOT / "crates" / "editor" / "Cargo.toml").read_text()
     dep_section = re.split(r"^\[dependencies\]\s*$", editor_toml, flags=re.M)
@@ -727,12 +856,16 @@ def main() -> int:
 
         cleaned = strip_comments_and_strings(raw)
         prod = strip_cfg_test_blocks(cleaned)
+        prod_with_strings = strip_cfg_test_blocks(strip_comments_keep_strings(raw))
 
         # 1. Import boundaries
         check_imports(rel, layer, prod, violations, metrics)
 
         # 1b. UI-thread hygiene: no blocking I/O, no full Editor clones
         check_ui_thread_hygiene(rel, prod, raw_lines, violations, metrics)
+
+        # 1c. macOS AppKit / ObjC main-dispatch-queue FFI hygiene
+        check_macos_ffi_hygiene(rel, prod, prod_with_strings, violations)
 
         # 2. Module size check (ratcheted for legacy monoliths)
         total_lines = len(raw_lines)

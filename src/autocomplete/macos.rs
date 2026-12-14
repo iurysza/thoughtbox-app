@@ -1,6 +1,7 @@
-//! Native macOS `NSSpellChecker` AppKit FFI bridge (strictly main-thread).
+//! Native macOS `NSSpellChecker` AppKit FFI bridge (strictly main-dispatch-queue).
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{
@@ -8,6 +9,17 @@ use super::{
     MAX_AUTO_CANDIDATES, MAX_EXPLICIT_CANDIDATES, OneshotFuture, OneshotState,
     normalize_candidates,
 };
+use crate::macos_main_thread::{MainThreadProof, dispatch_async_main};
+
+static FFI_MAIN_QUEUE_CALLS: AtomicUsize = AtomicUsize::new(0);
+static FFI_OFF_MAIN_VIOLATIONS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn ffi_main_queue_stats() -> (usize, usize) {
+    (
+        FFI_MAIN_QUEUE_CALLS.load(Ordering::Relaxed),
+        FFI_OFF_MAIN_VIOLATIONS.load(Ordering::Relaxed),
+    )
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -33,13 +45,6 @@ unsafe extern "C" {
 #[link(name = "System")]
 unsafe extern "C" {
     static _NSConcreteStackBlock: c_void;
-    static _dispatch_main_q: c_void;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
-    fn pthread_main_np() -> c_int;
 }
 
 const NS_UTF8_STRING_ENCODING: usize = 4;
@@ -51,11 +56,6 @@ const NS_TEXT_CHECKING_TYPE_CANDIDATE: u64 = 1 << 13;
 const NS_TEXT_CHECKING_TYPE_REPLACEMENT: u64 = 1 << 8;
 const NS_TEXT_CHECKING_TYPE_CORRECTION: u64 = 1 << 9;
 const BLOCK_HAS_COPY_DISPOSE: i32 = 1 << 25;
-
-pub(super) fn is_main_thread() -> bool {
-    // SAFETY: `pthread_main_np()` is thread-safe and returns non-zero on the main thread.
-    unsafe { pthread_main_np() != 0 }
-}
 
 struct CandidateBlockContext {
     state: Arc<OneshotState<Vec<CompletionCandidate>>>,
@@ -330,8 +330,8 @@ unsafe fn nsstring_to_rust(ns: *mut c_void) -> Option<String> {
     }
 }
 
-fn utf8_to_utf16(s: &str, byte_offset: usize) -> usize {
-    let clamped = byte_offset.min(s.len());
+pub(super) fn utf8_to_utf16(s: &str, byte_offset: usize) -> usize {
+    let clamped = s.floor_char_boundary(byte_offset.min(s.len()));
     s[..clamped].encode_utf16().count()
 }
 
@@ -367,10 +367,7 @@ impl MacOsCompletionProvider {
     }
 }
 
-fn ensure_tag_on_main(tag_arc: &Mutex<TagState>) -> Option<isize> {
-    if !is_main_thread() {
-        return None;
-    }
+fn ensure_tag_on_main(proof: MainThreadProof, tag_arc: &Mutex<TagState>) -> Option<isize> {
     {
         let Ok(guard) = tag_arc.lock() else {
             return None;
@@ -382,7 +379,7 @@ fn ensure_tag_on_main(tag_arc: &Mutex<TagState>) -> Option<isize> {
             return Some(t);
         }
     }
-    // SAFETY: Called on the main thread; `[NSSpellChecker uniqueSpellDocumentTag]` returns a fresh tag.
+    // SAFETY: `proof` guarantees main-dispatch-queue execution; `[NSSpellChecker uniqueSpellDocumentTag]` returns a fresh tag.
     let t = unsafe {
         let cls = objc_getClass(c"NSSpellChecker".as_ptr());
         if cls.is_null() {
@@ -410,17 +407,13 @@ fn ensure_tag_on_main(tag_arc: &Mutex<TagState>) -> Option<isize> {
         }
     };
     if discard {
-        close_spell_document_tag_on_main(t);
+        close_spell_document_tag_on_main(proof, t);
     }
     resolved
 }
 
-fn close_spell_document_tag_on_main(tag: isize) {
-    if !is_main_thread() {
-        eprintln!("thoughtbox: refusing off-main-thread closeSpellDocumentWithTag:");
-        return;
-    }
-    // SAFETY: Called on the main thread to release the tag allocated by `uniqueSpellDocumentTag`.
+fn close_spell_document_tag_on_main(_proof: MainThreadProof, tag: isize) {
+    // SAFETY: `_proof` guarantees main-dispatch-queue execution to release the spell document tag.
     unsafe {
         let pool = objc_autoreleasePoolPush();
         let cls = objc_getClass(c"NSSpellChecker".as_ptr());
@@ -445,12 +438,6 @@ fn close_spell_document_tag_on_main(tag: isize) {
     }
 }
 
-unsafe extern "C" fn close_tag_on_main_queue(raw: *mut c_void) {
-    // SAFETY: `raw` was produced by `Box::into_raw(Box::new(tag))`.
-    let tag = unsafe { *Box::from_raw(raw as *mut isize) };
-    close_spell_document_tag_on_main(tag);
-}
-
 impl Drop for MacOsCompletionProvider {
     fn drop(&mut self) {
         let tag = match self.tag.lock() {
@@ -464,50 +451,14 @@ impl Drop for MacOsCompletionProvider {
             }
         };
         if let Some(tag) = tag {
-            if is_main_thread() {
-                close_spell_document_tag_on_main(tag);
+            if let Some(proof) = MainThreadProof::current() {
+                close_spell_document_tag_on_main(proof, tag);
             } else {
-                let raw = Box::into_raw(Box::new(tag)) as *mut c_void;
-                // SAFETY: `_dispatch_main_q` is libdispatch's static main queue; `close_tag_on_main_queue`
-                // frees `raw` once on the main queue.
-                unsafe {
-                    dispatch_async_f(
-                        std::ptr::addr_of!(_dispatch_main_q),
-                        raw,
-                        close_tag_on_main_queue,
-                    );
-                }
+                dispatch_async_main(move |proof| {
+                    close_spell_document_tag_on_main(proof, tag);
+                });
             }
         }
-    }
-}
-
-struct MainQueueRequest {
-    tag: Arc<Mutex<TagState>>,
-    ctx: CompletionContext,
-    state: Arc<OneshotState<Vec<CompletionCandidate>>>,
-}
-
-unsafe extern "C" fn run_request_on_main_queue(raw: *mut c_void) {
-    // SAFETY: `raw` was produced by `Box::into_raw(Box::new(MainQueueRequest { ... }))`.
-    let req = unsafe { Box::from_raw(raw as *mut MainQueueRequest) };
-    start_spell_checker_on_main(&req.tag, req.ctx, req.state);
-}
-
-fn dispatch_request_to_main_queue(
-    tag: Arc<Mutex<TagState>>,
-    ctx: CompletionContext,
-    state: Arc<OneshotState<Vec<CompletionCandidate>>>,
-) {
-    let raw = Box::into_raw(Box::new(MainQueueRequest { tag, ctx, state })) as *mut c_void;
-    // SAFETY: `_dispatch_main_q` is libdispatch's static main queue; `run_request_on_main_queue`
-    // takes ownership of `raw` and frees it once on the main queue.
-    unsafe {
-        dispatch_async_f(
-            std::ptr::addr_of!(_dispatch_main_q),
-            raw,
-            run_request_on_main_queue,
-        );
     }
 }
 
@@ -517,26 +468,49 @@ impl CompletionProvider for MacOsCompletionProvider {
         let fut = Box::pin(OneshotFuture {
             state: Arc::clone(&state),
         });
-        if is_main_thread() {
-            start_spell_checker_on_main(&self.tag, ctx, state);
+        if let Some(proof) = MainThreadProof::current() {
+            start_spell_checker_on_main(proof, &self.tag, ctx, state);
         } else {
-            dispatch_request_to_main_queue(Arc::clone(&self.tag), ctx, state);
+            let tag = Arc::clone(&self.tag);
+            dispatch_async_main(move |proof| {
+                start_spell_checker_on_main(proof, &tag, ctx, state);
+            });
         }
         fut
     }
 }
 
-pub(super) fn start_spell_checker_on_main(
+#[cfg(test)]
+pub(super) fn start_spell_checker_checked(
     tag_arc: &Mutex<TagState>,
     ctx: CompletionContext,
     state: Arc<OneshotState<Vec<CompletionCandidate>>>,
 ) {
-    if !is_main_thread() {
-        eprintln!("thoughtbox: refusing off-main-thread NSSpellChecker call");
+    let Some(proof) = MainThreadProof::current() else {
+        eprintln!("thoughtbox: refusing off-main-queue NSSpellChecker call");
+        state.resolve(Vec::new());
+        return;
+    };
+    start_spell_checker_on_main(proof, tag_arc, ctx, state);
+}
+
+fn start_spell_checker_on_main(
+    proof: MainThreadProof,
+    tag_arc: &Mutex<TagState>,
+    ctx: CompletionContext,
+    state: Arc<OneshotState<Vec<CompletionCandidate>>>,
+) {
+    if state.is_cancelled() {
+        return;
+    }
+    if MainThreadProof::current().is_none() {
+        FFI_OFF_MAIN_VIOLATIONS.fetch_add(1, Ordering::Relaxed);
+        eprintln!("thoughtbox: refusing off-main-queue NSSpellChecker call");
         state.resolve(Vec::new());
         return;
     }
-    let Some(tag) = ensure_tag_on_main(tag_arc) else {
+    FFI_MAIN_QUEUE_CALLS.fetch_add(1, Ordering::Relaxed);
+    let Some(tag) = ensure_tag_on_main(proof, tag_arc) else {
         state.resolve(Vec::new());
         return;
     };
@@ -545,7 +519,7 @@ pub(super) fn start_spell_checker_on_main(
     } else {
         MAX_AUTO_CANDIDATES
     };
-    // SAFETY: Running on the macOS main thread; all AppKit objects live inside a local autorelease pool.
+    // SAFETY: Running on the macOS main dispatch queue (`proof`); all AppKit objects live inside a local autorelease pool.
     unsafe {
         let pool = objc_autoreleasePoolPush();
         let sc_cls = objc_getClass(c"NSSpellChecker".as_ptr());
@@ -578,13 +552,14 @@ pub(super) fn start_spell_checker_on_main(
             ));
             return;
         }
+        let ns_len = msg0_usize(ns_para, sel_registerName(c"length".as_ptr()));
 
         // 2. Only query synchronous dictionary completions on explicit `Option+Esc` / `F5`
         // (never during automatic typing, where async `requestCandidatesForSelectedRange:`
         // already covers mid-word + next-word predictions with < 0.03 ms main-thread cost).
         let extra_partial = if ctx.explicit && !ctx.word_range.is_empty() {
-            let word_start_u16 = utf8_to_utf16(&ctx.paragraph, ctx.word_range.start);
-            let word_end_u16 = utf8_to_utf16(&ctx.paragraph, ctx.word_range.end);
+            let word_start_u16 = utf8_to_utf16(&ctx.paragraph, ctx.word_range.start).min(ns_len);
+            let word_end_u16 = utf8_to_utf16(&ctx.paragraph, ctx.word_range.end).min(ns_len);
             let partial_range = NsRange {
                 location: word_start_u16,
                 length: word_end_u16.saturating_sub(word_start_u16),
@@ -594,9 +569,9 @@ pub(super) fn start_spell_checker_on_main(
             Vec::new()
         };
 
-        // 3. Kick off non-blocking macOS 14+ inline prediction request on the main thread;
+        // 3. Kick off non-blocking macOS 14+ inline prediction request on the main queue;
         // AppKit runs AppleSpell off-process and wakes `state` asynchronously.
-        let caret_u16 = utf8_to_utf16(&ctx.paragraph, ctx.caret_in_paragraph);
+        let caret_u16 = utf8_to_utf16(&ctx.paragraph, ctx.caret_in_paragraph).min(ns_len);
         let block_ctx = Arc::new(CandidateBlockContext {
             state,
             prefix: ctx.prefix,
