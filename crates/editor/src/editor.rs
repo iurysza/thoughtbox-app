@@ -394,12 +394,52 @@ impl Editor {
     /// Active byte offset of the Vim cursor (`visual.cursor` in Visual / VisualLine,
     /// caret in Normal / Insert / Off).
     pub fn vim_cursor(&self) -> usize {
+        self.offset_of(self.cursor_pos())
+    }
+
+    /// Active cursor position as `(block, byte offset within block)`.
+    pub fn cursor_pos(&self) -> Pos {
         match self.mode {
             VimMode::Visual | VimMode::VisualLine => {
-                self.offset_of(vim::clamp_normal(&self.blocks, self.vim.cursor))
+                vim::clamp_normal(&self.blocks, self.vim.cursor)
             }
-            VimMode::Normal => self.offset_of(vim::clamp_normal(&self.blocks, self.ordered().0)),
-            _ => self.caret(),
+            VimMode::Normal => vim::clamp_normal(&self.blocks, self.ordered().0),
+            _ => self.head,
+        }
+    }
+
+    /// Converts a UTF-8 byte offset in `text()` to a safely clamped [`Pos`].
+    pub fn pos_for_byte(&self, offset: usize) -> Pos {
+        self.pos_of(offset)
+    }
+
+    /// Restores a collapsed cursor at `pos` (safely clamped to current blocks and UTF-8
+    /// boundaries), clearing any active selection. When `force_vim_normal` is true and Vim mode
+    /// is enabled, resets cleanly to `VimMode::Normal` (exiting Insert/Visual/pending).
+    pub fn restore_cursor_pos(&mut self, pos: Pos, force_vim_normal: bool) {
+        let clamped = self.clamp(pos);
+        if (clamped, clamped) != (self.anchor, self.head) {
+            self.history.break_group();
+        }
+        self.goal = None;
+        self.goal_x = None;
+        if self.mode != VimMode::Off && (force_vim_normal || self.mode != VimMode::Insert) {
+            let at = vim::clamp_normal(&self.blocks, clamped);
+            if self.mode == VimMode::Insert {
+                self.history.break_group();
+            }
+            self.mode = VimMode::Normal;
+            self.vim = VimState {
+                cursor: at,
+                anchor: at,
+                ..VimState::default()
+            };
+            self.anchor = at;
+            self.head = at;
+        } else {
+            self.clear_pending();
+            self.anchor = clamped;
+            self.head = clamped;
         }
     }
 

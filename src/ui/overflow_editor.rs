@@ -156,6 +156,7 @@ pub struct OverflowEditor {
     blink_task: Option<Task<()>>,
     was_focused: bool,
     smoke_focused: bool,
+    remembered_cursor: Option<editor::Pos>,
 }
 
 impl EventEmitter<OverflowEditorEvent> for OverflowEditor {}
@@ -174,10 +175,7 @@ impl OverflowEditor {
         };
         let mut doc = Editor::new(initial_text);
         doc.set_vim(prefs.vim_mode);
-        if !prefs.vim_mode {
-            let len = doc.text().len();
-            doc.select(len..len);
-        }
+        doc.restore_cursor_pos(editor::Pos::new(0, 0), true);
         let mut spec = TextSpec::from_palette(
             palette,
             crate::prefs::resolve_font_family(&prefs.font),
@@ -201,6 +199,7 @@ impl OverflowEditor {
             blink_task: None,
             was_focused: false,
             smoke_focused: false,
+            remembered_cursor: None,
         }
     }
 
@@ -224,16 +223,32 @@ impl OverflowEditor {
         self.doc.vim_pending()
     }
 
-    pub fn focus_end(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.doc.vim_mode() == VimMode::Off {
-            let len = self.doc.text().len();
-            self.doc.select(len..len);
-            self.anchor = None;
-            self.at_row_end = false;
+    fn current_cursor_pos(&self) -> editor::Pos {
+        if self.is_block_caret() {
+            self.doc.cursor_pos()
+        } else {
+            self.doc.pos_for_byte(self.caret_byte())
         }
+    }
+
+    pub fn remember_cursor(&mut self) {
+        self.remembered_cursor = Some(self.current_cursor_pos());
+    }
+
+    /// Focuses Overflow on open: starts at block 0, col 0 on first open, or restores the
+    /// remembered `(block, offset)` clamped to current bounds, clears any stale selection,
+    /// and resets Vim mode cleanly to Normal when Vim mode is enabled.
+    pub fn focus_for_open(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let target = self.remembered_cursor.unwrap_or(editor::Pos::new(0, 0));
+        self.doc.restore_cursor_pos(target, true);
+        self.remembered_cursor = Some(self.doc.cursor_pos());
+        self.anchor = None;
+        self.at_row_end = false;
+        self.marked = None;
         self.focus.focus(w, cx);
         self.blink.reset_at(cx.background_executor().now());
         cx.emit(OverflowEditorEvent::FocusChanged);
+        cx.emit(OverflowEditorEvent::SelectionChanged);
         cx.notify();
     }
 
@@ -286,16 +301,12 @@ impl OverflowEditor {
 
     pub fn set_external_text(&mut self, next: String, cx: &mut Context<Self>) {
         let was_vim = self.doc.vim_mode() != VimMode::Off;
-        let prev_caret = self.caret_byte();
+        let target = self.remembered_cursor.unwrap_or(editor::Pos::new(0, 0));
         let mut doc = Editor::new(next);
-        let len = doc.text().len();
         if was_vim {
             doc.set_vim(true);
-            let target = doc.text().floor_char_boundary(prev_caret.min(len));
-            doc.select(target..target);
-        } else {
-            doc.select(len..len);
         }
+        doc.restore_cursor_pos(target, was_vim);
         self.doc = doc;
         self.anchor = None;
         self.at_row_end = false;
@@ -330,6 +341,7 @@ impl OverflowEditor {
                 };
                 self.doc.key_with_layout("V", &mut layout);
             }
+            self.remember_cursor();
         }
         cx.notify();
     }
@@ -380,6 +392,7 @@ impl OverflowEditor {
         };
         self.at_row_end = row_end;
         self.doc.select(a.min(i)..a.max(i));
+        self.remember_cursor();
         self.blink.reset_at(cx.background_executor().now());
         cx.emit(OverflowEditorEvent::SelectionChanged);
         cx.notify();
@@ -425,6 +438,7 @@ impl OverflowEditor {
     fn finish_edit(&mut self, cx: &mut Context<Self>) {
         self.anchor = None;
         self.at_row_end = false;
+        self.remember_cursor();
         self.blink.reset_at(cx.background_executor().now());
         cx.emit(OverflowEditorEvent::Changed(self.doc.text().to_string()));
         cx.emit(OverflowEditorEvent::SelectionChanged);
@@ -468,6 +482,7 @@ impl OverflowEditor {
                 let (_, edited) = self.run_vim_chord("Escape", w);
                 self.anchor = None;
                 self.at_row_end = false;
+                self.remember_cursor();
                 self.blink.reset_at(cx.background_executor().now());
                 if edited {
                     cx.emit(OverflowEditorEvent::Changed(self.doc.text().to_string()));
@@ -581,6 +596,7 @@ impl OverflowEditor {
             }
             self.anchor = None;
             self.at_row_end = false;
+            self.remember_cursor();
             if let Some(yank) = self.doc.take_last_yank() {
                 cx.write_to_clipboard(ClipboardItem::new_string(yank.text));
             }
@@ -698,6 +714,7 @@ impl EntityInputHandler for OverflowEditor {
             let sr = from16(s, sel16);
             self.doc.select(m.start + sr.start..m.start + sr.end);
         }
+        self.remember_cursor();
         cx.emit(OverflowEditorEvent::Changed(self.doc.text().to_string()));
         cx.emit(OverflowEditorEvent::SelectionChanged);
         cx.notify();
@@ -740,6 +757,8 @@ impl Render for OverflowEditor {
             self.was_focused = focused;
             if focused {
                 self.blink.reset_at(now);
+            } else {
+                self.remember_cursor();
             }
             cx.emit(OverflowEditorEvent::FocusChanged);
         }
@@ -1058,6 +1077,7 @@ impl Render for OverflowEditor {
                     if !was_focused {
                         cx.emit(OverflowEditorEvent::FocusChanged);
                     }
+                    this.remember_cursor();
                     cx.emit(OverflowEditorEvent::SelectionChanged);
                     cx.notify();
                 }),

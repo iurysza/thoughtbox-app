@@ -2961,8 +2961,8 @@ fn slice2_right_sidebar_stays_open_on_center_click_and_smart_esc_cascade(cx: &mu
         "closing Overflow with Esc must return focus to main editor"
     );
 
-    // 5. Editor focused with Vim ON (Insert mode): first Esc exits Insert -> Normal (Overflow stays
-    //    open), second Esc in Normal closes Overflow!
+    // 5. Editor focused with Vim ON (Insert mode) while Overflow is open: first Esc exits
+    //    Insert -> Normal (Overflow stays open), second Esc in Normal closes Overflow!
     handle
         .update(&mut vcx, |ws, w, app_cx| {
             ws.run_command_for_test("vim.toggle", w, app_cx);
@@ -2970,6 +2970,9 @@ fn slice2_right_sidebar_stays_open_on_center_click_and_smart_esc_cascade(cx: &mu
         .expect("toggle vim");
     vcx.run_until_parked();
     vcx.simulate_keystrokes("cmd-shift-d");
+    // Return focus to main editor canvas while keeping Overflow open.
+    click_at(&mut vcx, center_click, 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
     vcx.simulate_keystrokes("i");
     assert_eq!(
         snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
@@ -3237,4 +3240,350 @@ fn slice2_overflow_full_vim_mode_motions_visual_live_preview_and_settings_sync(
         "Esc in Overflow Vim Normal mode (no selection) must close Overflow"
     );
     assert_eq!(closed.focus, FocusTarget::Editor);
+}
+
+/// Opening Overflow immediately focuses `OverflowEditor` at line 1 col 0 on first open (with
+/// immediate live inline preview and persistent main landing caret), remembers & restores the
+/// exact cursor position across close/reopen (clearing any stale selection), and supports the
+/// full `⇧⌘D` -> move -> `Esc` -> reposition main caret -> `⇧⌘D` -> `⌘↩` dance across keyboard,
+/// Command Palette, and bottom-right Overflow icon triggers.
+#[gpui::test]
+fn slice2_overflow_immediate_focus_first_open_and_cursor_memory_dance(cx: &mut TestAppContext) {
+    let initial_md = "Spot A line.\n\nSpot B line.";
+    let overflow_text = "First spare paragraph.\n\nSecond spare paragraph.\n\nThird spare.";
+    let (mut vcx, handle) = open_test_workspace(cx, initial_md);
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(overflow_text.into(), app_cx);
+            ws.select_range(12..12, app_cx);
+        })
+        .expect("seed overflow and place main caret at spot A");
+    vcx.run_until_parked();
+
+    // 1. First open via Cmd+Shift+D immediately focuses Overflow at block 0, col 0 (NOT EOF!)
+    //    and immediately activates live inline preview of line 1 at spot A.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let first_open = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&first_open));
+    assert_eq!(
+        first_open.focus,
+        FocusTarget::OverflowField,
+        "first open of Overflow must immediately focus OverflowField"
+    );
+    assert_eq!(
+        first_open.overflow_selection,
+        0..0,
+        "first open must place Overflow cursor at line 1 col 0 (not EOF), got {:?}",
+        first_open.overflow_selection
+    );
+    assert!(
+        first_open.caret_alpha > 0.5,
+        "main-editor persistent landing caret must stay visible on immediate Overflow focus"
+    );
+    assert_eq!(
+        first_open.overflow_preview.as_deref(),
+        Some("First spare paragraph."),
+        "live inline preview must immediately show line 1 on first open"
+    );
+
+    // 2. Navigate down to paragraph 2, col 3 (`Second` -> offset after `Sec`), then close via Esc.
+    vcx.simulate_keystrokes("down down right right right");
+    let moved = snap(&mut vcx, handle);
+    let expected_byte = overflow_text.find("Second").expect("second") + 3;
+    assert_eq!(
+        moved.overflow_selection,
+        expected_byte..expected_byte,
+        "arrow navigation must land on paragraph 2 col 3"
+    );
+    assert_eq!(
+        moved.overflow_preview.as_deref(),
+        Some("Second spare paragraph.")
+    );
+
+    vcx.simulate_keystrokes("escape");
+    let after_esc = snap(&mut vcx, handle);
+    assert!(!is_overflow_open(&after_esc));
+    assert_eq!(after_esc.focus, FocusTarget::Editor);
+    assert_eq!(after_esc.caret, 12, "main caret must remain at spot A");
+
+    // 3. Reposition main caret to spot B (end of second line) and reopen via Cmd+Shift+D.
+    let spot_b = initial_md.len();
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_range(spot_b..spot_b, app_cx);
+        })
+        .expect("move main caret to spot B");
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let reopened = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&reopened));
+    assert_eq!(reopened.focus, FocusTarget::OverflowField);
+    assert_eq!(
+        reopened.overflow_selection,
+        expected_byte..expected_byte,
+        "reopening Overflow must restore exact remembered line & column, got {:?}",
+        reopened.overflow_selection
+    );
+    assert_eq!(
+        reopened.overflow_preview.as_deref(),
+        Some("Second spare paragraph."),
+        "reopening Overflow must immediately preview remembered paragraph at spot B"
+    );
+
+    // 4. Stale selection is cleared on reopen (collapsing cleanly to remembered caret position).
+    vcx.simulate_keystrokes("shift-right shift-right shift-right");
+    let with_sel = snap(&mut vcx, handle);
+    assert_eq!(
+        with_sel.overflow_selection,
+        expected_byte..(expected_byte + 3),
+        "precondition: selection active before closing"
+    );
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let reopened_collapsed = snap(&mut vcx, handle);
+    assert_eq!(reopened_collapsed.focus, FocusTarget::OverflowField);
+    assert_eq!(
+        reopened_collapsed.overflow_selection,
+        (expected_byte + 3)..(expected_byte + 3),
+        "reopening Overflow must clear stale selection while keeping remembered cursor position"
+    );
+
+    // 5. Opening via bottom-right Overflow icon also immediately focuses Overflow at remembered cursor.
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
+    click_at(
+        &mut vcx,
+        point(px(1280.0 - 22.0 - 13.0), px(807.0 - 23.0 - 9.0)),
+        1,
+        Modifiers::none(),
+    );
+    let icon_open = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&icon_open));
+    assert_eq!(
+        icon_open.focus,
+        FocusTarget::OverflowField,
+        "clicking bottom-right Overflow icon must immediately focus OverflowField"
+    );
+    assert_eq!(
+        icon_open.overflow_selection,
+        (expected_byte + 3)..(expected_byte + 3)
+    );
+
+    // 6. Opening via Command Palette (`Overflow`) also immediately focuses Overflow at remembered cursor.
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Overflow");
+    vcx.simulate_keystrokes("enter");
+    let palette_open = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&palette_open));
+    assert_eq!(
+        palette_open.focus,
+        FocusTarget::OverflowField,
+        "opening Overflow via Command Palette must immediately focus OverflowField"
+    );
+    assert_eq!(
+        palette_open.overflow_selection,
+        (expected_byte + 3)..(expected_byte + 3)
+    );
+
+    // 7. Commit with Cmd+Return -> inserts remembered paragraph 2 at spot B.
+    vcx.simulate_keystrokes("cmd-enter");
+    let used = snap(&mut vcx, handle);
+    assert_eq!(used.focus, FocusTarget::Editor);
+    assert!(
+        used.markdown
+            .contains("Spot B line.Second spare paragraph."),
+        "Cmd+Return after reopen must commit remembered paragraph at spot B, got {:?}",
+        used.markdown
+    );
+}
+
+/// With Vim mode ON, opening Overflow immediately focuses `OverflowEditor` in Vim Normal mode
+/// at line 1 col 0 (first open) or the exact remembered position (subsequent opens), even if
+/// Overflow was previously closed from Insert or Visual mode.
+#[gpui::test]
+fn slice2_overflow_vim_immediate_focus_normal_mode_and_cursor_memory_dance(
+    cx: &mut TestAppContext,
+) {
+    let prefs = Prefs {
+        vim_mode: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) =
+        open_test_workspace_with_prefs(cx, "Spot A paragraph.\n\nSpot B paragraph.", prefs);
+    let overflow_text = "Alpha line.\n\nBeta line.\n\nGamma line.";
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(overflow_text.into(), app_cx);
+        })
+        .expect("seed overflow");
+    vcx.run_until_parked();
+
+    // 1. First open: immediately focused in Vim Normal mode at block 0, col 0 with preview of line 1.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let first = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&first));
+    assert_eq!(first.focus, FocusTarget::OverflowField);
+    assert_eq!(first.overflow_vim_mode, editor::VimMode::Normal);
+    assert_eq!(first.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert_eq!(first.overflow_selection, 0..0);
+    assert_eq!(first.overflow_preview.as_deref(), Some("Alpha line."));
+
+    // 2. Immediately navigate with Vim `j j l l` (no click needed!) -> lands on "Beta" col 2 (`t`).
+    vcx.simulate_keystrokes("j j l l");
+    let beta_col2 = overflow_text.find("Beta").expect("beta") + 2;
+    let moved = snap(&mut vcx, handle);
+    assert_eq!(moved.overflow_selection, beta_col2..beta_col2);
+    assert_eq!(moved.overflow_preview.as_deref(), Some("Beta line."));
+
+    // 3. Esc closes Overflow cleanly and restores focus to main editor.
+    vcx.simulate_keystrokes("escape");
+    let closed = snap(&mut vcx, handle);
+    assert!(!is_overflow_open(&closed));
+    assert_eq!(closed.focus, FocusTarget::Editor);
+
+    // 4. Move main editor cursor (`j j`) and reopen Overflow -> lands in Normal mode at Beta col 2!
+    vcx.simulate_keystrokes("j j");
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let reopened = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&reopened));
+    assert_eq!(reopened.focus, FocusTarget::OverflowField);
+    assert_eq!(reopened.overflow_vim_mode, editor::VimMode::Normal);
+    assert_eq!(reopened.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert_eq!(
+        reopened.overflow_selection,
+        beta_col2..beta_col2,
+        "reopening Overflow in Vim mode must restore exact remembered Normal position"
+    );
+    assert_eq!(reopened.overflow_preview.as_deref(), Some("Beta line."));
+
+    // 5. Enter Vim Insert mode, close directly via Cmd+Shift+D -> reopen resumes cleanly in Normal!
+    vcx.simulate_keystrokes("i");
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_vim_mode,
+        editor::VimMode::Insert
+    );
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let after_insert_reopen = snap(&mut vcx, handle);
+    assert_eq!(after_insert_reopen.focus, FocusTarget::OverflowField);
+    assert_eq!(
+        after_insert_reopen.overflow_vim_mode,
+        editor::VimMode::Normal,
+        "reopening Overflow after closing from Vim Insert must resume in Normal mode"
+    );
+    assert_eq!(after_insert_reopen.overflow_selection, beta_col2..beta_col2);
+
+    // 6. Enter Vim Visual mode (`v e`), close directly via Cmd+Shift+D -> reopen resumes in Normal
+    //    with cleared selection so `j` and `Esc` work immediately!
+    vcx.simulate_keystrokes("v e");
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_vim_mode,
+        editor::VimMode::Visual
+    );
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let after_visual_reopen = snap(&mut vcx, handle);
+    assert_eq!(after_visual_reopen.focus, FocusTarget::OverflowField);
+    assert_eq!(
+        after_visual_reopen.overflow_vim_mode,
+        editor::VimMode::Normal,
+        "reopening Overflow after closing from Vim Visual must resume in Normal mode"
+    );
+    assert!(
+        after_visual_reopen.overflow_selection.is_empty(),
+        "reopening Overflow after closing from Vim Visual must clear stale selection"
+    );
+    vcx.simulate_keystrokes("j j");
+    assert_eq!(
+        snap(&mut vcx, handle).overflow_preview.as_deref(),
+        Some("Gamma line."),
+        "Vim `j` must work immediately on reopen"
+    );
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        !is_overflow_open(&snap(&mut vcx, handle)),
+        "single Esc in Normal mode on reopen must close Overflow"
+    );
+}
+
+/// Remembered Overflow cursor clamps safely without panicking when Overflow shrinks, clears,
+/// contains multi-byte UTF-8, or receives a `stash` (`⇧⌘X`) while closed.
+#[gpui::test]
+fn slice2_overflow_cursor_memory_clamps_safely_on_shrink_and_stash(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let long_overflow =
+        "Line one.\n\nLine two.\n\nLine three.\n\nFourth paragraph with plenty of characters.";
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(long_overflow.into(), app_cx);
+        })
+        .expect("seed long overflow");
+    vcx.run_until_parked();
+
+    // Open Overflow, move cursor deep into the 4th paragraph, then close with Esc.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let deep = long_overflow.len() - 4;
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.select_overflow_for_test(deep..deep, app_cx);
+        })
+        .expect("place deep cursor");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+
+    // 1. Shrink Overflow externally to a short multi-byte line -> reopen clamps safely, no panic.
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test("café".into(), app_cx);
+        })
+        .expect("shrink overflow");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let shrunk = snap(&mut vcx, handle);
+    assert_eq!(shrunk.focus, FocusTarget::OverflowField);
+    assert_eq!(shrunk.overflow_selection, "café".len().."café".len());
+    assert_eq!(shrunk.overflow_preview.as_deref(), Some("café"));
+
+    // 2. Close and empty Overflow -> reopen clamps to 0..0 with no preview.
+    vcx.simulate_keystrokes("escape");
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(String::new(), app_cx);
+        })
+        .expect("clear overflow");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-shift-d");
+    let emptied = snap(&mut vcx, handle);
+    assert_eq!(emptied.focus, FocusTarget::OverflowField);
+    assert_eq!(emptied.overflow_selection, 0..0);
+    assert_eq!(emptied.overflow_preview, None);
+
+    // 3. Close Overflow, select "Morning" in main editor, and stash via Cmd+Shift+X ->
+    //    Overflow opens cleanly focused with clamped cursor and stashed preview.
+    vcx.simulate_keystrokes("escape");
+    let line0 = *snap(&mut vcx, handle)
+        .visible_lines
+        .first()
+        .expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("cmd-shift-x");
+    let after_stash = snap(&mut vcx, handle);
+    assert!(is_overflow_open(&after_stash));
+    assert_eq!(after_stash.focus, FocusTarget::OverflowField);
+    assert_eq!(after_stash.overflow_selection, 0..0);
+    assert_eq!(after_stash.overflow_preview.as_deref(), Some("Morning"));
 }

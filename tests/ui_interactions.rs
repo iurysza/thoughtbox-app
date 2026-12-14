@@ -688,35 +688,50 @@ fn palette_close_restores_exact_selection(cx: &mut TestAppContext) {
     );
 }
 
-/// D4 rule: Opening Overflow (`Ctrl+Shift+D`) does NOT move focus; typing still goes to the editor.
+/// Opening Overflow (`Cmd+Shift+D`) immediately focuses `OverflowField` so typing and
+/// keyboard navigation work right away, while clicking the editor canvas returns focus to
+/// Editor without closing Overflow.
 #[gpui::test]
-fn overflow_open_does_not_move_focus_and_typing_goes_to_editor(cx: &mut TestAppContext) {
+fn overflow_open_immediately_focuses_overflow_and_editor_click_returns_focus(
+    cx: &mut TestAppContext,
+) {
     let (mut vcx, handle) = open_test_workspace(cx, "Keep typing here.");
     let initial = snap(&mut vcx, handle);
-    let line0 = initial.visible_lines.first().expect("visible line 0");
-    click_at(
-        &mut vcx,
-        point(
-            line0.origin.x + px(4.0),
-            line0.origin.y + line0.size.height * 0.5,
-        ),
-        1,
-        Modifiers::none(),
+    let line0 = *initial.visible_lines.first().expect("visible line 0");
+    let editor_click = point(
+        line0.origin.x + px(4.0),
+        line0.origin.y + line0.size.height * 0.5,
     );
+    click_at(&mut vcx, editor_click, 1, Modifiers::none());
 
     vcx.simulate_keystrokes("cmd-shift-d");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.right_drawer, RightDrawer::Overflow);
     assert_eq!(
         opened.focus,
-        FocusTarget::Editor,
-        "opening Overflow must not steal focus from Editor"
+        FocusTarget::OverflowField,
+        "opening Overflow must immediately focus OverflowField"
     );
 
+    vcx.simulate_input("Spare ");
+    assert!(
+        snap(&mut vcx, handle)
+            .sidebar_input_text
+            .as_deref()
+            .unwrap_or("")
+            .contains("Spare "),
+        "typing immediately after opening Overflow must insert into Overflow"
+    );
+
+    // Clicking back in the editor returns focus to Editor while keeping Overflow open.
+    click_at(&mut vcx, editor_click, 1, Modifiers::none());
+    let back_in_editor = snap(&mut vcx, handle);
+    assert_eq!(back_in_editor.right_drawer, RightDrawer::Overflow);
+    assert_eq!(back_in_editor.focus, FocusTarget::Editor);
     vcx.simulate_input("Now ");
     assert!(
         snap(&mut vcx, handle).markdown.contains("Now "),
-        "typing while Overflow is open must still insert into the editor"
+        "typing after clicking the editor while Overflow is open must insert into the editor"
     );
 }
 
@@ -762,12 +777,31 @@ fn clicking_overflow_sidebar_moves_focus_out_of_editor(cx: &mut TestAppContext) 
     let body = "Editor text stays untouched.";
     let (mut vcx, handle) = open_test_workspace(cx, body);
 
+    let initial = snap(&mut vcx, handle);
+    let line0 = *initial.visible_lines.first().expect("visible line 0");
+
     vcx.simulate_keystrokes("cmd-shift-d");
     assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::Overflow);
     assert_eq!(
         snap(&mut vcx, handle).focus,
+        FocusTarget::OverflowField,
+        "opening Overflow must immediately focus OverflowField"
+    );
+
+    // Click back into the editor canvas so focus is in Editor while Overflow stays open.
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(4.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
         FocusTarget::Editor,
-        "opening Overflow must leave focus in Editor before clicking sidebar"
+        "clicking center editor must move focus back to Editor before clicking Overflow"
     );
 
     // Click inside the right-hand Overflow drawer body (1280px window; drawer sits at right edge).

@@ -798,9 +798,10 @@ impl UiState {
         }
         self.read = false;
         self.right_drawer = RightDrawer::Overflow;
-        // Per ORIGINAL-BEHAVIOUR.md §1, opening Overflow does NOT steal focus from Editor,
-        // and leaves any open left-hand Alternatives panel intact.
-        Vec::new()
+        // Opening Overflow immediately focuses the scratchpad editor (restoring cursor memory
+        // and activating live inline preview on the main page) while leaving any open left-hand
+        // Alternatives panel intact.
+        vec![UiEffect::Focus(FocusTarget::OverflowField)]
     }
 
     pub fn toggle_review(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
@@ -870,11 +871,11 @@ mod tests {
         assert_eq!(ui.right_drawer, RightDrawer::None);
         assert_eq!(fx, vec![UiEffect::Focus(FocusTarget::AlternativesRow(1))]);
 
-        // Opening Overflow on the right keeps Alternatives open on the left.
+        // Opening Overflow on the right keeps Alternatives open on the left and focuses Overflow.
         let fx2 = ui.toggle_overflow(FocusTarget::AlternativesRow(1));
         assert!(ui.left_drawer.is_some());
         assert_eq!(ui.right_drawer, RightDrawer::Overflow);
-        assert!(fx2.is_empty());
+        assert_eq!(fx2, vec![UiEffect::Focus(FocusTarget::OverflowField)]);
 
         // Switching right side to Review closes Overflow, keeps Alternatives open.
         let fx3 = ui.toggle_review(FocusTarget::Editor);
@@ -898,7 +899,10 @@ mod tests {
     #[test]
     fn closing_or_switching_focused_overflow_returns_focus_to_editor() {
         let mut ui = UiState::default();
-        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(
+            ui.toggle_overflow(FocusTarget::Editor),
+            vec![UiEffect::Focus(FocusTarget::OverflowField)]
+        );
         assert_eq!(ui.right_drawer, RightDrawer::Overflow);
 
         // Closing Overflow while focused inside it returns focus to Editor.
@@ -909,7 +913,10 @@ mod tests {
         assert_eq!(ui.right_drawer, RightDrawer::None);
 
         // Switching from focused Overflow to Review also returns focus to Editor.
-        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(
+            ui.toggle_overflow(FocusTarget::Editor),
+            vec![UiEffect::Focus(FocusTarget::OverflowField)]
+        );
         assert_eq!(
             ui.toggle_review(FocusTarget::OverflowField),
             vec![UiEffect::Focus(FocusTarget::Editor)]
@@ -976,9 +983,12 @@ mod tests {
     }
 
     #[test]
-    fn overflow_and_review_never_steal_editor_focus() {
+    fn overflow_focuses_on_open_while_review_keeps_editor_focus() {
         let mut ui = UiState::default();
-        assert!(ui.toggle_overflow(FocusTarget::Editor).is_empty());
+        assert_eq!(
+            ui.toggle_overflow(FocusTarget::Editor),
+            vec![UiEffect::Focus(FocusTarget::OverflowField)]
+        );
         assert_eq!(ui.right_drawer, RightDrawer::Overflow);
         assert!(ui.toggle_review(FocusTarget::Editor).is_empty());
         assert_eq!(ui.right_drawer, RightDrawer::Review);

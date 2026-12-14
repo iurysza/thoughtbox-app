@@ -1152,3 +1152,64 @@ fn selecting_sentence_without_trailing_period_targets_sentence_not_word() {
     );
     assert_eq!((target.start, target.end), (0, 49));
 }
+
+#[test]
+fn restore_cursor_pos_clamps_clears_selection_and_resets_vim_to_normal() {
+    let mut e = Editor::new("First line.\n\nSecond café line.".into());
+    e.select(0..11);
+    assert!(!e.selection().is_empty());
+
+    // Restoring collapses active selection and lands at exact (block, offset).
+    e.restore_cursor_pos(editor::Pos::new(2, 7), true);
+    assert_eq!(e.cursor_pos(), editor::Pos::new(2, 7));
+    assert_eq!(e.selection().start, e.selection().end);
+
+    // Out-of-bounds block/offset and mid-UTF-8 byte offsets clamp safely.
+    let mut shrunk = Editor::new("café".into());
+    // 'é' occupies bytes 3..5; offset 4 is mid-char and clamps down to 3.
+    shrunk.restore_cursor_pos(editor::Pos::new(9, 4), true);
+    assert_eq!(shrunk.cursor_pos(), editor::Pos::new(0, 3));
+    shrunk.restore_cursor_pos(editor::Pos::new(9, 99), true);
+    assert_eq!(shrunk.cursor_pos(), editor::Pos::new(0, 5));
+
+    // Empty document clamps cleanly to (0, 0) in both Vim OFF and Vim ON.
+    let mut empty = Editor::new(String::new());
+    empty.restore_cursor_pos(editor::Pos::new(4, 12), true);
+    assert_eq!(empty.cursor_pos(), editor::Pos::new(0, 0));
+    empty.set_vim(true);
+    empty.restore_cursor_pos(editor::Pos::new(4, 12), true);
+    assert_eq!(empty.cursor_pos(), editor::Pos::new(0, 0));
+    assert_eq!(empty.vim_mode(), editor::VimMode::Normal);
+
+    // Vim Insert / Visual / pending state resets cleanly to Normal at remembered position.
+    let mut vim_ed = Editor::new("Alpha beta.\n\nGamma delta.".into());
+    vim_ed.set_vim(true);
+    vim_ed.restore_cursor_pos(editor::Pos::new(2, 6), true);
+    assert_eq!(vim_ed.cursor_pos(), editor::Pos::new(2, 6));
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Normal);
+
+    // Enter Insert mode, then restore -> exits Insert cleanly to Normal.
+    vim_ed.key("i");
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Insert);
+    vim_ed.restore_cursor_pos(editor::Pos::new(2, 6), true);
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Normal);
+    assert_eq!(vim_ed.cursor_pos(), editor::Pos::new(2, 6));
+
+    // Enter Visual mode with a selection, then restore -> exits Visual & collapses selection.
+    vim_ed.key("v");
+    vim_ed.key("e");
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Visual);
+    assert!(!vim_ed.selection().is_empty());
+    let remembered = vim_ed.cursor_pos();
+    vim_ed.restore_cursor_pos(remembered, true);
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Normal);
+    assert_eq!(vim_ed.cursor_pos(), remembered);
+    assert!(vim_ed.selection().is_empty());
+
+    // Pending operator (`d`) clears cleanly on restore.
+    vim_ed.key("d");
+    assert_eq!(vim_ed.vim_pending(), "d");
+    vim_ed.restore_cursor_pos(remembered, true);
+    assert_eq!(vim_ed.vim_pending(), "");
+    assert_eq!(vim_ed.vim_mode(), editor::VimMode::Normal);
+}

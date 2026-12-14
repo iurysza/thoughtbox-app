@@ -1,7 +1,8 @@
 //! Right-hand Overflow sidebar entity (`web/src/features/overflow.ts`, `web/styles/panels.css`).
 //!
-//! Non-modal scratchpad: opening NEVER steals focus from the editor, clicking inside focuses
-//! the Vim-capable multiline `OverflowEditor`, `Esc` clears selection / exits Vim modes before
+//! Non-modal scratchpad: opening immediately focuses the Vim-capable multiline `OverflowEditor`
+//! (at line 1 col 0 on first open, or restoring the clamped remembered cursor position on reopen,
+//! cleanly in Vim Normal mode when Vim is enabled), `Esc` clears selection / exits Vim modes before
 //! closing Overflow, `Cmd+Return` moves selection/paragraph into the page, and there are ZERO
 //! invented buttons.
 
@@ -150,7 +151,8 @@ impl OverflowPanel {
     }
 
     pub fn focus_field(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.editor.update(cx, |ed, cx| ed.focus_end(w, cx));
+        self.followed.set(None);
+        self.editor.update(cx, |ed, cx| ed.focus_for_open(w, cx));
     }
 
     pub fn set_smoke_focus(
@@ -190,6 +192,9 @@ impl OverflowPanel {
         }
         if next.visibility != self.prev_visibility {
             self.prev_visibility = next.visibility;
+            if open {
+                self.followed.set(None);
+            }
             let dur = if open { DRAWER_IN } else { DRAWER_OUT };
             self.slide_anim.transition(
                 if open { 1.0 } else { 0.0 },
@@ -199,8 +204,12 @@ impl OverflowPanel {
                 now,
             );
         }
+        let closing = was_open && !open;
         let text_differs = self.editor.read(cx).text() != next.text;
         self.editor.update(cx, |ed, cx| {
+            if closing {
+                ed.remember_cursor();
+            }
             ed.apply_style_and_prefs(&next.prefs, &next.palette, cx);
             if text_differs {
                 ed.set_external_text(next.text.clone(), cx);
