@@ -126,6 +126,7 @@ pub(super) struct LaunchOptions {
     pub theme_transition_preview: Option<f32>,
     pub theme_transition_from: Option<String>,
     pub theme_transition_origin: Option<[f32; 2]>,
+    pub smoke_prediction: Option<String>,
 }
 
 impl Default for LaunchOptions {
@@ -168,6 +169,7 @@ impl Default for LaunchOptions {
             theme_transition_preview: None,
             theme_transition_from: None,
             theme_transition_origin: None,
+            smoke_prediction: None,
         }
     }
 }
@@ -315,6 +317,9 @@ pub(super) fn parse_args() -> LaunchOptions {
                     std::process::exit(2);
                 };
                 opts.theme_transition_origin = Some(parsed);
+            }
+            "--smoke-prediction" => {
+                opts.smoke_prediction = Some(next_arg(&mut args, "--smoke-prediction"));
             }
             other if !other.starts_with('-') => opts.file = Some(PathBuf::from(other)),
             other => {

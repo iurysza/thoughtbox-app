@@ -5188,3 +5188,239 @@ fn vim_tab_and_shift_tab_play_cycle_sound_consistently(cx: &mut TestAppContext) 
         "Hover + Left arrow back to home must play tick-low"
     );
 }
+
+struct MockCompletionProvider;
+
+impl thoughtbox::autocomplete::CompletionProvider for MockCompletionProvider {
+    fn complete(
+        &self,
+        ctx: &thoughtbox::autocomplete::CompletionContext,
+    ) -> Vec<thoughtbox::autocomplete::CompletionCandidate> {
+        use thoughtbox::autocomplete::CompletionCandidate;
+        match ctx.prefix.as_str() {
+            "meeti" => vec![
+                CompletionCandidate::suffix("ng"),
+                CompletionCandidate::suffix("ngs"),
+            ],
+            "meetin" => vec![
+                CompletionCandidate::suffix("g"),
+                CompletionCandidate::suffix("gs"),
+            ],
+            "omw" => vec![CompletionCandidate::replacement(3, "On my way!")],
+            "" if ctx.paragraph.ends_with("Thank you so ") => {
+                vec![CompletionCandidate::suffix("much")]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+#[gpui::test]
+fn inline_prediction_typing_trim_tab_accept_undo_and_esc_dismiss(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::from_millis(60),
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+    draw_frames(&mut vcx, 1);
+
+    // Type partial word "We should schedule a meeti" -> debounced off-thread lookup produces "ng".
+    vcx.simulate_input("We should schedule a meeti");
+    advance_ms(&mut vcx, 80);
+    draw_frames(&mut vcx, 1);
+    let s1 = snap(&mut vcx, handle);
+    assert_eq!(s1.inline_prediction.as_deref(), Some("ng"));
+
+    // Typing matching letter 'n' smoothly trims the ghost suffix ("ng" -> "g") without waiting.
+    vcx.simulate_input("n");
+    draw_frames(&mut vcx, 1);
+    let s2 = snap(&mut vcx, handle);
+    assert_eq!(s2.inline_prediction.as_deref(), Some("g"));
+    assert_eq!(s2.markdown.trim_end(), "We should schedule a meetin");
+
+    // Pressing Tab accepts the prediction atomically.
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    let s3 = snap(&mut vcx, handle);
+    assert_eq!(s3.markdown.trim_end(), "We should schedule a meeting");
+    assert_eq!(s3.inline_prediction, None);
+
+    // Cmd+Z reverts ONLY the accepted completion, restoring "We should schedule a meetin".
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    let s4 = snap(&mut vcx, handle);
+    assert_eq!(s4.markdown.trim_end(), "We should schedule a meetin");
+    assert_eq!(s4.inline_prediction, None);
+
+    // Option+Esc triggers immediately (0 debounce), and a second Option+Esc cycles to "gs".
+    vcx.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("g")
+    );
+    vcx.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("gs")
+    );
+
+    // Esc dismisses the prediction cleanly.
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+
+    // System text replacement ("omw" -> " → On my way!") replaces prefix on Tab & reverts on Undo.
+    vcx.simulate_input(" omw");
+    advance_ms(&mut vcx, 80);
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some(" → On my way!")
+    );
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim_end(),
+        "We should schedule a meetin On my way!"
+    );
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim_end(),
+        "We should schedule a meetin omw"
+    );
+
+    // Next-word inline prediction after space ("Thank you so " -> "much").
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_input("Thank you so ");
+    advance_ms(&mut vcx, 80);
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("much")
+    );
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle)
+            .markdown
+            .contains("Thank you so much")
+    );
+}
+
+#[gpui::test]
+fn inline_prediction_suppressed_in_vim_normal_overlays_and_when_disabled(cx: &mut TestAppContext) {
+    // 1. Vim mode: suppressed in Normal, active in Insert, Esc exits Insert and clears ghost.
+    let vim_prefs = Prefs {
+        vim_mode: true,
+        predictive_text: true,
+        ..Prefs::default()
+    };
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "", vim_prefs);
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::ZERO,
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+    draw_frames(&mut vcx, 1);
+
+    // Enter Insert mode, type partial word -> ghost shows.
+    vcx.simulate_keystrokes("i");
+    vcx.simulate_input("meeti");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("ng")
+    );
+
+    // Pressing Esc in Vim Insert returns to Normal AND clears the ghost prediction.
+    vcx.simulate_keystrokes("escape");
+    draw_frames(&mut vcx, 1);
+    let normal_snap = snap(&mut vcx, handle);
+    assert_eq!(normal_snap.chrome.vim_badge.as_deref(), Some("NORMAL"));
+    assert_eq!(normal_snap.inline_prediction, None);
+
+    // Option+Esc in Vim Normal never shows a prediction.
+    vcx.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+
+    // Re-enter Insert at end of line, trigger prediction, open Command Palette -> suppressed.
+    vcx.simulate_keystrokes("shift-a");
+    vcx.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("ng")
+    );
+    vcx.simulate_keystrokes("cmd-p");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+
+    // 2. Toggle disabled (`predictive_text: false`): never triggers on typing or Option+Esc.
+    let disabled_prefs = Prefs {
+        predictive_text: false,
+        ..Prefs::default()
+    };
+    let (mut vcx_off, handle_off) = open_test_workspace_with_prefs(cx, "", disabled_prefs);
+    handle_off
+        .update(&mut vcx_off, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::ZERO,
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+    vcx_off.simulate_input("meeti");
+    vcx_off.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx_off, 1);
+    assert_eq!(snap(&mut vcx_off, handle_off).inline_prediction, None);
+}
+
+#[gpui::test]
+fn inline_prediction_midline_flows_and_accepts_cleanly(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "schedule a meeti soon.");
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                std::sync::Arc::new(MockCompletionProvider),
+                Duration::ZERO,
+                cx,
+            );
+        })
+        .expect("inject mock completion provider");
+    draw_frames(&mut vcx, 1);
+
+    // Position caret right after "meeti" (6 chars before end: " soon.").
+    vcx.simulate_keystrokes("cmd-right left left left left left left");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).caret, "schedule a meeti".len());
+
+    // Trigger inline prediction mid-line: splices ghost cleanly before " soon.".
+    vcx.simulate_keystrokes("alt-escape");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("ng")
+    );
+
+    // Tab accepts cleanly mid-line without corrupting trailing text.
+    vcx.simulate_keystrokes("tab");
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim_end(),
+        "schedule a meeting soon."
+    );
+}

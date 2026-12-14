@@ -54,10 +54,20 @@ pub struct TextLayout {
     pub line_height: Pixels,
     pub font_size: f32,
     pub letter_spacing: f32,
+    /// Optional spliced mid-line ghost span `(caret_byte, ghost_byte_len)`.
+    pub ghost_span: Option<(usize, usize)>,
 }
 
 impl TextLayout {
-    pub fn row_for(&self, index: usize) -> usize {
+    fn disp_idx(&self, index: usize) -> usize {
+        super::autocomplete::doc_to_display_offset(self.ghost_span, index)
+    }
+
+    fn doc_idx(&self, disp: usize) -> usize {
+        super::autocomplete::display_to_doc_offset(self.ghost_span, disp)
+    }
+
+    fn row_for_disp(&self, index: usize) -> usize {
         for (i, r) in self.rows.iter().enumerate() {
             let last_of_hard = self.rows.get(i + 1).is_none_or(|n| n.hard != r.hard);
             if index >= r.range.start
@@ -69,6 +79,10 @@ impl TextLayout {
         self.rows.len().saturating_sub(1)
     }
 
+    pub fn row_for(&self, index: usize) -> usize {
+        self.row_for_disp(self.disp_idx(index))
+    }
+
     pub fn row_wraps(&self, ri: usize) -> bool {
         matches!(
             (self.rows.get(ri), self.rows.get(ri + 1)),
@@ -76,26 +90,29 @@ impl TextLayout {
         )
     }
 
-    fn row_ending_at(&self, index: usize) -> Option<usize> {
+    fn row_ending_at_disp(&self, index: usize) -> Option<usize> {
         (0..self.rows.len()).find(|&ri| self.row_wraps(ri) && self.rows[ri].range.end == index)
     }
 
     pub fn row_index_for_caret(&self, index: usize, at_row_end: bool) -> usize {
-        match at_row_end.then(|| self.row_ending_at(index)).flatten() {
+        let d = self.disp_idx(index);
+        match at_row_end.then(|| self.row_ending_at_disp(d)).flatten() {
             Some(ri) => ri,
-            None => self.row_for(index),
+            None => self.row_for_disp(d),
         }
     }
 
     pub fn position_for(&self, index: usize) -> Point<Pixels> {
-        self.position_in_row(self.row_for(index), index)
+        let d = self.disp_idx(index);
+        self.position_in_row(self.row_for_disp(d), d)
     }
 
     pub fn position_at_row_end(&self, index: usize) -> Point<Pixels> {
+        let d = self.disp_idx(index);
         self.position_in_row(
-            self.row_ending_at(index)
-                .unwrap_or_else(|| self.row_for(index)),
-            index,
+            self.row_ending_at_disp(d)
+                .unwrap_or_else(|| self.row_for_disp(d)),
+            d,
         )
     }
 
@@ -153,11 +170,12 @@ impl TextLayout {
         };
         let ix = (start + rtl.unwrap_or_else(|| l.closest_index_for_x(x.max(px(0.0)))))
             .clamp(r.range.start, r.range.end);
-        (ix, self.row_wraps(ri) && ix == r.range.end)
+        (self.doc_idx(ix), self.row_wraps(ri) && ix == r.range.end)
     }
 
     /// Exact window-space rectangles covering `range`, one per visual row, without splitting text runs.
     pub fn rects_for(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let range = self.disp_idx(range.start)..self.disp_idx(range.end);
         let mut out = Vec::new();
         for (ri, r) in self.rows.iter().enumerate() {
             let a = range.start.max(r.range.start);
@@ -263,6 +281,7 @@ impl TextLayout {
 
     /// Vertical glyph bounds `(top, bottom)` for all visual rows intersecting `local_range`.
     pub fn glyph_bounds_for_range(&self, local_range: Range<usize>) -> Option<(f32, f32)> {
+        let local_range = self.disp_idx(local_range.start)..self.disp_idx(local_range.end);
         if local_range.is_empty() {
             return None;
         }
@@ -423,6 +442,8 @@ pub struct RichTextElement {
     pub caret_alpha: f32,
     pub block_caret: bool,
     pub marked: Option<Range<usize>>,
+    pub ghost_span: Option<(usize, usize)>,
+    pub ghost_overlay: Option<super::autocomplete::GhostText>,
     pub hover_tint: Option<HoverTint>,
     pub code_ranges: Vec<Range<usize>>,
     pub link_ranges: Vec<Range<usize>>,
@@ -485,6 +506,8 @@ impl RichTextElement {
             caret_alpha: 1.0,
             block_caret: false,
             marked: None,
+            ghost_span: None,
+            ghost_overlay: None,
             hover_tint: None,
             code_ranges: Vec::new(),
             link_ranges: Vec::new(),
@@ -917,6 +940,7 @@ impl Element for RichTextElement {
             line_height: lh,
             font_size: self.spec.size,
             letter_spacing: self.spec.letter_spacing,
+            ghost_span: self.ghost_span,
         };
 
         let sx = if !self.spec.wrap
@@ -1126,6 +1150,21 @@ impl Element for RichTextElement {
                     );
                     window.paint_quad(fill(ul, self.spec.caret_color));
                 }
+            }
+
+            // 9b. OVERLAY: End-of-line inline predictive ghost text (0 px layout jump).
+            if let Some(ghost) = &self.ghost_overlay {
+                super::autocomplete::paint_eol_ghost_overlay(
+                    ghost,
+                    &self.runs,
+                    &self.spec,
+                    bounds,
+                    lh,
+                    layout,
+                    self.caret_row_end,
+                    window,
+                    cx,
+                );
             }
 
             // 10. OVERLAY: Line caret (non-Vim / Insert mode).

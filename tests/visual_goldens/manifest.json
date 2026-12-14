@@ -186,8 +186,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 127077,
-      "sha256": "000d691eb5a10945e2c22c679d1f9836fdc90d97365b17111ddb978f85def227"
+      "bytes": 108700,
+      "sha256": "6df4a6d6b7650c3f1d3aaec3566e44457b6dda18ec35f03f32598c44732087c7"
     },
     "21-settings-appearance": {
       "file": "21-settings-appearance.png",

@@ -442,10 +442,18 @@ impl EditorView {
             (&e.keystroke).into(),
             vim,
             self.marked.is_some(),
+            self.has_inline_prediction(),
             command,
         ) {
+            crate::input_router::InputDecision::Prediction(key) => {
+                if self.handle_prediction_key(key, cx) {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
             crate::input_router::InputDecision::Command(command) => {
                 let command = command.to_owned();
+                self.dismiss_prediction();
                 self.hover = None;
                 self.hovered_link = None;
                 cx.emit(EditorViewEvent::InvokeCommand(command));
@@ -453,6 +461,7 @@ impl EditorView {
                 cx.stop_propagation();
             }
             crate::input_router::InputDecision::Vim => {
+                self.dismiss_prediction();
                 let vim_chord = keystroke_to_vim_chord(&e.keystroke);
                 let half_page_dir = (vim_mode != VimMode::Insert)
                     .then(|| half_page_scroll_dir(&e.keystroke))

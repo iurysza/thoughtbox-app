@@ -194,6 +194,9 @@ impl EditorView {
             el.block_caret = block_caret;
             el.enclosing_pills = block_caret.then(|| self.painted_inline_pills.clone());
         }
+        if let Some(ghost) = self.block_ghost_text(el.caret, ctx.editor_focused, palette) {
+            super::autocomplete::attach_block_ghost(&mut el, ghost);
+        }
 
         // IME marked range
         if let Some(m) = &self.marked
@@ -801,12 +804,14 @@ impl Render for EditorView {
                 this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
+                this.on_backspace_prediction(cx);
                 this.reveal_caret();
                 cx.emit(EditorViewEvent::Edited);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &k::Delete, _, cx| {
                 this.doc.delete_forward();
+                this.dismiss_prediction();
                 this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
@@ -870,6 +875,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Enter, _, cx| {
                 this.doc.enter();
+                this.dismiss_prediction();
                 this.caret_lead = CaretLead::PointerOrTyping;
                 this.blink.reset_at(cx.background_executor().now());
                 this.sync_list_len();
@@ -910,6 +916,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Undo, _, cx| {
                 if this.doc.undo() {
+                    this.dismiss_prediction();
                     this.anchor = None;
                     this.at_row_end = false;
                     this.blink.reset_at(cx.background_executor().now());
@@ -921,6 +928,7 @@ impl Render for EditorView {
             }))
             .on_action(cx.listener(|this, _: &k::Redo, _, cx| {
                 if this.doc.redo() {
+                    this.dismiss_prediction();
                     this.anchor = None;
                     this.at_row_end = false;
                     this.blink.reset_at(cx.background_executor().now());

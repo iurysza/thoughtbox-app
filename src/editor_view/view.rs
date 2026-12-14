@@ -206,6 +206,7 @@ pub struct EditorViewOptions {
     pub caret: CaretVisibility,
     pub render_mode: RenderMode,
     pub clipboard: ClipboardMode,
+    pub predictions: super::autocomplete::PredictionPolicy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,6 +291,7 @@ pub struct EditorView {
     pub(super) current_line_geom: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) block_selection_geom: Rc<Cell<Option<BlockSelection>>>,
     pub(super) painted_inline_pills: Rc<RefCell<Vec<super::inline_pill::EnclosingPill>>>,
+    pub(super) autocomplete: super::autocomplete::AutocompleteState,
 }
 
 impl EventEmitter<EditorViewEvent> for EditorView {}
@@ -306,6 +308,7 @@ impl EditorView {
         let block_count = doc.lines().len().max(1);
         // Item 0 = top spacer (18vh), Items 1..=N = blocks, Item N+1 = bottom spacer (45vh)
         let total = block_count + 2;
+        let live_autocomplete = opts.clipboard.is_live() && !opts.render_mode.is_smoke_snapshot();
         Self {
             focus: cx.focus_handle(),
             doc,
@@ -361,6 +364,11 @@ impl EditorView {
             current_line_geom: Rc::new(Cell::new(None)),
             block_selection_geom: Rc::new(Cell::new(None)),
             painted_inline_pills: Rc::new(RefCell::new(Vec::new())),
+            autocomplete: super::autocomplete::AutocompleteState::new(if live_autocomplete {
+                crate::autocomplete::platform_provider()
+            } else {
+                crate::autocomplete::null_provider()
+            }),
         }
     }
 
@@ -429,6 +437,7 @@ impl EditorView {
             self.last_text_bounds.set(None);
         }
         self.opts = opts;
+        self.sync_prediction_policy();
     }
 
     pub fn set_lab_view_silent(&mut self, lab: EditorLabView) {
@@ -807,6 +816,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let marked = self.marked.take();
+        let replaced_range = range.is_some() || marked.is_some();
         if let Some(r) = range.map(|r| from16(self.doc.text(), r)).or(marked) {
             self.doc.select(r);
         }
@@ -818,6 +828,7 @@ impl EditorView {
         self.hovered_link = None;
         self.blink.reset_at(cx.background_executor().now());
         self.sync_list_len();
+        self.on_typed_text(s, replaced_range, cx);
         self.reveal_caret();
         cx.emit(EditorViewEvent::Edited);
         cx.notify();
@@ -899,6 +910,7 @@ impl EditorView {
         };
         self.at_row_end = row_end;
         self.doc.select(a.min(i)..a.max(i));
+        self.dismiss_prediction();
         self.blink.reset_at(cx.background_executor().now());
         cx.emit(EditorViewEvent::SelectionChanged);
         cx.notify();
@@ -1068,6 +1080,7 @@ impl EntityInputHandler for EditorView {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
+        self.dismiss_prediction();
         if self.doc.composition_cancel() {
             self.sync_list_len();
             cx.notify();
@@ -1092,6 +1105,7 @@ impl EntityInputHandler for EditorView {
             let changed = self.doc.composition_commit(br, s);
             self.caret_lead = CaretLead::PointerOrTyping;
             self.marked = None;
+            self.dismiss_prediction();
             self.anchor = None;
             self.at_row_end = false;
             self.hover = None;
@@ -1124,6 +1138,7 @@ impl EntityInputHandler for EditorView {
         }
         let br = r.map(|r| from16(self.doc.text(), r));
         let marked = self.doc.composition_update(br, s);
+        self.dismiss_prediction();
         self.caret_lead = CaretLead::PointerOrTyping;
         self.anchor = None;
         self.at_row_end = false;

@@ -83,6 +83,8 @@ pub struct UiSnapshot {
     pub markdown: String,
     pub selection: Range<usize>,
     pub caret: usize,
+    /// Inline predictive ghost text currently shown right after the caret, if any.
+    pub inline_prediction: Option<String>,
     pub editor_scroll_y: f32,
     pub overlay_scroll_y: Option<f32>,
     pub sidebar_selected: Option<usize>,
@@ -394,6 +396,7 @@ impl Workspace {
             markdown: editor::format::blocks_to_markdown(ed.doc().blocks(), true),
             selection: ed.doc().selection(),
             caret: ed.caret_offset(),
+            inline_prediction: ed.active_ghost_text(),
             editor_scroll_y: ed.scroll_y(),
             overlay_scroll_y,
             sidebar_selected,
@@ -418,6 +421,19 @@ impl Workspace {
             chrome,
             animating,
         }
+    }
+
+    /// Injects a deterministic mock [`crate::autocomplete::CompletionProvider`] for headless tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_completion_provider_for_test(
+        &mut self,
+        provider: crate::autocomplete::SharedCompletionProvider,
+        debounce: Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.editor.update(cx, |ed, _| {
+            ed.set_completion_provider_for_test(provider, debounce);
+        });
     }
 }
 

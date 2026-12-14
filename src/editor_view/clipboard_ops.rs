@@ -33,6 +33,7 @@ impl EditorView {
             return;
         };
         clipboard::write_rich_clipboard(&copied, cx);
+        self.dismiss_prediction();
         self.anchor = None;
         self.at_row_end = false;
         self.caret_lead = CaretLead::PointerOrTyping;
@@ -60,6 +61,7 @@ impl EditorView {
         if !changed {
             return false;
         }
+        self.dismiss_prediction();
         self.anchor = None;
         self.at_row_end = false;
         self.caret_lead = CaretLead::PointerOrTyping;

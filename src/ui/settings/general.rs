@@ -475,6 +475,7 @@ pub(super) fn render(
         .flex_col()
         .gap(px(20.0))
         .child(sound_card(view, prefs, look, cx))
+        .child(writing_card(prefs, look, cx))
         .child(sharing_card(view, prefs, look, w, cx))
         .child(card(
             look,
@@ -487,6 +488,28 @@ pub(super) fn render(
                 toggle_switch(look, "general-updates", false, false, |_, _, _| {}),
             )],
         ))
+}
+
+fn writing_card(prefs: &Prefs, look: Look, cx: &mut Context<SettingsWindow>) -> Div {
+    card(
+        look,
+        "Writing",
+        vec![setting_row(
+            look,
+            "Predictive text",
+            "Inline macOS completions as you type. Tab accepts; ⌥Esc cycles.",
+            toggle_switch(
+                look,
+                "general-predictive-text",
+                prefs.predictive_text,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.change(cx, |p| p.predictive_text = !p.predictive_text);
+                }),
+            )
+            .debug_selector(|| "general-predictive-text".into()),
+        )],
+    )
 }
 
 fn sound_card(

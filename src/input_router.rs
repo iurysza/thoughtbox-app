@@ -132,6 +132,13 @@ pub(crate) struct InputContext<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PredictionKey {
+    Accept,
+    Dismiss,
+    Trigger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuKey {
     Step(Direction),
     First,
@@ -161,6 +168,7 @@ pub(crate) enum InputDecision<'a> {
     LabEscape,
     LabAction(CardActionKind),
     LabItem { index: usize, shift: bool },
+    Prediction(PredictionKey),
     Vim,
     SettingsEscape,
     SettingsFind,
@@ -354,11 +362,26 @@ impl InputRouter {
         k: InputKey<'_>,
         vim: VimInput,
         composing: bool,
+        has_inline_prediction: bool,
         command: Option<&'a str>,
     ) -> InputDecision<'a> {
         use InputDecision::*;
         if composing {
             return Pass;
+        }
+        if !vim.modal() {
+            if has_inline_prediction && k.plain() && k.name == "tab" {
+                return Prediction(PredictionKey::Accept);
+            }
+            if has_inline_prediction && vim.mode == VimMode::Off && k.plain() && k.name == "escape"
+            {
+                return Prediction(PredictionKey::Dismiss);
+            }
+            if (k.alt && !k.cmd && !k.ctrl && !k.shift && k.name == "escape")
+                || (k.plain() && k.name == "f5")
+            {
+                return Prediction(PredictionKey::Trigger);
+            }
         }
         let vim_priority = vim.modal()
             && (k.ctrl_only() && matches!(k.name, "u" | "d" | "r" | "[")

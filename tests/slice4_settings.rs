@@ -837,3 +837,57 @@ fn ai_model_tooltips_strip_models_prefix_and_wait_three_seconds(cx: &mut TestApp
         "Prefs.ai_model must preserve the raw provider model ID underneath"
     );
 }
+
+#[gpui::test]
+fn predictive_text_toggle_in_general_persists_and_syncs_across_windows(cx: &mut TestAppContext) {
+    // Legacy prefs JSON without `predictive_text` defaults cleanly to `true`.
+    let legacy = thoughtbox::prefs::Prefs::from_json(r#"{"sound":false}"#).unwrap();
+    assert!(legacy.predictive_text);
+
+    let editor = document(cx);
+    let sibling = cx
+        .update(|cx| {
+            test_support::open_sibling(
+                editor,
+                "Second draft".to_string(),
+                size(px(1100.), px(720.)),
+                cx,
+            )
+        })
+        .unwrap();
+    let settings = open_settings(editor, cx);
+    let mut ui = VisualTestContext::from_window(settings, cx);
+
+    assert!(
+        editor
+            .update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .predictive_text)
+            .unwrap(),
+        "predictive_text should default to enabled"
+    );
+
+    // Toggle Predictive text OFF in Settings -> General -> Writing.
+    click_control(&mut ui, "general-predictive-text");
+    for win in [editor, sibling] {
+        assert!(
+            !win.update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .predictive_text)
+                .unwrap(),
+            "toggling predictive_text off must sync to every open window"
+        );
+    }
+    let effects = editor
+        .update(cx, |ws, _, cx| test_support::recorded_effects(ws, cx))
+        .unwrap();
+    assert!(effects.contains(&test_support::OutsideEffect::WritePrefs));
+
+    // Toggle Predictive text back ON.
+    click_control(&mut ui, "general-predictive-text");
+    for win in [editor, sibling] {
+        assert!(
+            win.update(cx, |ws, _, _| test_support::workspace_prefs(ws)
+                .predictive_text)
+                .unwrap()
+        );
+    }
+}

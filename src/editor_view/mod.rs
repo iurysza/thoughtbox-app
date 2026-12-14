@@ -2,6 +2,7 @@
 //! driving the pure [`editor::Editor`] document model.
 
 mod alt_geom;
+pub mod autocomplete;
 pub mod bidi;
 mod clipboard_ops;
 mod current_line;
@@ -22,6 +23,7 @@ pub mod view;
 mod vim_fx;
 mod wrap;
 
+pub use autocomplete::PredictionPolicy;
 pub use links::{DISPLAY_HREF_MAX_LEN, HoveredLink, display_href, format_link_tooltip};
 pub use view::{
     AlternateMarks, BlockSelection, CaretVisibility, ClipboardMode, EditorLabView, EditorMode,

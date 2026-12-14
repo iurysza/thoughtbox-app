@@ -381,18 +381,17 @@ pub enum Appearance {
     System,
 }
 
-// ---------------------------------------------------------------------------
-// Fonts, sizes, widths
-// ---------------------------------------------------------------------------
-
 mod scan;
 mod sound;
 mod typography;
-
 pub use scan::*;
 pub use sound::*;
 pub use typography::*;
 use typography::{index_of, snap};
+
+fn default_true() -> bool {
+    true
+}
 
 fn valid_theme_id(id: &str) -> bool {
     THEMES.iter().any(|t| t.id == id)
@@ -428,10 +427,10 @@ pub struct Prefs {
     pub translucent: bool,
     /// 0..=100, how much shows through when `translucent`.
     pub translucent_strength: f32,
-    #[serde(default)]
     pub highlight_current_line: bool,
-    #[serde(default)]
     pub blink_caret: bool,
+    #[serde(default = "default_true")]
+    pub predictive_text: bool,
     pub spell_check: bool,
     pub autocorrect: bool,
     pub smart_quotes: bool,
@@ -476,6 +475,7 @@ impl Default for Prefs {
             translucent_strength: DEFAULT_TRANSLUCENCY,
             highlight_current_line: false,
             blink_caret: false,
+            predictive_text: true,
             spell_check: false,
             autocorrect: false,
             smart_quotes: false,

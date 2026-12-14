@@ -8,7 +8,8 @@ use gpui::{prelude::*, *};
 use crate::chrome::{ChromeControl, ChromeState, LinkedInEvent, VimModeLabel};
 use crate::control::review::Status as ReviewStatus;
 use crate::editor_view::{
-    AlternateMarks, CaretVisibility, ClipboardMode, EditorMode, EditorViewOptions, RenderMode,
+    AlternateMarks, CaretVisibility, ClipboardMode, EditorMode, EditorViewOptions,
+    PredictionPolicy, RenderMode,
 };
 use crate::panels::{PanelAction, PanelCallback};
 use crate::state::ActiveOverlay;
@@ -168,6 +169,11 @@ impl Render for AppWindow {
                 ClipboardMode::Live
             } else {
                 ClipboardMode::Hermetic
+            },
+            predictions: if self.ui.overlay.is_open() || self.ui.lab_menu.is_some() {
+                PredictionPolicy::Suppressed
+            } else {
+                PredictionPolicy::Enabled
             },
         };
         let is_smoke = self.app.is_smoke;

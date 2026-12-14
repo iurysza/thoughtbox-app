@@ -10,6 +10,7 @@ pub mod state;
 
 mod ai_client;
 mod anim;
+pub mod autocomplete;
 mod chrome;
 mod chrome_fx;
 mod chrome_icons;

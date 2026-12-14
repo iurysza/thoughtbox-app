@@ -953,6 +953,47 @@ impl Editor {
         changed
     }
 
+    /// Accepts an inline predictive-text completion as its own atomic undo step (`⌘Z` reverts
+    /// only the completion and restores the caret right where it was before accepting).
+    pub fn accept_completion(&mut self, replace_len: usize, text: &str) -> bool {
+        if text.is_empty()
+            || matches!(
+                self.mode,
+                VimMode::Normal | VimMode::Visual | VimMode::VisualLine
+            )
+        {
+            return false;
+        }
+        let (start, end) = self.ordered();
+        if start != end {
+            return false;
+        }
+        let from = if replace_len == 0 {
+            end
+        } else {
+            let block_text = self.blocks[end.block].text();
+            let offset = block_text.floor_char_boundary(end.offset.saturating_sub(replace_len));
+            blocks::Pos {
+                block: end.block,
+                offset,
+            }
+        };
+        let text = text.to_string();
+        self.change(None, true, |d| {
+            let cut = if from < end {
+                blocks::delete_range(&d.blocks, from, end)
+            } else {
+                blocks::BlockEdit {
+                    blocks: d.blocks.clone(),
+                    caret: end,
+                }
+            };
+            let typed = blocks::insert_text(&cut.blocks, cut.caret, &text);
+            d.blocks = typed.blocks;
+            d.selection = Some((typed.caret, typed.caret));
+        })
+    }
+
     /// Pastes a clipboard payload (HTML or Markdown / plain text) seamlessly as formatted
     /// Thought Box blocks/runs in one atomic undo step.
     pub fn paste_rich(&mut self, payload: &crate::paste::ClipboardPayload) -> bool {
@@ -1572,4 +1613,42 @@ fn parse_chord(chord: &str) -> (Keys, String) {
         _ => name.clone(),
     };
     (k, canonical)
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+
+    #[test]
+    fn accept_completion_is_atomic_undo_for_suffix_and_replacement() {
+        let mut ed = Editor::new(String::new());
+        ed.insert("meeti");
+        assert!(ed.accept_completion(0, "ng"));
+        assert_eq!(ed.text(), "meeting");
+        assert_eq!(ed.caret(), 7);
+
+        // One undo reverts ONLY the accepted completion, leaving the typed prefix intact.
+        assert!(ed.undo());
+        assert_eq!(ed.text(), "meeti");
+        assert_eq!(ed.caret(), 5);
+
+        // Second undo reverts the typed prefix.
+        assert!(ed.undo());
+        assert_eq!(ed.text(), "");
+
+        // System text replacement (`omw` -> `On my way!`) replaces preceding bytes atomically.
+        ed.insert("omw");
+        assert!(ed.accept_completion(3, "On my way!"));
+        assert_eq!(ed.text(), "On my way!");
+        assert_eq!(ed.caret(), "On my way!".len());
+        assert!(ed.undo());
+        assert_eq!(ed.text(), "omw");
+        assert_eq!(ed.caret(), 3);
+
+        // Refused in Vim Normal mode.
+        ed.set_vim(true);
+        assert_eq!(ed.vim_mode(), VimMode::Normal);
+        assert!(!ed.accept_completion(0, "x"));
+        assert_eq!(ed.text(), "omw");
+    }
 }

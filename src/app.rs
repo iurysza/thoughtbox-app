@@ -906,6 +906,7 @@ pub fn run_cli() {
     let initial_sidebar_scroll_y = opts.sidebar_scroll_y;
     let initial_walk = opts.lab_walk;
     let initial_lab_hover = opts.lab_hover;
+    let initial_smoke_prediction = opts.smoke_prediction;
     let initial_caret = !opts.no_caret;
     let bg_appearance = if loaded_prefs.translucent {
         WindowBackgroundAppearance::Blurred
@@ -1085,6 +1086,22 @@ pub fn run_cli() {
             }
             if let Some(hover_idx) = initial_lab_hover {
                 crate::window_lab::seed_smoke_lab_hover(handle, hover_idx, cx);
+            }
+            if let Some(pred) = initial_smoke_prediction
+                && let Err(err) = handle.update(cx, |root_view, w, cx| {
+                    match root_view.downcast::<AppWindow>() {
+                        Ok(app_win) => app_win.update(cx, |win, cx| {
+                            win.editor.update(cx, |ed, cx| {
+                                ed.set_smoke_prediction(pred);
+                                cx.notify();
+                            });
+                        }),
+                        Err(_) => eprintln!("smoke-prediction skipped: root is not AppWindow"),
+                    }
+                    w.refresh();
+                })
+            {
+                eprintln!("seed smoke prediction failed: {err}");
             }
             if let Some(preview) = theme_preview_target {
                 crate::theme_transition::seed_smoke_preview(

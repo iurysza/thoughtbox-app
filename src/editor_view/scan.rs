@@ -374,6 +374,7 @@ mod tests {
             line_height: px(line_h),
             font_size: 20.0,
             letter_spacing: 0.0,
+            ghost_span: None,
         }
     }
 
