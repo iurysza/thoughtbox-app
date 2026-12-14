@@ -976,30 +976,23 @@ impl Render for ReviewPanel {
             ))
             .child(self.scrollbar.render(&self.scroll));
 
-        let next_key = self
-            .props
-            .prefs
-            .keybindings
-            .keys_for("review.next")
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "Ctrl+Shift+]".to_string());
-        let apply_key = self
-            .props
-            .prefs
-            .keybindings
-            .keys_for("review.apply")
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "Ctrl+Shift+Return".to_string());
-        let resolve_key = self
-            .props
-            .prefs
-            .keybindings
-            .keys_for("review.resolve")
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "Ctrl+Shift+E".to_string());
+        let next_key =
+            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.next")
+                .unwrap_or_default();
+        let apply_key =
+            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.apply")
+                .unwrap_or_default();
+        let resolve_key =
+            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.resolve")
+                .unwrap_or_default();
+        let footer_items: Vec<(&str, &str)> = [
+            (next_key.as_str(), "next"),
+            (apply_key.as_str(), "apply"),
+            (resolve_key.as_str(), "resolve"),
+        ]
+        .into_iter()
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
         let footer = div().h(px(68.0)).flex_shrink_0().relative().child(
             div()
                 .absolute()
@@ -1007,11 +1000,7 @@ impl Render for ReviewPanel {
                 .right(px(20.0))
                 .bottom(px(50.0))
                 .child(crate::design::keycap::footer_hints(
-                    &[
-                        (&next_key, "next"),
-                        (&apply_key, "apply"),
-                        (&resolve_key, "resolve"),
-                    ],
+                    &footer_items,
                     &palette,
                     scale,
                 )),

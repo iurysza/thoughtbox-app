@@ -124,8 +124,8 @@ fn overlay_by_vim_lab_and_key_precedence_matrix() {
         Consume,
         Pass,
         Consume,
-        Pass,
-        Pass,
+        PickerStep(Previous),
+        PickerStep(Next),
         Pass,
         Pass,
         Pass,
@@ -209,10 +209,12 @@ fn editor_vim_lab_and_key_precedence_matrix() {
     use D::*;
     // Columns: Off, Normal, Insert, Visual, VisualLine, operator pending.
     let modal = [Pass, Vim, Pass, Vim, Vim, Vim];
+    let tab_row = [InsertTab, Vim, InsertTab, Vim, Vim, Vim];
+    let shift_tab_row = [Consume, Vim, Consume, Vim, Vim, Vim];
     let editor = [
         [Pass, Vim, Vim, Vim, Vim, Vim],
-        modal,
-        modal,
+        tab_row,
+        shift_tab_row,
         modal,
         [Command("lab"); 6],
         modal,
@@ -301,6 +303,11 @@ fn settings_lab_menu_and_sidebars_own_their_focused_keys() {
         ctrl: true,
         ..plain("enter")
     };
+    let cmd_enter = InputKey {
+        cmd: true,
+        ..plain("enter")
+    };
+    let f8 = plain("f8");
     assert_eq!(InputRouter::settings(ESC, false, false), SettingsEscape);
     assert_eq!(InputRouter::settings(CMD_K, true, true), Pass);
     assert_eq!(
@@ -318,6 +325,11 @@ fn settings_lab_menu_and_sidebars_own_their_focused_keys() {
         ("Shift+Tab", None, LabMenuKey::Level(-1)),
         ("Return", None, LabMenuKey::Run),
         ("Down", None, LabMenuKey::Row(1)),
+        ("Up", None, LabMenuKey::Row(-1)),
+        ("Ctrl+N", None, LabMenuKey::Row(1)),
+        ("Ctrl+P", None, LabMenuKey::Row(-1)),
+        ("Ctrl+J", None, LabMenuKey::Row(1)),
+        ("Ctrl+K", None, LabMenuKey::Row(-1)),
         ("Left", None, LabMenuKey::Scope(LabScopeChoice::Selection)),
     ] {
         assert_eq!(InputRouter::lab_menu(true, chord, command), expected);
@@ -330,14 +342,38 @@ fn settings_lab_menu_and_sidebars_own_their_focused_keys() {
         InputRouter::sidebar(FocusTarget::OverflowField, ESC, None, None),
         Pass
     );
+    // Overflow "use" respects resolved command ID (default Cmd+Return or any rebind like F8)
+    // and never triggers on hardcoded Ctrl+Return when unbound.
+    assert_eq!(
+        InputRouter::sidebar(
+            FocusTarget::OverflowField,
+            cmd_enter,
+            Some("Cmd+Return"),
+            Some("use")
+        ),
+        OverflowUse
+    );
+    assert_eq!(
+        InputRouter::sidebar(FocusTarget::OverflowField, f8, Some("F8"), Some("use")),
+        OverflowUse
+    );
     assert_eq!(
         InputRouter::sidebar(
             FocusTarget::OverflowField,
             ctrl_enter,
-            None,
-            Some("overflow.use")
+            Some("Ctrl+Return"),
+            None
         ),
-        OverflowUse
+        Pass
+    );
+    assert_eq!(
+        InputRouter::sidebar(
+            FocusTarget::AlternativesRow(0),
+            cmd_enter,
+            Some("Cmd+Return"),
+            Some("use")
+        ),
+        Pass
     );
     assert_eq!(
         InputRouter::sidebar(
@@ -405,10 +441,10 @@ fn inline_prediction_key_precedence_matrix() {
     let opt_esc = InputKey { alt: true, ..ESC };
     let f5 = plain("f5");
 
-    // Non-Vim mode with active prediction: Tab accepts (beats text.tab), Esc dismisses,
-    // Option+Esc / F5 trigger/cycle, Shift+Tab still passes through.
+    // Non-Vim mode with active prediction: Tab accepts (beats internal InsertTab), Esc dismisses,
+    // Option+Esc / F5 trigger/cycle, Shift+Tab retains editor focus (Consume).
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, true, Some("text.tab")),
+        InputRouter::editor(TAB, vim(VimMode::Off), false, true, None),
         Prediction(Accept)
     );
     assert_eq!(
@@ -416,14 +452,8 @@ fn inline_prediction_key_precedence_matrix() {
         Prediction(Dismiss)
     );
     assert_eq!(
-        InputRouter::editor(
-            SHIFT_TAB,
-            vim(VimMode::Off),
-            false,
-            true,
-            Some("text.tabBack")
-        ),
-        Command("text.tabBack")
+        InputRouter::editor(SHIFT_TAB, vim(VimMode::Off), false, true, None),
+        Consume
     );
     assert_eq!(
         InputRouter::editor(opt_esc, vim(VimMode::Off), false, false, None),
@@ -433,10 +463,10 @@ fn inline_prediction_key_precedence_matrix() {
         InputRouter::editor(f5, vim(VimMode::Off), false, true, None),
         Prediction(Trigger)
     );
-    // Without an active prediction, Tab falls back to normal text.tab and Esc passes.
+    // Without an active prediction, Tab inserts a tab internally and Esc passes.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, false, Some("text.tab")),
-        Command("text.tab")
+        InputRouter::editor(TAB, vim(VimMode::Off), false, false, None),
+        InsertTab
     );
     assert_eq!(
         InputRouter::editor(ESC, vim(VimMode::Off), false, false, None),
@@ -445,7 +475,7 @@ fn inline_prediction_key_precedence_matrix() {
 
     // Vim Insert mode: Tab accepts prediction, Option+Esc triggers, but Esc still exits to Normal!
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, Some("text.tab")),
+        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, None),
         Prediction(Accept)
     );
     assert_eq!(
@@ -463,21 +493,88 @@ fn inline_prediction_key_precedence_matrix() {
         vim(VimMode::Visual),
         vim(VimMode::VisualLine),
     ] {
-        assert_eq!(
-            InputRouter::editor(TAB, mode, false, true, Some("text.tab")),
-            Vim
-        );
+        assert_eq!(InputRouter::editor(TAB, mode, false, true, None), Vim);
         assert_eq!(InputRouter::editor(ESC, mode, false, true, None), Vim);
         assert_eq!(InputRouter::editor(opt_esc, mode, false, true, None), Vim);
     }
 
     // Active IME composition always yields to IME first.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), true, true, Some("text.tab")),
+        InputRouter::editor(TAB, vim(VimMode::Off), true, true, None),
         Pass
     );
     assert_eq!(
         InputRouter::editor(ESC, vim(VimMode::Off), true, true, None),
         Pass
+    );
+}
+
+#[test]
+fn unified_list_nav_and_rebound_modal_closes() {
+    use D::*;
+    let ctrl = |name: &'static str| InputKey {
+        ctrl: true,
+        ..plain(name)
+    };
+    let next_keys = [plain("down"), ctrl("n"), ctrl("j")];
+    let prev_keys = [plain("up"), ctrl("p"), ctrl("k")];
+
+    for overlay in [Overlay::Palette, Overlay::ThemePicker, Overlay::FontPicker] {
+        for k in next_keys {
+            assert_eq!(InputRouter::overlay(overlay, k, None), PickerStep(Next));
+        }
+        for k in prev_keys {
+            assert_eq!(InputRouter::overlay(overlay, k, None), PickerStep(Previous));
+        }
+    }
+    for overlay in [Overlay::ContextMenu, Overlay::Share] {
+        for k in next_keys {
+            assert_eq!(
+                InputRouter::overlay(overlay, k, None),
+                Menu(MenuKey::Step(Next))
+            );
+        }
+        for k in prev_keys {
+            assert_eq!(
+                InputRouter::overlay(overlay, k, None),
+                Menu(MenuKey::Step(Previous))
+            );
+        }
+    }
+
+    // Modal closes and Settings open follow resolved command IDs rather than hardcoded Cmd+P/L/,.
+    let cmd_p = InputKey {
+        cmd: true,
+        ..plain("p")
+    };
+    let cmd_l = InputKey {
+        cmd: true,
+        ..plain("l")
+    };
+    let cmd_comma = InputKey {
+        cmd: true,
+        ..plain(",")
+    };
+    let f9 = plain("f9");
+    assert_eq!(InputRouter::overlay(Overlay::Palette, cmd_p, None), Consume);
+    assert_eq!(
+        InputRouter::overlay(Overlay::Palette, f9, Some("palette")),
+        CloseOverlay
+    );
+    assert_eq!(
+        InputRouter::overlay(Overlay::Palette, cmd_comma, None),
+        Consume
+    );
+    assert_eq!(
+        InputRouter::overlay(Overlay::Palette, f9, Some("settings")),
+        Command("settings")
+    );
+    assert_eq!(
+        InputRouter::overlay(Overlay::Link { existing: false }, cmd_l, None),
+        Pass
+    );
+    assert_eq!(
+        InputRouter::overlay(Overlay::Link { existing: false }, f9, Some("link")),
+        CloseOverlay
     );
 }

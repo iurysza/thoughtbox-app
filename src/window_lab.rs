@@ -638,7 +638,11 @@ impl AppWindow {
         let palette = crate::chrome::palette_from_theme(self.prefs.current_theme());
         let menu = self.ui.lab_menu.clone();
         let focused = self.lab_caret_item(cx);
-        let model = LabCardModel::from_phase_with_focus(&self.ui.lab, focused);
+        let model = LabCardModel::from_phase_with_focus_and_keys(
+            &self.ui.lab,
+            focused,
+            &self.prefs.keybindings,
+        );
         let prefs = self.prefs.clone();
         let instant = self.app.is_smoke;
         self.lab_menu_view.update(cx, |v, cx| {

@@ -2,10 +2,12 @@
 
 use std::ops::Range;
 
+use crate::design::keycap;
 use crate::lab::{
     LabFamily, LabKind, LabMenu, LabMenuZone, LabPhase, LabScopeChoice, Suggestion, WalkCommand,
     pass_hint, walk_hint,
 };
+use crate::prefs::Keybindings;
 use crate::studio;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +22,7 @@ pub enum LabCardPhase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardAction {
     pub label: &'static str,
-    pub badge: &'static str,
+    pub badge: String,
     pub action: CardActionKind,
 }
 
@@ -49,17 +51,15 @@ pub struct LabCardModel {
     pub scoped: bool,
 }
 
-const fn act(label: &'static str, badge: &'static str, action: CardActionKind) -> CardAction {
+fn act(label: &'static str, badge: impl Into<String>, action: CardActionKind) -> CardAction {
     CardAction {
         label,
-        badge,
+        badge: badge.into(),
         action,
     }
 }
 
 const ESC: &str = "Esc";
-const APPLY: &str = "\u{2318}\u{21a9}";
-const WALK: &str = "\u{21e7}\u{2318}\u{21a9}";
 
 fn percent_change(before: usize, after: usize) -> i64 {
     if before == 0 {
@@ -71,10 +71,20 @@ fn percent_change(before: usize, after: usize) -> i64 {
 
 impl LabCardModel {
     pub fn from_phase(phase: &LabPhase) -> Option<Self> {
-        Self::from_phase_with_focus(phase, None)
+        Self::from_phase_with_focus_and_keys(phase, None, &Keybindings::default())
     }
 
     pub fn from_phase_with_focus(phase: &LabPhase, focused_item: Option<usize>) -> Option<Self> {
+        Self::from_phase_with_focus_and_keys(phase, focused_item, &Keybindings::default())
+    }
+
+    pub fn from_phase_with_focus_and_keys(
+        phase: &LabPhase,
+        focused_item: Option<usize>,
+        bindings: &Keybindings,
+    ) -> Option<Self> {
+        let apply_badge = keycap::display_primary_chord(bindings, "lab.apply").unwrap_or_default();
+        let walk_badge = keycap::display_primary_chord(bindings, "lab.walk").unwrap_or_default();
         let kind = phase.kind()?;
         let family = kind.family();
         let name = kind.label().to_string();
@@ -102,7 +112,7 @@ impl LabCardModel {
             LabPhase::Reading { scope, .. } => {
                 let actions = match family {
                     LabFamily::Trim => vec![
-                        act("Ghost all", APPLY, CardActionKind::ApplyAll),
+                        act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
                         act("Cancel", ESC, CardActionKind::Dismiss),
                     ],
                     _ => vec![act("Done", ESC, CardActionKind::Dismiss)],
@@ -134,8 +144,8 @@ impl LabCardModel {
                         (
                             format!("{before} \u{2192} {after} words \u{b7} {pct}%"),
                             vec![
-                                act("Ghost all", APPLY, CardActionKind::ApplyAll),
-                                act("Walk through", WALK, CardActionKind::Walk),
+                                act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
+                                act("Walk through", &walk_badge, CardActionKind::Walk),
                                 act("Cancel", ESC, CardActionKind::Dismiss),
                             ],
                         )
@@ -143,15 +153,15 @@ impl LabCardModel {
                     LabFamily::Typos => (
                         format!("{} found", p.items.len()),
                         vec![
-                            act("Fix all", APPLY, CardActionKind::ApplyAll),
-                            act("Walk through", WALK, CardActionKind::Walk),
+                            act("Fix all", &apply_badge, CardActionKind::ApplyAll),
+                            act("Walk through", &walk_badge, CardActionKind::Walk),
                             act("Done", ESC, CardActionKind::Dismiss),
                         ],
                     ),
                     LabFamily::Marks => (
                         format!("{} marked", p.items.len()),
                         vec![
-                            act("Walk through", WALK, CardActionKind::Walk),
+                            act("Walk through", &walk_badge, CardActionKind::Walk),
                             act("Next", "N", CardActionKind::Walk),
                             act("Done", ESC, CardActionKind::Dismiss),
                         ],
@@ -351,5 +361,34 @@ pub fn offline_suggestions(
             Some(r) => studio::scoped_suggestions(text, kind.id(), r),
             None => studio::suggestions(text, kind.id()),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lab::{LabProposal, TrimLevel};
+
+    #[test]
+    fn card_badges_reflect_custom_lab_keybindings() {
+        let phase = LabPhase::Proposal(LabProposal::new(
+            LabKind::Trim(TrimLevel::Tighten),
+            None,
+            Vec::new(),
+            "One two three four.".into(),
+        ));
+        let default_model =
+            LabCardModel::from_phase_with_focus_and_keys(&phase, None, &Keybindings::default())
+                .unwrap();
+        assert_eq!(default_model.actions[0].badge, "⌘↩");
+        assert_eq!(default_model.actions[1].badge, "⇧⌘↩");
+
+        let mut custom = Keybindings::default();
+        custom.set("lab.apply", &["F8"]).unwrap();
+        custom.set("lab.walk", &[]).unwrap();
+        let custom_model =
+            LabCardModel::from_phase_with_focus_and_keys(&phase, None, &custom).unwrap();
+        assert_eq!(custom_model.actions[0].badge, "F8");
+        assert_eq!(custom_model.actions[1].badge, "");
     }
 }

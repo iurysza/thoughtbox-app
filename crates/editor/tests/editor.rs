@@ -130,7 +130,7 @@ fn bold_italic_and_spans() {
     e.select(8..12);
     e.toggle_bold();
     assert_eq!(e.encode(), "*make* it bold now\n");
-    e.key("Cmd+Z");
+    assert!(e.undo());
     assert_eq!(e.encode(), "*make* it **bold** now\n");
     let back = Editor::decode("A **b** and *i*\n");
     assert!(back.spans().iter().any(|s| s.bold && s.range == (2..3)));
@@ -239,7 +239,7 @@ fn ghost_and_revive() {
     assert!(file.contains("<span data-ghost>Drop this.</span>"));
     assert_eq!(Editor::decode(&file).spans(), e.spans());
     e.select(13..13);
-    e.key("Ctrl+/");
+    assert!(e.toggle_ghost());
     assert!(!e.spans().iter().any(|s| s.ghost));
 }
 
@@ -448,7 +448,7 @@ fn keys_without_vim() {
     e.key("Left");
     e.key("Shift+Left");
     assert_eq!(e.selection(), 7..8);
-    e.key("Ctrl+B");
+    assert!(e.toggle_bold());
     assert!(
         e.spans().iter().any(|s| s.bold && s.range == (7..8)),
         "bold acts on the exact selection"

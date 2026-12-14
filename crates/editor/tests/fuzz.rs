@@ -40,21 +40,54 @@ const KEYS: &[&str] = &[
     "Tab",
     "Ctrl+N",
     "Ctrl+P",
-    "Ctrl+B",
-    "Ctrl+I",
-    "Cmd+U",
-    "Cmd+E",
-    "Ctrl+/",
-    "Cmd+Alt+1",
-    "Cmd+Alt+2",
-    "Cmd+Alt+C",
-    "Cmd+Alt+B",
-    "Cmd+Alt+U",
-    "Cmd+Alt+O",
-    "Cmd+Z",
-    "Cmd+Shift+Z",
-    "Ctrl+Shift+A",
 ];
+
+fn run_random_op(e: &mut Editor, rng: &mut Rng) {
+    match (rng.next_f64() * 14.0) as u32 {
+        0 => {
+            e.toggle_bold();
+        }
+        1 => {
+            e.toggle_italic();
+        }
+        2 => {
+            e.toggle_underline();
+        }
+        3 => {
+            e.toggle_code();
+        }
+        4 => {
+            e.toggle_ghost();
+        }
+        5 => {
+            e.toggle_heading(1);
+        }
+        6 => {
+            e.toggle_heading(2);
+        }
+        7 => {
+            e.toggle_code_block();
+        }
+        8 => {
+            e.toggle_quote();
+        }
+        9 => {
+            e.toggle_bullet_list();
+        }
+        10 => {
+            e.toggle_numbered_list();
+        }
+        11 => {
+            e.undo();
+        }
+        12 => {
+            e.redo();
+        }
+        _ => {
+            e.key(pick(rng, KEYS));
+        }
+    }
+}
 const VIM: &[&str] = &[
     "h",
     "j",
@@ -176,7 +209,7 @@ fn random_edits() {
                     e.key(pick(&mut rng, VIM));
                 }
                 _ => {
-                    e.key(pick(&mut rng, KEYS));
+                    run_random_op(&mut e, &mut rng);
                 }
             }
             check(&e);

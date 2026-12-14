@@ -598,7 +598,6 @@ impl ShortcutPage {
         let command = entry.command;
         let recording = self.banner == Banner::Recording(command);
         let selected = focused && self.selected == Some(command);
-        let multi = !recording && entry.keys.len() > 1;
         let edge = if recording {
             look.accent
         } else if selected {
@@ -608,91 +607,50 @@ impl ShortcutPage {
         } else {
             look.control_edge
         };
-        let recorder = if multi {
-            let pill_border = if entry.custom {
-                look.accent.opacity(0.45)
-            } else {
-                look.control_edge
-            };
-            let style = keycap::PillStyle {
-                font_size: 12.5,
-                min_width: 34.0,
-                height: CONTROL_HEIGHT,
-                pad_x: 9.0,
-                radius: RADIUS_CONTROL,
-                token_gap: 2.0,
-                fg: look.text,
-                bg: look.control_bg,
-                border: pill_border,
-            };
+        let primary = keycap::prefer_cmd_first(&entry.keys).into_iter().next();
+        let content = if recording {
             div()
-                .id(format!("shortcut-record-{command}"))
-                .debug_selector(|| format!("shortcut-record-{command}"))
-                .min_w(px(108.))
-                .h(px(CONTROL_HEIGHT))
-                .px(px(2.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_CONTROL))
-                .border_1()
-                .border_color(if selected {
-                    look.accent.opacity(0.75)
-                } else {
-                    transparent_black()
-                })
-                .cursor_pointer()
-                .child(keycap::multi_chord_pills(
-                    &entry.keys,
-                    style,
-                    look.note.opacity(0.6),
-                ))
-                .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)))
+                .font_family(keycap::UI_FONT)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(12.))
+                .text_color(look.text)
+                .child("Press a key…")
+        } else if let Some(chord) = primary {
+            keycap::inline(chord, look.text, 12.5)
         } else {
-            let content = if recording {
-                div()
-                    .font_family(keycap::UI_FONT)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(12.))
-                    .text_color(look.text)
-                    .child("Press a key…")
-            } else if entry.keys.is_empty() {
-                div()
-                    .font_family(keycap::UI_FONT)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(12.))
-                    .text_color(look.note)
-                    .child("None")
-            } else {
-                keycap::inline(&entry.keys[0], look.text, 12.5)
-            };
             div()
-                .id(format!("shortcut-record-{command}"))
-                .debug_selector(|| format!("shortcut-record-{command}"))
-                .min_w(px(108.))
-                .h(px(CONTROL_HEIGHT))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_CONTROL))
-                .bg(if recording {
-                    look.accent.opacity(0.16)
-                } else {
-                    look.control_bg
-                })
-                .border_1()
-                .border_color(edge)
-                .when(!recording, |d| {
-                    d.hover(move |s| {
-                        s.bg(look.control_hover_bg)
-                            .border_color(look.control_hover_edge)
-                    })
-                })
-                .cursor_pointer()
-                .child(content)
-                .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)))
+                .font_family(keycap::UI_FONT)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(12.))
+                .text_color(look.note)
+                .child("None")
         };
+        let recorder = div()
+            .id(format!("shortcut-record-{command}"))
+            .debug_selector(|| format!("shortcut-record-{command}"))
+            .min_w(px(108.))
+            .h(px(CONTROL_HEIGHT))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_CONTROL))
+            .bg(if recording {
+                look.accent.opacity(0.16)
+            } else {
+                look.control_bg
+            })
+            .border_1()
+            .border_color(edge)
+            .when(!recording, |d| {
+                d.hover(move |s| {
+                    s.bg(look.control_hover_bg)
+                        .border_color(look.control_hover_edge)
+                })
+            })
+            .cursor_pointer()
+            .child(content)
+            .on_click(cx.listener(move |page, _, w, cx| page.press_recorder(command, w, cx)));
         let can_clear = !must_keep(command) && !entry.keys.is_empty();
         let clear = action_button(
             look,

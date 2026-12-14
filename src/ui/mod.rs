@@ -50,7 +50,12 @@ fn sidebar_input<'a>(
     prefs: &'a crate::prefs::Prefs,
 ) -> crate::input_router::InputDecision<'a> {
     let chord = crate::keystroke_to_chord(ks);
-    let cmd = crate::window_input::command_for(prefs, &chord);
+    let scope = if focus == crate::state::FocusTarget::OverflowField {
+        "overflow"
+    } else {
+        "global"
+    };
+    let cmd = crate::window_input::command_for_scope(prefs, &chord, scope);
     crate::input_router::InputRouter::sidebar(focus, ks.into(), chord.as_deref(), cmd)
 }
 

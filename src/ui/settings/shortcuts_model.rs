@@ -114,7 +114,7 @@ fn overlaps(held: &str, chord: &str) -> bool {
 fn owners(bindings: &Keybindings, command: &str, chord: &str) -> Vec<&'static str> {
     DEFAULT_COMMANDS
         .iter()
-        .filter(|d| d.command != command)
+        .filter(|d| d.command != command && !prefs::scopes_compatible(command, d.command))
         .filter(|d| {
             bindings
                 .keys_for(d.command)
@@ -215,8 +215,11 @@ pub(super) fn matches_chord(keys: &[String], chord: &str) -> bool {
     let Ok(wanted) = prefs::parse_chord(chord) else {
         return false;
     };
-    keys.iter()
-        .any(|k| k == &wanted || prefs::parse_keys(k).ok().as_deref() == Some(wanted.as_str()))
+    let matches_target = |target: &str| {
+        keys.iter()
+            .any(|k| k == target || prefs::parse_keys(k).ok().as_deref() == Some(target))
+    };
+    matches_target(&wanted) || prefs::equivalent_lookup_chord(&wanted).is_some_and(matches_target)
 }
 
 pub(super) struct Entry {
@@ -266,7 +269,7 @@ mod tests {
     #[test]
     fn the_same_default_key_changes_nothing() {
         let keys = Keybindings::default();
-        assert_eq!(record(&keys, "read", "Ctrl+Shift+R"), Outcome::Unchanged);
+        assert_eq!(record(&keys, "read", "Cmd+Shift+R"), Outcome::Unchanged);
     }
 
     #[test]
@@ -359,10 +362,13 @@ mod tests {
                 .collect()
         };
         assert!(commands("read mode").contains(&"read"));
-        assert!(commands("ctrl+shift+r").contains(&"read"));
+        assert!(commands("cmd+shift+r").contains(&"read"));
         assert!(commands("review").contains(&"review.next"));
         assert!(commands("zzz-nothing").is_empty());
-        assert_eq!(commands("").len(), DEFAULT_COMMANDS.len());
+        let all = commands("");
+        assert_eq!(all.len(), DEFAULT_COMMANDS.len());
+        assert!(!all.contains(&"text.tab"));
+        assert!(!all.contains(&"text.tabBack"));
     }
 
     #[test]
@@ -375,18 +381,19 @@ mod tests {
                 .collect()
         };
 
-        // Exact default chords (modified, single key, multi-bound command).
+        // Exact default chords.
         assert_eq!(by_chord(&keys, "Cmd+K"), vec!["lab"]);
-        assert_eq!(by_chord(&keys, "Ctrl+/"), vec!["ghost"]);
-        assert_eq!(by_chord(&keys, "Tab"), vec!["text.tab"]);
-        assert_eq!(by_chord(&keys, "Shift+Tab"), vec!["text.tabBack"]);
+        assert_eq!(by_chord(&keys, "Cmd+/"), vec!["ghost"]);
         assert_eq!(by_chord(&keys, "Cmd+B"), vec!["bold"]);
-        assert_eq!(by_chord(&keys, "Ctrl+B"), vec!["bold"]);
+        assert!(by_chord(&keys, "Ctrl+B").is_empty());
+        assert!(by_chord(&keys, "Tab").is_empty());
+        assert!(by_chord(&keys, "Shift+Tab").is_empty());
 
-        // Modifier order and case normalization.
-        assert_eq!(by_chord(&keys, "shift+ctrl+r"), vec!["read"]);
-        assert_eq!(by_chord(&keys, "Alt+Cmd+1"), vec!["heading.1"]);
+        // Modifier order, case, and Cmd+Shift+= -> Cmd+= zoom normalization.
+        assert_eq!(by_chord(&keys, "shift+cmd+r"), vec!["read"]);
+        assert_eq!(by_chord(&keys, "cmd+1"), vec!["heading.1"]);
         assert_eq!(by_chord(&keys, "shift+cmd+return"), vec!["lab.walk"]);
+        assert_eq!(by_chord(&keys, "Cmd+Shift+="), vec!["view.fontLarger"]);
 
         // Unbound chord returns empty.
         assert!(by_chord(&keys, "Cmd+Shift+J").is_empty());
@@ -395,6 +402,6 @@ mod tests {
         // Custom rebound chord matches the new owner and no longer matches the old chord.
         keys.set("read", &["Cmd+Shift+J"]).unwrap();
         assert_eq!(by_chord(&keys, "Shift+Cmd+j"), vec!["read"]);
-        assert!(by_chord(&keys, "Ctrl+Shift+R").is_empty());
+        assert!(by_chord(&keys, "Cmd+Shift+R").is_empty());
     }
 }

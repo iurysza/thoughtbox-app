@@ -671,16 +671,7 @@ pub(crate) fn build_app_window(
                         win.sync_sidebar_props(cx);
                     }
                     ReviewEvent::CopySkill => {
-                        // `web/src/doc/review-skill.ts:1-12` + `web/src/features/review.ts:793`.
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            state::AGENT_SKILL_PROMPT.to_string(),
-                        ));
-                        let ok = cx
-                            .read_from_clipboard()
-                            .and_then(|item| item.text())
-                            .is_some_and(|t| t == state::AGENT_SKILL_PROMPT);
-                        win.review_panel
-                            .update(cx, |p, cx| p.set_skill_copy_result(ok, cx));
+                        win.copy_review_skill(cx);
                     }
                 }
                 cx.notify();

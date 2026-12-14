@@ -56,13 +56,7 @@ pub(crate) fn rows(state: &ContextMenuState, prefs: &Prefs) -> Vec<MenuRow> {
     .map(|((label, enabled), command)| MenuRow {
         label,
         enabled,
-        keys: prefs
-            .keybindings
-            .keys_for(command)
-            .into_iter()
-            .next()
-            .map(|k| keycap::format_chord(&k))
-            .unwrap_or_default(),
+        keys: keycap::display_primary_chord(&prefs.keybindings, command).unwrap_or_default(),
     })
     .collect()
 }
@@ -304,7 +298,7 @@ mod tests {
         let items = rows(&state, &Prefs::default());
         assert_eq!(items[0].label, "Alternatives for “Say it more th…”");
         assert_eq!(items[1].label, "AI Alternatives for “Say it more th…”");
-        assert_eq!(items[2].keys, "⌃/");
+        assert_eq!(items[2].keys, "⌘/");
         assert!(!items[0].keys.contains('+'));
         assert!(!items[1].keys.contains('+'));
     }

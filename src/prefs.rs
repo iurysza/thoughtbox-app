@@ -852,29 +852,27 @@ const fn cmd(
 }
 
 pub const DEFAULT_COMMANDS: &[CommandDef] = &[
-    cmd("read", &["Ctrl+Shift+R"], "Read Mode"),
-    cmd("alternatives", &["Ctrl+Shift+A"], "Alternatives"),
-    cmd("ai-alternatives", &["Ctrl+Shift+G"], "AI Alternatives"),
-    cmd("alternatives.next", &["Ctrl+N"], "Next Alternative"),
-    cmd("alternatives.previous", &["Ctrl+P"], "Previous Alternative"),
-    cmd("text.tab", &["Tab"], "Insert Tab"),
-    cmd("text.tabBack", &["Shift+Tab"], "Keep Focus on Shift+Tab"),
-    cmd("ghost", &["Ctrl+/"], "Ghost or Revive"),
-    cmd("bold", &["Ctrl+B", "Cmd+B"], "Bold"),
-    cmd("italic", &["Ctrl+I", "Cmd+I"], "Italic"),
+    cmd("read", &["Cmd+Shift+R"], "Read Mode"),
+    cmd("alternatives", &["Cmd+Shift+A"], "Alternatives"),
+    cmd("ai-alternatives", &["Cmd+Shift+G"], "AI Alternatives"),
+    cmd("alternatives.next", &["Alt+]"], "Next Alternative"),
+    cmd("alternatives.previous", &["Alt+["], "Previous Alternative"),
+    cmd("ghost", &["Cmd+/"], "Ghost or Revive"),
+    cmd("bold", &["Cmd+B"], "Bold"),
+    cmd("italic", &["Cmd+I"], "Italic"),
     cmd("underline", &["Cmd+U"], "Underline"),
     cmd("code", &["Cmd+E"], "Inline Code"),
     cmd("link", &["Cmd+L"], "Link"),
-    cmd("heading.1", &["Cmd+Alt+1"], "Heading 1"),
-    cmd("heading.2", &["Cmd+Alt+2"], "Heading 2"),
-    cmd("heading.3", &["Cmd+Alt+3"], "Heading 3"),
-    cmd("codeblock", &["Cmd+Alt+C"], "Code Block"),
-    cmd("quote", &["Cmd+Alt+B"], "Blockquote"),
-    cmd("list.bullet", &["Cmd+Alt+U"], "Bulleted List"),
-    cmd("list.number", &["Cmd+Alt+O"], "Numbered List"),
-    cmd("stash", &["Ctrl+Shift+X"], "Stash in Overflow"),
-    cmd("overflow", &["Ctrl+Shift+D"], "Overflow"),
-    cmd("review", &["Ctrl+Shift+C"], "Review Sidebar"),
+    cmd("heading.1", &["Cmd+1"], "Heading 1"),
+    cmd("heading.2", &["Cmd+2"], "Heading 2"),
+    cmd("heading.3", &["Cmd+3"], "Heading 3"),
+    cmd("codeblock", &["Cmd+Shift+`"], "Code Block"),
+    cmd("quote", &["Cmd+Shift+9"], "Blockquote"),
+    cmd("list.bullet", &["Cmd+Shift+8"], "Bulleted List"),
+    cmd("list.number", &["Cmd+Shift+7"], "Numbered List"),
+    cmd("stash", &["Cmd+Shift+X"], "Stash in Overflow"),
+    cmd("overflow", &["Cmd+Shift+D"], "Overflow"),
+    cmd("review", &["Cmd+Shift+C"], "Review Sidebar"),
     cmd("review.next", &["Ctrl+Shift+]"], "Review: Next Note"),
     cmd(
         "review.previous",
@@ -888,34 +886,30 @@ pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     ),
     cmd("review.resolve", &["Ctrl+Shift+E"], "Review: Resolve Note"),
     cmd("review.copySkill", &[], "Review: Copy Agent Skill"),
-    cmd("source", &["Ctrl+U"], "Export"),
-    cmd("save", &["Ctrl+S", "Cmd+S"], "Save"),
-    cmd("open", &["Ctrl+O", "Cmd+O"], "Open"),
-    cmd("post", &["Ctrl+Shift+P"], "Post to Twitter"),
-    cmd("export.obsidian", &["Ctrl+Shift+O"], "Export to Obsidian"),
+    cmd("source", &["Cmd+Shift+E"], "Export"),
+    cmd("save", &["Cmd+S"], "Save"),
+    cmd("open", &["Cmd+O"], "Open"),
+    cmd("post", &[], "Post to Twitter"),
+    cmd("export.obsidian", &["Cmd+Shift+O"], "Export to Obsidian"),
     cmd("post.threads", &[], "Post to Threads"),
     cmd("post.linkedin", &[], "Post to LinkedIn"),
     cmd("share", &[], "Share"),
-    cmd("use", &["Ctrl+Return"], "Use Overflow Selection"),
-    cmd("alternates", &["Ctrl+Shift+M"], "Show Alternative Marks"),
+    cmd("use", &["Cmd+Return"], "Use Overflow Selection"),
+    cmd("alternates", &["Cmd+Shift+M"], "Show Alternative Marks"),
     cmd("lab", &["Cmd+K"], "The Lab"),
     cmd("lab.apply", &["Cmd+Return"], "The Lab: Apply All"),
     cmd("lab.walk", &["Cmd+Shift+Return"], "The Lab: Walk Through"),
     cmd("palette", &["Cmd+P"], "Command Palette"),
     cmd("shortcuts", &[], "Keyboard Shortcuts"),
-    cmd("view.fontLarger", &["Cmd+=", "Cmd+Shift+="], "Larger Text"),
+    cmd("view.fontLarger", &["Cmd+="], "Larger Text"),
     cmd("view.fontSmaller", &["Cmd+-"], "Smaller Text"),
     cmd("view.fontReset", &["Cmd+0"], "Default Text Size"),
     cmd("view.pickTheme", &[], "Pick Theme"),
     cmd("view.pickFont", &[], "Pick Font"),
     cmd("save-as", &["Cmd+Shift+S"], "Save As"),
-    cmd("undo", &["Cmd+Z", "Ctrl+Z"], "Undo"),
-    cmd("redo", &["Cmd+Shift+Z", "Ctrl+Shift+Z"], "Redo"),
-    cmd(
-        "paste.plain",
-        &["Cmd+Shift+V", "Cmd+Alt+Shift+V"],
-        "Paste as Plain Text",
-    ),
+    cmd("undo", &["Cmd+Z"], "Undo"),
+    cmd("redo", &["Cmd+Shift+Z"], "Redo"),
+    cmd("paste.plain", &["Cmd+Shift+V"], "Paste as Plain Text"),
     cmd("new", &["Cmd+N"], "New Window"),
     cmd("close", &["Cmd+W"], "Close Window"),
     cmd("settings", &["Cmd+,"], "Settings"),
@@ -932,7 +926,7 @@ const COMMAND_OWNED: &[(&str, &str, &str)] = &[
     ("Cmd+M", "minimize", "Minimize"),
 ];
 
-/// Chords macOS or fixed menu items own (KeyBindingsEditor.swift `reserved`).
+/// Chords macOS or fixed menu items own.
 const SYSTEM_RESERVED: &[(&str, &str)] = &[
     ("Cmd+X", "Edit ▸ Cut"),
     ("Cmd+C", "Edit ▸ Copy"),
@@ -940,14 +934,10 @@ const SYSTEM_RESERVED: &[(&str, &str)] = &[
     ("Cmd+A", "Edit ▸ Select All"),
     ("Cmd+H", "Thoughtbox ▸ Hide Thoughtbox"),
     ("Cmd+Alt+H", "Thoughtbox ▸ Hide Others"),
-    ("Cmd+;", "Edit ▸ Spelling and Grammar"),
-    ("Cmd+Shift+;", "Edit ▸ Spelling and Grammar"),
-    ("Ctrl+Cmd+F", "View ▸ Enter Full Screen"),
     ("Cmd+Tab", "macOS (switch apps)"),
     ("Cmd+Shift+Tab", "macOS (switch apps)"),
     ("Cmd+Space", "macOS"),
     ("Cmd+`", "macOS (switch windows)"),
-    ("Cmd+Shift+`", "macOS (switch windows)"),
     ("Cmd+Alt+Escape", "macOS (Force Quit)"),
     ("Ctrl+Cmd+Q", "macOS (lock screen)"),
     ("Cmd+Shift+/", "macOS (Help menu)"),
@@ -956,8 +946,30 @@ const SYSTEM_RESERVED: &[(&str, &str)] = &[
     ("Cmd+Shift+5", "macOS (screenshots)"),
 ];
 
-/// Commands allowed a plain `Tab` / `Shift+Tab` in typing modes.
-const YIELDING: &[&str] = &["text.tab", "text.tabBack"];
+/// Scope for modal/drawer commands that may legally share a chord with a different scope
+/// (for example `"use"` in Overflow and `"lab.apply"` in The Lab both default to `Cmd+Return`).
+pub fn command_scope(command: &str) -> &'static str {
+    match command {
+        "use" => "overflow",
+        "lab.apply" | "lab.walk" => "lab",
+        _ => "global",
+    }
+}
+
+/// True when two commands live in distinct non-global scopes and may share the same chord.
+pub fn scopes_compatible(a: &str, b: &str) -> bool {
+    let (sa, sb) = (command_scope(a), command_scope(b));
+    sa != "global" && sb != "global" && sa != sb
+}
+
+/// Transparent keyboard-layout equivalence during chord lookup (e.g. `Cmd+Shift+=` / `Cmd++`
+/// matches `Cmd+=` for zoom in without exposing a second slot in Settings).
+pub fn equivalent_lookup_chord(chord: &str) -> Option<&'static str> {
+    match chord {
+        "Cmd+Shift+=" => Some("Cmd+="),
+        _ => None,
+    }
+}
 
 pub fn command_def(command: &str) -> Option<&'static CommandDef> {
     DEFAULT_COMMANDS.iter().find(|c| c.command == command)
@@ -982,12 +994,9 @@ pub fn reserved_reason(chord: &str, command: &str) -> Option<String> {
     }
     let first = chord.split(' ').next().unwrap_or(chord);
     if !has_heavy_modifier(first) && !is_function_key(first) {
-        let tab = first == "Tab" || first == "Shift+Tab";
-        if !(tab && YIELDING.contains(&command)) {
-            return Some(format!(
-                "{chord} needs Control, Command, Option, or a function key."
-            ));
-        }
+        return Some(format!(
+            "{chord} needs Control, Command, Option, or a function key."
+        ));
     }
     None
 }
@@ -1019,19 +1028,17 @@ impl std::fmt::Display for KeyError {
 impl std::error::Error for KeyError {}
 
 /// The global shortcut table as overrides on top of `DEFAULT_COMMANDS`, in the shape of
-/// `keybindings.json`: `{ "keys": { command: [chords] }, "modes": { ... } }`.
-/// `modes` is kept as written for the Vim and Lab tables, which this module does not edit.
+/// `keybindings.json`: `{ "keys": { command: [chords] } }`.
+/// Legacy unknown fields (such as `"modes"`) deserialize cleanly and are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Keybindings {
     pub keys: BTreeMap<String, Vec<String>>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub modes: BTreeMap<String, serde_json::Value>,
 }
 
 impl Keybindings {
     /// The active keys of a command: its own entry, or its defaults minus keys another
-    /// command's entry has taken.
+    /// incompatible command's entry has taken.
     pub fn keys_for(&self, command: &str) -> Vec<String> {
         if let Some(own) = self.keys.get(command) {
             return own.clone();
@@ -1042,20 +1049,61 @@ impl Keybindings {
         def.keys
             .iter()
             .map(|k| k.to_string())
-            .filter(|k| !self.keys.values().any(|v| v.contains(k)))
+            .filter(|k| {
+                !self
+                    .keys
+                    .iter()
+                    .any(|(other, v)| !scopes_compatible(command, other) && v.contains(k))
+            })
             .collect()
     }
 
-    /// The command a whole binding (`Ctrl+B`, `g g`) runs, if any.
-    pub fn command_for(&self, keys: &str) -> Option<&str> {
-        let wanted = parse_keys(keys).ok()?;
-        if let Some((c, _)) = self.keys.iter().find(|(_, v)| v.contains(&wanted)) {
-            return Some(c.as_str());
+    fn exact_commands_for(&self, wanted: &str) -> Vec<&'static str> {
+        let mut matches = Vec::new();
+        for def in DEFAULT_COMMANDS {
+            if self.keys_for(def.command).iter().any(|k| k == wanted) {
+                matches.push(def.command);
+            }
         }
-        DEFAULT_COMMANDS
+        matches
+    }
+
+    /// All commands bound to `keys` (supporting distinct modal scopes and layout-equivalent
+    /// normalization such as `Cmd+Shift+=` -> `Cmd+=`).
+    pub fn commands_for(&self, keys: &str) -> Vec<&'static str> {
+        let Ok(wanted) = parse_keys(keys) else {
+            return Vec::new();
+        };
+        let exact = self.exact_commands_for(&wanted);
+        if !exact.is_empty() {
+            return exact;
+        }
+        if let Some(equiv) = equivalent_lookup_chord(&wanted) {
+            return self.exact_commands_for(equiv);
+        }
+        Vec::new()
+    }
+
+    /// Resolves the command for `keys`, preferring a command matching `preferred_scope`
+    /// (`"global"`, `"overflow"`, or `"lab"`) when distinct modal scopes share a chord.
+    pub fn command_for_scope(&self, keys: &str, preferred_scope: &str) -> Option<&'static str> {
+        let matches = self.commands_for(keys);
+        matches
             .iter()
-            .find(|d| !self.keys.contains_key(d.command) && d.keys.contains(&wanted.as_str()))
-            .map(|d| d.command)
+            .copied()
+            .find(|cmd| command_scope(cmd) == preferred_scope)
+            .or_else(|| {
+                matches
+                    .iter()
+                    .copied()
+                    .find(|cmd| command_scope(cmd) == "global")
+            })
+            .or_else(|| matches.first().copied())
+    }
+
+    /// The command a whole binding (`Cmd+B`, `g g`) runs, if any.
+    pub fn command_for(&self, keys: &str) -> Option<&str> {
+        self.command_for_scope(keys, "global")
     }
 
     /// Every command with its active keys, in `DEFAULT_COMMANDS` order.
@@ -1091,7 +1139,7 @@ impl Keybindings {
     fn conflict(&self, command: &str, chord: &str) -> Option<String> {
         DEFAULT_COMMANDS
             .iter()
-            .filter(|d| d.command != command)
+            .filter(|d| d.command != command && !scopes_compatible(command, d.command))
             .find_map(|d| {
                 self.keys_for(d.command)
                     .iter()
@@ -1193,19 +1241,16 @@ impl Keybindings {
                 ("keys", Node::Map(Ordered(entries))) => keys = Some(entries),
                 ("keys", Node::Other(_)) => problems
                     .push("\"keys\" has to be a list of commands and their keys, in { }.".into()),
-                ("modes", Node::Map(Ordered(entries))) => out.modes = entries.into_iter().collect(),
-                ("modes", Node::Other(_)) => {
-                    problems.push("\"modes\" has to be a list of modes, in { }.".into())
-                }
+                ("modes", _) => {}
                 (other, _) => problems.push(format!(
-                    "\"{other}\" is not something the file can say: it has \"keys\" and \"modes\"."
+                    "\"{other}\" is not something the file can say: it has \"keys\"."
                 )),
             }
         }
         let Some(keys) = keys else {
             return (out, problems);
         };
-        let mut taken: BTreeMap<String, String> = BTreeMap::new();
+        let mut taken: BTreeMap<String, Vec<String>> = BTreeMap::new();
         'entries: for (command, value) in &keys {
             if command_def(command).is_none() {
                 problems.push(format!("\"keys\": \"{command}\" is not a command."));
@@ -1231,16 +1276,22 @@ impl Keybindings {
                     }
                     Some(Err(e)) => problems.push(format!("\"keys\", \"{command}\": {e}")),
                     None => problems.push(format!(
-                        "\"keys\", \"{command}\": a key is text, like \"Ctrl+B\""
+                        "\"keys\", \"{command}\": a key is text, like \"Cmd+B\""
                     )),
                 }
             }
             let mut kept = Vec::new();
             for chord in parsed {
-                if let Some(first) = taken.get(&chord) {
+                let clash = taken
+                    .get(&chord)
+                    .and_then(|owners| owners.iter().find(|o| !scopes_compatible(o, command)));
+                if let Some(first) = clash {
                     problems.push(format!("\"keys\": {chord} is given to \"{first}\" and to \"{command}\". The first has it."));
                 } else {
-                    taken.insert(chord.clone(), command.clone());
+                    taken
+                        .entry(chord.clone())
+                        .or_default()
+                        .push(command.clone());
                     if !kept.contains(&chord) {
                         kept.push(chord);
                     }

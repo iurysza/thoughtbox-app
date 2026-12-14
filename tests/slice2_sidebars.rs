@@ -134,7 +134,7 @@ fn slice2_drawer_motion_alternatives_220ms_in_160ms_out(cx: &mut TestAppContext)
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert!(has_alternatives(&opened));
     assert!(
@@ -180,7 +180,7 @@ fn slice2_drawer_motion_alternatives_220ms_in_160ms_out(cx: &mut TestAppContext)
 fn slice2_drawer_motion_review_220ms_in_160ms_out(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Review drawer motion timing.");
 
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let opened = snap(&mut vcx, handle);
     assert!(is_review_open(&opened));
     assert!(opened.drawer_motion.review_animating);
@@ -201,7 +201,7 @@ fn slice2_drawer_motion_review_220ms_in_160ms_out(cx: &mut TestAppContext) {
     );
 
     // Toggle Review closed via Ctrl+Shift+C (160 ms out).
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let closed = snap(&mut vcx, handle);
     assert_eq!(closed.right_drawer, RightDrawer::None);
     assert!(closed.drawer_motion.review_animating);
@@ -215,7 +215,7 @@ fn slice2_drawer_motion_review_220ms_in_160ms_out(cx: &mut TestAppContext) {
 #[gpui::test]
 fn slice2_drawer_width_change_animates_180ms(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Sidebar width change timing.");
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     advance_ms(&mut vcx, 260);
     let settled = snap(&mut vcx, handle);
     assert!(is_overflow_open(&settled));
@@ -265,7 +265,7 @@ fn slice2_alternatives_backspace_on_empty_draft_row_moves_up(cx: &mut TestAppCon
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     vcx.simulate_input("Dawn");
     vcx.simulate_keystrokes("enter");
     let at_empty_draft = snap(&mut vcx, handle);
@@ -312,7 +312,7 @@ fn slice2_alternatives_double_question_starts_asking_state(cx: &mut TestAppConte
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     assert!(has_alternatives(&snap(&mut vcx, handle)));
 
     // Typing `??` directly into the empty draft row triggers AI asking immediately (no `?? AI` button).
@@ -347,7 +347,7 @@ fn slice2_alternatives_ai_outside_effect_and_row_arrive_160ms(cx: &mut TestAppCo
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     vcx.simulate_input("??");
 
     let effects = recorded_effects(&mut vcx, handle);
@@ -408,7 +408,7 @@ fn slice2_alternatives_retarget_fades_rows_130ms(cx: &mut TestAppContext) {
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     advance_ms(&mut vcx, 260);
     let before_vid = alternatives_vid(&snap(&mut vcx, handle))
         .expect("Alternatives must be open")
@@ -461,7 +461,7 @@ fn slice2_alternatives_duplicate_row_rejected_and_shakes_280ms(cx: &mut TestAppC
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let rows_before = snap(&mut vcx, handle).sidebar_rows.len();
     vcx.simulate_input("Morning");
     vcx.simulate_keystrokes("enter");
@@ -504,7 +504,7 @@ fn slice2_alternatives_tab_shift_tab_cycles_scope_with_wrap(cx: &mut TestAppCont
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
 
     assert_eq!(
         snap(&mut vcx, handle).alternatives_scope,
@@ -562,7 +562,7 @@ fn slice2_alternatives_tab_scope_cycle_preserves_typed_word_variants(cx: &mut Te
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.alternatives_scope, Some(AltScope::Word));
     let word_vid = alternatives_vid(&opened).expect("word vid").to_string();
@@ -672,7 +672,7 @@ fn slice2_alternatives_sentence_and_word_variants_coexist_across_tabs(cx: &mut T
     );
 
     // Save Word alternative "therefore" (no Enter).
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     for ch in "therefore".chars() {
         vcx.simulate_input(&ch.to_string());
     }
@@ -778,7 +778,7 @@ fn slice2_alternatives_esc_saves_without_enter_and_short_variant_keeps_spot(
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     for ch in "so".chars() {
         vcx.simulate_input(&ch.to_string());
     }
@@ -824,7 +824,7 @@ fn slice2_alternatives_esc_saves_without_enter_and_short_variant_keeps_spot(
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let reopened = snap(&mut vcx, handle);
     assert_eq!(
         reopened
@@ -863,7 +863,7 @@ fn slice2_overflow_stash_selection_and_ctrl_return_moves_into_page(cx: &mut Test
     let selected = snap(&mut vcx, handle);
     assert_eq!(&selected.markdown[selected.selection.clone()], "Morning");
 
-    vcx.simulate_keystrokes("ctrl-shift-x");
+    vcx.simulate_keystrokes("cmd-shift-x");
     let stashed = snap(&mut vcx, handle);
     assert!(
         is_overflow_open(&stashed),
@@ -891,7 +891,7 @@ fn slice2_overflow_stash_selection_and_ctrl_return_moves_into_page(cx: &mut Test
     );
 
     vcx.simulate_keystrokes("cmd-a");
-    vcx.simulate_keystrokes("ctrl-enter");
+    vcx.simulate_keystrokes("cmd-enter");
     let used = snap(&mut vcx, handle);
     let restored_body = used.markdown.lines().next().unwrap_or("");
     assert!(
@@ -918,7 +918,7 @@ fn slice2_overflow_undo_uses_document_history(cx: &mut TestAppContext) {
         2,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-x");
+    vcx.simulate_keystrokes("cmd-shift-x");
     click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
 
@@ -948,7 +948,7 @@ fn slice2_overflow_undo_uses_document_history(cx: &mut TestAppContext) {
 fn slice2_review_chords_next_prev_apply_resolve_and_card_arrive_160ms(cx: &mut TestAppContext) {
     let (mut vcx, handle) =
         open_test_workspace(cx, "Morning sunlight keeps the workbench warm and steady.");
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     advance_ms(&mut vcx, 260);
     assert!(is_review_open(&snap(&mut vcx, handle)));
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
@@ -1054,7 +1054,7 @@ fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut
     );
 
     // 1. Alternatives: exact tabs `Word`, `Sentence`, `Paragraph` (no close, no Add, no `?? AI`).
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let alt = snap(&mut vcx, handle);
     assert_eq!(alt.sidebar_controls, vec!["Word", "Sentence", "Paragraph"]);
     for bad in FORBIDDEN {
@@ -1067,7 +1067,7 @@ fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut
     vcx.simulate_keystrokes("escape");
 
     // 2. Overflow: zero buttons (only title + textarea + hint).
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     let ovf = snap(&mut vcx, handle);
     assert!(
         ovf.sidebar_controls.is_empty(),
@@ -1076,7 +1076,7 @@ fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut
     );
 
     // 3. Review (empty): only `Skill` copy button (filter `Open`/`All` and `Clear` hidden when empty).
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let rev = snap(&mut vcx, handle);
     assert_eq!(rev.sidebar_controls, vec!["Skill"]);
     for bad in FORBIDDEN {
@@ -1110,7 +1110,7 @@ fn slice2_alternatives_stays_open_alongside_overflow_and_review(cx: &mut TestApp
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let alt_only = snap(&mut vcx, handle);
     assert!(
         has_alternatives(&alt_only),
@@ -1118,7 +1118,7 @@ fn slice2_alternatives_stays_open_alongside_overflow_and_review(cx: &mut TestApp
     );
 
     // Open Overflow on the right -> Alternatives MUST remain open simultaneously.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     let alt_and_overflow = snap(&mut vcx, handle);
     assert!(
         has_alternatives(&alt_and_overflow),
@@ -1130,7 +1130,7 @@ fn slice2_alternatives_stays_open_alongside_overflow_and_review(cx: &mut TestApp
     );
 
     // Switch right side to Review -> Overflow closes, Review opens, Alternatives STILL stays open.
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let alt_and_review = snap(&mut vcx, handle);
     assert!(
         has_alternatives(&alt_and_review),
@@ -1151,7 +1151,7 @@ fn slice2_closing_focused_overflow_returns_focus_to_editor(cx: &mut TestAppConte
     let (mut vcx, handle) = open_test_workspace(cx, "Base line.");
 
     // Open Overflow, focus its textarea, type text into it, then close with Ctrl+Shift+D.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
     vcx.simulate_input("spare");
@@ -1164,7 +1164,7 @@ fn slice2_closing_focused_overflow_returns_focus_to_editor(cx: &mut TestAppConte
         "precondition: typing in focused Overflow must land in Overflow field"
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     let after_close = snap(&mut vcx, handle);
     assert!(!is_overflow_open(&after_close));
     assert_eq!(
@@ -1185,11 +1185,11 @@ fn slice2_closing_focused_overflow_returns_focus_to_editor(cx: &mut TestAppConte
     );
 
     // Also verify switching directly from focused Overflow -> Review returns focus to Editor.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
     assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
 
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let switched = snap(&mut vcx, handle);
     assert!(is_review_open(&switched) && !is_overflow_open(&switched));
     assert_eq!(
@@ -1223,47 +1223,41 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
         Link,
         Review,
         Alternatives,
-        PostUrl,
         NoLeak,
     }
 
-    // Complete default global binding table from ORIGINAL-BEHAVIOUR.md §2 (lines 61-70),
-    // excluding destructive/toggle-self bindings tested separately (`ctrl-shift-d`, `ctrl-shift-r`).
+    // Complete default global binding table for Thoughtbox P1 macOS keymap,
+    // excluding destructive/toggle-self bindings tested separately (`cmd-shift-d`, `cmd-shift-r`).
     const GLOBAL_TABLE: &[(&str, Expect)] = &[
         ("cmd-p", Expect::Palette),
-        ("ctrl-u", Expect::Source),
+        ("cmd-shift-e", Expect::Source),
         ("cmd-k", Expect::Lab),
         ("cmd-l", Expect::Link),
-        ("ctrl-shift-c", Expect::Review),
-        ("ctrl-shift-a", Expect::Alternatives),
-        ("ctrl-shift-p", Expect::PostUrl),
-        ("ctrl-n", Expect::NoLeak),
-        ("ctrl-p", Expect::NoLeak),
-        ("ctrl-/", Expect::NoLeak),
+        ("cmd-shift-c", Expect::Review),
+        ("cmd-shift-a", Expect::Alternatives),
+        ("alt-]", Expect::NoLeak),
+        ("alt-[", Expect::NoLeak),
+        ("cmd-/", Expect::NoLeak),
         ("cmd-b", Expect::NoLeak),
-        ("ctrl-b", Expect::NoLeak),
         ("cmd-i", Expect::NoLeak),
-        ("ctrl-i", Expect::NoLeak),
         ("cmd-u", Expect::NoLeak),
         ("cmd-e", Expect::NoLeak),
-        ("cmd-alt-1", Expect::NoLeak),
-        ("cmd-alt-2", Expect::NoLeak),
-        ("cmd-alt-3", Expect::NoLeak),
-        ("cmd-alt-c", Expect::NoLeak),
-        ("cmd-alt-b", Expect::NoLeak),
-        ("cmd-alt-u", Expect::NoLeak),
-        ("cmd-alt-o", Expect::NoLeak),
-        ("ctrl-shift-x", Expect::NoLeak),
+        ("cmd-1", Expect::NoLeak),
+        ("cmd-2", Expect::NoLeak),
+        ("cmd-3", Expect::NoLeak),
+        ("cmd-shift-`", Expect::NoLeak),
+        ("cmd-shift-9", Expect::NoLeak),
+        ("cmd-shift-8", Expect::NoLeak),
+        ("cmd-shift-7", Expect::NoLeak),
+        ("cmd-shift-x", Expect::NoLeak),
         ("ctrl-shift-]", Expect::NoLeak),
         ("ctrl-shift-[", Expect::NoLeak),
         ("ctrl-shift-enter", Expect::NoLeak),
         ("ctrl-shift-e", Expect::NoLeak),
         ("cmd-s", Expect::NoLeak),
-        ("ctrl-s", Expect::NoLeak),
         ("cmd-o", Expect::NoLeak),
-        ("ctrl-o", Expect::NoLeak),
-        ("ctrl-shift-o", Expect::NoLeak),
-        ("ctrl-shift-m", Expect::NoLeak),
+        ("cmd-shift-o", Expect::NoLeak),
+        ("cmd-shift-m", Expect::NoLeak),
         ("cmd-=", Expect::NoLeak),
         ("cmd--", Expect::NoLeak),
         ("cmd-0", Expect::NoLeak),
@@ -1282,7 +1276,7 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
     // Ensure Overflow is open and focused.
     let focus_overflow = |vcx: &mut VisualTestContext| {
         if !is_overflow_open(&snap(vcx, handle)) {
-            vcx.simulate_keystrokes("ctrl-shift-d");
+            vcx.simulate_keystrokes("cmd-shift-d");
         }
         click_at(vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
         assert_eq!(
@@ -1314,10 +1308,6 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
         let text_before = snap(&mut vcx, handle)
             .sidebar_input_text
             .unwrap_or_default();
-        let urls_before = recorded_effects(&mut vcx, handle)
-            .into_iter()
-            .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
-            .count();
 
         vcx.simulate_keystrokes(chord);
         let after = snap(&mut vcx, handle);
@@ -1367,16 +1357,6 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
                 );
                 vcx.simulate_keystrokes("escape");
             }
-            Expect::PostUrl => {
-                let urls_after = recorded_effects(&mut vcx, handle)
-                    .into_iter()
-                    .filter(|e| matches!(e, OutsideEffect::OpenUrl(_)))
-                    .count();
-                assert!(
-                    urls_after > urls_before,
-                    "global chord '{chord}' dropped while sidebar field focused (no OpenUrl recorded)"
-                );
-            }
             Expect::NoLeak => {
                 if after.focus == FocusTarget::OverflowField {
                     assert_eq!(
@@ -1391,7 +1371,7 @@ fn slice2_sidebar_field_runs_all_default_global_chords_and_blocks_vim(cx: &mut T
 
     // Finally verify Ctrl+Shift+R (Read mode) works from a focused sidebar field and closes Alternatives.
     focus_overflow(&mut vcx);
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     let in_read = snap(&mut vcx, handle);
     assert!(
         !has_alternatives(&in_read),
@@ -1416,14 +1396,14 @@ fn slice2_esc_with_editor_focus_closes_alternatives(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     assert!(has_alternatives(&snap(&mut vcx, handle)));
 
     // Open Palette (Cmd+P) and close it (Esc) — restores focus to Editor while Alternatives stays open.
     // (Alternatively, opening Overflow, focusing it, and closing it also returns focus to Editor.)
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     let editor_focused_with_alts = snap(&mut vcx, handle);
     assert_eq!(
         editor_focused_with_alts.focus,
@@ -1463,7 +1443,7 @@ fn slice2_clearing_alternatives_row_removes_variant(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     vcx.simulate_input("Dawn");
     vcx.simulate_keystrokes("enter");
     // Now 2 variants: ["Morning", "Dawn"], focus on empty draft row 2.
@@ -1515,7 +1495,7 @@ fn slice2_alternatives_draft_text_survives_up_down(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     vcx.simulate_input("Dawn");
     vcx.simulate_keystrokes("enter");
     assert_eq!(
@@ -1559,7 +1539,7 @@ fn slice2_clicking_same_alternatives_group_does_not_retarget(cx: &mut TestAppCon
     );
 
     click_at(&mut vcx, morning_pos, 1, Modifiers::none());
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     let vid_before = alternatives_vid(&opened)
         .expect("Alternatives drawer must be open")
@@ -1627,7 +1607,7 @@ fn slice2_overflow_long_text_scrolls_inside_drawer(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
             .join("\n\n"),
     );
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     vcx.run_until_parked();
     vcx.cx
         .background_executor
@@ -1695,7 +1675,7 @@ fn slice2_alternatives_live_edit_without_enter_and_no_trailing_bullet(cx: &mut T
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
 
     // Type without Enter: the row is already a live alternative shown in the page.
     vcx.simulate_input("Dawn");
@@ -1791,7 +1771,7 @@ fn slice2_paragraph_alternatives_hides_vim_caret_and_tracks_rows(cx: &mut TestAp
         para_line.origin.y + para_line.size.height * 0.5,
     );
     click_at(&mut vcx, para_pt, 1, Modifiers::none());
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     advance_ms(&mut vcx, 260);
 
     let opened = snap(&mut vcx, handle);
@@ -1852,7 +1832,7 @@ fn slice2_ai_alternatives_opens_sidebar_immediately_and_staggers_batch_entrance(
     );
 
     // Trigger AI Alternatives while sidebar is CLOSED via Ctrl+Shift+G.
-    vcx.simulate_keystrokes("ctrl-shift-g");
+    vcx.simulate_keystrokes("cmd-shift-g");
     let asking = snap(&mut vcx, handle);
     let alt = asking
         .left_drawer
@@ -1929,7 +1909,7 @@ fn slice2_ai_alternatives_opens_sidebar_immediately_and_staggers_batch_entrance(
     );
 
     // Triggering Ctrl+Shift+G again while the sidebar is ALREADY open immediately enters AskingAi.
-    vcx.simulate_keystrokes("ctrl-shift-g");
+    vcx.simulate_keystrokes("cmd-shift-g");
     let asking_again = snap(&mut vcx, handle);
     assert_eq!(
         asking_again.left_drawer.as_ref().map(|a| a.phase),
@@ -1959,7 +1939,7 @@ fn slice2_ai_alternatives_reduced_motion_bypasses_stagger_animation(cx: &mut Tes
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-g");
+    vcx.simulate_keystrokes("cmd-shift-g");
     assert_eq!(
         snap(&mut vcx, handle).left_drawer.as_ref().map(|a| a.phase),
         Some(AltPanelPhase::AskingAi)
@@ -2011,7 +1991,7 @@ fn slice2_alternatives_four_screenshot_word_sentence_roundtrip_and_zero_leak(
     );
 
     // 1. Word scope: add "something" -> ["what", "something"], active = "something".
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     for ch in "something".chars() {
         vcx.simulate_input(&ch.to_string());
     }
@@ -2202,7 +2182,7 @@ fn slice2_alternatives_deeper_spot_short_sentence_and_panel_undo_delegate(cx: &m
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     for ch in "anything".chars() {
         vcx.simulate_input(&ch.to_string());
     }
@@ -2303,7 +2283,7 @@ fn slice2_paragraph_review_bar_hover_click_pulse_and_applied_flash(cx: &mut Test
 
     // Seeding a review auto-opens the Review sidebar; close it so we test clicking `.review-bar`
     // while the Review drawer is closed.
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     advance_ms(&mut vcx, 200);
 
     // Precondition: Review sidebar is closed, paragraph `.review-bar` is painted in right margin.
@@ -2558,7 +2538,7 @@ fn slice2_keyboard_led_caret_tint_fade_and_singleton_inline_marks(cx: &mut TestA
     // open Alternatives (`Ctrl+Shift+A` -> 1 variant + draft row = 2 rows), verify inline mark paints with 2 dots.
     vcx.simulate_keystrokes("cmd-right left left left");
     vcx.run_until_parked();
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     advance_ms(&mut vcx, 250);
     let opened = snap(&mut vcx, handle);
     let active_vid = opened
@@ -2606,7 +2586,7 @@ fn slice2_alternatives_sentence_tab_targets_full_sentence_and_rejects_word_synon
     vcx.run_until_parked();
 
     // Open Alternatives (Word on `"typed"`), then Tab to `Sentence` and type `??`.
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     assert_eq!(
         snap(&mut vcx, handle).alternatives_scope,
         Some(AltScope::Word)
@@ -2719,7 +2699,7 @@ fn slice2_alternatives_stale_word_response_rejected_after_switching_to_sentence(
         .expect("workspace open");
     vcx.run_until_parked();
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     vcx.simulate_input("??");
     let word_token = handle
         .update(&mut vcx, |ws, _, _| ws.last_alt_request())
@@ -2773,7 +2753,7 @@ fn slice2_alternatives_multi_word_selection_opens_phrase_scope_and_roundtrips_ta
         .expect("workspace open");
     vcx.run_until_parked();
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.alternatives_scope, Some(AltScope::Phrase));
     assert_eq!(
@@ -2827,7 +2807,7 @@ fn slice2_alternatives_selecting_sentence_without_period_resolves_to_sentence_si
         .expect("workspace open");
     vcx.run_until_parked();
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.alternatives_scope, Some(AltScope::Sentence));
     assert_eq!(

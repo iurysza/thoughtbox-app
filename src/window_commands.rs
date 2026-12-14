@@ -643,6 +643,7 @@ impl AppWindow {
                     self.sync_sidebar_props(cx);
                 }
             }
+            "review.copySkill" => self.copy_review_skill(cx),
             "source" => {
                 if matches!(self.ui.overlay, ActiveOverlay::Source(_)) {
                     let fx = self.ui.close_overlay();
@@ -767,27 +768,13 @@ impl AppWindow {
             "view.pickTheme" => self.open_picker(PickerKind::Theme, cur_focus, w, cx),
             "view.pickFont" => self.open_picker(PickerKind::Font, cur_focus, w, cx),
             "undo" => {
-                if self.editor.update(cx, |ed, cx| {
-                    let r = ed.doc_mut().undo();
-                    if r {
-                        ed.sync_list_len();
-                        cx.notify();
-                    }
-                    r
-                }) {
+                if self.editor.update(cx, |ed, cx| ed.perform_undo(cx)) {
                     self.sync_alternatives_after_history(w, cx);
                     self.after_edit(cx);
                 }
             }
             "redo" => {
-                if self.editor.update(cx, |ed, cx| {
-                    let r = ed.doc_mut().redo();
-                    if r {
-                        ed.sync_list_len();
-                        cx.notify();
-                    }
-                    r
-                }) {
+                if self.editor.update(cx, |ed, cx| ed.perform_redo(cx)) {
                     self.sync_alternatives_after_history(w, cx);
                     self.after_edit(cx);
                 }
@@ -876,6 +863,25 @@ impl AppWindow {
     pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
         let check = self.share_check(cx);
         share_menu::rows(&self.prefs, &check)
+    }
+
+    pub(crate) fn copy_review_skill(&mut self, cx: &mut Context<Self>) {
+        // `web/src/doc/review-skill.ts:1-12` + `web/src/features/review.ts:793`.
+        self.write_clipboard(crate::state::AGENT_SKILL_PROMPT.to_string(), None, cx);
+        let ok = if self.app.is_live() {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some_and(|t| t == crate::state::AGENT_SKILL_PROMPT)
+        } else {
+            true
+        };
+        self.review_panel
+            .update(cx, |p, cx| p.set_skill_copy_result(ok, cx));
+        self.message = if ok {
+            "Review skill copied.".to_string()
+        } else {
+            "Could not copy review skill.".to_string()
+        };
     }
 
     fn write_clipboard(&self, text: String, html: Option<String>, cx: &mut App) {

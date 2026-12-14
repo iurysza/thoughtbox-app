@@ -31,6 +31,17 @@ pub(crate) fn command_for<'a>(prefs: &'a Prefs, chord: &Option<String>) -> Optio
     prefs.keybindings.command_for(chord.as_deref()?)
 }
 
+/// Resolve a configurable binding preferring a specific modal/drawer scope (`"lab"`, `"overflow"`).
+pub(crate) fn command_for_scope<'a>(
+    prefs: &'a Prefs,
+    chord: &Option<String>,
+    scope: &str,
+) -> Option<&'a str> {
+    prefs
+        .keybindings
+        .command_for_scope(chord.as_deref()?, scope)
+}
+
 impl From<&ActiveOverlay> for Overlay {
     fn from(overlay: &ActiveOverlay) -> Self {
         match overlay {
@@ -110,7 +121,7 @@ impl AppWindow {
             .is_open()
             .then(|| keystroke_to_chord(ks))
             .flatten();
-        let cmd = command_for(&self.prefs, &chord).map(str::to_owned);
+        let cmd = command_for_scope(&self.prefs, &chord, "lab").map(str::to_owned);
         let decision = InputRouter::intercept(self.input_context(ks.into(), cmd.as_deref(), w, cx));
         if overlay == Overlay::ContextMenu {
             self.apply_overlay_input(decision, w, cx);
@@ -161,7 +172,7 @@ impl AppWindow {
         cx: &mut Context<Self>,
     ) {
         let chord = keystroke_to_chord(ks);
-        let cmd = command_for(&self.prefs, &chord).map(str::to_owned);
+        let cmd = command_for_scope(&self.prefs, &chord, "lab").map(str::to_owned);
         let decision = InputRouter::overlay((&self.ui.overlay).into(), ks.into(), cmd.as_deref());
         self.apply_overlay_input(decision, w, cx);
     }

@@ -14,10 +14,8 @@ pub(crate) use crate::design::keycap::UI_FONT;
 use crate::panels::{PanelAction, PanelCallback, command_group};
 use crate::prefs::{DEFAULT_COMMANDS, Prefs};
 
-/// Commands marked `card: false` in `keys/defaults.ts`; `vim.toggle` is not in `DEFAULTS` at all.
+/// Commands omitted from the compact Keyboard Shortcuts reference card.
 const CARD_EXCLUDED: &[&str] = &[
-    "text.tab",
-    "text.tabBack",
     "review.next",
     "review.previous",
     "review.apply",
@@ -40,7 +38,7 @@ const CARD_EXCLUDED: &[&str] = &[
     "vim.toggle",
 ];
 
-const NOTE: &str = "Point at underlined text and use arrow keys to cycle alternatives, or Delete to remove. In Vim Normal or Visual mode, use Tab and Shift+Tab.";
+const NOTE: &str = "Point at underlined text and use arrow keys to cycle alternatives. In Vim Normal or Visual mode, use Tab and Shift+Tab.";
 
 pub(crate) struct ShortcutsProps {
     pub palette: ThemePalette,
@@ -73,7 +71,7 @@ pub(crate) fn rows(prefs: &Prefs) -> Vec<(String, String, String)> {
             if CARD_EXCLUDED.contains(&def.command) || command_group(def.command) != *group {
                 continue;
             }
-            let Some(key) = prefs.keybindings.keys_for(def.command).into_iter().next() else {
+            let Some(key) = keycap::primary_chord(&prefs.keybindings, def.command) else {
                 continue;
             };
             out.push(((*group).to_string(), def.label.to_string(), key));
@@ -309,7 +307,11 @@ mod tests {
             .iter()
             .find(|(_, l, _)| l == "Bold")
             .map(|(_, _, k)| k.as_str());
-        assert_eq!(bold, Some("Ctrl+B"));
+        assert_eq!(bold, Some("Cmd+B"));
+        assert!(
+            !NOTE.contains("Delete"),
+            "Shortcuts card note must not claim unimplemented hover-Delete: {NOTE}"
+        );
         let groups: Vec<&str> = rows.iter().map(|(g, _, _)| g.as_str()).collect();
         let mut order = groups.clone();
         order.dedup();

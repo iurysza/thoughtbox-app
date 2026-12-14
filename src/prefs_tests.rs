@@ -172,10 +172,11 @@ mod tests {
     #[test]
     fn default_keys_resolve() {
         let k = Keybindings::default();
-        assert_eq!(k.command_for("Ctrl+Shift+R"), Some("read"));
+        assert_eq!(k.command_for("Cmd+Shift+R"), Some("read"));
         assert_eq!(k.command_for("cmd+b"), Some("bold"));
         assert_eq!(k.command_for("Cmd+K"), Some("lab"));
-        assert_eq!(k.keys_for("bold"), vec!["Ctrl+B", "Cmd+B"]);
+        assert_eq!(k.keys_for("bold"), vec!["Cmd+B"]);
+        assert_eq!(k.command_for("Ctrl+B"), None);
         assert_eq!(k.command_for("Ctrl+F1"), None);
         // every default parses to itself
         for d in DEFAULT_COMMANDS {
@@ -183,6 +184,77 @@ mod tests {
                 assert_eq!(parse_keys(key).unwrap(), *key, "{}", d.command);
             }
         }
+    }
+
+    #[test]
+    fn strict_single_slot_defaults_and_zero_unscoped_collisions() {
+        let mut seen: std::collections::BTreeMap<&str, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for def in DEFAULT_COMMANDS {
+            assert!(
+                def.keys.len() <= 1,
+                "strict single-slot violated by {}: {:?}",
+                def.command,
+                def.keys
+            );
+            assert!(
+                !matches!(def.command, "text.tab" | "text.tabBack"),
+                "internal focus plumbing must not be in DEFAULT_COMMANDS: {}",
+                def.command
+            );
+            for &key in def.keys {
+                assert!(
+                    !key.contains("Cmd+Alt+"),
+                    "zero Cmd+Alt defaults allowed; found {} on {}",
+                    key,
+                    def.command
+                );
+                assert_eq!(
+                    reserved_reason(key, def.command),
+                    None,
+                    "default {} for {} must not be reserved",
+                    key,
+                    def.command
+                );
+                let owners = seen.entry(key).or_default();
+                for &other in owners.iter() {
+                    assert!(
+                        scopes_compatible(other, def.command),
+                        "duplicate default chord {} shared by {} and {}",
+                        key,
+                        other,
+                        def.command
+                    );
+                }
+                owners.push(def.command);
+            }
+        }
+    }
+
+    #[test]
+    fn cmd_shift_equals_normalizes_to_zoom_in_and_scoped_commands_resolve() {
+        let mut k = Keybindings::default();
+        assert_eq!(k.keys_for("view.fontLarger"), vec!["Cmd+="]);
+        assert_eq!(k.command_for("Cmd+="), Some("view.fontLarger"));
+        assert_eq!(k.command_for("Cmd+Shift+="), Some("view.fontLarger"));
+        assert_eq!(k.command_for("Cmd++"), Some("view.fontLarger"));
+        // Scoped Cmd+Return resolves cleanly in both Lab and Overflow without colliding.
+        assert_eq!(k.command_for_scope("Cmd+Return", "lab"), Some("lab.apply"));
+        assert_eq!(k.command_for_scope("Cmd+Return", "overflow"), Some("use"));
+        // Rebinding view.fontLarger stops Cmd+Shift+= from matching it.
+        k.set("view.fontLarger", &["F8"]).unwrap();
+        assert_eq!(k.command_for("Cmd+Shift+="), None);
+        assert_eq!(k.command_for("F8"), Some("view.fontLarger"));
+    }
+
+    #[test]
+    fn phantom_system_reservations_pruned_and_real_macos_kept() {
+        assert_eq!(reserved_reason("Cmd+;", "read"), None);
+        assert_eq!(reserved_reason("Cmd+Shift+;", "read"), None);
+        assert_eq!(reserved_reason("Ctrl+Cmd+F", "read"), None);
+        assert_eq!(reserved_reason("Cmd+Shift+`", "codeblock"), None);
+        assert!(reserved_reason("Cmd+H", "read").is_some());
+        assert!(reserved_reason("Cmd+Alt+H", "read").is_some());
     }
 
     #[test]
@@ -204,6 +276,10 @@ mod tests {
             Err(KeyError::Reserved(_))
         ));
         assert!(matches!(k.set("read", &["r"]), Err(KeyError::Reserved(_))));
+        assert!(matches!(
+            k.set("read", &["Tab"]),
+            Err(KeyError::Reserved(_))
+        ));
         assert!(matches!(k.set("quit", &[]), Err(KeyError::MustKeepKey(_))));
         assert!(matches!(
             k.set("nope", &["F5"]),
@@ -213,15 +289,14 @@ mod tests {
             k.set("read", &["Ctrl+Hyper"]),
             Err(KeyError::BadChord(_))
         ));
-        assert!(k.set("text.tab", &["Tab"]).is_ok());
-        k.set("read", &["F5", "ctrl+shift+r"]).unwrap();
+        k.set("read", &["F5", "cmd+shift+r"]).unwrap();
         assert_eq!(k.command_for("F5"), Some("read"));
-        assert_eq!(k.keys_for("read"), vec!["F5", "Ctrl+Shift+R"]);
-        k.set("post", &[]).unwrap();
-        assert!(k.keys_for("post").is_empty());
-        assert_eq!(k.command_for("Ctrl+Shift+P"), None);
-        k.reset("post");
-        assert_eq!(k.command_for("Ctrl+Shift+P"), Some("post"));
+        assert_eq!(k.keys_for("read"), vec!["F5", "Cmd+Shift+R"]);
+        k.set("source", &[]).unwrap();
+        assert!(k.keys_for("source").is_empty());
+        assert_eq!(k.command_for("Cmd+Shift+E"), None);
+        k.reset("source");
+        assert_eq!(k.command_for("Cmd+Shift+E"), Some("source"));
     }
 
     #[test]
@@ -230,14 +305,15 @@ mod tests {
         k.set_replacing("read", &["Cmd+K"]).unwrap();
         assert_eq!(k.command_for("Cmd+K"), Some("read"));
         assert!(k.keys_for("lab").is_empty());
-        k.set_replacing("palette", &["Ctrl+B"]).unwrap();
-        assert_eq!(k.keys_for("bold"), vec!["Cmd+B"]);
+        k.set_replacing("palette", &["Cmd+B"]).unwrap();
+        assert!(k.keys_for("bold").is_empty());
+        assert_eq!(k.keys_for("palette"), vec!["Cmd+B"]);
         k.reset_all();
         assert_eq!(k, Keybindings::default());
     }
 
     #[test]
-    fn keybindings_file_reads_with_comments_and_guards() {
+    fn keybindings_file_reads_with_comments_guards_and_ignores_legacy_modes() {
         let text = "\u{feff}// mine\n{\n  \"keys\": {\n    \"bold\": [\"Cmd+B\"], /* only cmd */\n    \"read\": \"F5\",\n    \"post\": [],\n    \"quit\": [],\n    \"lab\": [\"Cmd+W\"],\n    \"ghost\": [\"F5\"],\n    \"nope\": [\"F6\"],\n    \"save\": [\"Wat+S\"],\n  },\n  \"modes\": { \"normal\": { \"vim.wordForward\": [\"f\"] } },\n}\n";
         let (k, problems) = Keybindings::from_json(text);
         assert_eq!(k.keys_for("bold"), vec!["Cmd+B"]);
@@ -246,11 +322,17 @@ mod tests {
         assert!(k.keys_for("post").is_empty());
         assert_eq!(k.keys_for("quit"), vec!["Cmd+Q"]);
         assert_eq!(k.keys_for("lab"), vec!["Cmd+K"]);
-        assert!(k.modes.contains_key("normal"));
         assert_eq!(problems.len(), 5, "{problems:#?}");
+        // Serde deserialization also ignores legacy unknown `modes` field cleanly.
+        let serde_parsed: Keybindings = serde_json::from_str(
+            r#"{"keys":{"read":["F5"]},"modes":{"normal":{"vim.wordForward":["f"]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(serde_parsed.keys_for("read"), vec!["F5"]);
         let (again, none) = Keybindings::from_json(&k.to_json());
         assert!(none.is_empty(), "{none:?}");
         assert_eq!(again, k);
+        assert!(!k.to_json().contains("\"modes\""));
         let (_, bad) = Keybindings::from_json("{ nope");
         assert_eq!(bad.len(), 1);
         assert_eq!(

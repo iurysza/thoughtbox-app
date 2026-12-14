@@ -190,6 +190,25 @@ pub fn prefer_cmd_first(chords: &[String]) -> Vec<&str> {
     cmd_first
 }
 
+/// Returns the single primary canonical chord for `command` (preferring macOS `Cmd+…`
+/// when a legacy user `keybindings.json` lists multiple keys for one command).
+pub fn primary_chord(bindings: &crate::prefs::Keybindings, command: &str) -> Option<String> {
+    let keys = bindings.keys_for(command);
+    prefer_cmd_first(&keys)
+        .into_iter()
+        .next()
+        .map(str::to_owned)
+}
+
+/// Returns the single primary chord formatted with native macOS symbols (`⌘B`, `⇧⌘↩`),
+/// or `None` when `command` is unbound.
+pub fn display_primary_chord(
+    bindings: &crate::prefs::Keybindings,
+    command: &str,
+) -> Option<String> {
+    primary_chord(bindings, command).map(|k| format_chord(&k))
+}
+
 /// Returns `true` if `text` is a valid Thoughtbox keybinding chord or sequence
 /// (and not a plain-text label like `"Share"` or a status note).
 pub fn is_chord(text: &str) -> bool {
@@ -364,40 +383,6 @@ pub fn inline(keys: &str, fg: Hsla, font_size: f32) -> Div {
         .whitespace_nowrap();
     for tokens in chords {
         row = row.child(render_chord_tokens(&tokens, font_size, token_gap, fg));
-    }
-    row
-}
-
-/// Renders one or more chords for a Settings > Shortcuts row:
-/// - Single chord: crisp SF Pro tokens (`⌥ ⌘ 1`, `⌃ /`, `⇧ ⇥`).
-/// - Multiple chords (e.g. Bold `Cmd+B` + `Ctrl+B`): neat pills separated by a subtle `/`,
-///   preferring `⌘` first (`[⌘ B] / [⌃ B]`).
-pub fn multi_chord_pills(chords: &[String], style: PillStyle, divider_fg: Hsla) -> Div {
-    let ordered = prefer_cmd_first(chords);
-    if ordered.len() <= 1 {
-        let single = ordered.first().copied().unwrap_or_default();
-        return inline(single, style.fg, style.font_size);
-    }
-    let mut row = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(5.0))
-        .whitespace_nowrap();
-    for (idx, chord) in ordered.into_iter().enumerate() {
-        if idx > 0 {
-            row = row.child(
-                div()
-                    .font_family(UI_FONT)
-                    .font_weight(FontWeight::NORMAL)
-                    .text_size(px((style.font_size - 1.0).max(10.0)))
-                    .line_height(px(style.font_size + 1.5))
-                    .text_color(divider_fg)
-                    .child("/"),
-            );
-        }
-        row = row.child(pill_styled(chord, style));
     }
     row
 }

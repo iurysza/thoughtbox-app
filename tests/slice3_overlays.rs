@@ -328,7 +328,7 @@ fn slice3_single_overlay_exclusivity(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open(cx, "Morning sunlight hits the desk while the coffee cools.");
     select_word_on_line0(&mut vcx, handle, 24.0);
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert!(matches!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Source(_)
@@ -359,7 +359,7 @@ fn slice3_single_overlay_exclusivity(cx: &mut TestAppContext) {
     let s = snap(&mut vcx, handle);
     assert!(s.palette_rows.is_empty() && !s.shortcuts_rows.is_empty());
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     assert!(
         matches!(s.overlay, ActiveOverlay::Source(_)),
@@ -385,7 +385,7 @@ fn slice3_single_overlay_exclusivity(cx: &mut TestAppContext) {
         "right-click must open ContextMenu"
     );
     assert!(!s.share_button_active && s.share_items.is_empty());
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     assert!(
         matches!(s.overlay, ActiveOverlay::Source(_)),
@@ -398,15 +398,15 @@ fn slice3_single_overlay_exclusivity(cx: &mut TestAppContext) {
     );
 
     // Read Mode closes Source and Share.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     assert_eq!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::None,
         "Read Mode must close Source"
     );
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     open_share(&mut vcx, handle);
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     let s = snap(&mut vcx, handle);
     assert_eq!(s.overlay, ActiveOverlay::None, "Read Mode must close Share");
     assert!(!s.share_button_active);
@@ -449,7 +449,7 @@ fn slice3_overlay_scroll_isolation(cx: &mut TestAppContext) {
     check(&mut vcx, "Shortcuts");
     vcx.simulate_keystrokes("escape");
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let after = check(&mut vcx, "Source");
     assert_eq!(
         after.export_scroll_y, after.overlay_scroll_y,
@@ -514,8 +514,8 @@ fn slice3_palette_focus_trap_swallows_non_native_and_keeps_input_edit_chords(
     );
     vcx.simulate_input("exp");
 
-    // Blocked: Cmd+S, Ctrl+Shift+D/C, Cmd+K, Tab, Shift+Tab.
-    vcx.simulate_keystrokes("cmd-s ctrl-shift-d ctrl-shift-c cmd-k tab shift-tab");
+    // Blocked: Cmd+S, Cmd+Shift+D/C, Cmd+K, Tab, Shift+Tab.
+    vcx.simulate_keystrokes("cmd-s cmd-shift-d cmd-shift-c cmd-k tab shift-tab");
     let s = snap(&mut vcx, handle);
     assert_eq!(palette_query(&s), "exp", "blocked chords mutated the query");
     assert_eq!(
@@ -576,7 +576,7 @@ fn slice3_palette_restores_focus_and_selection_for_editor_and_sidebar_input(
     }
 
     // Alternatives row focus.
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let alt = snap(&mut vcx, handle);
     assert!(
         matches!(alt.focus, FocusTarget::AlternativesRow(_)),
@@ -593,7 +593,7 @@ fn slice3_palette_restores_focus_and_selection_for_editor_and_sidebar_input(
     vcx.simulate_keystrokes("escape");
 
     // Overflow field focus and caret.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
     vcx.simulate_input("stash");
     vcx.simulate_keystrokes("left left");
@@ -901,7 +901,7 @@ fn slice3_shortcuts_card_esc_and_scrim_close_restore_editor_focus_and_180ms_in_0
 #[gpui::test]
 fn slice3_export_tabs_markdown_plain_rich_and_stats_format(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open(cx, "# Hello world\n\nGhost keep this.");
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     let md = s.export_stats.expect("Source must expose export_stats");
     assert!(
@@ -913,8 +913,8 @@ fn slice3_export_tabs_markdown_plain_rich_and_stats_format(cx: &mut TestAppConte
     // Ghost the first word of the paragraph; it must leave the counts.
     let s = snap(&mut vcx, handle);
     click_at(&mut vcx, last_line_point(&s, 20.0), 2, Modifiers::none());
-    vcx.simulate_keystrokes("ctrl-/");
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-/");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     let md = s.export_stats.clone().expect("export_stats");
     assert!(
@@ -945,7 +945,7 @@ fn slice3_export_tabs_markdown_plain_rich_and_stats_format(cx: &mut TestAppConte
 
     // en-US thousands separators on a 1,250-word document.
     let (mut vcx2, handle2) = open_window(cx, &n_paragraph_document(25), quiet_prefs());
-    vcx2.simulate_keystrokes("ctrl-u");
+    vcx2.simulate_keystrokes("cmd-shift-e");
     let big = snap(&mut vcx2, handle2).export_stats.expect("export_stats");
     let bytes = big
         .strip_prefix("1,250 words, ")
@@ -961,7 +961,7 @@ fn slice3_export_tabs_markdown_plain_rich_and_stats_format(cx: &mut TestAppConte
 #[gpui::test]
 fn slice3_export_remembers_last_tab_and_scroll_position_across_reopen(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open(cx, &long_document());
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     click_control(&mut vcx, handle, "source.tab.plain");
     let y0 = snap(&mut vcx, handle)
         .export_scroll_y
@@ -979,7 +979,7 @@ fn slice3_export_remembers_last_tab_and_scroll_position_across_reopen(cx: &mut T
     let closed = snap(&mut vcx, handle);
     assert!(closed.export_scroll_y.is_none() && closed.export_stats.is_none());
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     assert!(
         matches!(&s.overlay, ActiveOverlay::Source(st) if st.format == ExportFormat::PlainText),
@@ -1022,7 +1022,7 @@ fn slice3_export_copy_and_export_record_hermetic_effects_and_esc_restores_caret_
         "setup: caret must sit inside the paragraph"
     );
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert_motion(&mut vcx, handle, "Source open", 180, |s| {
         s.overlay_motion.source_animating
     });
@@ -1210,7 +1210,9 @@ fn slice3_share_long_post_disables_twitter_with_too_long_detail_without_side_eff
 ) {
     let body = vec!["calm"; 900].join(" ");
     assert!(body.chars().count() > 4000);
-    let (mut vcx, handle) = open(cx, &body);
+    let mut prefs = quiet_prefs();
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
+    let (mut vcx, handle) = open_window(cx, &body, prefs);
     open_share(&mut vcx, handle);
     let s = snap(&mut vcx, handle);
     assert_eq!(
@@ -1297,7 +1299,9 @@ fn slice3_share_medium_long_doc_disables_twitter_in_popover_and_palette(cx: &mut
         body.chars().count()
     );
 
-    let (mut vcx, handle) = open(cx, &body);
+    let mut prefs = quiet_prefs();
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
+    let (mut vcx, handle) = open_window(cx, &body, prefs);
     open_share(&mut vcx, handle);
     let s = snap(&mut vcx, handle);
     assert_eq!(
@@ -1601,7 +1605,7 @@ fn slice3_context_menu_word_vs_selection_labels_ghost_revive_and_read_mode_suppr
     vcx.simulate_keystrokes("escape");
 
     click_at(&mut vcx, line_point(&s, 0, 24.0), 2, Modifiers::none());
-    vcx.simulate_keystrokes("ctrl-/");
+    vcx.simulate_keystrokes("cmd-/");
     right_click_at(&mut vcx, line_point(&s, 0, 24.0));
     let m = snap(&mut vcx, handle).context_menu_items;
     assert_eq!(
@@ -1612,7 +1616,7 @@ fn slice3_context_menu_word_vs_selection_labels_ghost_revive_and_read_mode_suppr
     assert!(m[2].enabled);
     vcx.simulate_keystrokes("escape");
 
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     let s = snap(&mut vcx, handle);
     right_click_at(&mut vcx, line_point(&s, 0, 115.0));
     let s = snap(&mut vcx, handle);
@@ -1704,7 +1708,7 @@ fn slice3_context_menu_keyboard_nav_wrap_return_activates_other_key_closes_and_1
 
     // Any other key closes the menu and passes through to the global keymap.
     right_click_at(&mut vcx, word);
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     let s = snap(&mut vcx, handle);
     assert!(
         matches!(s.overlay, ActiveOverlay::Source(_)),
@@ -1902,7 +1906,7 @@ fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut
     vcx.simulate_keystrokes("escape");
 
     // Ctrl+/ on the sub-word selection must be a no-op (nothing ghosted; Export still counts 5 words).
-    vcx.simulate_keystrokes("ctrl-/");
+    vcx.simulate_keystrokes("cmd-/");
     let after_ctrl_slash = snap(&mut vcx, handle);
     assert_eq!(after_ctrl_slash.selection, 0..3);
     right_click_at(&mut vcx, line_point(&after_ctrl_slash, 0, 10.0));
@@ -1910,7 +1914,7 @@ fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut
     assert_eq!(still_unghosted.context_menu_items[2].label, "Ghost");
     assert!(!still_unghosted.context_menu_items[2].enabled);
     vcx.simulate_keystrokes("escape");
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert!(
         snap(&mut vcx, handle)
             .export_stats
@@ -1959,8 +1963,8 @@ fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut
     vcx.simulate_keystrokes("escape");
 
     // Ctrl+/ now ghosts "Morning" (Export drops from 5 words to 4 words).
-    vcx.simulate_keystrokes("ctrl-/");
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-/");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert!(
         snap(&mut vcx, handle)
             .export_stats
@@ -1989,8 +1993,8 @@ fn slice3_ghost_disallows_subword_selection_in_context_menu_palette_and_shortcut
     assert!(opened_revive.context_menu_items[2].enabled);
     vcx.simulate_keystrokes("escape");
 
-    vcx.simulate_keystrokes("ctrl-/");
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-/");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert!(
         snap(&mut vcx, handle)
             .export_stats

@@ -312,6 +312,9 @@ impl Render for AppWindow {
                 this.run_command("settings", w, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &menubar::QuitApp, w, cx| {
+                this.run_command("quit", w, cx);
+            }))
             .on_action(cx.listener(|this, _: &menubar::NewWindow, w, cx| {
                 this.run_command("new", w, cx);
             }))

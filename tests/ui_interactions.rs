@@ -596,7 +596,7 @@ fn palette_swallows_editor_keys_and_globals_except_native(cx: &mut TestAppContex
     }
 
     // Non-native globals (including Cmd+S) must be swallowed without leaving Palette or mutating editor.
-    vcx.simulate_keystrokes("cmd-s ctrl-shift-d ctrl-shift-c cmd-k ctrl-u");
+    vcx.simulate_keystrokes("cmd-s cmd-shift-d cmd-shift-c cmd-k cmd-shift-e");
     let while_open = snap(&mut vcx, handle);
     match &while_open.overlay {
         ActiveOverlay::Palette(st) => {
@@ -704,7 +704,7 @@ fn overflow_open_does_not_move_focus_and_typing_goes_to_editor(cx: &mut TestAppC
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.right_drawer, RightDrawer::Overflow);
     assert_eq!(
@@ -736,7 +736,7 @@ fn review_open_does_not_move_focus(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     let opened = snap(&mut vcx, handle);
     assert_eq!(opened.right_drawer, RightDrawer::Review);
     assert_eq!(
@@ -762,7 +762,7 @@ fn clicking_overflow_sidebar_moves_focus_out_of_editor(cx: &mut TestAppContext) 
     let body = "Editor text stays untouched.";
     let (mut vcx, handle) = open_test_workspace(cx, body);
 
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::Overflow);
     assert_eq!(
         snap(&mut vcx, handle).focus,
@@ -810,17 +810,17 @@ fn clicking_overflow_sidebar_moves_focus_out_of_editor(cx: &mut TestAppContext) 
 fn overflow_and_review_are_mutually_exclusive(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Right drawer mutual exclusion.");
 
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     assert_eq!(snap(&mut vcx, handle).right_drawer, RightDrawer::Overflow);
 
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     assert_eq!(
         snap(&mut vcx, handle).right_drawer,
         RightDrawer::Review,
         "opening Review must close Overflow"
     );
 
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     assert_eq!(
         snap(&mut vcx, handle).right_drawer,
         RightDrawer::Overflow,
@@ -833,10 +833,10 @@ fn overflow_and_review_are_mutually_exclusive(cx: &mut TestAppContext) {
 fn only_one_overlay_open_at_a_time(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Single overlay invariant.");
 
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     assert!(
         matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Source(_)),
-        "expected Source overlay on ctrl-u"
+        "expected Source overlay on cmd-shift-e"
     );
 
     vcx.simulate_keystrokes("cmd-p");
@@ -872,7 +872,7 @@ fn alternatives_up_down_do_not_wrap(cx: &mut TestAppContext) {
     );
     let before = snap(&mut vcx, handle);
 
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert!(opened.left_drawer.is_some());
     assert!(
@@ -950,7 +950,7 @@ fn alternatives_oq5_typing_return_retarget_and_esc_exit(cx: &mut TestAppContext)
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     let opened_vid = opened
         .left_drawer
@@ -1085,7 +1085,7 @@ fn alternatives_live_draft_up_return_adds_no_duplicate(cx: &mut TestAppContext) 
         1,
         Modifiers::none(),
     );
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     assert!(snap(&mut vcx, handle).left_drawer.is_some());
 
     // Commit first variant "one" -> variants = ["Morning", "one"], focus on empty draft row 2.
@@ -1205,7 +1205,7 @@ fn sidebar_field_keys_bypass_vim(cx: &mut TestAppContext) {
     assert_eq!(restored.markdown, initial.markdown);
 
     // Open Alternatives panel on "Morning" (focuses the draft row TextField).
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     let opened = snap(&mut vcx, handle);
     assert!(opened.left_drawer.is_some());
     assert!(matches!(opened.focus, FocusTarget::AlternativesRow(_)));
@@ -1265,7 +1265,7 @@ fn d5_drawer_animates_220ms_in_and_160ms_out(cx: &mut TestAppContext) {
     let (mut vcx, handle) = open_test_workspace(cx, "Drawer motion timing.");
 
     // Open Overflow drawer (220 ms in).
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     assert!(
         snap(&mut vcx, handle).animating,
         "D5 regression: drawer open should start animating immediately"
@@ -1282,7 +1282,7 @@ fn d5_drawer_animates_220ms_in_and_160ms_out(cx: &mut TestAppContext) {
     );
 
     // Close Overflow drawer (160 ms out).
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    vcx.simulate_keystrokes("cmd-shift-d");
     assert!(
         snap(&mut vcx, handle).animating,
         "D5 regression: drawer close should start animating immediately"
@@ -1683,10 +1683,11 @@ fn perf_50k_words_typing_and_scroll_stay_virtualized(cx: &mut TestAppContext) {
 /// `OutsideEffect::OpenUrl` targeting the X compose URL and perform no other outside effects.
 #[gpui::test]
 fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) {
-    let prefs = Prefs {
+    let mut prefs = Prefs {
         sound: false,
         ..Prefs::default()
     };
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let body = "Calm notes from a morning run.";
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, body, prefs);
 
@@ -1728,10 +1729,11 @@ fn hermetic_share_records_open_url_without_reaching_os(cx: &mut TestAppContext) 
 fn share_post_shortcut_on_long_doc_shows_too_long_note_without_side_effects(
     cx: &mut TestAppContext,
 ) {
-    let prefs = Prefs {
+    let mut prefs = Prefs {
         sound: false,
         ..Prefs::default()
     };
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let body = ["Calm notes from a long morning run across Berlin."; 14].join(" ");
     assert!(body.chars().count() > 280);
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &body, prefs);
@@ -2099,11 +2101,11 @@ fn finding5_typing_bold_mid_word_stays_literal_and_single_undo_reverts_burst(
 /// `Read Mode`, `Export`, and narrows on `"exp"` with `"Export"` first.
 #[gpui::test]
 fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut TestAppContext) {
-    // Keymap command table still keeps text.tab / text.tabBack (matching original DEFAULTS).
+    // Internal Tab / Shift+Tab focus plumbing is removed from DEFAULT_COMMANDS (P1 #3).
     assert!(
-        DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tab")
-            && DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tabBack"),
-        "text.tab and text.tabBack must remain in DEFAULT_COMMANDS for the keymap"
+        !DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tab")
+            && !DEFAULT_COMMANDS.iter().any(|c| c.command == "text.tabBack"),
+        "text.tab and text.tabBack must be removed from DEFAULT_COMMANDS"
     );
 
     // Caret starts on a trailing blank line (no word target), matching `06-palette-empty.png`
@@ -2171,6 +2173,7 @@ fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut Te
     let expected_top = [
         "Undo",
         "Redo",
+        "Paste as Plain Text",
         "Alternatives",
         "AI Alternatives",
         "Show Alternative Marks",
@@ -2729,7 +2732,7 @@ fn right_click_through_lab_menu_scroll_close_and_read_mode_persistence(cx: &mut 
 
     // 5. Read Mode toggle updates persisted `Prefs::read_mode` and round-trips through JSON.
     assert!(Prefs::default().read_mode);
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     let read_on_prefs = handle
         .read_with(&vcx, |ws, _| test_support::workspace_prefs(ws))
         .unwrap();
@@ -2737,7 +2740,7 @@ fn right_click_through_lab_menu_scroll_close_and_read_mode_persistence(cx: &mut 
         read_on_prefs.read_mode,
         "entering Read Mode must persist read_mode=true"
     );
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     let read_off_prefs = handle
         .read_with(&vcx, |ws, _| test_support::workspace_prefs(ws))
         .unwrap();
@@ -3185,7 +3188,7 @@ fn link_hover_shows_pointing_hand_in_edit_and_read_mode_prose_shows_ibeam(cx: &m
     assert_eq!(ed_cursor, gpui::CursorStyle::IBeam);
 
     // Enter Read Mode (Ctrl+Shift+R): links remain PointingHand, prose remains IBeam.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 2);
     assert!(snap(&mut vcx, handle).chrome.read_mode);
 
@@ -3640,7 +3643,7 @@ fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut Tes
     assert!(vcx.debug_bounds("link-hover-tip").is_none());
 
     // Enter Read Mode (Ctrl+Shift+R): link hover tooltip still works.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 2);
     assert!(snap(&mut vcx, handle).chrome.read_mode);
     vcx.simulate_event(gpui::MouseMoveEvent {
@@ -3656,7 +3659,7 @@ fn link_hover_tooltip_shows_url_and_hides_on_leave_drag_and_overlay(cx: &mut Tes
     );
 
     // Exit Read Mode, then open Command Palette -> overlay suppresses link tooltip.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 2);
     vcx.simulate_event(gpui::MouseMoveEvent {
         position: link_pt,
@@ -3802,7 +3805,7 @@ fn cmd_click_on_link_opens_url_in_edit_and_read_mode_plain_click_does_not(cx: &m
     );
 
     // Switch to Read Mode (Ctrl+Shift+R) and Cmd+Click again -> opens URL again.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 2);
     assert!(snap(&mut vcx, handle).chrome.read_mode);
     vcx.simulate_event(MouseDownEvent {
@@ -3919,30 +3922,37 @@ fn vim_ctrl_u_and_ctrl_d_smooth_scroll_and_export_routing(cx: &mut TestAppContex
         settled_up.editor_scroll_y
     );
 
-    // Ctrl+U in Vim Insert STILL opens Export.
+    // Export (Cmd+Shift+E) works cleanly in Vim Insert without colliding with Ctrl+U.
     vcx.simulate_keystrokes("i");
     vcx.run_until_parked();
     assert_eq!(
         snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
         Some("INSERT")
     );
-    vcx.simulate_keystrokes("ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     vcx.run_until_parked();
     assert!(
         matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Source(_)),
-        "Ctrl+U in Vim Insert must still open Export"
+        "Cmd+Shift+E in Vim Insert must open Export"
     );
 
-    // Ctrl+U with Vim OFF STILL opens Export.
+    // Export (Cmd+Shift+E) with Vim OFF also opens Export, while Ctrl+U does not.
     let (mut vcx_off, handle_off) = open_test_workspace(cx, "Plain draft");
     vcx_off.simulate_keystrokes("ctrl-u");
+    vcx_off.run_until_parked();
+    assert_eq!(
+        snap(&mut vcx_off, handle_off).overlay,
+        ActiveOverlay::None,
+        "Ctrl+U must no longer open Export"
+    );
+    vcx_off.simulate_keystrokes("cmd-shift-e");
     vcx_off.run_until_parked();
     assert!(
         matches!(
             snap(&mut vcx_off, handle_off).overlay,
             ActiveOverlay::Source(_)
         ),
-        "Ctrl+U with Vim OFF must still open Export"
+        "Cmd+Shift+E with Vim OFF must open Export"
     );
 }
 
@@ -4156,7 +4166,7 @@ fn vim_escape_and_insert_np_priority_with_lab_alternatives_and_gd(cx: &mut TestA
     // 5. Alternatives open + focus in editor + Insert mode: 1st Esc closes Alternatives before Insert->Normal.
     vcx.simulate_keystrokes("escape");
     draw_frames(&mut vcx, 2);
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     draw_frames(&mut vcx, 3);
     assert!(snap(&mut vcx, handle).left_drawer.is_some());
     // Click blank line so editor holds focus while Alternatives stays open, then enter Insert.
@@ -5098,7 +5108,7 @@ fn vim_tab_and_shift_tab_play_cycle_sound_consistently(cx: &mut TestAppContext) 
     draw_frames(&mut vcx, 1);
 
     // Alternatives panel Up/Down on "alpha": Down -> beta (High), Up -> alpha (Low), Up at top -> no-op.
-    vcx.simulate_keystrokes("ctrl-shift-a");
+    vcx.simulate_keystrokes("cmd-shift-a");
     draw_frames(&mut vcx, 2);
     assert!(snap(&mut vcx, handle).left_drawer.is_some());
 
@@ -5569,7 +5579,7 @@ fn read_mode_backspace_and_sibling_editing_keys_work_with_vim_off(cx: &mut TestA
         .expect("inject mock completion provider");
 
     // Enter Read Mode (the default launch mode in the real app).
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 1);
     assert!(
         snap(&mut vcx, handle).chrome.read_mode,
@@ -5667,7 +5677,7 @@ fn read_mode_with_vim_insert_repeated_backspace_and_sibling_keys_work(cx: &mut T
         .expect("inject mock completion provider");
 
     // Enter Read Mode (test harness starts with initial_read=false, real app starts with read_mode=true).
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     draw_frames(&mut vcx, 1);
     assert!(snap(&mut vcx, handle).chrome.read_mode);
 
@@ -5735,4 +5745,251 @@ fn custom_ctrl_h_shortcut_takes_precedence_over_default_ctrl_h_backspace(cx: &mu
         snap(&mut vcx, handle).markdown.trim_end_matches('\n'),
         "hello"
     );
+}
+
+#[gpui::test]
+fn p0_p1_review_copy_skill_wired_and_returns_true_via_palette_and_binding(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs
+        .keybindings
+        .set("review.copySkill", &["F8"])
+        .expect("bind review.copySkill");
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Draft prose.", prefs);
+
+    // Invoke via Command Palette.
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Copy Agent Skill");
+    vcx.simulate_keystrokes("enter");
+    draw_frames(&mut vcx, 1);
+
+    let effects = recorded_effects(&mut vcx, handle);
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            OutsideEffect::WriteClipboard(text) if text == thoughtbox::state::AGENT_SKILL_PROMPT
+        )),
+        "review.copySkill via Palette must copy AGENT_SKILL_PROMPT, got {effects:?}"
+    );
+    assert_eq!(
+        snap(&mut vcx, handle).status_message.as_deref(),
+        Some("Review skill copied.")
+    );
+
+    // Invoke via custom binding F8.
+    let before_count = recorded_effects(&mut vcx, handle).len();
+    vcx.simulate_keystrokes("f8");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        recorded_effects(&mut vcx, handle).len() > before_count,
+        "review.copySkill custom binding F8 must copy AGENT_SKILL_PROMPT"
+    );
+}
+
+#[gpui::test]
+fn p0_p1_undo_redo_rebind_routes_via_command_dispatcher_and_syncs_alternatives(
+    cx: &mut TestAppContext,
+) {
+    let mut prefs = Prefs::default();
+    prefs.keybindings.set("undo", &["F8"]).unwrap();
+    prefs.keybindings.set("redo", &["F9"]).unwrap();
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Morning light.", prefs);
+    let initial = snap(&mut vcx, handle);
+    let line0 = initial.visible_lines.first().expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(12.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("cmd-shift-a");
+    assert!(
+        snap(&mut vcx, handle).left_drawer.is_some(),
+        "Alternatives drawer should open on Cmd+Shift+A"
+    );
+    // Add a second variant in the focused draft row so history records the alternative edit.
+    vcx.simulate_input("Dawn");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Dawn"),
+        "typing alternative variant must update document, got {:?}",
+        snap(&mut vcx, handle).markdown
+    );
+    // Return focus to Editor while keeping Alternatives open (toggle Overflow focus round-trip).
+    vcx.simulate_keystrokes("cmd-shift-d");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert_eq!(
+        snap(&mut vcx, handle).focus,
+        FocusTarget::Editor,
+        "editor must hold focus before testing undo rebind"
+    );
+    assert!(snap(&mut vcx, handle).left_drawer.is_some());
+
+    // Old hardcoded Cmd+Z must NOT undo once undo is rebound to F8!
+    vcx.simulate_keystrokes("cmd-z");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Dawn"),
+        "Cmd+Z must not bypass undo rebind"
+    );
+
+    // Rebound F8 runs undo via command dispatcher AND calls sync_alternatives_after_history!
+    vcx.simulate_keystrokes("f8");
+    draw_frames(&mut vcx, 1);
+    let after_undo = snap(&mut vcx, handle);
+    assert!(
+        after_undo.markdown.contains("Morning") && !after_undo.markdown.contains("Dawn"),
+        "rebound undo (F8) must revert document history, got {:?}",
+        after_undo.markdown
+    );
+    assert!(
+        after_undo.left_drawer.is_none()
+            || after_undo
+                .left_drawer
+                .as_ref()
+                .is_some_and(|a| a.has_draft && a.focused_row == 1),
+        "rebound undo (F8) must sync alternatives drawer after history, got {:?}",
+        after_undo.left_drawer
+    );
+
+    // Rebound F9 runs redo and restores the alternative variant.
+    vcx.simulate_keystrokes("f9");
+    draw_frames(&mut vcx, 1);
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Dawn"),
+        "rebound redo (F9) must restore document history, got {:?}",
+        snap(&mut vcx, handle).markdown
+    );
+}
+
+#[gpui::test]
+fn p0_p1_cmd_shift_equals_zooms_in_and_overflow_use_respects_rebind(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.keybindings.set("use", &["F8"]).unwrap();
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Morning sunlight.", prefs);
+
+    // Cmd+Shift+= transparently normalizes to Cmd+= (view.fontLarger).
+    let size_before = handle
+        .update(&mut vcx, |ws, _, _| {
+            test_support::workspace_prefs(ws).font_size
+        })
+        .unwrap();
+    vcx.simulate_keystrokes("cmd-shift-=");
+    draw_frames(&mut vcx, 1);
+    let size_after = handle
+        .update(&mut vcx, |ws, _, _| {
+            test_support::workspace_prefs(ws).font_size
+        })
+        .unwrap();
+    assert!(
+        size_after > size_before,
+        "Cmd+Shift+= must increase font size (before={size_before}, after={size_after})"
+    );
+
+    // Stash "Morning" via Cmd+Shift+X into Overflow, focus Overflow, select all.
+    let s = snap(&mut vcx, handle);
+    let line0 = s.visible_lines.first().expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(14.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("cmd-shift-x");
+    assert_eq!(snap(&mut vcx, handle).markdown.trim(), "sunlight.");
+    click_at(&mut vcx, point(px(1140.0), px(300.0)), 1, Modifiers::none());
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::OverflowField);
+    vcx.simulate_keystrokes("cmd-a");
+
+    // Old hardcoded Ctrl+Return must NOT move text when "use" is rebound to F8.
+    vcx.simulate_keystrokes("ctrl-enter");
+    assert_eq!(
+        snap(&mut vcx, handle).markdown.trim(),
+        "sunlight.",
+        "Ctrl+Return must not trigger Overflow use when rebound to F8"
+    );
+
+    // Rebound F8 triggers OverflowUse and moves "Morning" back into the document.
+    vcx.simulate_keystrokes("f8");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("Morning"),
+        "rebound Overflow use (F8) must move selection back into the page, got {:?}",
+        snap(&mut vcx, handle).markdown
+    );
+}
+
+#[gpui::test]
+fn p0_p1_unified_list_nav_works_across_context_menu_share_and_lab_menu(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Morning sunlight hits the desk.");
+    let s = snap(&mut vcx, handle);
+    let line0 = s.visible_lines.first().expect("line 0");
+
+    // Context Menu supports Ctrl+N / Ctrl+P / Ctrl+J / Ctrl+K.
+    vcx.simulate_event(MouseDownEvent {
+        position: point(
+            line0.origin.x + px(16.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        modifiers: Modifiers::none(),
+        button: MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-n");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { selected: 1, .. }
+    ));
+    vcx.simulate_keystrokes("ctrl-j");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { selected: 2, .. }
+    ));
+    vcx.simulate_keystrokes("ctrl-p");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { selected: 1, .. }
+    ));
+    vcx.simulate_keystrokes("ctrl-k");
+    assert!(matches!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::ContextMenu { selected: 0, .. }
+    ));
+    vcx.simulate_keystrokes("escape");
+
+    // Lab Menu supports Ctrl+N / Ctrl+P / Ctrl+J / Ctrl+K.
+    vcx.simulate_keystrokes("cmd-k");
+    let start_idx = snap(&mut vcx, handle)
+        .lab_menu
+        .as_ref()
+        .expect("lab menu open")
+        .index;
+    vcx.simulate_keystrokes("ctrl-n");
+    assert_eq!(
+        snap(&mut vcx, handle).lab_menu.as_ref().map(|m| m.index),
+        Some(start_idx + 1)
+    );
+    vcx.simulate_keystrokes("ctrl-j");
+    assert_eq!(
+        snap(&mut vcx, handle).lab_menu.as_ref().map(|m| m.index),
+        Some(start_idx + 2)
+    );
+    vcx.simulate_keystrokes("ctrl-p");
+    assert_eq!(
+        snap(&mut vcx, handle).lab_menu.as_ref().map(|m| m.index),
+        Some(start_idx + 1)
+    );
+    vcx.simulate_keystrokes("ctrl-k");
+    assert_eq!(
+        snap(&mut vcx, handle).lab_menu.as_ref().map(|m| m.index),
+        Some(start_idx)
+    );
+    vcx.simulate_keystrokes("escape");
 }

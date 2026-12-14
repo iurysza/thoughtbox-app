@@ -18,7 +18,6 @@ use crate::menubar;
 use crate::prefs::{self, Prefs};
 use crate::startup_trace;
 use crate::storage;
-use crate::text_field;
 use crate::ui::settings;
 use crate::window_init::{self, WindowInit};
 use crate::workspace::{AppWindow, Workspace};
@@ -35,15 +34,14 @@ pub struct Launch {
 pub fn init(cx: &mut App) {
     editor_view::load_fonts(cx);
     startup_trace::mark("fonts_loaded");
-    editor_view::keymap::bind_keys(cx);
-    text_field::bind_keys(cx);
-    settings::bind_keys(cx);
-    crate::ui::link::bind_keys(cx);
+    menubar::register_global_actions(cx);
+    menubar::sync_gpui_keymap(&prefs::Keybindings::default(), cx);
     startup_trace::mark("keymaps_bound");
 }
 
 /// Opens a hermetic in-memory document window for headless GPUI E2E tests.
 pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Workspace>> {
+    menubar::sync_gpui_keymap(&launch.prefs.keybindings, cx);
     let workspace = Arc::new(Mutex::new(ControlWorkspace::new(Box::new(
         SystemEntropy::default(),
     ))));
@@ -566,7 +564,14 @@ impl SharedApp {
         updated: &prefs::Prefs,
         cx: &mut App,
     ) {
+        let keys_changed = self
+            .prefs
+            .lock()
+            .is_ok_and(|prefs| prefs.keybindings != updated.keybindings);
         self.save_prefs(updated);
+        if keys_changed {
+            menubar::sync_gpui_keymap(&updated.keybindings, cx);
+        }
         let live: Vec<Entity<AppWindow>> = self
             .windows
             .lock()
@@ -923,6 +928,7 @@ pub fn run_cli() {
     app.run(move |cx| {
         startup_trace::mark("gpui_run_callback");
         init(cx);
+        menubar::sync_gpui_keymap(&loaded_prefs.keybindings, cx);
         let mut loaded_prefs = loaded_prefs;
         if smoke_out.is_none() && loaded_prefs.appearance == prefs::Appearance::System {
             shared_app.follow_system_look(cx.window_appearance(), cx);

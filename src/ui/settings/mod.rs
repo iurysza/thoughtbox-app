@@ -74,13 +74,6 @@ enum OpenSettings {
 }
 impl Global for OpenSettings {}
 
-pub(crate) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-,", menubar::OpenSettings, None),
-        KeyBinding::new("cmd-w", menubar::CloseWindow, Some("Settings")),
-    ]);
-}
-
 pub(crate) fn open(shared: SharedApp, cx: &mut App) -> gpui::Result<WindowHandle<SettingsWindow>> {
     let (section, bounds) = match cx.try_global::<OpenSettings>().copied().unwrap_or_default() {
         OpenSettings::Open(handle)
@@ -173,7 +166,14 @@ pub(crate) fn smoke(
     open_menu: Option<&str>,
     cx: &mut App,
 ) -> gpui::Result<AnyWindowHandle> {
-    let handle = build(shared, section, None, false, cx)?;
+    // Place offscreen capture windows far outside the desktop (matching main smoke captures)
+    // so the host mouse pointer never hovers controls and scale_factor + integer height stay
+    // deterministic (2.0x, 1560x1040) regardless of host display scale or odd screen height.
+    let offscreen = WindowBounds::Windowed(Bounds::new(
+        point(px(-20000.0), px(-20000.0)),
+        size(px(780.), px(520.)),
+    ));
+    let handle = build(shared, section, Some(offscreen), false, cx)?;
     if scroll_y > 0.0 || open_menu.is_some() {
         let menu_name = open_menu.map(str::to_owned);
         handle.update(cx, |view, _, cx| {
@@ -509,6 +509,7 @@ impl Render for SettingsWindow {
             .text_size(px(13.))
             .line_height(px(16.))
             .on_action(|_: &menubar::OpenSettings, w, _| w.activate_window())
+            .on_action(|_: &menubar::MinimizeWindow, w, _| w.minimize_window())
             .on_action(cx.listener(|this, _: &menubar::CloseWindow, w, cx| this.close(w, cx)))
             .child(self.sidebar.clone())
             .child(

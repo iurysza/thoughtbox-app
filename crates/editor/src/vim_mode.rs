@@ -882,7 +882,7 @@ impl Editor {
             return created;
         }
         // Anything else that would type is swallowed: keys are commands here.
-        self.global_key(k, name) || (!k.ctrl && !k.cmd)
+        !k.ctrl && !k.cmd
     }
 
     fn has_pending_then_clear(&mut self) -> bool {

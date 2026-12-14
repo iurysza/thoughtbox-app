@@ -432,6 +432,34 @@ impl EditorView {
     }
 
     /// Common post-edit state reset shared by keyboard delete/enter actions.
+    pub(crate) fn perform_undo(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.doc.undo() {
+            return false;
+        }
+        self.dismiss_prediction();
+        self.anchor = None;
+        self.at_row_end = false;
+        self.blink.reset_at(cx.background_executor().now());
+        self.sync_list_len();
+        self.reveal_caret();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn perform_redo(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.doc.redo() {
+            return false;
+        }
+        self.dismiss_prediction();
+        self.anchor = None;
+        self.at_row_end = false;
+        self.blink.reset_at(cx.background_executor().now());
+        self.sync_list_len();
+        self.reveal_caret();
+        cx.notify();
+        true
+    }
+
     pub(super) fn finish_edit(&mut self, refresh_prediction: bool, cx: &mut Context<Self>) {
         self.anchor = None;
         self.at_row_end = false;
@@ -473,6 +501,18 @@ impl EditorView {
                     w.prevent_default();
                     cx.stop_propagation();
                 }
+            }
+            crate::input_router::InputDecision::InsertTab => {
+                self.dismiss_prediction();
+                self.hover = None;
+                self.hovered_link = None;
+                self.replace_selection(None, "\t", cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            crate::input_router::InputDecision::Consume => {
+                w.prevent_default();
+                cx.stop_propagation();
             }
             crate::input_router::InputDecision::Command(command) => {
                 let command = command.to_owned();

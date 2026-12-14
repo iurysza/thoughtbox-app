@@ -76,12 +76,7 @@ pub(crate) fn rows(prefs: &Prefs, x_check: &XShareCheck) -> Vec<ShareRow> {
         ShareRow {
             id: item.id().to_string(),
             label: label.to_string(),
-            keys: prefs
-                .keybindings
-                .keys_for(command)
-                .into_iter()
-                .next()
-                .unwrap_or_default(),
+            keys: keycap::primary_chord(&prefs.keybindings, command).unwrap_or_default(),
             enabled,
             detail,
         }
@@ -523,10 +518,10 @@ mod tests {
         let r = rows(&Prefs::default(), &short);
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
-        assert_eq!(r[0].keys, "Ctrl+Shift+P");
+        assert_eq!(r[0].keys, "");
         assert_eq!(r[0].detail, None);
         assert_eq!(r[1].label, "Export…");
-        assert_eq!(r[1].keys, "Ctrl+U");
+        assert_eq!(r[1].keys, "Cmd+Shift+E");
         assert_eq!(r[1].detail, None);
         assert!(r.iter().all(|r| r.enabled));
     }

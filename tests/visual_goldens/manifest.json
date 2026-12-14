@@ -96,8 +96,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 295262,
-      "sha256": "9102f6038ae1e5f53ff6c7a343ee31178c4934ac38d4723e3d55c9e54248b353"
+      "bytes": 295534,
+      "sha256": "3438994660a61c0439bf3b4f3e9a1d7a61efc654c3ba39405c2ee2d72b4e4faf"
     },
     "11-command-palette": {
       "file": "11-command-palette.png",
@@ -105,8 +105,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 236541,
-      "sha256": "35550cfc49698827a39eeaf72286c1b004ec02d1000a6256cc480d4898f710ae"
+      "bytes": 242204,
+      "sha256": "05ebb38f6f7118d969b203056ceb423dee3ee19c3dbf23648571fdcc418832ca"
     },
     "12-pick-theme": {
       "file": "12-pick-theme.png",
@@ -132,8 +132,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 236934,
-      "sha256": "7fc40bb80e211b9c2e814d24736958d323c7606394246a8dd290dd97134759ca"
+      "bytes": 237877,
+      "sha256": "2fb39dade99f5730abb3501a1114dc28940c31635136bb9f133b844cf3ccbfc7"
     },
     "15-link-popover": {
       "file": "15-link-popover.png",
@@ -150,8 +150,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 264996,
-      "sha256": "97d65896b18056b9b2cc6a18967f9d85863bea705cce06be5c2a5f06dd62c401"
+      "bytes": 265654,
+      "sha256": "d8cd046033400bded0e0307a4f29e1650fcf091651103d3d104e73d5f6376cec"
     },
     "17-lab-menu": {
       "file": "17-lab-menu.png",
@@ -186,8 +186,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 108700,
-      "sha256": "6df4a6d6b7650c3f1d3aaec3566e44457b6dda18ec35f03f32598c44732087c7"
+      "bytes": 105534,
+      "sha256": "2fcae19735cf84ef4bc0bfa860430e2ba89e5ec7af912bb7d8e4f9641e62d4b2"
     },
     "21-settings-appearance": {
       "file": "21-settings-appearance.png",
@@ -195,8 +195,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 117381,
-      "sha256": "ed4d54bb10450269b3769f631c926388c64237376df544aefca9a8ecf4565bf4"
+      "bytes": 116931,
+      "sha256": "01dbfbd8b194f40543a98172ea1c850260d8a37e9c553c5e7bc3c88a679b647f"
     },
     "22-settings-ai": {
       "file": "22-settings-ai.png",
@@ -204,8 +204,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 99264,
-      "sha256": "4f89ed5909a8ab5806b4251afd828de5951c649bed08b31dbe5b8f1184ccd212"
+      "bytes": 96695,
+      "sha256": "a2e78d16662646ff97e7ae495c5891fa508df57da1503b2ae1ec79d6227f5a82"
     },
     "23-settings-shortcuts": {
       "file": "23-settings-shortcuts.png",
@@ -213,8 +213,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 103038,
-      "sha256": "02ce9772ad21ccc55a23bb82a92047ef79fbc6ac273d2e43417d265a2b0b918d"
+      "bytes": 95591,
+      "sha256": "b1a7d7ac90409f31dc932e315fbff6c189cc25f0bf38bbf1fd32741a1010601a"
     }
   }
 }

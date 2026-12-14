@@ -215,7 +215,9 @@ impl Render for LabCardView {
                     .whitespace_nowrap()
                     .hover(move |s| s.bg(hover))
                     .child(a.label)
-                    .child(keycap::pill_styled(a.badge, pill_style))
+                    .when(!a.badge.is_empty(), |d| {
+                        d.child(keycap::pill_styled(&a.badge, pill_style))
+                    })
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(LabCardEvent::Action(kind));
                     })),
@@ -273,7 +275,7 @@ impl Render for LabCardView {
                     use crate::input_router::{InputDecision, InputRouter};
                     let ks = &e.keystroke;
                     let chord = crate::keystroke_to_chord(ks);
-                    let cmd = crate::window_input::command_for(&this.prefs, &chord);
+                    let cmd = crate::window_input::command_for_scope(&this.prefs, &chord, "lab");
                     let event = match InputRouter::lab_card(ks.into(), this.walk_key(&ks.key), cmd)
                     {
                         InputDecision::LabEscape => Some(LabCardEvent::Escape),

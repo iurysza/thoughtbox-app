@@ -211,16 +211,16 @@ fn recorder_cancels_conflicts_then_replaces_and_resets(cx: &mut TestAppContext) 
     assert_eq!(keys(cx), defaults);
 
     click_control(&mut ui, "shortcut-record-palette");
-    ui.simulate_keystrokes("ctrl-u");
+    ui.simulate_keystrokes("cmd-shift-e");
     assert_eq!(snapshot(cx, settings).shortcuts_status, "conflict");
     assert_eq!(keys(cx), defaults);
     click_control(&mut ui, "shortcut-conflict-cancel");
     assert_eq!(keys(cx), defaults);
 
     click_control(&mut ui, "shortcut-record-palette");
-    ui.simulate_keystrokes("ctrl-u");
+    ui.simulate_keystrokes("cmd-shift-e");
     click_control(&mut ui, "shortcut-conflict-replace");
-    assert_eq!(keys(cx).keys_for("palette"), vec!["Ctrl+U"]);
+    assert_eq!(keys(cx).keys_for("palette"), vec!["Cmd+Shift+E"]);
     assert!(keys(cx).keys_for("source").is_empty());
 
     click_control(&mut ui, "shortcuts-reset-all");
@@ -383,7 +383,7 @@ fn highlight_current_line_toggle_persists_and_updates_editor_view(cx: &mut TestA
     );
 
     // Entering Read Mode hides it; leaving Read Mode restores it.
-    editor_ui.simulate_keystrokes("ctrl-shift-r");
+    editor_ui.simulate_keystrokes("cmd-shift-r");
     editor_ui.run_until_parked();
     assert!(
         editor
@@ -393,7 +393,7 @@ fn highlight_current_line_toggle_persists_and_updates_editor_view(cx: &mut TestA
             .unwrap()
             .is_none()
     );
-    editor_ui.simulate_keystrokes("ctrl-shift-r");
+    editor_ui.simulate_keystrokes("cmd-shift-r");
     editor_ui.run_until_parked();
     assert!(
         editor
@@ -561,18 +561,20 @@ fn shortcuts_reverse_search_captures_filters_clears_and_exits_cleanly(cx: &mut T
     assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+K"));
     assert_eq!(state.visible_shortcuts, vec!["lab"]);
 
-    // Press another shortcut back-to-back (Ctrl+/) -> filters strictly to Ghost or Revive.
-    ui.simulate_keystrokes("ctrl-/");
+    // Press another shortcut back-to-back (Cmd+/) -> filters strictly to Ghost or Revive.
+    ui.simulate_keystrokes("cmd-/");
     let state = snapshot(cx, settings);
     assert!(state.reverse_search_active);
-    assert_eq!(state.reverse_search_chord.as_deref(), Some("Ctrl+/"));
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+/"));
     assert_eq!(state.visible_shortcuts, vec!["ghost"]);
 
-    // Single-key shortcut (Tab) matches Insert Tab without moving focus away.
-    ui.simulate_keystrokes("tab");
+    // Shifted zoom alias (Cmd+Shift+=) matches Larger Text without moving focus away.
+    ui.simulate_keystrokes("cmd-shift-=");
     let state = snapshot(cx, settings);
-    assert_eq!(state.reverse_search_chord.as_deref(), Some("Tab"));
-    assert_eq!(state.visible_shortcuts, vec!["text.tab"]);
+    assert_eq!(state.reverse_search_chord.as_deref(), Some("Cmd+Shift+="));
+    assert_eq!(state.visible_shortcuts, vec!["view.fontLarger"]);
+    assert!(!state.visible_shortcuts.contains(&"text.tab"));
+    assert!(!state.visible_shortcuts.contains(&"text.tabBack"));
 
     // Window-bound shortcut (Cmd+W) is intercepted without closing Settings.
     ui.simulate_keystrokes("cmd-w");

@@ -156,6 +156,7 @@ pub(crate) enum LinkKey {
 pub(crate) enum InputDecision<'a> {
     Pass,
     Consume,
+    InsertTab,
     Command(&'a str),
     CloseOverlay,
     CloseContextAndPass,
@@ -172,6 +173,38 @@ pub(crate) enum InputDecision<'a> {
     Vim,
     SettingsEscape,
     SettingsFind,
+}
+
+/// Unified popover list navigation (`↑/↓`, `Ctrl+N`/`Ctrl+P`, `Ctrl+J`/`Ctrl+K`) shared
+/// across Command Palette, QuickPicker, Lab Menu, Context Menu, and Share Popover.
+pub(crate) struct ListNav;
+
+impl ListNav {
+    pub fn step(k: InputKey<'_>) -> Option<Direction> {
+        if k.plain() {
+            match k.name {
+                "down" => Some(Direction::Next),
+                "up" => Some(Direction::Previous),
+                _ => None,
+            }
+        } else if k.ctrl_only() {
+            match k.name {
+                "n" | "j" => Some(Direction::Next),
+                "p" | "k" => Some(Direction::Previous),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn step_chord(chord: &str) -> Option<Direction> {
+        match chord {
+            "Down" | "Ctrl+N" | "Ctrl+J" => Some(Direction::Next),
+            "Up" | "Ctrl+P" | "Ctrl+K" => Some(Direction::Previous),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) struct InputRouter;
@@ -300,7 +333,7 @@ impl InputRouter {
         }
         match overlay {
             Overlay::Palette | Overlay::ThemePicker | Overlay::FontPicker => {
-                if overlay == Overlay::Palette && k.cmd_only() && k.name == "p" {
+                if overlay == Overlay::Palette && command == Some("palette") {
                     return CloseOverlay;
                 }
                 if overlay != Overlay::Palette
@@ -308,10 +341,10 @@ impl InputRouter {
                 {
                     return Command(cmd);
                 }
-                if k.ctrl_only() && matches!(k.name, "n" | "p" | "j" | "k") {
-                    return PickerStep(Direction::from_forward(matches!(k.name, "n" | "j")));
+                if let Some(dir) = ListNav::step(k) {
+                    return PickerStep(dir);
                 }
-                if k.cmd_only() && k.name == "," {
+                if command == Some("settings") {
                     return Command("settings");
                 }
                 return if palette_passthrough(k) {
@@ -320,32 +353,41 @@ impl InputRouter {
                     Consume
                 };
             }
-            Overlay::Link { existing } if k.cmd_only() => match k.name {
-                "l" => return CloseOverlay,
-                "enter" | "return" => return Link(LinkKey::Set),
-                "backspace" if existing => return Link(LinkKey::Remove),
-                _ => {}
-            },
-            Overlay::ContextMenu => {
-                return if k.plain() {
+            Overlay::Link { existing } => {
+                if command == Some("link") {
+                    return CloseOverlay;
+                }
+                if k.cmd_only() {
                     match k.name {
-                        "down" => Menu(MenuKey::Step(Direction::Next)),
-                        "up" => Menu(MenuKey::Step(Direction::Previous)),
-                        "enter" | "return" => Menu(MenuKey::Activate),
-                        _ => CloseContextAndPass,
+                        "enter" | "return" => return Link(LinkKey::Set),
+                        "backspace" if existing => return Link(LinkKey::Remove),
+                        _ => {}
                     }
+                }
+            }
+            Overlay::ContextMenu => {
+                if let Some(dir) = ListNav::step(k) {
+                    return Menu(MenuKey::Step(dir));
+                }
+                return if k.plain() && matches!(k.name, "enter" | "return") {
+                    Menu(MenuKey::Activate)
                 } else {
                     CloseContextAndPass
                 };
             }
-            Overlay::Share if k.plain() => match k.name {
-                "down" => return Menu(MenuKey::Step(Direction::Next)),
-                "up" => return Menu(MenuKey::Step(Direction::Previous)),
-                "home" => return Menu(MenuKey::First),
-                "end" => return Menu(MenuKey::Last),
-                "enter" | "return" | "space" => return Menu(MenuKey::Activate),
-                _ => {}
-            },
+            Overlay::Share => {
+                if let Some(dir) = ListNav::step(k) {
+                    return Menu(MenuKey::Step(dir));
+                }
+                if k.plain() {
+                    match k.name {
+                        "home" => return Menu(MenuKey::First),
+                        "end" => return Menu(MenuKey::Last),
+                        "enter" | "return" | "space" => return Menu(MenuKey::Activate),
+                        _ => {}
+                    }
+                }
+            }
             _ => {}
         }
         match command {
@@ -389,6 +431,11 @@ impl InputRouter {
         if !vim_priority && let Some(cmd) = command {
             return Command(cmd);
         }
+        if !vim.modal()
+            && let Some(dir) = k.tab_direction()
+        {
+            return if dir.forward() { InsertTab } else { Consume };
+        }
         if vim.modal()
             || vim.mode == VimMode::Insert
                 && ((k.name == "escape" && k.plain())
@@ -410,7 +457,7 @@ impl InputRouter {
         if matches!(focus, FocusTarget::AlternativesRow(_)) && k.name == "escape" {
             return CloseAlternatives;
         }
-        if focus == FocusTarget::OverflowField && k.name == "enter" && k.ctrl_only() {
+        if focus == FocusTarget::OverflowField && command == Some("use") {
             return OverflowUse;
         }
         if k.unmodified()
@@ -422,16 +469,17 @@ impl InputRouter {
             return Pass;
         }
         match command {
-            Some(cmd) if cmd != "overflow.use" => Command(cmd),
+            Some(cmd) if cmd != "use" => Command(cmd),
             _ => Pass,
         }
     }
 
     pub fn lab_menu(can_toggle_scope: bool, chord: &str, command: Option<&str>) -> LabMenuKey {
+        if let Some(dir) = ListNav::step_chord(chord) {
+            return LabMenuKey::Row(if dir.forward() { 1 } else { -1 });
+        }
         match chord {
             "Escape" => LabMenuKey::Close,
-            "Down" | "Ctrl+J" => LabMenuKey::Row(1),
-            "Up" | "Ctrl+K" => LabMenuKey::Row(-1),
             "Tab" => LabMenuKey::Level(1),
             "Shift+Tab" => LabMenuKey::Level(-1),
             "Left" if can_toggle_scope => LabMenuKey::Scope(LabScopeChoice::Selection),

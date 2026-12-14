@@ -128,8 +128,8 @@ fn slice5_read_mode_toggle_hides_chrome_and_vim_badge_keeps_wordcount_clickable(
     assert!(s0.chrome.chrome_visible);
     assert_eq!(s0.chrome.vim_badge.as_deref(), Some("NORMAL"));
 
-    // Ctrl+Shift+R enters Read Mode: hides chrome & Vim badge.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    // Cmd+Shift+R enters Read Mode: hides chrome & Vim badge.
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     let s1 = snap(&mut vcx, handle);
     assert!(s1.chrome.read_mode);
@@ -149,22 +149,21 @@ fn slice5_read_mode_toggle_hides_chrome_and_vim_badge_keeps_wordcount_clickable(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Share { .. }
     ));
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     let s3 = snap(&mut vcx, handle);
     assert!(s3.chrome.read_mode);
     assert_eq!(s3.overlay, ActiveOverlay::None);
 
-    // Exit Read Mode, enter Insert (so Ctrl+U opens Source instead of Vim half-page up),
-    // open Source overlay (Ctrl+U), then Ctrl+Shift+R closes Source too.
+    // Exit Read Mode, open Source overlay (Cmd+Shift+E), then Cmd+Shift+R closes Source too.
     click_at(&mut vcx, wordcount_center(), 1);
-    vcx.simulate_keystrokes("i ctrl-u");
+    vcx.simulate_keystrokes("cmd-shift-e");
     vcx.run_until_parked();
     assert!(matches!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Source(_)
     ));
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     let s4 = snap(&mut vcx, handle);
     assert!(s4.chrome.read_mode);
@@ -216,11 +215,11 @@ fn slice5_bottom_chrome_active_flags_and_review_badge_count(cx: &mut TestAppCont
     assert!(!s0.chrome.review_active);
     assert_eq!(s0.chrome.review_badge_count, 0);
 
-    // Ctrl+Shift+M toggles alternates_active.
-    vcx.simulate_keystrokes("ctrl-shift-m");
+    // Cmd+Shift+M toggles alternates_active.
+    vcx.simulate_keystrokes("cmd-shift-m");
     vcx.run_until_parked();
     assert!(!snap(&mut vcx, handle).chrome.alternates_active);
-    vcx.simulate_keystrokes("ctrl-shift-m");
+    vcx.simulate_keystrokes("cmd-shift-m");
     vcx.run_until_parked();
     assert!(snap(&mut vcx, handle).chrome.alternates_active);
 
@@ -232,14 +231,14 @@ fn slice5_bottom_chrome_active_flags_and_review_badge_count(cx: &mut TestAppCont
     vcx.run_until_parked();
     assert!(!snap(&mut vcx, handle).chrome.lab_active);
 
-    // Ctrl+Shift+D toggles Overflow; Ctrl+Shift+C switches to Review.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    // Cmd+Shift+D toggles Overflow; Cmd+Shift+C switches to Review.
+    vcx.simulate_keystrokes("cmd-shift-d");
     vcx.run_until_parked();
     let s_ovf = snap(&mut vcx, handle);
     assert!(s_ovf.chrome.overflow_active);
     assert!(!s_ovf.chrome.review_active);
 
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    vcx.simulate_keystrokes("cmd-shift-c");
     vcx.run_until_parked();
     let s_rev = snap(&mut vcx, handle);
     assert!(!s_rev.chrome.overflow_active);
@@ -332,11 +331,11 @@ fn slice5_vim_mode_badge_visibility_and_read_mode_suppression(cx: &mut TestAppCo
     );
 
     // Read Mode suppresses the Vim badge; leaving Read Mode restores it.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     assert_eq!(snap(&mut vcx, handle).chrome.vim_badge, None);
 
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     assert_eq!(
         snap(&mut vcx, handle).chrome.vim_badge.as_deref(),
@@ -352,10 +351,12 @@ fn slice5_vim_mode_badge_visibility_and_read_mode_suppression(cx: &mut TestAppCo
 fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mode(
     cx: &mut TestAppContext,
 ) {
-    // >4000-char document so real `Ctrl+Shift+P` (Share -> Twitter) triggers the genuine
+    // >4000-char document so a bound `post` shortcut triggers the genuine
     // "too long" status note (`share.ts:37`, `CopyThenOpen`) without calling internal methods.
     let long_doc = "word ".repeat(900);
-    let (mut vcx, handle) = open_workspace(cx, &long_doc, Prefs::default());
+    let mut prefs = Prefs::default();
+    prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
+    let (mut vcx, handle) = open_workspace(cx, &long_doc, prefs);
 
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
@@ -391,12 +392,12 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     assert_eq!(s1.chrome.tooltip_text.as_deref(), Some("Cmd+K"));
     assert!(!s1.chrome.tooltip_instant);
 
-    // Sweep off visible Lab tooltip, wait 80 ms (< 200 ms), hover Alternates -> instant sweep ("Ctrl+Shift+M").
+    // Sweep off visible Lab tooltip, wait 80 ms (< 200 ms), hover Alternates -> instant sweep ("Cmd+Shift+M").
     move_mouse(&mut vcx, neutral_center());
     advance_ms(&mut vcx, 80);
     move_mouse(&mut vcx, alternates_center());
     let s2 = snap(&mut vcx, handle);
-    assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Ctrl+Shift+M"));
+    assert_eq!(s2.chrome.tooltip_text.as_deref(), Some("Cmd+Shift+M"));
     assert!(s2.chrome.tooltip_instant);
 
     // Sweep off Alternates, wait 250 ms (> 200 ms), hover Share at bottom-left -> waits 3s, then fresh non-instant entrance ("Share").
@@ -421,12 +422,12 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
         Some("Share")
     );
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
     // Leaving Read Mode does NOT resurrect stale hover tooltip.
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     assert_eq!(snap(&mut vcx, handle).chrome.tooltip_text, None);
 
@@ -440,7 +441,7 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     );
 
     // Entering Read Mode keeps status note visible (`chrome.css:253`).
-    vcx.simulate_keystrokes("ctrl-shift-r");
+    vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
@@ -549,8 +550,8 @@ fn slice5_shortcuts_button_stays_visible_and_clickable_over_right_drawers(cx: &m
     let (mut vcx, handle) =
         open_workspace(cx, "Paragraph for drawer overlap test.", Prefs::default());
 
-    // Open Overflow drawer (`Ctrl+Shift+D`) and click top-right Shortcuts icon.
-    vcx.simulate_keystrokes("ctrl-shift-d");
+    // Open Overflow drawer (`Cmd+Shift+D`) and click top-right Shortcuts icon.
+    vcx.simulate_keystrokes("cmd-shift-d");
     vcx.run_until_parked();
     assert!(snap(&mut vcx, handle).chrome.overflow_active);
 
@@ -564,8 +565,8 @@ fn slice5_shortcuts_button_stays_visible_and_clickable_over_right_drawers(cx: &m
     vcx.run_until_parked();
     assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
 
-    // Switch to Review drawer (`Ctrl+Shift+C`) and click top-right Shortcuts icon again.
-    vcx.simulate_keystrokes("ctrl-shift-c");
+    // Switch to Review drawer (`Cmd+Shift+C`) and click top-right Shortcuts icon again.
+    vcx.simulate_keystrokes("cmd-shift-c");
     vcx.run_until_parked();
     assert!(snap(&mut vcx, handle).chrome.review_active);
 

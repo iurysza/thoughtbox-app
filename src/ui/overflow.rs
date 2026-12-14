@@ -365,14 +365,20 @@ impl Render for OverflowPanel {
                 .size_0(),
             );
 
-        let use_key = self
-            .props
-            .prefs
-            .keybindings
-            .keys_for("use")
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "Ctrl+Return".to_string());
+        let use_key = crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "use");
+        let hint_content = if let Some(ref key) = use_key {
+            crate::design::keycap::footer_hints(
+                &[(key.as_str(), "or drag into the page to use")],
+                &palette,
+                scale,
+            )
+        } else {
+            crate::design::keycap::footer_hints(
+                &[("", "Drag into the page to use")],
+                &palette,
+                scale,
+            )
+        };
         let hint = div()
             .absolute()
             .bottom_0()
@@ -385,11 +391,7 @@ impl Render for OverflowPanel {
                     .left(px(22.0))
                     .right(px(22.0))
                     .bottom(px(68.5))
-                    .child(crate::design::keycap::footer_hints(
-                        &[(&use_key, "or drag into the page to use")],
-                        &palette,
-                        scale,
-                    )),
+                    .child(hint_content),
             );
 
         let inner = div()

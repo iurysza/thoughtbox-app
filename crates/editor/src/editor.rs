@@ -1374,71 +1374,6 @@ impl Editor {
         self.toggle_kind(BlockKind::Ol)
     }
 
-    /// Keys the app handles whatever the mode.
-    fn global_key(&mut self, k: Keys, name: &str) -> bool {
-        let n = name.to_ascii_lowercase();
-        let cmd_or_ctrl = k.cmd || k.ctrl;
-        match () {
-            _ if cmd_or_ctrl && !k.alt && n == "z" => {
-                if k.shift {
-                    self.redo()
-                } else {
-                    self.undo()
-                };
-                true
-            }
-            _ if k.ctrl && !k.shift && !k.alt && n == "/" => {
-                self.toggle_ghost();
-                true
-            }
-            _ if cmd_or_ctrl && !k.shift && !k.alt && n == "b" => {
-                self.toggle_bold();
-                true
-            }
-            _ if cmd_or_ctrl && !k.shift && !k.alt && n == "i" => {
-                self.toggle_italic();
-                true
-            }
-            _ if k.cmd && !k.shift && !k.alt && n == "u" => {
-                self.toggle_underline();
-                true
-            }
-            _ if k.cmd && !k.shift && !k.alt && n == "e" => {
-                self.toggle_code();
-                true
-            }
-            _ if k.cmd && k.alt && matches!(n.as_str(), "1" | "2" | "3") => {
-                self.toggle_heading(n.as_bytes()[0] - b'0');
-                true
-            }
-            _ if k.cmd && k.alt && n == "c" => {
-                self.toggle_code_block();
-                true
-            }
-            _ if k.cmd && k.alt && n == "b" => {
-                self.toggle_quote();
-                true
-            }
-            _ if k.cmd && k.alt && n == "u" => {
-                self.toggle_bullet_list();
-                true
-            }
-            _ if k.cmd && k.alt && n == "o" => {
-                self.toggle_numbered_list();
-                true
-            }
-            _ if k.ctrl && k.shift && (n == "a" || n == "g") => {
-                self.create_group();
-                true
-            }
-            _ if k.cmd && !k.shift && n == "a" => {
-                self.select_all();
-                true
-            }
-            _ => false,
-        }
-    }
-
     fn move_caret(&mut self, k: Keys, name: &str) -> bool {
         let (s, e) = self.ordered();
         let head = self.head;
@@ -1532,9 +1467,6 @@ impl Editor {
                 return true;
             }
             _ => {}
-        }
-        if self.global_key(k, name) {
-            return true;
         }
         let plain = !k.ctrl && !k.cmd && !k.alt;
         match name {

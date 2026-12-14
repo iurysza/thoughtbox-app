@@ -33,8 +33,8 @@ pub(crate) const GROUP_ORDER: &[&str] = &[
     "Other",
 ];
 
-/// `keys/palette.ts:32`.
-const EXCLUDED: &[&str] = &["palette", "text.tab", "text.tabBack"];
+/// Commands hidden from the Command Palette itself.
+const EXCLUDED: &[&str] = &["palette"];
 
 /// `recordRecent` default limit.
 const RECENT_LIMIT: usize = 8;
@@ -370,7 +370,7 @@ pub(crate) fn rows(
                 command: def.command.to_string(),
                 label: def.label.to_string(),
                 group: (*group).to_string(),
-                keys: all_keys.first().cloned().unwrap_or_default(),
+                keys: keycap::primary_chord(&prefs.keybindings, def.command).unwrap_or_default(),
                 enabled,
             };
             items.push((row, all_keys));

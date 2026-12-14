@@ -37,7 +37,8 @@ impl ChromeControl {
     /// Uses `keysFor(cmd)[0]` (first binding). Only Share has a fallback (`"Share"`).
     /// WordCount uses a native title and Shortcuts has no custom `#tooltip`.
     pub fn tip_label(self, bindings: &Keybindings) -> Option<String> {
-        let first_key = |cmd: &str| -> Option<String> { bindings.keys_for(cmd).into_iter().next() };
+        let first_key =
+            |cmd: &str| -> Option<String> { crate::design::keycap::primary_chord(bindings, cmd) };
         match self {
             Self::WordCount | Self::Shortcuts => None,
             Self::Share => first_key("share").or_else(|| Some("Share".to_string())),

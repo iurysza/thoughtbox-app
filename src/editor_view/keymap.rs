@@ -41,8 +41,6 @@ actions!(
         Copy,
         Cut,
         Paste,
-        Undo,
-        Redo,
     ]
 );
 
@@ -102,7 +100,5 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Enter, ed),
         KeyBinding::new("cmd-x", Cut, ed),
         KeyBinding::new("cmd-v", Paste, ed),
-        KeyBinding::new("cmd-z", Undo, ed),
-        KeyBinding::new("cmd-shift-z", Redo, ed),
     ]);
 }

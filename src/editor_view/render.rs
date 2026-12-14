@@ -884,30 +884,6 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &crate::menubar::PastePlainAction, _, cx| {
                 this.perform_paste(true, cx);
             }))
-            .on_action(cx.listener(|this, _: &k::Undo, _, cx| {
-                if this.doc.undo() {
-                    this.dismiss_prediction();
-                    this.anchor = None;
-                    this.at_row_end = false;
-                    this.blink.reset_at(cx.background_executor().now());
-                    this.sync_list_len();
-                    this.reveal_caret();
-                    cx.emit(EditorViewEvent::Edited);
-                    cx.notify();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &k::Redo, _, cx| {
-                if this.doc.redo() {
-                    this.dismiss_prediction();
-                    this.anchor = None;
-                    this.at_row_end = false;
-                    this.blink.reset_at(cx.background_executor().now());
-                    this.sync_list_len();
-                    this.reveal_caret();
-                    cx.emit(EditorViewEvent::Edited);
-                    cx.notify();
-                }
-            }))
             // Mouse interaction: multi-click (word / paragraph), drag selection + edge auto-scroll.
             .on_mouse_down(
                 MouseButton::Left,
