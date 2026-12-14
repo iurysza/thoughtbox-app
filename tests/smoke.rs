@@ -465,3 +465,28 @@ fn smoke_rich_markdown_and_html_paste_renders_formatted_prose() {
     let (w, h) = image.dimensions();
     assert!(w >= 900 && h >= 700, "unexpected PNG size {w}x{h}");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn smoke_live_macos_autocomplete_runs_on_main_queue_without_sigtrap() {
+    let mut child = Command::new(APP)
+        .arg("--smoke-live-autocomplete")
+        .spawn()
+        .expect("spawn thoughtbox --smoke-live-autocomplete");
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("thoughtbox --smoke-live-autocomplete timed out after 30 s");
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        status.success(),
+        "thoughtbox --smoke-live-autocomplete failed with {status} (possible main-queue SIGTRAP)"
+    );
+}

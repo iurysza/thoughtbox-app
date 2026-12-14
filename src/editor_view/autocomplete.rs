@@ -1,24 +1,30 @@
 //! Inline predictive-text lifecycle and ghost-text rendering for [`EditorView`].
 //!
-//! Keeps all off-thread completion scheduling, debounce, stale-response cancellation,
-//! prefix trimming, atomic acceptance, and end-of-line / mid-line ghost painting out of
-//! `view.rs` and `render.rs`.
+//! Keeps completion scheduling, debounce, stale-response cancellation, prefix trimming, atomic
+//! acceptance, and end-of-line / mid-line ghost painting out of `view.rs` and `render.rs`.
+//! Completion requests are initiated on the foreground (main) executor so macOS AppKit
+//! `NSSpellChecker` never violates `HIToolbox`'s main-queue assertion, while AppleSpell computes
+//! predictions asynchronously off-process without blocking the UI thread.
 
 use std::time::Duration;
 
-use editor::{LineKind, VimMode};
+use editor::{Editor, LineKind, VimMode};
 use gpui::*;
 
 use super::text::{RichTextElement, StyledRun, TextLayout, TextSpec};
-use super::view::{CaretLead, EditorLabView, EditorView, EditorViewEvent};
+use super::view::{
+    CaretLead, ClipboardMode, EditorLabView, EditorView, EditorViewEvent, EditorViewOptions,
+};
 use crate::autocomplete::{
-    CompletionCandidate, InlinePrediction, SharedCompletionProvider, extract_context,
+    CompletionCandidate, InlinePrediction, SharedCompletionProvider, extract_context, with_timeout,
 };
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 use crate::input_router::PredictionKey;
 
-/// Debounce before launching an off-thread macOS `NSSpellChecker` lookup while typing.
+/// Debounce before launching a macOS `NSSpellChecker` lookup while typing.
 const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(75);
+/// Safety timeout for an in-flight async completion lookup.
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 /// Ghost text ink opacity (derived from active theme `palette.text`).
 const GHOST_TEXT_ALPHA: f32 = 0.38;
 
@@ -200,10 +206,16 @@ impl EditorView {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let candidates = cx
-                .background_executor()
-                .spawn(async move { provider.complete(&req) })
-                .await;
+            // Initiate completion on the foreground (main) executor: macOS AppKit `NSSpellChecker`
+            // asserts the main dispatch queue (`HIToolbox::islGetInputSourceListWithAdditions`) and
+            // runs its AppleSpell XPC lookup asynchronously via `completionHandler` without
+            // blocking the UI thread.
+            let candidates = with_timeout(
+                provider.complete(req),
+                cx.background_executor().timer(REQUEST_TIMEOUT),
+            )
+            .await
+            .unwrap_or_default();
             if let Some(entity) = this.upgrade() {
                 entity.update(cx, |ed, cx| {
                     ed.apply_prediction_result(request_gen, rev, caret, candidates, cx);
@@ -519,4 +531,180 @@ fn font_at_offset(runs: &[StyledRun], spec: &TextSpec, offset: usize) -> Font {
         },
         ..Default::default()
     })
+}
+
+/// Runs a live macOS GPUI verification (`thoughtbox --smoke-live-autocomplete [--visible]`)
+/// exercising the real `NSApplication` main queue, `EditorView`, `MacOsCompletionProvider`,
+/// and `NSSpellChecker` end-to-end without mocks.
+pub fn run_live_autocomplete_smoke(visible: bool) {
+    gpui_platform::application().run(move |cx| {
+        super::load_fonts(cx);
+        let bounds = Bounds::new(point(px(80.0), px(80.0)), size(px(640.0), px(420.0)));
+        let handle = match cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                show: visible,
+                ..Default::default()
+            },
+            |_w, cx| {
+                cx.new(|cx| {
+                    EditorView::new(
+                        Editor::new(String::new()),
+                        EditorViewOptions {
+                            clipboard: ClipboardMode::Live,
+                            ..EditorViewOptions::default()
+                        },
+                        cx,
+                    )
+                })
+            },
+        ) {
+            Ok(h) => h,
+            Err(err) => {
+                eprintln!("smoke-live-autocomplete: failed to open window: {err}");
+                std::process::exit(1);
+            }
+        };
+        if visible {
+            cx.activate(true);
+        }
+        if let Err(err) = handle.update(cx, |ed, w, cx| {
+            ed.focus(w, cx);
+        }) {
+            eprintln!("smoke-live-autocomplete: failed to focus editor: {err}");
+            std::process::exit(1);
+        }
+
+        cx.spawn(async move |cx| {
+            // 1. Live typing mid-word through EditorView -> foreground MacOsCompletionProvider -> NSSpellChecker.
+            if let Err(err) = handle.update(cx, |ed, w, cx| {
+                EntityInputHandler::replace_text_in_range(
+                    ed,
+                    None,
+                    "We should schedule a meeti",
+                    w,
+                    cx,
+                );
+            }) {
+                eprintln!("smoke-live-autocomplete: failed to type mid-word text: {err}");
+                std::process::exit(1);
+            }
+
+            let mut mid_ghost = None;
+            for _ in 0..80 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                match handle.update(cx, |ed, _w, _cx| ed.active_ghost_text()) {
+                    Ok(Some(g)) => {
+                        mid_ghost = Some(g);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("smoke-live-autocomplete: failed to read mid-word ghost: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            if mid_ghost.as_deref() != Some("ng") {
+                eprintln!(
+                    "smoke-live-autocomplete: expected mid-word ghost Some(\"ng\"), got {mid_ghost:?}"
+                );
+                std::process::exit(1);
+            }
+
+            // 2. Live typing next-word after space (Enter then text, matching real typing).
+            if let Err(err) = handle.update(cx, |ed, w, cx| {
+                EntityInputHandler::replace_text_in_range(ed, None, "\n", w, cx);
+                EntityInputHandler::replace_text_in_range(ed, None, "Thank you so ", w, cx);
+            }) {
+                eprintln!("smoke-live-autocomplete: failed to type next-word text: {err}");
+                std::process::exit(1);
+            }
+
+            let mut next_ghost = None;
+            for _ in 0..80 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                match handle.update(cx, |ed, _w, _cx| ed.active_ghost_text()) {
+                    Ok(Some(g)) => {
+                        next_ghost = Some(g);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("smoke-live-autocomplete: failed to read next-word ghost: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            if next_ghost.as_deref().is_none_or(str::is_empty) {
+                eprintln!(
+                    "smoke-live-autocomplete: expected non-empty next-word ghost, got {next_ghost:?}"
+                );
+                std::process::exit(1);
+            }
+
+            // 3. Explicit trigger (`Option+Esc` / `F5`) exercises `completionsForPartialWordRange:`
+            // + `requestCandidatesForSelectedRange:` on the main thread.
+            if let Err(err) = handle.update(cx, |ed, w, cx| {
+                EntityInputHandler::replace_text_in_range(ed, None, "\n", w, cx);
+                EntityInputHandler::replace_text_in_range(ed, None, "This is an incredib", w, cx);
+                ed.handle_prediction_key(PredictionKey::Trigger, cx);
+            }) {
+                eprintln!("smoke-live-autocomplete: failed to trigger explicit completion: {err}");
+                std::process::exit(1);
+            }
+
+            let mut explicit_ghost = None;
+            for _ in 0..80 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                match handle.update(cx, |ed, _w, _cx| ed.active_ghost_text()) {
+                    Ok(Some(g)) => {
+                        explicit_ghost = Some(g);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        eprintln!("smoke-live-autocomplete: failed to read explicit ghost: {err}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            if explicit_ghost.as_deref() != Some("le") {
+                eprintln!(
+                    "smoke-live-autocomplete: expected explicit ghost Some(\"le\"), got {explicit_ghost:?}"
+                );
+                std::process::exit(1);
+            }
+
+            // 4. Defense-in-depth: invoking platform_provider() from GPUI's background_executor
+            // (com.apple.root.default-qos) while the live NSApplication + NSWindow is active
+            // must dispatch onto the main queue and return real candidates with ZERO SIGTRAP.
+            let provider = crate::autocomplete::platform_provider();
+            let doc = "We should schedule a meeti";
+            let Some(req) = extract_context(doc, 0..doc.len(), doc.len(), 1, false, false) else {
+                eprintln!("smoke-live-autocomplete: failed to extract context");
+                std::process::exit(1);
+            };
+            let bg_cands = cx
+                .background_executor()
+                .spawn(async move { provider.complete(req).await })
+                .await;
+            if !bg_cands
+                .iter()
+                .any(|c| c.suffix == "ng" && c.replace_len == 0)
+            {
+                eprintln!(
+                    "smoke-live-autocomplete: expected background-executor hop to return 'ng', got {bg_cands:?}"
+                );
+                std::process::exit(1);
+            }
+
+            eprintln!(
+                "smoke-live-autocomplete: OK (mid={mid_ghost:?}, next={next_ghost:?}, explicit={explicit_ghost:?}, bg_hop_count={})",
+                bg_cands.len()
+            );
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
 }

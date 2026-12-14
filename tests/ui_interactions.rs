@@ -5194,10 +5194,10 @@ struct MockCompletionProvider;
 impl thoughtbox::autocomplete::CompletionProvider for MockCompletionProvider {
     fn complete(
         &self,
-        ctx: &thoughtbox::autocomplete::CompletionContext,
-    ) -> Vec<thoughtbox::autocomplete::CompletionCandidate> {
+        ctx: thoughtbox::autocomplete::CompletionContext,
+    ) -> thoughtbox::autocomplete::CompletionFuture {
         use thoughtbox::autocomplete::CompletionCandidate;
-        match ctx.prefix.as_str() {
+        let out = match ctx.prefix.as_str() {
             "meeti" => vec![
                 CompletionCandidate::suffix("ng"),
                 CompletionCandidate::suffix("ngs"),
@@ -5211,7 +5211,8 @@ impl thoughtbox::autocomplete::CompletionProvider for MockCompletionProvider {
                 vec![CompletionCandidate::suffix("much")]
             }
             _ => Vec::new(),
-        }
+        };
+        Box::pin(std::future::ready(out))
     }
 }
 
@@ -5422,5 +5423,128 @@ fn inline_prediction_midline_flows_and_accepts_cleanly(cx: &mut TestAppContext) 
     assert_eq!(
         snap(&mut vcx, handle).markdown.trim_end(),
         "schedule a meeting soon."
+    );
+}
+
+#[gpui::test]
+fn inline_prediction_calls_provider_on_foreground_thread_and_drops_stale_async_results(
+    cx: &mut TestAppContext,
+) {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context as TaskContext, Poll, Waker};
+    use std::thread::{self, ThreadId};
+    use thoughtbox::autocomplete::{CompletionCandidate, CompletionContext, CompletionFuture};
+
+    struct DeferredSlot {
+        result: Option<Vec<CompletionCandidate>>,
+        waker: Option<Waker>,
+    }
+
+    struct DeferredFuture(Arc<Mutex<DeferredSlot>>);
+    impl Future for DeferredFuture {
+        type Output = Vec<CompletionCandidate>;
+        fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+            let mut slot = self.0.lock().unwrap();
+            if let Some(res) = slot.result.take() {
+                Poll::Ready(res)
+            } else {
+                slot.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+
+    type SharedDeferredSlot = Arc<Mutex<DeferredSlot>>;
+    type RecordedCall = (String, ThreadId, SharedDeferredSlot);
+
+    struct RecordingAsyncProvider {
+        expected_thread: ThreadId,
+        calls: Mutex<Vec<RecordedCall>>,
+    }
+
+    impl thoughtbox::autocomplete::CompletionProvider for RecordingAsyncProvider {
+        fn complete(&self, ctx: CompletionContext) -> CompletionFuture {
+            let slot = Arc::new(Mutex::new(DeferredSlot {
+                result: None,
+                waker: None,
+            }));
+            self.calls.lock().unwrap().push((
+                ctx.prefix,
+                thread::current().id(),
+                Arc::clone(&slot),
+            ));
+            Box::pin(DeferredFuture(slot))
+        }
+    }
+
+    let provider = Arc::new(RecordingAsyncProvider {
+        expected_thread: thread::current().id(),
+        calls: Mutex::new(Vec::new()),
+    });
+    let (mut vcx, handle) = open_test_workspace(cx, "");
+    handle
+        .update(&mut vcx, |ws, _w, cx| {
+            ws.set_completion_provider_for_test(
+                Arc::clone(&provider) as thoughtbox::autocomplete::SharedCompletionProvider,
+                Duration::from_millis(50),
+                cx,
+            );
+        })
+        .expect("inject deferred completion provider");
+    draw_frames(&mut vcx, 1);
+
+    // 1. Type "meeti", let debounce fire -> provider called on foreground thread, still pending.
+    vcx.simulate_input("meeti");
+    advance_ms(&mut vcx, 60);
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+    let first_slot = {
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "meeti");
+        assert_eq!(
+            calls[0].1, provider.expected_thread,
+            "CompletionProvider::complete must run on foreground thread, never a background worker"
+        );
+        Arc::clone(&calls[0].2)
+    };
+
+    // 2. Type "n" before first async response arrives -> first request is superseded.
+    vcx.simulate_input("n");
+    advance_ms(&mut vcx, 60);
+    draw_frames(&mut vcx, 1);
+    let second_slot = {
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].0, "meetin");
+        assert_eq!(calls[1].1, provider.expected_thread);
+        Arc::clone(&calls[1].2)
+    };
+
+    // Resolving the stale first slot must NOT populate stale ghost text.
+    {
+        let mut s = first_slot.lock().unwrap();
+        s.result = Some(vec![CompletionCandidate::suffix("STALE")]);
+        if let Some(w) = s.waker.take() {
+            w.wake();
+        }
+    }
+    draw_frames(&mut vcx, 1);
+    assert_eq!(snap(&mut vcx, handle).inline_prediction, None);
+
+    // Resolving the current second slot wakes the foreground task and displays "g".
+    {
+        let mut s = second_slot.lock().unwrap();
+        s.result = Some(vec![CompletionCandidate::suffix("g")]);
+        if let Some(w) = s.waker.take() {
+            w.wake();
+        }
+    }
+    draw_frames(&mut vcx, 1);
+    assert_eq!(
+        snap(&mut vcx, handle).inline_prediction.as_deref(),
+        Some("g")
     );
 }
