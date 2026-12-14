@@ -182,7 +182,7 @@ pub fn menu_bar() -> Vec<Menu> {
                 MenuItem::action("Ghost or Revive", ToggleGhost),
                 MenuItem::action("Stash in Overflow", StashOverflow),
                 MenuItem::separator(),
-                MenuItem::action("The Lab", ToggleLab),
+                MenuItem::action("Lens", ToggleLab),
             ],
             disabled: false,
         },

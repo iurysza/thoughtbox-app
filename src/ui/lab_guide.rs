@@ -90,7 +90,7 @@ impl Render for LabGuide {
                 frame: &self.frame,
                 scroll: &self.scroll,
                 ids: ["lab-guide-card", "lab-guide-close", "lab-guide-scroll"],
-                title: "The Lab",
+                title: "Lens",
                 width,
                 max_h,
                 scale,

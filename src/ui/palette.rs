@@ -26,7 +26,7 @@ pub(crate) const GROUP_ORDER: &[&str] = &[
     "Writing",
     "Alternatives",
     "Review",
-    "Overflow & Lab",
+    "Overflow & Lens",
     "View",
     "File",
     "Window & App",

@@ -321,7 +321,7 @@ mod tests {
                 "Writing",
                 "Alternatives",
                 "Review",
-                "Overflow & Lab",
+                "Overflow & Lens",
                 "View",
                 "File"
             ]

@@ -250,6 +250,11 @@ impl OverflowPanel {
         self.width_anim.value_at(now)
     }
 
+    /// Horizontal pixels currently occupied on the right edge (`width * slide_t`).
+    pub fn visible_width(&self, now: Instant) -> f32 {
+        self.width_anim.value_at(now) * self.slide_anim.value_at(now).clamp(0.0, 1.0)
+    }
+
     pub fn is_visible(&self, now: Instant) -> bool {
         self.props.visibility.is_visible() || self.slide_anim.value_at(now) > 0.005
     }

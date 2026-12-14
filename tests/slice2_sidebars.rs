@@ -1075,10 +1075,10 @@ fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut
         ovf.sidebar_controls
     );
 
-    // 3. Review (empty): only `Skill` copy button (filter `Open`/`All` and `Clear` hidden when empty).
+    // 3. Review (empty): pure header + empty-state `Copy agent skill` link (no `Open`/`All`, `Clear`, or boxed header Skill button).
     vcx.simulate_keystrokes("cmd-shift-c");
     let rev = snap(&mut vcx, handle);
-    assert_eq!(rev.sidebar_controls, vec!["Skill"]);
+    assert_eq!(rev.sidebar_controls, vec!["Copy agent skill"]);
     for bad in FORBIDDEN {
         assert!(
             !rev.sidebar_controls.iter().any(|c| c.contains(bad)),
@@ -1086,6 +1086,38 @@ fn slice2_controls_inventory_matches_spec_and_forbids_invented_controls(cx: &mut
             rev.sidebar_controls
         );
     }
+
+    // Seed an open Suggestion + Comment -> populated Review exposes Clear, inline Apply/Dismiss/Resolve,
+    // and quiet bottom-left `Copy skill` (no boxed header Skill button, no bottom keybinding legend).
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![
+                    SeedReview {
+                        quote: Some("Morning".into()),
+                        replace: Some("Early".into()),
+                        body: "Sharpen opening word.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("desk".into()),
+                        replace: None,
+                        body: "Concrete detail works well.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                ],
+                w,
+                app_cx,
+            );
+        })
+        .expect("seeding reviews must succeed");
+    vcx.run_until_parked();
+    let populated = snap(&mut vcx, handle);
+    assert_eq!(
+        populated.sidebar_controls,
+        vec!["Clear", "Apply", "Dismiss", "Resolve", "Copy skill"]
+    );
 }
 
 // ============================================================================

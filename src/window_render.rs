@@ -502,7 +502,62 @@ impl Render for AppWindow {
             // LAYER 0: Native GPUI EditorView entity (owns its own FocusHandle, KeyContext & ListState).
             .child(self.editor.clone());
 
-        // LAYER 1 (z-10): Dedicated sidebar entities UNDER chrome so wordcount & corner icons stay above.
+        // LAYER 0.5: Non-interactive top/bottom editor fade cursor strips + top-right Shortcuts
+        // icon (`⌨`) painted strictly BEHIND right sidebars (`Review` / `Overflow`) so opening a
+        // right drawer covers `⌨` cleanly without shifting or reflowing editor prose.
+        let chrome_band_h = crate::editor_view::metrics::SCROLL_FADE_SOLID_PX;
+        let right_drawer_cover = self
+            .overflow_panel
+            .read(cx)
+            .visible_width(now)
+            .max(self.review_panel.read(cx).visible_width(now));
+        let shortcuts_alpha = chrome::shortcuts_visibility_alpha(right_drawer_cover);
+
+        root = root
+            .child(
+                div()
+                    .id("chrome-top-strip")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top_0()
+                    .h(px(chrome_band_h))
+                    .cursor_default(),
+            )
+            .child(
+                div()
+                    .id("chrome-bottom-strip")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(chrome_band_h))
+                    .cursor_default(),
+            );
+        if !self.ui.read {
+            if let Some(shortcuts_visual) =
+                chrome::shortcuts_layer(&chrome_state, &palette, shortcuts_alpha)
+            {
+                root = root.child(shortcuts_visual);
+            }
+            // Mounted strictly BEHIND Layer 1 right sidebars so `Review` / `Overflow`
+            // naturally occlude pointer & hover hits whenever open.
+            root = root.child(
+                div()
+                    .id("chrome-shortcuts-btn")
+                    .absolute()
+                    .right(px(chrome::SHORTCUTS_RIGHT))
+                    .top(px(chrome::SHORTCUTS_TOP))
+                    .w(px(chrome::ICON_WIDE_WIDTH))
+                    .h(px(chrome::ICON_WIDE_HEIGHT))
+                    .cursor_pointer()
+                    .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
+                    .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
+            );
+        }
+
+        // LAYER 1 (z-10): Dedicated sidebar overlays ABOVE `⌨` and UNDER bottom/left chrome so
+        // wordcount & bottom-right drawer toggles (`☑` / Overflow) stay visible and clickable.
         // Only mount each sidebar's positioned container while visible/animating so closed drawers
         // never occlude editor clicks or take flex space from `EditorView`.
         if self.alternatives_panel.read(cx).is_visible(now) {
@@ -567,32 +622,9 @@ impl Render for AppWindow {
             (wordcount_text.len() as f32 * chrome::WORDCOUNT_FONT_SIZE * 0.68 * ui_scale + 16.0)
                 .max(120.0);
         let wordcount_h = (chrome::WORDCOUNT_LINE_HEIGHT * ui_scale + 8.0).max(28.0);
-        let chrome_band_h = crate::editor_view::metrics::SCROLL_FADE_SOLID_PX;
 
         root = root
             .child(chrome::chrome_with_palette(&chrome_state, &palette))
-            // Non-interactive top & bottom chrome strips register default Arrow hitboxes above
-            // the editor so titlebar, scroll-fade bands, and bottom bar margins never show I-beam.
-            .child(
-                div()
-                    .id("chrome-top-strip")
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top_0()
-                    .h(px(chrome_band_h))
-                    .cursor_default(),
-            )
-            .child(
-                div()
-                    .id("chrome-bottom-strip")
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(chrome_band_h))
-                    .cursor_default(),
-            )
             .child(
                 div()
                     .id("chrome-wordcount-btn")
@@ -631,18 +663,6 @@ impl Render for AppWindow {
                         .cursor_pointer(),
                 );
             }
-            root = root.child(
-                div()
-                    .id("chrome-shortcuts-btn")
-                    .absolute()
-                    .right(px(chrome::SHORTCUTS_RIGHT))
-                    .top(px(chrome::SHORTCUTS_TOP))
-                    .w(px(chrome::ICON_WIDE_WIDTH))
-                    .h(px(chrome::ICON_WIDE_HEIGHT))
-                    .cursor_pointer()
-                    .on_hover(chrome_hover_listener(ChromeControl::Shortcuts, cx))
-                    .on_mouse_down(MouseButton::Left, chrome_click_listener("shortcuts", cx)),
-            );
             root = root
                 .child(
                     div()

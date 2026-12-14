@@ -2180,7 +2180,7 @@ fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut Te
         "Review Sidebar",
         "Review: Copy Agent Skill",
         "Overflow",
-        "The Lab",
+        "Lens",
         "Read Mode",
         "Export",
     ];

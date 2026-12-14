@@ -15,13 +15,13 @@ pub use crate::studio::Suggestion;
 pub const LAB_MIN_WORDS: usize = studio::SCOPED_LAB_MIN_WORDS;
 
 /// Guide row label (`lab.ts` menu, first row).
-pub const GUIDE_LABEL: &str = "The Lab guide…";
+pub const GUIDE_LABEL: &str = "Lens guide…";
 /// Note shown beside the guide row.
 pub const GUIDE_NOTE: &str = "Overview";
 /// The guide card's Trim entry (`TRIMS_ABOUT`, `lab.ts:197`).
 pub const TRIMS_ABOUT: &str = "Fades passages you can spare, from 10% to 50% of your draft. Click any faded passage to revive it, or select Ghost all to apply.";
 /// The guide card's closing callout (`GUIDE_NOTE`, `lab.ts:198`).
-pub const GUIDE_CALLOUT: &str = "The Lab never rewrites your prose. It only marks and trims, and every typo fix waits for your approval.";
+pub const GUIDE_CALLOUT: &str = "Lens never rewrites your prose. It only marks and trims, and every typo fix waits for your approval.";
 
 /// The guide card's sections in order: `(title, [(label, about)])` (`lab.ts:573-615`).
 pub fn guide_sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {

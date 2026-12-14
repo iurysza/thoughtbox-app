@@ -39,9 +39,19 @@ pub enum SkillCopyState {
 }
 
 impl SkillCopyState {
+    /// Quiet bottom-left footer label when review notes exist.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Idle => "Skill",
+            Self::Idle => "Copy skill",
+            Self::Copied => "Copied",
+            Self::Failed => "Not copied",
+        }
+    }
+
+    /// Empty-state CTA label beneath `No review notes`.
+    pub const fn empty_label(self) -> &'static str {
+        match self {
+            Self::Idle => "Copy agent skill",
             Self::Copied => "Copied",
             Self::Failed => "Not copied",
         }

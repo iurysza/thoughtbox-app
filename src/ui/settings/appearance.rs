@@ -271,12 +271,12 @@ fn lab_card(
         .unwrap_or(0);
     card(
         look,
-        "The Lab",
+        "Lens",
         vec![
             setting_row(
                 look,
                 "Scan style",
-                "Visual effect for the Lab reading beam.",
+                "Visual effect for the Lens reading beam.",
                 segmented(
                     look,
                     "appearance-scan-style",
@@ -358,8 +358,8 @@ fn scan_sound_row(
                 format!("Follows scan style ({resolved}). Sounds are off in General.").into()
             }
         }
-        ScanSound::Off => "No audio while The Lab scans.".into(),
-        _ if prefs.sound => "Ambient loop and reveal chime while The Lab scans.".into(),
+        ScanSound::Off => "No audio while Lens scans.".into(),
+        _ if prefs.sound => "Ambient loop and reveal chime while Lens scans.".into(),
         _ => "Sounds are turned off in General.".into(),
     };
     setting_row(

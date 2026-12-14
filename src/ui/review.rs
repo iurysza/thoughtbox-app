@@ -219,7 +219,8 @@ impl ReviewPanel {
         self.card_arrive_anim.is_active_at(now)
     }
 
-    /// Visible control labels rendered in Review in visual order (`ORIGINAL-BEHAVIOUR.md` §6).
+    /// Visible control labels rendered in Review in visual order:
+    /// header filters/clear, empty-state `Copy agent skill` (or card actions + footer `Copy skill`).
     pub fn visible_controls(&self) -> Vec<String> {
         let mut out = Vec::new();
         if ReviewSidebarState::has_resolved(&self.props.reviews) {
@@ -229,7 +230,10 @@ impl ReviewPanel {
         if !self.props.reviews.is_empty() {
             out.push("Clear".to_string());
         }
-        out.push(self.state.skill_copy.label().to_string());
+        if self.props.reviews.is_empty() {
+            out.push(self.state.skill_copy.empty_label().to_string());
+            return out;
+        }
         let (general, notes) = self.state.split_visible(&self.props.reviews);
         for item in general.into_iter().chain(notes) {
             if item.status == Status::Open {
@@ -241,6 +245,7 @@ impl ReviewPanel {
                 }
             }
         }
+        out.push(self.state.skill_copy.label().to_string());
         out
     }
 
@@ -267,8 +272,87 @@ impl ReviewPanel {
         self.width_anim.value_at(now)
     }
 
+    /// Horizontal pixels currently occupied on the right edge (`width * slide_t`).
+    pub fn visible_width(&self, now: Instant) -> f32 {
+        self.width_anim.value_at(now) * self.slide_anim.value_at(now).clamp(0.0, 1.0)
+    }
+
     pub fn is_visible(&self, now: Instant) -> bool {
         self.props.visibility.is_visible() || self.slide_anim.value_at(now) > 0.005
+    }
+
+    fn copy_skill_icon(size_px: f32, color: Hsla) -> Div {
+        div().w(px(size_px)).h(px(size_px)).flex_shrink_0().child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, w, _| {
+                    let bx = f32::from(bounds.left());
+                    let by = f32::from(bounds.top());
+                    let bw = f32::from(bounds.size.width);
+                    let bh = f32::from(bounds.size.height);
+                    // Two overlapping copy-document rectangles.
+                    w.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(px(bx + bw * 0.30), px(by + bh * 0.10)),
+                                size(px(bw * 0.60), px(bh * 0.65)),
+                            ),
+                            Hsla::transparent_black(),
+                        )
+                        .border_widths(px(1.0))
+                        .border_color(color)
+                        .corner_radii(px(1.5)),
+                    );
+                    w.paint_quad(
+                        fill(
+                            Bounds::new(
+                                point(px(bx + bw * 0.10), px(by + bh * 0.30)),
+                                size(px(bw * 0.60), px(bh * 0.65)),
+                            ),
+                            Hsla::transparent_black(),
+                        )
+                        .border_widths(px(1.0))
+                        .border_color(color)
+                        .corner_radii(px(1.5)),
+                    );
+                },
+            )
+            .size_full(),
+        )
+    }
+
+    fn trigger_copy_skill(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        w.prevent_default();
+        cx.stop_propagation();
+        self.state.mark_skill_copied();
+        cx.emit(ReviewEvent::CopySkill);
+        cx.notify();
+        cx.spawn(async move |entity, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1600))
+                .await;
+            if let Some(panel) = entity.upgrade() {
+                panel.update(cx, |p, cx| {
+                    p.state.reset_skill_copy();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn micro_keycap(glyph: &'static str, palette: &ThemePalette, scale: f32) -> Div {
+        div()
+            .px(px(4.0))
+            .py(px(0.5))
+            .rounded(px(3.0))
+            .bg(palette.keycap_bg_hsla())
+            .border_1()
+            .border_color(palette.keycap_edge_hsla())
+            .font_family(crate::design::keycap::UI_FONT)
+            .text_size(px(9.5 * scale))
+            .line_height(px(13.0 * scale))
+            .child(glyph)
     }
 
     fn render_card(
@@ -508,6 +592,7 @@ impl ReviewPanel {
 
         let mut actions = div().mt(px(8.0)).flex().items_center().gap(px(6.0));
         let text_col = palette.text_hsla();
+        let show_keycap = is_active || is_hovered;
         if !is_resolved {
             if is_suggestion {
                 let id_apply = item.id.clone();
@@ -515,8 +600,11 @@ impl ReviewPanel {
                 let apply_hover = hsla_hex_alpha(palette.review, 0.28);
                 let guard_err = self.props.apply_guards.get(&item.id).cloned();
                 let apply_btn_base = div()
-                    .px(px(10.0))
-                    .py(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .px(px(9.0))
+                    .py(px(3.5))
                     .rounded(px(5.0))
                     .bg(hsla_hex_alpha(palette.review, 0.18))
                     .font_family(MONO_FONT)
@@ -524,7 +612,10 @@ impl ReviewPanel {
                     .text_size(px(11.0 * scale))
                     .line_height(px(15.0 * scale))
                     .text_color(palette.review_hsla())
-                    .child("Apply");
+                    .child("Apply")
+                    .when(show_keycap, |d| {
+                        d.child(Self::micro_keycap("↩", palette, scale))
+                    });
                 let apply_btn = if let Some(reason) = guard_err {
                     let tip_id = SharedString::from(format!("review-apply-tip-{}", item.id));
                     crate::design::motion::with_tooltip(
@@ -548,8 +639,8 @@ impl ReviewPanel {
                 };
                 actions = actions.child(apply_btn).child(
                     div()
-                        .px(px(10.0))
-                        .py(px(4.0))
+                        .px(px(8.0))
+                        .py(px(3.5))
                         .rounded(px(5.0))
                         .font_family(MONO_FONT)
                         .font_weight(FontWeight::MEDIUM)
@@ -573,8 +664,11 @@ impl ReviewPanel {
                 let btn_hover = hsla_hex_alpha(palette.text, 0.12);
                 actions = actions.child(
                     div()
-                        .px(px(10.0))
-                        .py(px(4.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .px(px(9.0))
+                        .py(px(3.5))
                         .rounded(px(5.0))
                         .bg(hsla_hex_alpha(palette.text, 0.06))
                         .font_family(MONO_FONT)
@@ -591,6 +685,13 @@ impl ReviewPanel {
                                 cx.stop_propagation();
                                 cx.emit(ReviewEvent::Resolve(id_resolve.clone()));
                             }),
+                        )
+                        .child(
+                            div()
+                                .font_family(crate::design::keycap::UI_FONT)
+                                .text_size(px(10.5 * scale))
+                                .text_color(palette.dim_text_hsla())
+                                .child("✓"),
                         )
                         .child("Resolve"),
                 );
@@ -764,110 +865,14 @@ impl Render for ReviewPanel {
             );
         }
 
-        let skill_copied = self.state.skill_copy != SkillCopyState::Idle;
-        let skill_icon_col = if skill_copied {
-            palette.review_hsla()
-        } else {
-            palette.dim_text_hsla()
-        };
-        let skill_icon = div()
-            .w(px(10.0 * scale))
-            .h(px(10.0 * scale))
-            .flex_shrink_0()
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, w, _| {
-                        let bx = f32::from(bounds.left());
-                        let by = f32::from(bounds.top());
-                        let bw = f32::from(bounds.size.width);
-                        let bh = f32::from(bounds.size.height);
-                        // Two overlapping copy-document rectangles (`05-review-open-cards.png`).
-                        w.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(px(bx + bw * 0.30), px(by + bh * 0.10)),
-                                    size(px(bw * 0.60), px(bh * 0.65)),
-                                ),
-                                Hsla::transparent_black(),
-                            )
-                            .border_widths(px(1.0))
-                            .border_color(skill_icon_col)
-                            .corner_radii(px(1.5)),
-                        );
-                        w.paint_quad(
-                            fill(
-                                Bounds::new(
-                                    point(px(bx + bw * 0.10), px(by + bh * 0.30)),
-                                    size(px(bw * 0.60), px(bh * 0.65)),
-                                ),
-                                Hsla::transparent_black(),
-                            )
-                            .border_widths(px(1.0))
-                            .border_color(skill_icon_col)
-                            .corner_radii(px(1.5)),
-                        );
-                    },
-                )
-                .size_full(),
-            );
-        head_actions = head_actions.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(7.0))
-                .py(px(2.0))
-                .rounded(px(4.0))
-                .bg(if skill_copied {
-                    hsla_hex_alpha(palette.review, 0.16)
-                } else {
-                    hsla_hex_alpha(palette.text, 0.04)
-                })
-                .border_1()
-                .border_color(if skill_copied {
-                    hsla_hex_alpha(palette.review, 0.45)
-                } else {
-                    hsla_hex_alpha(palette.text, 0.10)
-                })
-                .font_family(MONO_FONT)
-                .text_size(px(10.0 * scale))
-                .line_height(px(14.0 * scale))
-                .text_color(skill_icon_col)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(text_col))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, w, cx| {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                        this.state.mark_skill_copied();
-                        cx.emit(ReviewEvent::CopySkill);
-                        cx.notify();
-                        cx.spawn(async move |entity, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1600))
-                                .await;
-                            if let Some(panel) = entity.upgrade() {
-                                panel.update(cx, |p, cx| {
-                                    p.state.reset_skill_copy();
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .detach();
-                    }),
-                )
-                .child(skill_icon)
-                .child(self.state.skill_copy.label()),
-        );
-
+        // Ultra-pure header (Option B): Review title + open badge (+ Open/All & Clear only when notes exist).
+        // Zero boxed `[❐ Skill]` button in the top-right header.
         let head = div()
             .flex()
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .pt(px(68.0))
+            .pt(px(48.0))
             .pl(px(22.0))
             .pr(px(20.0))
             .pb(px(12.0))
@@ -875,6 +880,15 @@ impl Render for ReviewPanel {
             .border_color(palette.edge_hsla())
             .child(heading)
             .child(head_actions);
+
+        let skill_copied = self.state.skill_copy != SkillCopyState::Idle;
+        let skill_col = if skill_copied {
+            palette.review_hsla()
+        } else {
+            hsla_hex_alpha(palette.text, 0.62)
+        };
+        let skill_hover_border = hsla_hex_alpha(palette.review, 0.42);
+        let skill_hover_bg = palette.card_surface_hsla();
 
         let (general_items, note_items) = self.state.split_visible(&self.props.reviews);
         let general_owned: Vec<ReviewItem> = general_items.into_iter().cloned().collect();
@@ -895,22 +909,65 @@ impl Render for ReviewPanel {
             .gap(px(18.0));
 
         if general_owned.is_empty() && note_owned.is_empty() {
-            let empty_msg = if self.props.reviews.is_empty() {
+            let no_notes_at_all = self.props.reviews.is_empty();
+            let empty_msg = if no_notes_at_all {
                 "No review notes"
             } else {
                 "No open review notes"
             };
-            body = body.child(
-                div()
-                    .pt(px(48.0))
-                    .flex()
-                    .justify_center()
-                    .font_family(MONO_FONT)
-                    .text_size(px(12.0 * scale))
-                    .line_height(px(18.0 * scale))
-                    .text_color(palette.dim_text_hsla())
-                    .child(empty_msg),
-            );
+            let mut empty_col = div()
+                .flex_1()
+                .pt(px(36.0))
+                .pb(px(36.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .font_family(MONO_FONT)
+                        .text_size(px(12.0 * scale))
+                        .line_height(px(18.0 * scale))
+                        .text_color(palette.dim_text_hsla())
+                        .child(empty_msg),
+                );
+            if no_notes_at_all {
+                empty_col = empty_col.child(
+                    div()
+                        .id("review-copy-skill-empty")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(if skill_copied {
+                            hsla_hex_alpha(palette.review, 0.14)
+                        } else {
+                            palette.card_surface_hsla()
+                        })
+                        .border_1()
+                        .border_color(if skill_copied {
+                            hsla_hex_alpha(palette.review, 0.45)
+                        } else {
+                            palette.edge_hsla()
+                        })
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.5 * scale))
+                        .line_height(px(15.0 * scale))
+                        .text_color(skill_col)
+                        .cursor_pointer()
+                        .hover(move |s| s.border_color(skill_hover_border).text_color(text_col))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, w, cx| this.trigger_copy_skill(w, cx)),
+                        )
+                        .child(Self::copy_skill_icon(11.0 * scale, skill_col))
+                        .child(self.state.skill_copy.empty_label()),
+                );
+            }
+            body = body.child(empty_col);
         } else {
             if !general_owned.is_empty() {
                 let mut list = div().flex().flex_col().gap(px(10.0));
@@ -976,35 +1033,43 @@ impl Render for ReviewPanel {
             ))
             .child(self.scrollbar.render(&self.scroll));
 
-        let next_key =
-            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.next")
-                .unwrap_or_default();
-        let apply_key =
-            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.apply")
-                .unwrap_or_default();
-        let resolve_key =
-            crate::design::keycap::primary_chord(&self.props.prefs.keybindings, "review.resolve")
-                .unwrap_or_default();
-        let footer_items: Vec<(&str, &str)> = [
-            (next_key.as_str(), "next"),
-            (apply_key.as_str(), "apply"),
-            (resolve_key.as_str(), "resolve"),
-        ]
-        .into_iter()
-        .filter(|(k, _)| !k.is_empty())
-        .collect();
-        let footer = div().h(px(68.0)).flex_shrink_0().relative().child(
-            div()
-                .absolute()
-                .left(px(20.0))
-                .right(px(20.0))
-                .bottom(px(50.0))
-                .child(crate::design::keycap::footer_hints(
-                    &footer_items,
-                    &palette,
-                    scale,
-                )),
-        );
+        // Option D + Option B footer: zero bottom keybinding legend; clean breathing clearance
+        // above the bottom-right dock icons (`☑` and Overflow toggle), with a quiet bottom-left
+        // `Copy skill` utility strictly clear of the dock icons when notes exist.
+        let mut footer = div().h(px(56.0)).flex_shrink_0().relative();
+        if !self.props.reviews.is_empty() {
+            let footer_skill_col = if skill_copied {
+                palette.review_hsla()
+            } else {
+                palette.dim_text_hsla()
+            };
+            footer = footer.child(
+                div()
+                    .id("review-copy-skill-footer")
+                    .absolute()
+                    .left(px(18.0))
+                    .bottom(px(20.0))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .when(skill_copied, |d| d.bg(hsla_hex_alpha(palette.review, 0.14)))
+                    .font_family(MONO_FONT)
+                    .text_size(px(10.5 * scale))
+                    .line_height(px(14.0 * scale))
+                    .text_color(footer_skill_col)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(skill_hover_bg).text_color(text_col))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, w, cx| this.trigger_copy_skill(w, cx)),
+                    )
+                    .child(Self::copy_skill_icon(11.0 * scale, footer_skill_col))
+                    .child(self.state.skill_copy.label()),
+            );
+        }
 
         let panel_glass = palette.panel_glass_hsla(
             self.props.prefs.translucent,

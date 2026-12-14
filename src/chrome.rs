@@ -9,8 +9,8 @@ pub use crate::chrome_fx::{
     count_document_and_selection, format_vim_badge, link_tooltip_view, tooltip_view,
 };
 use crate::chrome_icons::{
-    paint_alternates_icon, paint_linkedin_icon, paint_overflow_icon, paint_review_icon,
-    paint_share_icon, paint_shortcuts_icon,
+    paint_alternates_icon, paint_lens_aperture_icon, paint_linkedin_icon, paint_overflow_icon,
+    paint_review_icon, paint_share_icon, paint_shortcuts_icon,
 };
 use crate::state::{LabPhase, RightDrawer};
 use gpui::{Div, FontWeight, Hsla, Styled, canvas, div, prelude::*, px, relative, rgb, rgba};
@@ -41,12 +41,13 @@ pub const LINKEDIN_DEFAULT_CENTER_X: f32 = 66.0;
 pub const LINKEDIN_DEFAULT_UP: f32 = 32.0;
 pub const BOTTOM_LEFT_OFFSET: f32 = 22.0;
 
-pub const LAB_CENTER_OFFSET_X: f32 = -27.0;
+pub const LAB_CENTER_OFFSET_X: f32 = -32.0;
 pub const LAB_BOTTOM: f32 = 14.0;
-pub const LAB_WIDTH: f32 = 54.0;
+pub const LAB_WIDTH: f32 = 64.0;
 pub const LAB_HEIGHT: f32 = 24.0;
+pub const LENS_PILL_LABEL: &str = "Lens";
 
-pub const ALTERNATES_CENTER_OFFSET_X: f32 = 37.0;
+pub const ALTERNATES_CENTER_OFFSET_X: f32 = 44.0;
 pub const ALTERNATES_BOTTOM: f32 = 17.0;
 
 pub const REVIEW_RIGHT: f32 = 60.0;
@@ -471,6 +472,41 @@ pub fn format_wordcount_selection(words: usize, chars: Option<usize>, selected: 
     }
 }
 
+/// Visibility alpha (`0.0..=1.0`) for the top-right Shortcuts icon (`⌨`) as a right-hand
+/// sidebar (`Review` / `Overflow`) slides across it from the right edge.
+///
+/// Reaches `0.0` as soon as the sidebar edge crosses the icon so translucent frosted glass
+/// never bleeds or double-ghosts `⌨` through the drawer.
+pub fn shortcuts_visibility_alpha(right_drawer_visible_width: f32) -> f32 {
+    if !right_drawer_visible_width.is_finite() || right_drawer_visible_width <= SHORTCUTS_RIGHT {
+        return 1.0;
+    }
+    let covered_end = SHORTCUTS_RIGHT + ICON_WIDE_WIDTH;
+    if right_drawer_visible_width >= covered_end {
+        return 0.0;
+    }
+    1.0 - (right_drawer_visible_width - SHORTCUTS_RIGHT) / ICON_WIDE_WIDTH
+}
+
+/// Renders ONLY the top-right Shortcuts icon (`⌨`), mounted behind right sidebars (`Layer 0.5`)
+/// so opening Review or Overflow cleanly covers it without pushing editor prose left.
+pub fn shortcuts_layer(state: &ChromeState, palette: &ThemePalette, opacity: f32) -> Option<Div> {
+    if state.read || !opacity.is_finite() || opacity <= 0.001 {
+        return None;
+    }
+    let base = if state.hovered == Some(ChromeControl::Shortcuts) {
+        palette.lit_icon_hsla()
+    } else {
+        palette.dim_icon_hsla()
+    };
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(shortcuts_button(base.opacity(opacity.clamp(0.0, 1.0)))),
+    )
+}
+
 /// Renders the full Thoughtbox chrome overlay using an explicit [`ThemePalette`].
 pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let scale = if state.ui_scale.is_finite() && state.ui_scale > 0.0 {
@@ -514,17 +550,15 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
         }
     };
 
-    let shortcuts_color = icon_color(ChromeControl::Shortcuts, false);
     let share_color = icon_color(ChromeControl::Share, state.share_active);
-    let alternates_hovered = state.hovered == Some(ChromeControl::Alternates);
-    let alternates_stroke = if alternates_hovered {
-        if state.alternates_on {
-            accent
+    let alternates_color = if state.alternates_on {
+        if state.hovered == Some(ChromeControl::Alternates) {
+            hsla_hex(mix_hex(palette.accent, palette.text, 0.18))
         } else {
-            lit_icon
+            accent
         }
-    } else if state.alternates_on {
-        hsla_hex(mix_hex(palette.dim_icon, palette.accent, 0.35))
+    } else if state.hovered == Some(ChromeControl::Alternates) {
+        lit_icon
     } else {
         dim_icon
     };
@@ -546,14 +580,9 @@ pub fn chrome_with_palette(state: &ChromeState, palette: &ThemePalette) -> Div {
     let overflow_pane_fill = overflow_active.then(|| hsla_hex_alpha(palette.accent, 0.26));
     let overflow_dot_visible = !overflow_active && state.overflow_has_content;
 
-    root.child(shortcuts_button(shortcuts_color))
-        .child(share_button(share_color))
+    root.child(share_button(share_color))
         .child(lab_button(lab_pill_style))
-        .child(alternates_button(
-            alternates_stroke,
-            accent,
-            state.alternates_on,
-        ))
+        .child(alternates_button(alternates_color, state.alternates_on))
         .child(review_button(
             review_color,
             palette,
@@ -672,12 +701,12 @@ fn share_button(color: Hsla) -> Div {
         )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct LabPillStyle {
     bg: Hsla,
     border: Hsla,
-    dot: Hsla,
-    dot_halo: Option<Hsla>,
+    glyph: Hsla,
+    glyph_halo: Option<Hsla>,
     label: Hsla,
 }
 
@@ -690,68 +719,76 @@ fn resolve_lab_pill_style(
 ) -> LabPillStyle {
     let base_alpha = if translucent { 0.76 } else { 0.88 };
     let active_alpha = if translucent { 0.86 } else { 0.94 };
-    let lab_dot = palette.lab_hsla();
     let accent = palette.accent_hsla();
+    let lab_err = palette.lab_hsla();
 
     match phase {
         LabPhase::Reading { .. } => LabPillStyle {
-            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.lab, 0.16), active_alpha),
-            border: hsla_hex_alpha(palette.lab, 0.72),
-            dot: lab_dot,
-            dot_halo: Some(hsla_hex_alpha(palette.lab, 0.28)),
-            label: hsla_hex(mix_hex(palette.text, palette.lab, 0.22)),
+            bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.16), active_alpha),
+            border: hsla_hex_alpha(palette.accent, 0.85),
+            glyph: accent,
+            glyph_halo: Some(hsla_hex_alpha(palette.accent, 0.24)),
+            label: palette.text_hsla(),
         },
         LabPhase::Proposal(_) | LabPhase::Walking { .. } => LabPillStyle {
             bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.16), active_alpha),
             border: hsla_hex_alpha(palette.accent, 0.82),
-            dot: lab_dot,
-            dot_halo: None,
-            label: accent,
+            glyph: accent,
+            glyph_halo: None,
+            label: palette.text_hsla(),
         },
         LabPhase::Failed { .. } => LabPillStyle {
             bg: hsla_hex_alpha(mix_hex(palette.panel, palette.lab, 0.14), active_alpha),
             border: hsla_hex_alpha(palette.lab, 0.78),
-            dot: lab_dot,
-            dot_halo: None,
-            label: lab_dot,
+            glyph: lab_err,
+            glyph_halo: None,
+            label: lab_err,
         },
         LabPhase::Closed if menu_active => LabPillStyle {
             bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.14), active_alpha),
             border: hsla_hex_alpha(palette.accent, 0.76),
-            dot: lab_dot,
-            dot_halo: None,
+            glyph: accent,
+            glyph_halo: None,
             label: accent,
         },
         LabPhase::Closed if hovered => LabPillStyle {
             bg: hsla_hex_alpha(mix_hex(palette.panel, palette.accent, 0.08), active_alpha),
             border: hsla_hex_alpha(palette.accent, 0.52),
-            dot: lab_dot,
-            dot_halo: None,
+            glyph: accent,
+            glyph_halo: None,
             label: accent,
         },
         LabPhase::Closed => LabPillStyle {
             bg: hsla_hex_alpha(palette.panel, base_alpha),
             border: hsla_hex_alpha(palette.edge, 0.92),
-            dot: lab_dot,
-            dot_halo: None,
+            glyph: palette.dim_icon_hsla(),
+            glyph_halo: None,
             label: palette.lab_label_hsla(),
         },
     }
 }
 
 fn lab_button(style: LabPillStyle) -> Div {
-    let dot_el = if let Some(halo) = style.dot_halo {
+    let glyph_color = style.glyph;
+    let aperture = div().w(px(12.0)).h(px(12.0)).flex_shrink_0().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| paint_lens_aperture_icon(bounds, glyph_color, window),
+        )
+        .size_full(),
+    );
+    let glyph_el = if let Some(halo) = style.glyph_halo {
         div()
-            .w(px(9.0))
-            .h(px(9.0))
+            .w(px(14.0))
+            .h(px(14.0))
             .rounded_full()
             .bg(halo)
             .flex()
             .items_center()
             .justify_center()
-            .child(div().w(px(5.2)).h(px(5.2)).rounded_full().bg(style.dot))
+            .child(aperture)
     } else {
-        div().w(px(5.6)).h(px(5.6)).rounded_full().bg(style.dot)
+        aperture
     };
 
     div()
@@ -761,6 +798,8 @@ fn lab_button(style: LabPillStyle) -> Div {
         .bottom(px(LAB_BOTTOM))
         .w(px(LAB_WIDTH))
         .h(px(LAB_HEIGHT))
+        .pl(px(8.0))
+        .pr(px(10.0))
         .rounded(px(12.0))
         .bg(style.bg)
         .border_1()
@@ -769,7 +808,7 @@ fn lab_button(style: LabPillStyle) -> Div {
         .items_center()
         .justify_center()
         .gap(px(5.5))
-        .child(dot_el)
+        .child(glyph_el)
         .child(
             div()
                 .font_family(MONO_FONT)
@@ -778,11 +817,11 @@ fn lab_button(style: LabPillStyle) -> Div {
                 .line_height(px(12.0))
                 .text_color(style.label)
                 .whitespace_nowrap()
-                .child("Lab"),
+                .child(LENS_PILL_LABEL),
         )
 }
 
-fn alternates_button(stroke_color: Hsla, dot_color: Hsla, active: bool) -> Div {
+fn alternates_button(color: Hsla, active: bool) -> Div {
     div()
         .absolute()
         .left(relative(0.5))
@@ -793,9 +832,7 @@ fn alternates_button(stroke_color: Hsla, dot_color: Hsla, active: bool) -> Div {
         .child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, _| {
-                    paint_alternates_icon(bounds, stroke_color, dot_color, active, window)
-                },
+                move |bounds, _, window, _| paint_alternates_icon(bounds, color, active, window),
             )
             .size_full(),
         )
@@ -973,40 +1010,71 @@ mod tests {
     }
 
     #[test]
-    fn lab_pill_style_distinguishes_idle_menu_scanning_and_results() {
+    fn lens_pill_style_is_neutral_when_idle_and_illuminates_when_scanning() {
         let dark = palette_from_theme(crate::prefs::theme_by_id("thoughtbox"));
-        let idle = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, false, false);
-        let hovered = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, true, false);
-        let menu = resolve_lab_pill_style(&dark, &LabPhase::Closed, true, false, false);
-        let reading = resolve_lab_pill_style(
-            &dark,
-            &LabPhase::Reading {
-                kind: crate::lab::LabKind::Typos,
-                scope: None,
-            },
-            false,
-            false,
-            false,
-        );
-        let failed = resolve_lab_pill_style(
-            &dark,
-            &LabPhase::Failed {
-                kind: crate::lab::LabKind::Typos,
-                reason: "offline".into(),
-            },
-            false,
-            false,
-            false,
-        );
-        let translucent_idle = resolve_lab_pill_style(&dark, &LabPhase::Closed, false, false, true);
+        let light = palette_from_theme(crate::prefs::theme_by_id("thoughtbox-light"));
+        for palette in [&dark, &light] {
+            let idle = resolve_lab_pill_style(palette, &LabPhase::Closed, false, false, false);
+            let hovered = resolve_lab_pill_style(palette, &LabPhase::Closed, false, true, false);
+            let menu = resolve_lab_pill_style(palette, &LabPhase::Closed, true, false, false);
+            let reading = resolve_lab_pill_style(
+                palette,
+                &LabPhase::Reading {
+                    kind: crate::lab::LabKind::Typos,
+                    scope: None,
+                },
+                false,
+                false,
+                false,
+            );
+            let failed = resolve_lab_pill_style(
+                palette,
+                &LabPhase::Failed {
+                    kind: crate::lab::LabKind::Typos,
+                    reason: "offline".into(),
+                },
+                false,
+                false,
+                false,
+            );
+            let translucent_idle =
+                resolve_lab_pill_style(palette, &LabPhase::Closed, false, false, true);
 
-        assert_eq!(idle.dot, dark.lab_hsla());
-        assert_eq!(idle.label, dark.lab_label_hsla());
-        assert!(idle.dot_halo.is_none());
-        assert_eq!(hovered.label, dark.accent_hsla());
-        assert_eq!(menu.label, dark.accent_hsla());
-        assert!(reading.dot_halo.is_some());
-        assert_eq!(failed.label, dark.lab_hsla());
-        assert!(translucent_idle.bg.a < idle.bg.a);
+            // Idle Lens pill uses a neutral aperture glyph (zero crimson alert dot).
+            assert_eq!(idle.glyph, palette.dim_icon_hsla());
+            assert_ne!(idle.glyph, palette.lab_hsla());
+            assert_eq!(idle.label, palette.lab_label_hsla());
+            assert!(idle.glyph_halo.is_none());
+
+            // Hover & open menu illuminate with theme accent.
+            assert_eq!(hovered.glyph, palette.accent_hsla());
+            assert_eq!(hovered.label, palette.accent_hsla());
+            assert_eq!(menu.glyph, palette.accent_hsla());
+            assert_eq!(menu.label, palette.accent_hsla());
+
+            // Active scan illuminates aperture + halo + primary text contrast with accent.
+            assert_eq!(reading.glyph, palette.accent_hsla());
+            assert!(reading.glyph_halo.is_some());
+            assert_eq!(reading.label, palette.text_hsla());
+
+            // Only actual failure uses crimson error tone.
+            assert_eq!(failed.glyph, palette.lab_hsla());
+            assert_eq!(failed.label, palette.lab_hsla());
+            assert!(translucent_idle.bg.a < idle.bg.a);
+        }
+        assert_eq!(LENS_PILL_LABEL, "Lens");
+    }
+
+    #[test]
+    fn shortcuts_visibility_alpha_hides_behind_right_drawer() {
+        assert_eq!(shortcuts_visibility_alpha(0.0), 1.0);
+        assert_eq!(shortcuts_visibility_alpha(SHORTCUTS_RIGHT), 1.0);
+        let mid = shortcuts_visibility_alpha(SHORTCUTS_RIGHT + ICON_WIDE_WIDTH * 0.5);
+        assert!((mid - 0.5).abs() < 1e-4);
+        assert_eq!(
+            shortcuts_visibility_alpha(SHORTCUTS_RIGHT + ICON_WIDE_WIDTH),
+            0.0
+        );
+        assert_eq!(shortcuts_visibility_alpha(340.0), 0.0);
     }
 }

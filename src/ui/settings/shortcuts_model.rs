@@ -12,7 +12,7 @@ pub(super) const GROUPS: [&str; 8] = [
     "Writing",
     "Alternatives",
     "Review",
-    "Overflow & Lab",
+    "Overflow & Lens",
     "View",
     "File",
     "Window & App",
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(conflict.owners, ["lab"]);
         assert_eq!(
             conflict.message(),
-            "⌘K is already used by “The Lab”. Replace it?"
+            "⌘K is already used by “Lens”. Replace it?"
         );
         let Outcome::Apply(next) = confirm(&keys, &conflict) else {
             panic!("replace applies");

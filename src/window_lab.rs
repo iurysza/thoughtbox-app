@@ -16,7 +16,7 @@ use crate::state::FocusTarget;
 use crate::studio::Suggestion;
 use crate::ui::lab::{LabCardEvent, LabMenuEvent};
 
-const EMPTY_TEXT: &str = "Add text before running The Lab.";
+const EMPTY_TEXT: &str = "Add text before running Lens.";
 
 impl AppWindow {
     /// `Cmd+K`: opens the passive menu, or closes it and restores the editor selection.
@@ -232,7 +232,7 @@ impl AppWindow {
                     Some(Ok(found)) => found,
                     Some(Err(reason)) => {
                         eprintln!("thoughtbox: live Lab pass failed, using offline: {reason}");
-                        win.message = format!("Lab used the offline model. {reason}");
+                        win.message = format!("Lens used the offline model. {reason}");
                         crate::lab::offline_suggestions(&text, kind, scope)
                     }
                     None => crate::lab::offline_suggestions(&text, kind, scope),

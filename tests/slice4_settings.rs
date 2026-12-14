@@ -632,7 +632,7 @@ fn shortcuts_reverse_search_captures_filters_clears_and_exits_cleanly(cx: &mut T
 
     // Normal text search clear button restores the full list in 1 click.
     ui.simulate_keystrokes("cmd-f");
-    ui.simulate_input("The Lab");
+    ui.simulate_input("Lens:");
     assert!(snapshot(cx, settings).visible_shortcuts.len() < 5);
     click_control(&mut ui, "shortcuts-search-clear");
     assert_eq!(snapshot(cx, settings).visible_shortcuts.len(), all_count);

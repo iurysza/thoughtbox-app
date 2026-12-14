@@ -16,7 +16,7 @@ fn sug(range: Range<usize>, rep: &str) -> Suggestion {
 fn menu_rows_and_levels_match_original() {
     let rows = LabMenu::row_labels();
     assert_eq!(rows.len(), 7);
-    assert_eq!(rows[0], "The Lab guide…");
+    assert_eq!(rows[0], "Lens guide…");
     assert_eq!(rows[5], "Mark words that don\u{2019}t fit the tone");
     assert_eq!(
         LabMenu::level_labels(),
@@ -58,7 +58,7 @@ fn guide_card_sections_match_original() {
     assert_eq!(sections[2].1[0].1, TRIMS_ABOUT);
     assert_eq!(
         GUIDE_CALLOUT,
-        "The Lab never rewrites your prose. It only marks and trims, and every typo fix waits for your approval."
+        "Lens never rewrites your prose. It only marks and trims, and every typo fix waits for your approval."
     );
 }
 

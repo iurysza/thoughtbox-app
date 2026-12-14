@@ -522,7 +522,7 @@ fn sound_card(
     let mut rows = vec![setting_row(
         look,
         "Play sounds",
-        "Sound effects for cycling alternatives, ghosting, and The Lab.",
+        "Sound effects for cycling alternatives, ghosting, and Lens.",
         toggle_switch(
             look,
             "general-sound",

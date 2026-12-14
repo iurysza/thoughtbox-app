@@ -40,7 +40,7 @@ pub fn command_group(command: &str) -> &'static str {
         | "alternates" => "Alternatives",
         "review" | "review.next" | "review.previous" | "review.apply" | "review.resolve"
         | "review.copySkill" => "Review",
-        "stash" | "overflow" | "use" | "lab" | "lab.apply" | "lab.walk" => "Overflow & Lab",
+        "stash" | "overflow" | "use" | "lab" | "lab.apply" | "lab.walk" => "Overflow & Lens",
         "read" | "source" | "palette" | "view.fontLarger" | "view.fontSmaller"
         | "view.fontReset" | "view.pickTheme" | "view.pickFont" | "shortcuts" => "View",
         "new" | "open" | "save" | "save-as" | "post" | "post.threads" | "post.linkedin"

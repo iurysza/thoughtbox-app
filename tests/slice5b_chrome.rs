@@ -97,7 +97,10 @@ fn lab_center() -> Point<Pixels> {
     point(px(WIN_W * 0.5), px(WIN_H - 13.0 - 13.0))
 }
 fn alternates_center() -> Point<Pixels> {
-    point(px(WIN_W * 0.5 + 37.0 + 13.0), px(WIN_H - 17.0 - 9.0))
+    point(px(WIN_W * 0.5 + 44.0 + 13.0), px(WIN_H - 17.0 - 9.0))
+}
+fn review_center() -> Point<Pixels> {
+    point(px(WIN_W - 60.0 - 13.0), px(WIN_H - 23.0 - 9.0))
 }
 fn overflow_center() -> Point<Pixels> {
     point(px(WIN_W - 22.0 - 13.0), px(WIN_H - 23.0 - 9.0))
@@ -542,38 +545,83 @@ fn slice5_exact_baseline_lab_menu_and_chrome_parity(cx: &mut TestAppContext) {
 }
 
 // ============================================================================
-// #20: Top-right Keyboard Shortcuts icon remains visible & clickable over Review/Overflow drawers
+// #20: Top-right Shortcuts icon sits BEHIND right drawers (Review / Overflow),
+// bottom-right drawer toggles stay clickable above them, and editor text does NOT shift.
 // ============================================================================
 
 #[gpui::test]
-fn slice5_shortcuts_button_stays_visible_and_clickable_over_right_drawers(cx: &mut TestAppContext) {
-    let (mut vcx, handle) =
-        open_workspace(cx, "Paragraph for drawer overlap test.", Prefs::default());
+fn slice5_shortcuts_behind_right_drawers_and_editor_stays_stationary(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_workspace(
+        cx,
+        "Paragraph for drawer occlusion and zero-reflow verification.",
+        Prefs::default(),
+    );
 
-    // Open Overflow drawer (`Cmd+Shift+D`) and click top-right Shortcuts icon.
-    vcx.simulate_keystrokes("cmd-shift-d");
-    vcx.run_until_parked();
-    assert!(snap(&mut vcx, handle).chrome.overflow_active);
+    let baseline_line_x = snap(&mut vcx, handle)
+        .visible_lines
+        .first()
+        .expect("visible line 0")
+        .origin
+        .x;
 
+    // 1. With drawers closed, top-right Shortcuts icon is clickable.
     click_at(&mut vcx, shortcuts_center(), 1);
     assert_eq!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Shortcuts,
-        "Shortcuts icon must stay clickable above open Overflow drawer"
+        "Shortcuts icon must open Keyboard Shortcuts when right drawers are closed"
     );
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
 
-    // Switch to Review drawer (`Cmd+Shift+C`) and click top-right Shortcuts icon again.
-    vcx.simulate_keystrokes("cmd-shift-c");
-    vcx.run_until_parked();
-    assert!(snap(&mut vcx, handle).chrome.review_active);
+    // 2. Open Review drawer -> `⌨` sits behind it (clicking top-right must NOT open Shortcuts),
+    //    and editor prose x-origin does NOT shift left.
+    click_at(&mut vcx, review_center(), 1);
+    advance_ms(&mut vcx, 260);
+    vcx.refresh().expect("refresh window");
+    let rev_snap = snap(&mut vcx, handle);
+    assert!(rev_snap.chrome.review_active);
+    assert_eq!(
+        rev_snap.visible_lines.first().expect("line 0").origin.x,
+        baseline_line_x,
+        "opening Review sidebar must NOT shift or reflow editor text horizontally"
+    );
+    click_at(&mut vcx, shortcuts_center(), 1);
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::None,
+        "Shortcuts icon must be occluded behind open Review drawer"
+    );
 
+    // 3. Bottom-right Overflow toggle stays clickable ABOVE open Review drawer to switch drawers.
+    click_at(&mut vcx, overflow_center(), 1);
+    advance_ms(&mut vcx, 260);
+    vcx.refresh().expect("refresh window");
+    let ovf_snap = snap(&mut vcx, handle);
+    assert!(ovf_snap.chrome.overflow_active);
+    assert!(!ovf_snap.chrome.review_active);
+    assert_eq!(
+        ovf_snap.visible_lines.first().expect("line 0").origin.x,
+        baseline_line_x,
+        "opening Overflow sidebar must NOT shift or reflow editor text horizontally"
+    );
+    click_at(&mut vcx, shortcuts_center(), 1);
+    assert_eq!(
+        snap(&mut vcx, handle).overlay,
+        ActiveOverlay::None,
+        "Shortcuts icon must be occluded behind open Overflow drawer"
+    );
+
+    // 4. Clicking bottom-right Overflow toggle again closes the drawer, uncovering `⌨`.
+    click_at(&mut vcx, overflow_center(), 1);
+    advance_ms(&mut vcx, 220);
+    vcx.refresh().expect("refresh window");
+    assert!(!snap(&mut vcx, handle).chrome.overflow_active);
     click_at(&mut vcx, shortcuts_center(), 1);
     assert_eq!(
         snap(&mut vcx, handle).overlay,
         ActiveOverlay::Shortcuts,
-        "Shortcuts icon must stay clickable above open Review drawer"
+        "Shortcuts icon must be clickable again once right drawers close"
     );
 }

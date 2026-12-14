@@ -775,7 +775,7 @@ const GLOBAL_GROUP_ORDER: [&str; 8] = [
     "Writing",
     "Alternatives",
     "Review",
-    "Overflow & Lab",
+    "Overflow & Lens",
     "View",
     "File",
     "Window & App",
