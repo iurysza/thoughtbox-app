@@ -3587,3 +3587,571 @@ fn slice2_overflow_cursor_memory_clamps_safely_on_shrink_and_stash(cx: &mut Test
     assert_eq!(after_stash.overflow_selection, 0..0);
     assert_eq!(after_stash.overflow_preview.as_deref(), Some("Morning"));
 }
+
+fn bounds_center(vcx: &mut VisualTestContext, selector: String) -> Point<Pixels> {
+    let key: &'static str = Box::leak(selector.into_boxed_str());
+    let b = vcx
+        .debug_bounds(key)
+        .unwrap_or_else(|| panic!("expected rendered debug bounds for {key:?}"));
+    b.center()
+}
+
+/// Clicking `[ Apply ↩ ]` on BOTH an inactive card (first click!) and an active card mutates
+/// document text cleanly in Vim OFF and Vim ON, updates open count, and supports `Cmd+Z` Undo.
+#[gpui::test]
+fn slice2_review_apply_button_click_active_and_inactive_cards_vim_off_and_on(
+    cx: &mut TestAppContext,
+) {
+    for vim_mode in [false, true] {
+        let prefs = Prefs {
+            vim_mode,
+            ..Prefs::default()
+        };
+        let (mut vcx, handle) = open_test_workspace_with_prefs(
+            cx,
+            "Morning sunlight keeps the quiet workbench warm.",
+            prefs,
+        );
+        vcx.simulate_keystrokes("cmd-shift-c");
+        advance_ms(&mut vcx, 260);
+        assert!(is_review_open(&snap(&mut vcx, handle)));
+
+        handle
+            .update(&mut vcx, |ws, w, app_cx| {
+                test_support::seed_reviews(
+                    ws,
+                    vec![
+                        SeedReview {
+                            quote: Some("keeps".into()),
+                            replace: Some("holds".into()),
+                            body: "Tighter verb.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                        SeedReview {
+                            quote: Some("quiet".into()),
+                            replace: Some("steady".into()),
+                            body: "Stronger adjective.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                    ],
+                    w,
+                    app_cx,
+                );
+            })
+            .expect("seed reviews");
+        advance_ms(&mut vcx, 200);
+
+        let ids = handle
+            .update(&mut vcx, |ws, _, _| ws.review_ids())
+            .expect("review ids");
+        assert_eq!(ids.len(), 2);
+        let (id1, id2) = (&ids[0], &ids[1]);
+        // Last seeded card (`id2`) is active; `id1` is inactive.
+        let before = snap(&mut vcx, handle);
+        assert_eq!(before.active_review_id.as_deref(), Some(id2.as_str()));
+        assert_eq!(before.review_open_count, 2);
+
+        // 1. Click `[ Apply ↩ ]` directly on INACTIVE card `id1` — must apply on the FIRST click!
+        let apply1 = bounds_center(&mut vcx, format!("review-apply-{id1}"));
+        click_at(&mut vcx, apply1, 1, Modifiers::none());
+        let after_first = snap(&mut vcx, handle);
+        assert_eq!(
+            after_first.markdown.trim(),
+            "Morning sunlight holds the quiet workbench warm.",
+            "first click on inactive Apply must mutate text (vim_mode={vim_mode})"
+        );
+        assert_eq!(after_first.review_open_count, 1);
+        assert_eq!(after_first.focus, FocusTarget::ReviewPanel);
+
+        // 2. Click `[ Apply ↩ ]` on ACTIVE card `id2` — must mutate text immediately too!
+        let apply2 = bounds_center(&mut vcx, format!("review-apply-{id2}"));
+        click_at(&mut vcx, apply2, 1, Modifiers::none());
+        let after_second = snap(&mut vcx, handle);
+        assert_eq!(
+            after_second.markdown.trim(),
+            "Morning sunlight holds the steady workbench warm.",
+            "click on active Apply must mutate text (vim_mode={vim_mode})"
+        );
+        assert_eq!(after_second.review_open_count, 0);
+
+        // 3. `Cmd+Z` while Review still has focus cleanly reverts both applied suggestions.
+        vcx.simulate_keystrokes("cmd-z");
+        assert_eq!(
+            snap(&mut vcx, handle).markdown.trim(),
+            "Morning sunlight holds the quiet workbench warm.",
+            "first Cmd+Z must revert second apply (vim_mode={vim_mode})"
+        );
+        vcx.simulate_keystrokes("cmd-z");
+        assert_eq!(
+            snap(&mut vcx, handle).markdown.trim(),
+            "Morning sunlight keeps the quiet workbench warm.",
+            "second Cmd+Z must revert first apply (vim_mode={vim_mode})"
+        );
+    }
+}
+
+/// Clicking inside Review focuses `ReviewPanel`: `↓`/`↑` and `j`/`k` step cards in visual order,
+/// plain `Return` (`↩`) applies the active suggestion, `e` resolves comments, and `Esc` closes
+/// Review and returns focus to `Editor` (both Vim OFF and Vim ON).
+#[gpui::test]
+fn slice2_review_focused_keyboard_nav_return_apply_resolve_and_escape_vim_off_and_on(
+    cx: &mut TestAppContext,
+) {
+    for vim_mode in [false, true] {
+        let prefs = Prefs {
+            vim_mode,
+            ..Prefs::default()
+        };
+        let (mut vcx, handle) = open_test_workspace_with_prefs(
+            cx,
+            "Morning sunlight keeps the workbench steady.",
+            prefs,
+        );
+        vcx.simulate_keystrokes("cmd-shift-c");
+        advance_ms(&mut vcx, 260);
+
+        // Seed in reverse document order so visual order (`Morning`, `workbench`, `steady`)
+        // differs from insertion order.
+        handle
+            .update(&mut vcx, |ws, w, app_cx| {
+                test_support::seed_reviews(
+                    ws,
+                    vec![
+                        SeedReview {
+                            quote: Some("steady".into()),
+                            replace: Some("calm".into()),
+                            body: "Calmer ending.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                        SeedReview {
+                            quote: Some("workbench".into()),
+                            replace: None,
+                            body: "Good concrete noun.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                        SeedReview {
+                            quote: Some("Morning".into()),
+                            replace: Some("Early".into()),
+                            body: "Tighter opening.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                    ],
+                    w,
+                    app_cx,
+                );
+            })
+            .expect("seed reviews");
+        advance_ms(&mut vcx, 200);
+
+        let ids = handle
+            .update(&mut vcx, |ws, _, _| ws.review_ids())
+            .expect("review ids");
+        let (id_steady, id_bench, id_morning) = (&ids[0], &ids[1], &ids[2]);
+
+        // Click first visual card (`id_morning`) to focus ReviewPanel.
+        let card_pt = bounds_center(&mut vcx, format!("review-card-{id_morning}"));
+        click_at(&mut vcx, card_pt, 1, Modifiers::none());
+        let focused = snap(&mut vcx, handle);
+        assert_eq!(focused.focus, FocusTarget::ReviewPanel);
+        assert_eq!(
+            focused.active_review_id.as_deref(),
+            Some(id_morning.as_str())
+        );
+
+        // Navigate with ↓, j, ↑, k in exact visual order.
+        vcx.simulate_keystrokes("down");
+        assert_eq!(
+            snap(&mut vcx, handle).active_review_id.as_deref(),
+            Some(id_bench.as_str()),
+            "down must step to middle card in visual order (vim_mode={vim_mode})"
+        );
+        vcx.simulate_keystrokes("j");
+        assert_eq!(
+            snap(&mut vcx, handle).active_review_id.as_deref(),
+            Some(id_steady.as_str()),
+            "j must step to last card in visual order (vim_mode={vim_mode})"
+        );
+        vcx.simulate_keystrokes("up");
+        assert_eq!(
+            snap(&mut vcx, handle).active_review_id.as_deref(),
+            Some(id_bench.as_str()),
+            "up must step back to middle card (vim_mode={vim_mode})"
+        );
+        vcx.simulate_keystrokes("k");
+        assert_eq!(
+            snap(&mut vcx, handle).active_review_id.as_deref(),
+            Some(id_morning.as_str()),
+            "k must step back to first card (vim_mode={vim_mode})"
+        );
+
+        // Press plain `Return` (`↩`) -> applies active suggestion (`Morning` -> `Early`)!
+        vcx.simulate_keystrokes("enter");
+        let after_enter1 = snap(&mut vcx, handle);
+        assert_eq!(
+            after_enter1.markdown.trim(),
+            "Early sunlight keeps the workbench steady.",
+            "plain Return in focused Review must apply suggestion (vim_mode={vim_mode})"
+        );
+        assert_eq!(after_enter1.review_open_count, 2);
+        assert_eq!(
+            after_enter1.active_review_id.as_deref(),
+            Some(id_bench.as_str())
+        );
+
+        // Press plain `e` -> resolves comment (`workbench`) and advances to `steady`.
+        vcx.simulate_keystrokes("e");
+        let after_resolve = snap(&mut vcx, handle);
+        assert_eq!(after_resolve.review_open_count, 1);
+        assert_eq!(
+            after_resolve.active_review_id.as_deref(),
+            Some(id_steady.as_str())
+        );
+
+        // Press plain `Return` (`↩`) -> applies `steady` -> `calm`!
+        vcx.simulate_keystrokes("enter");
+        let after_enter2 = snap(&mut vcx, handle);
+        assert_eq!(
+            after_enter2.markdown.trim(),
+            "Early sunlight keeps the workbench calm.",
+            "second plain Return must apply next suggestion (vim_mode={vim_mode})"
+        );
+        assert_eq!(after_enter2.review_open_count, 0);
+
+        // Press `Esc` -> closes Review drawer and returns focus cleanly to Editor.
+        vcx.simulate_keystrokes("escape");
+        let closed = snap(&mut vcx, handle);
+        assert_eq!(closed.right_drawer, RightDrawer::None);
+        assert_eq!(closed.focus, FocusTarget::Editor);
+    }
+}
+
+/// Applying two length-changing suggestions sequentially in the same paragraph (even after
+/// inserting a new line above shifts the block index) remaps anchors with zero drift.
+#[gpui::test]
+fn slice2_review_sequential_same_paragraph_length_change_and_block_shift_no_drift(
+    cx: &mut TestAppContext,
+) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Alpha very long phrase here and final word.");
+    vcx.simulate_keystrokes("cmd-shift-c");
+    advance_ms(&mut vcx, 260);
+
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![
+                    SeedReview {
+                        quote: Some("very long phrase".into()),
+                        replace: Some("short".into()),
+                        body: "Tighten phrase.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("final".into()),
+                        replace: Some("ultimate".into()),
+                        body: "Stronger word.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                ],
+                w,
+                app_cx,
+            );
+        })
+        .expect("seed reviews");
+    advance_ms(&mut vcx, 200);
+
+    // Insert a heading + newline ABOVE the reviewed paragraph while Editor still has focus:
+    // this shifts the reviewed paragraph from block 0 to block 1!
+    vcx.simulate_keystrokes("cmd-up");
+    vcx.simulate_input("Intro");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+
+    let ids = handle
+        .update(&mut vcx, |ws, _, _| ws.review_ids())
+        .expect("review ids");
+    let (id1, id2) = (&ids[0], &ids[1]);
+
+    // Apply suggestion 1 (shrinks text by 11 bytes) via clicking Apply.
+    let apply1 = bounds_center(&mut vcx, format!("review-apply-{id1}"));
+    click_at(&mut vcx, apply1, 1, Modifiers::none());
+    let after1 = snap(&mut vcx, handle);
+    assert!(
+        after1.markdown.contains("Alpha short here and final word."),
+        "first suggestion must apply after block shift, got {:?}",
+        after1.markdown
+    );
+    assert_eq!(after1.review_open_count, 1);
+
+    // Apply suggestion 2 via plain Return (ReviewPanel is now focused and `id2` is active).
+    vcx.simulate_keystrokes("enter");
+    let after2 = snap(&mut vcx, handle);
+    assert!(
+        after2
+            .markdown
+            .contains("Alpha short here and ultimate word."),
+        "second suggestion must apply cleanly with zero offset drift, got {:?}",
+        after2.markdown
+    );
+    assert_eq!(after2.review_open_count, 0);
+    assert_eq!(after2.status_message, None);
+    let _ = id2;
+}
+
+/// Multi-run formatted quote replacement, empty-string deletion suggestion, heading & table
+/// cell suggestions, Undo (`Cmd+Z`), and clear error status note when an anchor detaches.
+#[gpui::test]
+fn slice2_review_multi_run_deletion_table_and_detached_error_note(cx: &mut TestAppContext) {
+    let doc = "# Draft Title\n\nThe **quick** brown fox very softly jumps.\n\n| Col A | Col B |\n| --- | --- |\n| bad | good |";
+    let (mut vcx, handle) = open_test_workspace(cx, doc);
+    vcx.simulate_keystrokes("cmd-shift-c");
+    advance_ms(&mut vcx, 260);
+
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            test_support::seed_reviews(
+                ws,
+                vec![
+                    SeedReview {
+                        quote: Some("Title".into()),
+                        replace: Some("Heading".into()),
+                        body: "Sharper heading.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("quick brown".into()),
+                        replace: Some("fast red".into()),
+                        body: "Spanning bold + plain runs.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("very ".into()),
+                        replace: Some(String::new()),
+                        body: "Cut filler adverb.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("bad".into()),
+                        replace: Some("fixed".into()),
+                        body: "Fix table cell.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                    SeedReview {
+                        quote: Some("jumps".into()),
+                        replace: Some("leaps".into()),
+                        body: "Detached target.".into(),
+                        author: Some("Reviewer".into()),
+                    },
+                ],
+                w,
+                app_cx,
+            );
+        })
+        .expect("seed reviews");
+    advance_ms(&mut vcx, 200);
+
+    let ids = handle
+        .update(&mut vcx, |ws, _, _| ws.review_ids())
+        .expect("review ids");
+    assert_eq!(ids.len(), 5);
+
+    // Apply heading, multi-run formatted quote, empty deletion, and table cell suggestions.
+    for id in &ids[..4] {
+        let pt = bounds_center(&mut vcx, format!("review-apply-{id}"));
+        click_at(&mut vcx, pt, 1, Modifiers::none());
+    }
+    let after_four = snap(&mut vcx, handle);
+    assert!(
+        after_four.markdown.contains("# Draft Heading"),
+        "heading suggestion failed: {:?}",
+        after_four.markdown
+    );
+    assert!(
+        after_four
+            .markdown
+            .contains("The fast red fox softly jumps."),
+        "multi-run + deletion suggestions failed: {:?}",
+        after_four.markdown
+    );
+    assert!(
+        after_four.markdown.contains("| fixed | good |"),
+        "table cell suggestion failed: {:?}",
+        after_four.markdown
+    );
+    assert_eq!(after_four.review_open_count, 1);
+
+    // Undo reverts the table cell apply cleanly, then redo restores it.
+    vcx.simulate_keystrokes("cmd-z");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("| bad | good |"),
+        "Cmd+Z must revert applied table suggestion"
+    );
+    vcx.simulate_keystrokes("cmd-shift-z");
+    assert!(
+        snap(&mut vcx, handle).markdown.contains("| fixed | good |"),
+        "Cmd+Shift+Z must redo applied table suggestion"
+    );
+
+    // Edit away "jumps" in the document so `ids[4]` detaches.
+    let jumps_md = snap(&mut vcx, handle).markdown;
+    let jumps_offset = editor::Editor::decode(&jumps_md)
+        .text()
+        .find("jumps")
+        .expect("jumps in doc");
+    let jumps_bounds = handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            test_support::editor_text_bounds(ws, jumps_offset..jumps_offset + 5, app_cx)
+        })
+        .expect("window open")
+        .expect("jumps bounds");
+    click_at(
+        &mut vcx,
+        point(
+            jumps_bounds.origin.x + jumps_bounds.size.width * 0.5,
+            jumps_bounds.origin.y + jumps_bounds.size.height * 0.5,
+        ),
+        2,
+        Modifiers::none(),
+    );
+    vcx.simulate_input("sprints");
+    vcx.run_until_parked();
+
+    // Clicking Apply on the detached card must NOT fail silently — must show a clear error note!
+    let detached_apply = bounds_center(&mut vcx, format!("review-apply-{}", ids[4]));
+    click_at(&mut vcx, detached_apply, 1, Modifiers::none());
+    let after_detached = snap(&mut vcx, handle);
+    assert!(
+        after_detached.markdown.contains("softly sprints."),
+        "detached apply must not corrupt edited text"
+    );
+    assert_eq!(after_detached.review_open_count, 1);
+    assert!(
+        after_detached
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("detached") || m.contains("no longer")),
+        "detached apply must surface a clear error status note, got {:?}",
+        after_detached.status_message
+    );
+}
+
+/// Global `Ctrl+Shift+Return` (`review.apply`), clicking `[ Apply ↩ ]`, and pressing plain `Return`
+/// in focused Review ALL mutate document text cleanly across Vim Normal, Insert, Visual, and Off.
+#[gpui::test]
+fn slice2_review_apply_works_across_all_vim_modes_normal_insert_visual_and_off(
+    cx: &mut TestAppContext,
+) {
+    #[derive(Clone, Copy, Debug)]
+    enum Mode {
+        Off,
+        Normal,
+        Insert,
+        Visual,
+    }
+    for mode in [Mode::Off, Mode::Normal, Mode::Insert, Mode::Visual] {
+        let prefs = Prefs {
+            vim_mode: !matches!(mode, Mode::Off),
+            ..Prefs::default()
+        };
+        let (mut vcx, handle) = open_test_workspace_with_prefs(
+            cx,
+            "One alpha word, two beta word, three gamma word.",
+            prefs,
+        );
+        vcx.simulate_keystrokes("cmd-shift-c");
+        advance_ms(&mut vcx, 260);
+
+        handle
+            .update(&mut vcx, |ws, w, app_cx| {
+                test_support::seed_reviews(
+                    ws,
+                    vec![
+                        SeedReview {
+                            quote: Some("alpha".into()),
+                            replace: Some("ALPHA".into()),
+                            body: "Caps 1.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                        SeedReview {
+                            quote: Some("beta".into()),
+                            replace: Some("BETA".into()),
+                            body: "Caps 2.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                        SeedReview {
+                            quote: Some("gamma".into()),
+                            replace: Some("GAMMA".into()),
+                            body: "Caps 3.".into(),
+                            author: Some("Reviewer".into()),
+                        },
+                    ],
+                    w,
+                    app_cx,
+                );
+            })
+            .expect("seed reviews");
+        advance_ms(&mut vcx, 200);
+
+        let enter_mode = |vcx: &mut VisualTestContext| match mode {
+            Mode::Off | Mode::Normal => {}
+            Mode::Insert => {
+                // Ensure we start from Normal before pressing `i`, so re-entering Insert never types `'i'`.
+                if snap(vcx, handle).chrome.vim_badge.as_deref() != Some("INSERT") {
+                    vcx.simulate_keystrokes("i");
+                }
+            }
+            Mode::Visual => {
+                vcx.simulate_keystrokes("v");
+                vcx.simulate_keystrokes("l");
+                vcx.simulate_keystrokes("l");
+            }
+        };
+
+        let ids = handle
+            .update(&mut vcx, |ws, _, _| ws.review_ids())
+            .expect("review ids");
+
+        // 1. Global `Ctrl+Shift+Return` while Editor has focus in `mode` applies active (`gamma`).
+        enter_mode(&mut vcx);
+        vcx.simulate_keystrokes("ctrl-shift-enter");
+        assert!(
+            snap(&mut vcx, handle).markdown.contains("GAMMA"),
+            "Ctrl+Shift+Return must apply in {mode:?}"
+        );
+
+        // 2. Clicking `[ Apply ↩ ]` while Editor was in `mode` applies `alpha`.
+        // Re-focus editor into `mode` first.
+        let line0 = *snap(&mut vcx, handle)
+            .visible_lines
+            .first()
+            .expect("line 0");
+        click_at(
+            &mut vcx,
+            point(
+                line0.origin.x + px(8.0),
+                line0.origin.y + line0.size.height * 0.5,
+            ),
+            1,
+            Modifiers::none(),
+        );
+        enter_mode(&mut vcx);
+        let apply_alpha = bounds_center(&mut vcx, format!("review-apply-{}", ids[0]));
+        click_at(&mut vcx, apply_alpha, 1, Modifiers::none());
+        assert!(
+            snap(&mut vcx, handle).markdown.contains("ALPHA"),
+            "clicking Apply must apply in {mode:?}"
+        );
+
+        // 3. Plain `Return` (`↩`) in focused Review applies remaining `beta`.
+        let card_beta = bounds_center(&mut vcx, format!("review-card-{}", ids[1]));
+        click_at(&mut vcx, card_beta, 1, Modifiers::none());
+        vcx.simulate_keystrokes("enter");
+        let done = snap(&mut vcx, handle);
+        assert_eq!(
+            done.markdown.trim(),
+            "One ALPHA word, two BETA word, three GAMMA word.",
+            "plain Return in focused Review must apply in {mode:?}"
+        );
+        assert_eq!(done.review_open_count, 0);
+    }
+}

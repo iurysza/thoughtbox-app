@@ -155,6 +155,13 @@ pub(crate) enum LinkKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewKey {
+    Step(Direction),
+    Apply,
+    Resolve,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputDecision<'a> {
     Pass,
     Consume,
@@ -166,6 +173,7 @@ pub(crate) enum InputDecision<'a> {
     PickerStep(Direction),
     Menu(MenuKey),
     Link(LinkKey),
+    Review(ReviewKey),
     CloseAlternatives,
     CloseRightDrawer,
     OverflowUse,
@@ -504,6 +512,33 @@ impl InputRouter {
             )
         {
             return Pass;
+        }
+        match command {
+            Some(cmd) if cmd != "use" => Command(cmd),
+            _ => Pass,
+        }
+    }
+
+    /// Keyboard routing when the Review sidebar itself has focus (`FocusTarget::ReviewPanel`).
+    /// Supports `↑/↓`/`j/k`/`Ctrl+N/P/J/K` card navigation, plain `Return` to apply the active
+    /// suggestion (matching the card's `↩` badge), `e` to resolve, `Esc` to close the drawer,
+    /// and global commands (including `Cmd+Z` / `Cmd+Shift+Z` undo/redo).
+    pub fn review_panel<'a>(k: InputKey<'_>, command: Option<&'a str>) -> InputDecision<'a> {
+        use InputDecision::*;
+        if k.plain() && k.name == "escape" {
+            return CloseRightDrawer;
+        }
+        if let Some(dir) = ListNav::step(k) {
+            return Review(ReviewKey::Step(dir));
+        }
+        if k.plain() {
+            match k.name {
+                "j" => return Review(ReviewKey::Step(Direction::Next)),
+                "k" => return Review(ReviewKey::Step(Direction::Previous)),
+                "enter" | "return" => return Review(ReviewKey::Apply),
+                "e" => return Review(ReviewKey::Resolve),
+                _ => {}
+            }
         }
         match command {
             Some(cmd) if cmd != "use" => Command(cmd),

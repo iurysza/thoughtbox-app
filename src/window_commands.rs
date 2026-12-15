@@ -5,7 +5,6 @@ use std::path::Path;
 use editor::Scope;
 use gpui::*;
 
-use crate::control::review::Status as ReviewStatus;
 use crate::panels::PanelAction;
 use crate::state::{
     ActiveOverlay, CommandPaletteState, ExportFormat, LinkPopoverState, PaletteRow, PickerKind,
@@ -592,60 +591,16 @@ impl AppWindow {
                 self.apply_effects(fx, w, cx);
             }
             "review.next" | "review.previous" => {
-                let forward = command == "review.next";
-                let next_id = if let Ok(ws) = self.app.workspace.lock()
-                    && let Some(win) = ws.window(&self.window_id)
-                {
-                    let open_ids: Vec<String> = win
-                        .reviews
-                        .iter()
-                        .filter(|r| r.status == ReviewStatus::Open)
-                        .map(|r| r.id.clone())
-                        .collect();
-                    if open_ids.is_empty() {
-                        None
-                    } else {
-                        let cur = win
-                            .active_id
-                            .as_deref()
-                            .and_then(|id| open_ids.iter().position(|x| x == id));
-                        let next = match cur {
-                            Some(i) if forward => (i + 1) % open_ids.len(),
-                            Some(0) => open_ids.len() - 1,
-                            Some(i) => i - 1,
-                            None => 0,
-                        };
-                        Some(open_ids[next].clone())
-                    }
-                } else {
-                    None
-                };
-                if let Some(id) = next_id {
-                    self.focus_review_by_id(&id, cx);
-                }
+                self.step_review(command == "review.next", cx);
             }
             "review.resolve" => {
-                let target = self.cached_active_review.clone().or_else(|| {
-                    self.cached_reviews
-                        .iter()
-                        .find(|r| r.status == ReviewStatus::Open)
-                        .map(|r| r.id.clone())
-                });
-                if let Some(id) = target {
+                if let Some(id) = self.active_open_review_id() {
                     self.resolve_review_by_id(&id, cx);
-                    self.sync_sidebar_props(cx);
                 }
             }
             "review.apply" => {
-                let target = self.cached_active_review.clone().or_else(|| {
-                    self.cached_reviews
-                        .iter()
-                        .find(|r| r.status == ReviewStatus::Open)
-                        .map(|r| r.id.clone())
-                });
-                if let Some(id) = target {
+                if let Some(id) = self.active_open_review_id() {
                     self.apply_review_by_id(&id, cx);
-                    self.sync_sidebar_props(cx);
                 }
             }
             "review.copySkill" => self.copy_review_skill(cx),

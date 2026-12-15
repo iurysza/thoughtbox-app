@@ -634,8 +634,14 @@ pub(crate) fn build_app_window(
                     ReviewEvent::Apply(id) => {
                         win.handle_panel_action(PanelAction::ApplyReview(id.clone()), w, cx);
                     }
+                    ReviewEvent::ApplyActive => {
+                        win.run_command("review.apply", w, cx);
+                    }
                     ReviewEvent::Dismiss(id) | ReviewEvent::Resolve(id) => {
                         win.handle_panel_action(PanelAction::ResolveReview(id.clone()), w, cx);
+                    }
+                    ReviewEvent::ResolveActive => {
+                        win.run_command("review.resolve", w, cx);
                     }
                     ReviewEvent::ClearResolved => {
                         let all_ids: Vec<String> =
@@ -648,8 +654,18 @@ pub(crate) fn build_app_window(
                     ReviewEvent::CopySkill => {
                         win.copy_review_skill(cx);
                     }
+                    ReviewEvent::Close => {
+                        let fx = win
+                            .ui
+                            .close_right_drawer(crate::state::FocusTarget::ReviewPanel);
+                        win.apply_effects(fx, w, cx);
+                        win.sync_workspace(cx);
+                    }
+                    ReviewEvent::GlobalCommand(cmd) => {
+                        win.run_command(cmd, w, cx);
+                    }
                     ReviewEvent::PointerDown => {
-                        win.dismiss_alternatives_on_outside_click(true, w, cx);
+                        win.dismiss_alternatives_on_outside_click(false, w, cx);
                     }
                 }
                 cx.notify();

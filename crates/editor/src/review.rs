@@ -801,6 +801,98 @@ pub fn anchor_holds(item: &ReviewItem, blocks: &[Block]) -> bool {
         && content_hash(&anchor.quote) == expected_hash(anchor)
 }
 
+/// Converts a UTF-16 code-unit offset inside `text` to its exact UTF-8 byte offset,
+/// returning `None` if out of bounds or landing inside a surrogate pair.
+fn utf16_to_byte(text: &str, target_u16: usize) -> Option<usize> {
+    let mut u16_pos = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if u16_pos == target_u16 {
+            return Some(byte_idx);
+        }
+        if u16_pos > target_u16 {
+            return None;
+        }
+        u16_pos += ch.len_utf16();
+    }
+    (u16_pos == target_u16).then_some(text.len())
+}
+
+/// Resolves an anchored [`ReviewItem`] to its exact UTF-8 byte range in `doc_text`.
+///
+/// Uses the anchor's UTF-16 `start..end` inside `anchor.block` first (preserving exact
+/// occurrence identity on duplicate words and non-ASCII/emoji text), falling back only
+/// within `anchor.block` if offsets were uninitialized or drifted. Never matches across
+/// unrelated blocks or when `anchor.detached` is set.
+pub fn resolve_byte_range(
+    lines: &[crate::Line],
+    doc_text: &str,
+    item: &ReviewItem,
+) -> Result<std::ops::Range<usize>, &'static str> {
+    let Some(anchor) = item
+        .anchor
+        .as_ref()
+        .filter(|_| item.scope != Scope::Document)
+    else {
+        return Err("Document note has no text anchor");
+    };
+    if anchor.detached {
+        return Err("Quote detached after the paragraph changed");
+    }
+    let Some(line) = lines.get(anchor.block) else {
+        return Err("Target paragraph no longer exists");
+    };
+    let block_text = &doc_text[line.range.clone()];
+    if item.scope == Scope::Paragraph {
+        if item.kind == Kind::Suggestion && !anchor.quote.is_empty() && block_text != anchor.quote {
+            return Err("Paragraph changed since this suggestion was made");
+        }
+        return Ok(line.range.clone());
+    }
+    if anchor.quote.is_empty() {
+        return Err("Suggestion quote is empty");
+    }
+    if let (Some(bs), Some(be)) = (
+        utf16_to_byte(block_text, anchor.start),
+        utf16_to_byte(block_text, anchor.end),
+    ) && bs <= be
+        && block_text.get(bs..be) == Some(anchor.quote.as_str())
+    {
+        return Ok((line.range.start + bs)..(line.range.start + be));
+    }
+    let mut matches: Vec<usize> = Vec::new();
+    let mut from = 0usize;
+    while let Some(rel) = block_text[from..].find(anchor.quote.as_str()) {
+        let at = from + rel;
+        matches.push(at);
+        let step = block_text[at..].chars().next().map_or(1, char::len_utf8);
+        from = at + step;
+        if from > block_text.len() {
+            break;
+        }
+    }
+    let chosen = match matches.as_slice() {
+        [] => return Err("Quote no longer matches this paragraph"),
+        [only] => *only,
+        [first, ..] => {
+            let approx = utf16_to_byte(block_text, anchor.start).unwrap_or(0);
+            matches
+                .iter()
+                .copied()
+                .min_by_key(|&at| {
+                    let before_match = !anchor.context_before.is_empty()
+                        && block_text[..at].ends_with(anchor.context_before.as_str());
+                    let after_match = !anchor.context_after.is_empty()
+                        && block_text[at + anchor.quote.len()..]
+                            .starts_with(anchor.context_after.as_str());
+                    let ctx_miss = usize::from(!before_match) + usize::from(!after_match);
+                    (ctx_miss, at.abs_diff(approx))
+                })
+                .unwrap_or(*first)
+        }
+    };
+    Ok((line.range.start + chosen)..(line.range.start + chosen + anchor.quote.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -976,5 +1068,111 @@ mod tests {
             ..item
         };
         assert!(!anchor_holds(&moved, &blocks));
+    }
+
+    #[test]
+    fn resolve_byte_range_handles_duplicates_utf16_rich_blocks_and_guards() {
+        // Duplicate quote in the same paragraph: occurrence 2 must resolve to the second "the",
+        // NOT the first!
+        let mut ed = crate::Editor::decode("the cat and the dog");
+        let second_start = "the cat and ".encode_utf16().count();
+        let second_end = second_start + "the".encode_utf16().count();
+        let dup_item = ReviewItem {
+            id: "r-dup".into(),
+            kind: Kind::Suggestion,
+            scope: Scope::Inline,
+            body: "Second article".into(),
+            status: Status::Open,
+            created_at: 1,
+            author: None,
+            suggestion: Some("a".into()),
+            anchor: Some(Anchor::new(0, second_start, second_end, "the")),
+        };
+        let range = resolve_byte_range(&ed.lines(), ed.text(), &dup_item).unwrap();
+        assert_eq!(range, 12..15);
+        assert!(ed.replace_range(range, "a"));
+        assert_eq!(ed.text(), "the cat and a dog");
+
+        // Non-ASCII / emoji UTF-16 surrogate pair offsets.
+        let mut emoji_ed = crate::Editor::decode("Olá 😀 mundo");
+        let start16 = "Olá 😀 ".encode_utf16().count();
+        let end16 = start16 + "mundo".encode_utf16().count();
+        let emoji_item = ReviewItem {
+            id: "r-emoji".into(),
+            kind: Kind::Suggestion,
+            scope: Scope::Inline,
+            body: "English".into(),
+            status: Status::Open,
+            created_at: 1,
+            author: None,
+            suggestion: Some("world".into()),
+            anchor: Some(Anchor::new(0, start16, end16, "mundo")),
+        };
+        let er = resolve_byte_range(&emoji_ed.lines(), emoji_ed.text(), &emoji_item).unwrap();
+        assert!(emoji_ed.replace_range(er, "world"));
+        assert_eq!(emoji_ed.text(), "Olá 😀 world");
+
+        // Multi-run formatted quote, heading, bullet list, quote, and table cell.
+        let mut rich = crate::Editor::decode(
+            "# Draft Title\n\n- bullet **item** here\n\n> quoted line\n\n| Col A | Col B |\n| --- | --- |\n| bad | good |",
+        );
+        for (block_idx, quote, rep) in [
+            (0usize, "Title", "Heading"),
+            (2usize, "item here", "entry now"),
+            (4usize, "quoted", "cited"),
+            (7usize, "bad", "fixed"),
+        ] {
+            let lines = rich.lines();
+            let line_text = &rich.text()[lines[block_idx].range.clone()];
+            let byte_pos = line_text.find(quote).expect("quote in block");
+            let u16_s = line_text[..byte_pos].encode_utf16().count();
+            let u16_e = u16_s + quote.encode_utf16().count();
+            let item = ReviewItem {
+                id: format!("r-{block_idx}"),
+                kind: Kind::Suggestion,
+                scope: Scope::Inline,
+                body: "update".into(),
+                status: Status::Open,
+                created_at: 1,
+                author: None,
+                suggestion: Some(rep.into()),
+                anchor: Some(Anchor::new(block_idx, u16_s, u16_e, quote)),
+            };
+            let range = resolve_byte_range(&lines, rich.text(), &item).unwrap();
+            assert!(rich.replace_range(range, rep));
+        }
+        assert!(rich.markdown().contains("# Draft Heading"));
+        assert!(rich.markdown().contains("- bullet entry now"));
+        assert!(rich.markdown().contains("> cited line"));
+        assert!(rich.markdown().contains("| fixed | good |"));
+
+        // Detached anchor refuses and NEVER matches another block containing the same word.
+        let two_blocks = crate::Editor::decode("First paragraph.\n\nSecond word here.");
+        let detached_item = ReviewItem {
+            id: "r-det".into(),
+            kind: Kind::Suggestion,
+            scope: Scope::Inline,
+            body: "gone".into(),
+            status: Status::Open,
+            created_at: 1,
+            author: None,
+            suggestion: Some("changed".into()),
+            anchor: Some(Anchor {
+                detached: true,
+                ..Anchor::new(0, 0, 4, "word")
+            }),
+        };
+        assert_eq!(
+            resolve_byte_range(&two_blocks.lines(), two_blocks.text(), &detached_item),
+            Err("Quote detached after the paragraph changed")
+        );
+
+        // Paragraph suggestion refuses if paragraph text has diverged.
+        let edited_para = crate::Editor::decode("Original text plus edits.");
+        let para_item = paragraph("r-para", 0, "Original text", true);
+        assert_eq!(
+            resolve_byte_range(&edited_para.lines(), edited_para.text(), &para_item),
+            Err("Paragraph changed since this suggestion was made")
+        );
     }
 }

@@ -11,7 +11,7 @@ use gpui::*;
 /// Trailing debounce delay before encoding & writing `.draft` off the UI thread.
 pub(crate) const DRAFT_DEBOUNCE: Duration = Duration::from_millis(350);
 
-use crate::control::review::{ReviewItem, Status as ReviewStatus};
+use crate::control::review::ReviewItem;
 use crate::state::{ActiveOverlay, FocusTarget, RightDrawer, UiEffect, take_overflow_selection};
 use crate::ui::overlay::Kind;
 use crate::ui::{AlternativesProps, DrawerVisibility, OverflowProps, ReviewProps};
@@ -51,6 +51,8 @@ impl AppWindow {
             }
         } else if self.overflow_panel.read(cx).is_focused(w, cx) {
             FocusTarget::OverflowField
+        } else if self.review_panel.read(cx).is_focused(w) {
+            FocusTarget::ReviewPanel
         } else if self.lab_menu_view.read(cx).is_focused(w) {
             FocusTarget::LabMenu
         } else if self.lab_card_view.read(cx).is_focused(w) {
@@ -122,6 +124,15 @@ impl AppWindow {
                         continue;
                     }
                     self.overflow_panel.update(cx, |p, cx| p.focus_field(w, cx));
+                }
+                FocusTarget::ReviewPanel => {
+                    if let Some(prev) = self.overlay_return_focus.take()
+                        && Kind::from_state(&self.ui.overlay).is_none()
+                    {
+                        prev.focus(w, cx);
+                        continue;
+                    }
+                    self.review_panel.update(cx, |p, cx| p.focus(w, cx));
                 }
                 FocusTarget::LabMenu => {
                     self.lab_menu_view.update(cx, |v, cx| v.focus(w, cx));
@@ -310,37 +321,11 @@ impl AppWindow {
                         ordinal.max(1)
                     })
                     .collect();
-                let mut apply_guards = std::collections::HashMap::new();
-                let full_text = doc.text();
-                for item in &self.cached_reviews {
-                    if item.status != ReviewStatus::Open
-                        || item.kind != crate::control::review::Kind::Suggestion
-                    {
-                        continue;
-                    }
-                    if let Some(a) = &item.anchor {
-                        if a.detached {
-                            apply_guards.insert(
-                                item.id.clone(),
-                                "Quote detached after the paragraph changed".to_string(),
-                            );
-                        } else if let Some(line) = lines.get(a.block) {
-                            if !a.quote.is_empty()
-                                && !full_text[line.range.clone()].contains(&a.quote)
-                            {
-                                apply_guards.insert(
-                                    item.id.clone(),
-                                    "Quote no longer matches this paragraph".to_string(),
-                                );
-                            }
-                        } else {
-                            apply_guards.insert(
-                                item.id.clone(),
-                                "Target paragraph no longer exists".to_string(),
-                            );
-                        }
-                    }
-                }
+                let apply_guards = crate::window_review::compute_review_apply_guards(
+                    &lines,
+                    doc.text(),
+                    &self.cached_reviews,
+                );
                 (para_map, apply_guards)
             });
             (alt_props, overflow_text, review_data)
@@ -713,6 +698,7 @@ impl AppWindow {
     }
 
     pub(crate) fn after_edit(&mut self, cx: &mut Context<Self>) {
+        self.sync_workspace(cx);
         let _ = self.pull_workspace_reviews(cx);
         self.sync_sidebar_props(cx);
         self.schedule_draft(cx);

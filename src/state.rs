@@ -599,6 +599,7 @@ pub enum FocusTarget {
     Editor,
     AlternativesRow(usize),
     OverflowField,
+    ReviewPanel,
     PaletteField,
     PickerField,
     LinkField,
@@ -772,14 +773,17 @@ impl UiState {
     }
 
     /// Closes whichever right-hand drawer (`Overflow` or `Review`) is currently open, returning
-    /// focus to the main editor if focus was inside Overflow.
+    /// focus to the main editor if focus was inside that drawer.
     pub fn close_right_drawer(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
         if self.right_drawer == RightDrawer::None {
             return Vec::new();
         }
         let was_overflow = self.right_drawer == RightDrawer::Overflow;
+        let was_review = self.right_drawer == RightDrawer::Review;
         self.right_drawer = RightDrawer::None;
-        if was_overflow && current_focus == FocusTarget::OverflowField {
+        if (was_overflow && current_focus == FocusTarget::OverflowField)
+            || (was_review && current_focus == FocusTarget::ReviewPanel)
+        {
             vec![UiEffect::Focus(FocusTarget::Editor)]
         } else {
             Vec::new()
@@ -807,7 +811,11 @@ impl UiState {
     pub fn toggle_review(&mut self, current_focus: FocusTarget) -> Vec<UiEffect> {
         if self.right_drawer == RightDrawer::Review {
             self.right_drawer = RightDrawer::None;
-            return Vec::new();
+            return if current_focus == FocusTarget::ReviewPanel {
+                vec![UiEffect::Focus(FocusTarget::Editor)]
+            } else {
+                Vec::new()
+            };
         }
         let closing_overflow = self.right_drawer == RightDrawer::Overflow;
         self.read = false;
@@ -844,6 +852,9 @@ impl UiState {
             }
             FocusTarget::OverflowField if self.right_drawer == RightDrawer::Overflow => {
                 FocusTarget::OverflowField
+            }
+            FocusTarget::ReviewPanel if self.right_drawer == RightDrawer::Review => {
+                FocusTarget::ReviewPanel
             }
             _ => FocusTarget::Editor,
         };
@@ -1077,6 +1088,23 @@ mod tests {
         ui.right_drawer = RightDrawer::Review;
         assert!(ui.close_right_drawer(FocusTarget::Editor).is_empty());
         assert_eq!(ui.right_drawer, RightDrawer::None);
+
+        ui.right_drawer = RightDrawer::Review;
+        assert_eq!(
+            ui.close_right_drawer(FocusTarget::ReviewPanel),
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        );
+        ui.right_drawer = RightDrawer::Review;
+        assert_eq!(
+            ui.toggle_review(FocusTarget::ReviewPanel),
+            vec![UiEffect::Focus(FocusTarget::Editor)]
+        );
+        ui.right_drawer = RightDrawer::Review;
+        let _ = ui.open_overlay(ActiveOverlay::Shortcuts, FocusTarget::ReviewPanel);
+        assert_eq!(
+            ui.close_overlay(),
+            vec![UiEffect::Focus(FocusTarget::ReviewPanel)]
+        );
 
         let _ = ui.open_alternatives("g1".into(), true);
         assert_eq!(

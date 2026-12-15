@@ -449,29 +449,21 @@ pub(super) fn partition_reviews(
                     bar_radius: if is_suggestion { 1.0 } else { 2.0 },
                 },
             ));
-        } else if !anchor.quote.is_empty() {
-            let found = doc_lines
-                .get(anchor.block)
-                .and_then(|line| {
-                    doc_text[line.range.clone()]
-                        .find(anchor.quote.as_str())
-                        .map(|rel| line.range.start + rel)
-                })
-                .or_else(|| doc_text.find(anchor.quote.as_str()));
-            if let Some(pos) = found {
-                inline.push(InlineReviewSpan {
-                    range: pos..pos + anchor.quote.len(),
-                    wash: hsla_hex_alpha(
-                        palette.review,
-                        (if highlighted { 0.26 } else { 0.14 }) * res_mul,
-                    ),
-                    line: hsla_hex_alpha(
-                        palette.review,
-                        (if highlighted { 0.95 } else { 0.62 }) * res_mul,
-                    ),
-                    dashed: is_suggestion,
-                });
-            }
+        } else if !anchor.quote.is_empty()
+            && let Ok(range) = editor::review::resolve_byte_range(doc_lines, doc_text, r)
+        {
+            inline.push(InlineReviewSpan {
+                range,
+                wash: hsla_hex_alpha(
+                    palette.review,
+                    (if highlighted { 0.26 } else { 0.14 }) * res_mul,
+                ),
+                line: hsla_hex_alpha(
+                    palette.review,
+                    (if highlighted { 0.95 } else { 0.62 }) * res_mul,
+                ),
+                dashed: is_suggestion,
+            });
         }
     }
     (inline, paragraph)
@@ -664,19 +656,11 @@ impl EditorView {
         } else if !anchor.quote.is_empty() {
             let cached = self.ensure_doc_cache();
             let doc_text = self.doc.text();
-            let found = cached
-                .lines
-                .get(anchor.block)
-                .and_then(|line| {
-                    doc_text[line.range.clone()]
-                        .find(anchor.quote.as_str())
-                        .map(|rel| line.range.start + rel)
-                })
-                .or_else(|| doc_text.find(anchor.quote.as_str()));
-            let Some(pos) = found else {
+            let Ok(range) = editor::review::resolve_byte_range(&cached.lines, doc_text, item)
+            else {
                 return;
             };
-            ReviewFxTarget::Inline(pos..pos + anchor.quote.len())
+            ReviewFxTarget::Inline(range)
         } else {
             return;
         };

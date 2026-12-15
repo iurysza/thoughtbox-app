@@ -1,8 +1,7 @@
 //! Right-hand Review sidebar entity (`web/src/features/review.ts`, `web/styles/review.css`).
 //!
-//! Non-modal review notes drawer: opening and clicking buttons NEVER steal focus from the editor,
-//! `Escape` NEVER closes it, `Open`/`All` filter and `Clear` hide automatically when no resolved
-//! notes exist, and newly arriving cards animate over 160 ms ease-out.
+//! Opening Review stays non-modal (editor keeps focus); clicking inside Review focuses the
+//! drawer for `↑/↓`/`j/k` card nav, `Return` apply, `e` resolve, and `Esc` close.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -29,10 +28,14 @@ pub enum ReviewEvent {
     Select(String),
     Hover(Option<String>),
     Apply(String),
+    ApplyActive,
     Dismiss(String),
     Resolve(String),
+    ResolveActive,
     ClearResolved,
     CopySkill,
+    Close,
+    GlobalCommand(String),
     PointerDown,
 }
 
@@ -118,6 +121,14 @@ impl ReviewPanel {
 
     fn target_width(prefs: &Prefs) -> f32 {
         prefs.review_width() * Self::ui_scale(prefs).max(1.0)
+    }
+
+    pub fn focus(&self, w: &mut Window, cx: &mut App) {
+        self.focus.focus(w, cx);
+    }
+
+    pub fn is_focused(&self, w: &Window) -> bool {
+        self.focus.is_focused(w)
     }
 
     pub fn active_index(&self) -> Option<usize> {
@@ -500,8 +511,10 @@ impl ReviewPanel {
 
         let id_select = item.id.clone();
         let id_hover = item.id.clone();
+        let card_selector = format!("review-card-{}", item.id);
         let mut card = div()
-            .id(SharedString::from(format!("review-card-{}", item.id)))
+            .id(SharedString::from(card_selector.clone()))
+            .debug_selector(move || card_selector.clone())
             .w_full()
             .px(px(11.0))
             .py(px(9.0))
@@ -600,7 +613,10 @@ impl ReviewPanel {
                 let id_dismiss = item.id.clone();
                 let apply_hover = hsla_hex_alpha(palette.review, 0.28);
                 let guard_err = self.props.apply_guards.get(&item.id).cloned();
+                let apply_selector = format!("review-apply-{}", item.id);
                 let apply_btn_base = div()
+                    .id(SharedString::from(apply_selector.clone()))
+                    .debug_selector(move || apply_selector.clone())
                     .flex()
                     .items_center()
                     .gap(px(5.0))
@@ -613,33 +629,32 @@ impl ReviewPanel {
                     .text_size(px(11.0 * scale))
                     .line_height(px(15.0 * scale))
                     .text_color(palette.review_hsla())
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, _, w, cx| {
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            cx.emit(ReviewEvent::Apply(id_apply.clone()));
+                        }),
+                    )
                     .child("Apply")
                     .when(show_keycap, |d| {
                         d.child(Self::micro_keycap("↩", palette, scale))
                     });
                 let apply_btn = if let Some(reason) = guard_err {
-                    let tip_id = SharedString::from(format!("review-apply-tip-{}", item.id));
-                    crate::design::motion::with_tooltip(
-                        apply_btn_base.id(tip_id).opacity(0.42),
-                        reason,
-                    )
-                    .into_any_element()
+                    crate::design::motion::with_tooltip(apply_btn_base.opacity(0.42), reason)
+                        .into_any_element()
                 } else {
                     apply_btn_base
-                        .cursor_pointer()
                         .hover(move |s| s.bg(apply_hover))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_, _, w, cx| {
-                                w.prevent_default();
-                                cx.stop_propagation();
-                                cx.emit(ReviewEvent::Apply(id_apply.clone()));
-                            }),
-                        )
                         .into_any_element()
                 };
+                let dismiss_selector = format!("review-dismiss-{}", item.id);
                 actions = actions.child(apply_btn).child(
                     div()
+                        .id(SharedString::from(dismiss_selector.clone()))
+                        .debug_selector(move || dismiss_selector.clone())
                         .px(px(8.0))
                         .py(px(3.5))
                         .rounded(px(5.0))
@@ -662,9 +677,12 @@ impl ReviewPanel {
                 );
             } else {
                 let id_resolve = item.id.clone();
+                let resolve_selector = format!("review-resolve-{}", item.id);
                 let btn_hover = hsla_hex_alpha(palette.text, 0.12);
                 actions = actions.child(
                     div()
+                        .id(SharedString::from(resolve_selector.clone()))
+                        .debug_selector(move || resolve_selector.clone())
                         .flex()
                         .items_center()
                         .gap(px(5.0))
@@ -1098,13 +1116,61 @@ impl Render for ReviewPanel {
             );
 
         dialog::surface(div().relative().size_full().child(inner))
+            .id("review-panel")
+            .debug_selector(|| "review-panel".into())
             .track_focus(&self.focus)
-        .key_context("ReviewDrawer")
-        // Non-modal: mousedown inside Review never steals focus from the editor.
-        .capture_any_mouse_down(cx.listener(|_, _, w, cx| {
-            w.prevent_default();
-            cx.emit(ReviewEvent::PointerDown);
-        }))
-        .into_any_element()
+            .key_context("ReviewDrawer")
+            .capture_any_mouse_down(cx.listener(|this, _, w, cx| {
+                this.focus.focus(w, cx);
+                cx.emit(ReviewEvent::PointerDown);
+            }))
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .into_any_element()
+    }
+}
+
+impl ReviewPanel {
+    fn handle_key_down(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        use crate::input_router::{InputDecision, InputRouter, ReviewKey};
+        let chord = crate::keystroke_to_chord(&e.keystroke);
+        let cmd = crate::window_input::command_for_scope(&self.props.prefs, &chord, "global");
+        match InputRouter::review_panel((&e.keystroke).into(), cmd) {
+            InputDecision::CloseRightDrawer => cx.emit(ReviewEvent::Close),
+            InputDecision::Review(ReviewKey::Step(dir)) => {
+                let (general, notes) = self.state.split_visible(&self.props.reviews);
+                let ids: Vec<String> = general
+                    .into_iter()
+                    .chain(notes)
+                    .map(|item| item.id.clone())
+                    .collect();
+                if !ids.is_empty() {
+                    let cur = self
+                        .props
+                        .active_id
+                        .as_deref()
+                        .and_then(|id| ids.iter().position(|x| x == id));
+                    let next = match cur {
+                        Some(i) if dir.forward() => (i + 1) % ids.len(),
+                        Some(0) => ids.len() - 1,
+                        Some(i) => i - 1,
+                        None if dir.forward() => 0,
+                        None => ids.len() - 1,
+                    };
+                    cx.emit(ReviewEvent::Select(ids[next].clone()));
+                }
+            }
+            InputDecision::Review(ReviewKey::Apply) => match self.props.active_id.clone() {
+                Some(id) => cx.emit(ReviewEvent::Apply(id)),
+                None => cx.emit(ReviewEvent::ApplyActive),
+            },
+            InputDecision::Review(ReviewKey::Resolve) => match self.props.active_id.clone() {
+                Some(id) => cx.emit(ReviewEvent::Resolve(id)),
+                None => cx.emit(ReviewEvent::ResolveActive),
+            },
+            InputDecision::Command(cmd) => cx.emit(ReviewEvent::GlobalCommand(cmd.to_string())),
+            _ => return,
+        }
+        w.prevent_default();
+        cx.stop_propagation();
     }
 }

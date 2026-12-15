@@ -397,6 +397,44 @@ fn settings_lab_menu_and_sidebars_own_their_focused_keys() {
     );
     assert_eq!(TAB.tab_direction(), Some(Next));
     assert_eq!(SHIFT_TAB.tab_direction(), Some(Previous));
+
+    // ReviewPanel focused keys: arrows/j/k/Ctrl+N/P/J/K step cards, Return applies,
+    // e resolves, Esc closes, and global commands (including Cmd+Z undo) pass through.
+    assert_eq!(InputRouter::review_panel(ESC, None), CloseRightDrawer);
+    for (key, expected) in [
+        (plain("down"), Review(ReviewKey::Step(Next))),
+        (plain("up"), Review(ReviewKey::Step(Previous))),
+        (plain("j"), Review(ReviewKey::Step(Next))),
+        (plain("k"), Review(ReviewKey::Step(Previous))),
+        (
+            InputKey {
+                ctrl: true,
+                ..plain("n")
+            },
+            Review(ReviewKey::Step(Next)),
+        ),
+        (
+            InputKey {
+                ctrl: true,
+                ..plain("p")
+            },
+            Review(ReviewKey::Step(Previous)),
+        ),
+        (plain("enter"), Review(ReviewKey::Apply)),
+        (plain("return"), Review(ReviewKey::Apply)),
+        (plain("e"), Review(ReviewKey::Resolve)),
+    ] {
+        assert_eq!(
+            InputRouter::review_panel(key, None),
+            expected,
+            "key={key:?}"
+        );
+    }
+    assert_eq!(
+        InputRouter::review_panel(InputKey { name: "z", ..CMD_K }, Some("undo")),
+        Command("undo")
+    );
+    assert_eq!(InputRouter::review_panel(cmd_enter, Some("use")), Pass);
 }
 
 #[test]

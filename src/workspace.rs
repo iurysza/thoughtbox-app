@@ -361,6 +361,11 @@ impl Workspace {
         accepted
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn review_ids(&self) -> Vec<String> {
+        self.cached_reviews.iter().map(|r| r.id.clone()).collect()
+    }
+
     /// Captures a read-only, plain-data snapshot of the current UI state and layout.
     pub fn snapshot(&self, window: &Window, cx: &gpui::App) -> UiSnapshot {
         let ed = self.editor.read(cx);
