@@ -5,6 +5,8 @@
 //! through [`LabCardView::walk_key`]. The card rises in 180 ms and closes instantly.
 
 use std::cell::Cell;
+#[cfg(feature = "test-support")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -33,6 +35,9 @@ pub enum LabCardEvent {
     GlobalCommand(String),
 }
 
+#[cfg(feature = "test-support")]
+type ActionBoundsList = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
+
 pub struct LabCardView {
     focus: FocusHandle,
     prefs: Prefs,
@@ -41,6 +46,8 @@ pub struct LabCardView {
     anim: Tween,
     /// Window bounds the card painted last frame (`None` while closed).
     painted: Rc<Cell<Option<Bounds<Pixels>>>>,
+    #[cfg(feature = "test-support")]
+    action_bounds: ActionBoundsList,
 }
 
 impl EventEmitter<LabCardEvent> for LabCardView {}
@@ -54,6 +61,8 @@ impl LabCardView {
             model: None,
             anim: Tween::settled_at(0.0, cx.background_executor().now()),
             painted: Rc::new(Cell::new(None)),
+            #[cfg(feature = "test-support")]
+            action_bounds: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -133,6 +142,17 @@ impl LabCardView {
     pub fn snapshot(&self) -> Option<crate::lab::LabCardSnapshot> {
         self.model.as_ref().map(crate::lab::LabCardSnapshot::of)
     }
+
+    /// Painted window bounds of the named action button on the card (for GPUI click tests).
+    #[cfg(feature = "test-support")]
+    pub fn action_bounds(&self, label: &str) -> Option<Bounds<Pixels>> {
+        self.model.as_ref()?;
+        self.action_bounds
+            .borrow()
+            .iter()
+            .find(|(name, _)| name == label)
+            .map(|(_, bounds)| *bounds)
+    }
 }
 
 impl Focusable for LabCardView {
@@ -183,6 +203,7 @@ fn card_button(
     p: &ThemePalette,
     scale: f32,
     pill_style: keycap::PillStyle,
+    #[cfg(feature = "test-support")] action_bounds: ActionBoundsList,
     cx: &mut Context<LabCardView>,
 ) -> Stateful<Div> {
     let kind = a.action;
@@ -199,8 +220,9 @@ fn card_button(
             p.row_lit_hsla(),
         )
     };
-    div()
+    let btn = div()
         .id(("lab-card-action", i))
+        .relative()
         .h(px(30.0 * scale))
         .pl(px(11.0))
         .pr(px(8.0))
@@ -223,7 +245,27 @@ fn card_button(
         })
         .on_click(cx.listener(move |_, _, _, cx| {
             cx.emit(LabCardEvent::Action(kind));
-        }))
+        }));
+    #[cfg(feature = "test-support")]
+    let btn = {
+        let label = a.label.to_string();
+        btn.child(
+            canvas(
+                move |b, _, _| {
+                    let mut list = action_bounds.borrow_mut();
+                    if let Some(existing) = list.iter_mut().find(|(n, _)| *n == label) {
+                        existing.1 = b;
+                    } else {
+                        list.push((label.clone(), b));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+    };
+    btn
 }
 
 fn family_dot_color(model: &LabCardModel, p: &ThemePalette) -> Hsla {
@@ -241,8 +283,12 @@ impl Render for LabCardView {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(model) = self.model.clone() else {
             self.painted.set(None);
+            #[cfg(feature = "test-support")]
+            self.action_bounds.borrow_mut().clear();
             return div().into_any_element();
         };
+        #[cfg(feature = "test-support")]
+        self.action_bounds.borrow_mut().clear();
         let painted = self.painted.clone();
         let now = cx.background_executor().now();
         let t = self.anim.value_at(now);
@@ -370,7 +416,16 @@ impl Render for LabCardView {
 
             let mut actions = div().flex().items_center().gap(px(6.0)).flex_none();
             for (i, a) in model.actions.iter().enumerate() {
-                actions = actions.child(card_button(i, a, &p, scale, pill_style, cx));
+                actions = actions.child(card_button(
+                    i,
+                    a,
+                    &p,
+                    scale,
+                    pill_style,
+                    #[cfg(feature = "test-support")]
+                    self.action_bounds.clone(),
+                    cx,
+                ));
             }
 
             shell = shell
@@ -426,7 +481,16 @@ impl Render for LabCardView {
 
             let mut actions = div().flex().items_center().gap(px(6.0)).flex_none();
             for (i, a) in model.actions.iter().enumerate() {
-                actions = actions.child(card_button(i, a, &p, scale, pill_style, cx));
+                actions = actions.child(card_button(
+                    i,
+                    a,
+                    &p,
+                    scale,
+                    pill_style,
+                    #[cfg(feature = "test-support")]
+                    self.action_bounds.clone(),
+                    cx,
+                ));
             }
 
             shell = shell
@@ -482,7 +546,16 @@ impl Render for LabCardView {
 
             let mut actions = div().flex().flex_wrap().items_center().gap(px(7.0));
             for (i, a) in model.actions.iter().enumerate() {
-                actions = actions.child(card_button(i, a, &p, scale, pill_style, cx));
+                actions = actions.child(card_button(
+                    i,
+                    a,
+                    &p,
+                    scale,
+                    pill_style,
+                    #[cfg(feature = "test-support")]
+                    self.action_bounds.clone(),
+                    cx,
+                ));
             }
 
             shell = shell

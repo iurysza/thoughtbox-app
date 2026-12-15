@@ -280,6 +280,11 @@ impl Workspace {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn lab_card_action_bounds(&self, label: &str, cx: &gpui::App) -> Option<Bounds<Pixels>> {
+        self.lab_card_view.read(cx).action_bounds(label)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn has_lab_reading_timer(&self) -> bool {
         self.tooltip_wake_at.is_some()
             && self._tooltip_timer.is_some()

@@ -673,9 +673,8 @@ impl LabProposal {
             return;
         }
         let removed = self.items.remove(idx);
-        if let Some((sug, new_text)) = applied {
-            let old_len = sug.range.len() as isize;
-            let delta = sug.replacement.len() as isize - old_len;
+        if let Some((_sug, new_text)) = applied {
+            let delta = new_text.len() as isize - self.text.len() as isize;
             for item in &mut self.items {
                 if item.suggestion.range.start >= removed.suggestion.range.end {
                     let r = &mut item.suggestion.range;

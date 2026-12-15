@@ -298,6 +298,12 @@ impl InputRouter {
                 shift: k.shift,
             };
         }
+        if k.unmodified()
+            && let LabInput::Walking(family) = ctx.lab
+            && let Some(step) = WalkCommand::from_key(k.name, family)
+        {
+            return LabAction(CardActionKind::Step(step));
+        }
         if !k.plain() {
             return Pass;
         }

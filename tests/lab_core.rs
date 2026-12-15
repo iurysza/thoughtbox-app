@@ -193,6 +193,53 @@ fn typos_walk_fix_and_keep() {
 }
 
 #[test]
+fn typos_walk_length_changing_fixes_shift_remaining_ranges_without_drift() {
+    let initial = "I saw the the teh dog and calmly calmly walked.".to_string();
+    let s0 = sug(6..13, "the");
+    let s1 = sug(14..17, "the");
+    let s2 = sug(26..39, "calmly");
+    let mut phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Typos,
+        None,
+        vec![s0, s1, s2],
+        initial.clone(),
+    ));
+    phase.walk();
+
+    // Fix 1: "the the" -> "the" (-4 bytes) shifts "teh" (14..17 -> 10..13) and "calmly calmly" (26..39 -> 22..35).
+    let LabEffect::Apply(list0) = phase.decide(WalkCommand::Fix) else {
+        panic!("expected Apply for typo 0");
+    };
+    let mut text = initial;
+    text.replace_range(list0[0].range.clone(), &list0[0].replacement);
+    assert_eq!(text, "I saw the teh dog and calmly calmly walked.");
+    phase.drop_item(0, Some((&list0[0], text.clone())));
+    assert_eq!(phase.current_reveal(), LabEffect::Reveal(10..13));
+    assert_eq!(&text[10..13], "teh");
+
+    // Skip to item 1 ("calmly calmly"), fix out of order (-7 bytes): earlier "teh" (10..13) stays intact.
+    assert_eq!(phase.decide(WalkCommand::Next), LabEffect::Reveal(22..35));
+    assert_eq!(&text[22..35], "calmly calmly");
+    let LabEffect::Apply(list2) = phase.decide(WalkCommand::Fix) else {
+        panic!("expected Apply for typo 2");
+    };
+    text.replace_range(list2[0].range.clone(), &list2[0].replacement);
+    assert_eq!(text, "I saw the teh dog and calmly walked.");
+    phase.drop_item(1, Some((&list2[0], text.clone())));
+    assert_eq!(phase.current_reveal(), LabEffect::Reveal(10..13));
+    assert_eq!(&text[10..13], "teh");
+
+    // Fix final remaining typo "teh" -> "the".
+    let LabEffect::Apply(list1) = phase.decide(WalkCommand::Fix) else {
+        panic!("expected Apply for typo 1");
+    };
+    text.replace_range(list1[0].range.clone(), &list1[0].replacement);
+    assert_eq!(text, "I saw the the dog and calmly walked.");
+    phase.drop_item(0, Some((&list1[0], text)));
+    assert_eq!(phase, LabPhase::Closed);
+}
+
+#[test]
 fn empty_delivery_fails_with_outcome() {
     let mut phase = LabPhase::Reading {
         kind: LabKind::Filler,

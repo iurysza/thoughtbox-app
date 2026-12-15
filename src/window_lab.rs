@@ -446,7 +446,10 @@ impl AppWindow {
             CardActionKind::Step(cmd) => self.lab_step(cmd, cx),
         };
         self.run_lab_effect(fx, cx);
-        if !matches!(self.ui.lab, LabPhase::Walking { .. }) {
+        if matches!(self.ui.lab, LabPhase::Walking { .. }) {
+            self.lab_card_view
+                .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
+        } else {
             self.editor.update(cx, |ed, cx| {
                 if was_walking && ed.doc().vim_mode() == editor::VimMode::Visual {
                     let start = ed.doc().selection().start;
@@ -472,8 +475,9 @@ impl AppWindow {
                     let Some(sug) = list.into_iter().next() else {
                         return LabEffect::None;
                     };
-                    let new_text = self.replace_text(std::slice::from_ref(&sug), cx);
-                    self.ui.lab.drop_item(step, Some((&sug, new_text)));
+                    let (changed, new_text) = self.replace_text(std::slice::from_ref(&sug), cx);
+                    let applied = changed.then_some((&sug, new_text));
+                    self.ui.lab.drop_item(step, applied);
                     self.after_edit(cx);
                     self.ui.lab.current_reveal()
                 }
@@ -484,22 +488,20 @@ impl AppWindow {
         }
     }
 
-    /// Replaces each suggestion's range (last first) and returns the new plain text.
-    fn replace_text(&mut self, list: &[Suggestion], cx: &mut Context<Self>) -> String {
-        let mut sorted = list.to_vec();
-        sorted.sort_by_key(|s| std::cmp::Reverse(s.range.start));
+    /// Replaces each suggestion's range atomically across every Vim mode and returns
+    /// `(changed, new_plain_text)`.
+    fn replace_text(&mut self, list: &[Suggestion], cx: &mut Context<Self>) -> (bool, String) {
+        let edits: Vec<(Range<usize>, &str)> = list
+            .iter()
+            .map(|s| (s.range.clone(), s.replacement.as_str()))
+            .collect();
         self.editor.update(cx, |ed, cx| {
-            for sug in sorted {
-                if sug.range.end <= ed.doc().text().len()
-                    && ed.doc().text()[sug.range.clone()] != sug.replacement
-                {
-                    ed.doc_mut().select(sug.range);
-                    ed.doc_mut().insert(&sug.replacement);
-                }
+            let changed = ed.doc_mut().replace_ranges(&edits);
+            if changed {
+                ed.sync_list_len();
+                cx.notify();
             }
-            ed.sync_list_len();
-            cx.notify();
-            ed.doc().text().to_string()
+            (changed, ed.doc().text().to_string())
         })
     }
 
@@ -550,9 +552,11 @@ impl AppWindow {
             }
             LabEffect::Apply(list) => {
                 let count = list.len();
-                self.replace_text(&list, cx);
-                self.after_edit(cx);
-                self.set_brief_note(format!("Fixed {count}"), cx);
+                let (changed, _) = self.replace_text(&list, cx);
+                if changed {
+                    self.after_edit(cx);
+                    self.set_brief_note(format!("Fixed {count}"), cx);
+                }
             }
         }
     }
@@ -606,8 +610,9 @@ impl AppWindow {
             }
             (LabFamily::Typos, false) => {
                 let sug = item.suggestion;
-                let new_text = self.replace_text(std::slice::from_ref(&sug), cx);
-                self.ui.lab.drop_item(idx, Some((&sug, new_text)));
+                let (changed, new_text) = self.replace_text(std::slice::from_ref(&sug), cx);
+                let applied = changed.then_some((&sug, new_text));
+                self.ui.lab.drop_item(idx, applied);
                 self.after_edit(cx);
             }
             (LabFamily::Typos, true) => {
@@ -643,6 +648,8 @@ impl AppWindow {
         if matches!(self.ui.lab, LabPhase::Walking { .. }) {
             let fx = self.ui.lab.current_reveal();
             self.run_lab_effect(fx, cx);
+            self.lab_card_view
+                .update(cx, |v, cx| v.focus_handle(cx).focus(w, cx));
         } else {
             self.editor.update(cx, |ed, cx| ed.focus(w, cx));
         }

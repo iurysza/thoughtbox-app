@@ -325,7 +325,7 @@ impl Editor {
         &self.text[start..end]
     }
 
-    fn pos_of(&self, offset: usize) -> Pos {
+    pub(crate) fn pos_of(&self, offset: usize) -> Pos {
         let offset = floor_boundary(&self.text, offset);
         let block = self
             .starts

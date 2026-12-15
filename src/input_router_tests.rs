@@ -730,3 +730,46 @@ fn right_drawer_escape_precedence_and_overflow_smart_escape_matrix() {
         O::CloseDrawer
     );
 }
+
+#[test]
+fn lab_walk_routes_lower_and_shifted_keys_in_all_vim_modes_and_focus_targets() {
+    use D::*;
+    let cases = [
+        ("f", WalkCommand::Fix),
+        ("k", WalkCommand::Keep),
+        ("n", WalkCommand::Next),
+        ("p", WalkCommand::Prev),
+    ];
+    for focus in [FocusTarget::Editor, FocusTarget::LabCard] {
+        for mode in MODES {
+            for (name, cmd) in cases {
+                for shift in [false, true] {
+                    let mut ctx = context(
+                        Overlay::None,
+                        mode,
+                        LabInput::Walking(LabFamily::Typos),
+                        InputKey {
+                            shift,
+                            ..plain(name)
+                        },
+                    );
+                    ctx.focus = focus;
+                    assert_eq!(
+                        InputRouter::intercept(ctx),
+                        LabAction(CardActionKind::Step(cmd)),
+                        "focus={focus:?} mode={mode:?} key={name} shift={shift}"
+                    );
+                }
+            }
+            // Shift+Tab must still pass through intercept without matching a walk key.
+            let mut tab_ctx = context(
+                Overlay::None,
+                mode,
+                LabInput::Walking(LabFamily::Typos),
+                SHIFT_TAB,
+            );
+            tab_ctx.focus = focus;
+            assert_eq!(InputRouter::intercept(tab_ctx), Pass);
+        }
+    }
+}

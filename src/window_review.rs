@@ -67,8 +67,7 @@ impl AppWindow {
                     return false;
                 };
                 let pos = range.start;
-                ed.doc_mut().select(range);
-                ed.doc_mut().insert(&replacement);
+                ed.doc_mut().replace_range(range, &replacement);
                 ed.sync_list_len();
                 let flash_range =
                     (scope != ReviewScope::Paragraph).then_some(pos..pos + replacement.len());

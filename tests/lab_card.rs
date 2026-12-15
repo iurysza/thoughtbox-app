@@ -785,3 +785,160 @@ fn trim_walk_single_toggle_button_flips_revive_and_ghost_without_cancel(cx: &mut
     assert_eq!(typo_prop.hint_text, "Hover a mark to preview.");
     assert_eq!(typo_prop.actions, vec!["Apply", "Step through", "Done"]);
 }
+
+#[gpui::test]
+fn typos_walk_fix_key_and_button_mutate_text_in_vim_off_and_on(cx: &mut TestAppContext) {
+    // Includes both length-changing doubled words and misspellings to prove zero offset drift.
+    let original = "I saw the the teh dog and calmly calmly met a wierd cat.";
+
+    for vim_mode in [false, true] {
+        // 1. Walk with `f` (lowercase) and `shift-f` (uppercase) + `k` (Keep) + `cmd-z` (Undo).
+        let (mut vcx, handle) = open_workspace(cx, original, vim_mode);
+        start_offline(&mut vcx, handle, LabKind::Typos);
+
+        let initial_count = match &snap(&mut vcx, handle).lab {
+            LabPhase::Proposal(p) => p.items.len(),
+            other => panic!("vim={vim_mode}: expected Typos Proposal, got {other:?}"),
+        };
+        assert_eq!(
+            initial_count, 4,
+            "vim={vim_mode}: expected 4 typos (the the, teh, calmly calmly, wierd)"
+        );
+
+        // Enter Walking via Shift+Cmd+Return.
+        vcx.simulate_keystrokes("cmd-shift-enter");
+        draw_frames(&mut vcx, 3);
+        assert!(matches!(
+            snap(&mut vcx, handle).lab,
+            LabPhase::Walking { .. }
+        ));
+
+        // Fix #1 via lowercase `f`: "the the" -> "the" (-4 bytes).
+        vcx.simulate_keystrokes("f");
+        draw_frames(&mut vcx, 3);
+        let s1 = snap(&mut vcx, handle);
+        assert_eq!(
+            s1.markdown, "I saw the teh dog and calmly calmly met a wierd cat.",
+            "vim={vim_mode}: pressing `f` must mutate the document text for typo #1"
+        );
+        assert_eq!(s1.lab.step(), Some((2, 4)));
+        assert_eq!(s1.lab_card_hint.as_deref(), Some("teh \u{2192} the"));
+
+        // Keep #2 via `k`: leaves "teh" untouched and advances cleanly to "calmly calmly".
+        vcx.simulate_keystrokes("k");
+        draw_frames(&mut vcx, 3);
+        let s2 = snap(&mut vcx, handle);
+        assert_eq!(
+            s2.markdown, "I saw the teh dog and calmly calmly met a wierd cat.",
+            "vim={vim_mode}: pressing `k` must keep the original text untouched"
+        );
+        assert_eq!(s2.lab.step(), Some((3, 4)));
+        assert_eq!(
+            s2.lab_card_hint.as_deref(),
+            Some("calmly calmly \u{2192} calmly")
+        );
+
+        // Fix #3 via Shift+F (`shift-f`): "calmly calmly" -> "calmly" (-7 bytes), even if editor holds focus.
+        handle
+            .update(&mut vcx, |ws, w, cx| ws.focus_editor_for_test(w, cx))
+            .unwrap();
+        vcx.simulate_keystrokes("shift-f");
+        draw_frames(&mut vcx, 3);
+        let s3 = snap(&mut vcx, handle);
+        assert_eq!(
+            s3.markdown, "I saw the teh dog and calmly met a wierd cat.",
+            "vim={vim_mode}: pressing `Shift+F` must mutate the document text for typo #3"
+        );
+        assert_eq!(s3.lab.step(), Some((4, 4)));
+        assert_eq!(s3.lab_card_hint.as_deref(), Some("wierd \u{2192} weird"));
+
+        // Fix #4 via real mouse click on the rendered `Fix [F]` card button!
+        let fix_bounds = handle
+            .update(&mut vcx, |ws, _, cx| ws.lab_card_action_bounds("Fix", cx))
+            .unwrap()
+            .expect("Fix button bounds must be painted on the Lab card");
+        let fix_center = point(
+            fix_bounds.origin.x + fix_bounds.size.width * 0.5,
+            fix_bounds.origin.y + fix_bounds.size.height * 0.5,
+        );
+        click_at(&mut vcx, fix_center);
+        draw_frames(&mut vcx, 3);
+        let s4 = snap(&mut vcx, handle);
+        assert_eq!(
+            s4.markdown, "I saw the teh dog and calmly met a weird cat.",
+            "vim={vim_mode}: clicking Fix button must mutate the document text for typo #4"
+        );
+        assert!(
+            !s4.lab.is_open(),
+            "vim={vim_mode}: fixing the final typo must close the Lab card"
+        );
+        if vim_mode {
+            assert_eq!(
+                s4.chrome.vim_badge.as_deref(),
+                Some("NORMAL"),
+                "completing Typos walk must return Vim cleanly to Normal mode"
+            );
+        }
+
+        // Undo (`cmd-z`) reverts each applied typo fix cleanly in reverse order.
+        vcx.simulate_keystrokes("cmd-z");
+        draw_frames(&mut vcx, 2);
+        assert_eq!(
+            snap(&mut vcx, handle).markdown,
+            "I saw the teh dog and calmly met a wierd cat.",
+            "vim={vim_mode}: first Cmd+Z must revert typo #4"
+        );
+        vcx.simulate_keystrokes("cmd-z");
+        draw_frames(&mut vcx, 2);
+        assert_eq!(
+            snap(&mut vcx, handle).markdown,
+            "I saw the teh dog and calmly calmly met a wierd cat.",
+            "vim={vim_mode}: second Cmd+Z must revert typo #3"
+        );
+        vcx.simulate_keystrokes("cmd-z");
+        draw_frames(&mut vcx, 2);
+        assert_eq!(
+            snap(&mut vcx, handle).markdown,
+            original,
+            "vim={vim_mode}: third Cmd+Z must restore the original text"
+        );
+
+        // 2. Apply all (`cmd-enter`) on Typos Proposal fixes every typo atomically and undoes in one Cmd+Z.
+        let (mut vcx, handle) = open_workspace(cx, original, vim_mode);
+        start_offline(&mut vcx, handle, LabKind::Typos);
+        vcx.simulate_keystrokes("cmd-enter");
+        draw_frames(&mut vcx, 3);
+        let after_apply = snap(&mut vcx, handle);
+        assert_eq!(
+            after_apply.markdown, "I saw the the dog and calmly met a weird cat.",
+            "vim={vim_mode}: Cmd+Return Apply on Typos Proposal must fix every typo"
+        );
+        assert!(!after_apply.lab.is_open());
+        assert_eq!(after_apply.status_message.as_deref(), Some("Fixed 4"));
+        vcx.simulate_keystrokes("cmd-z");
+        draw_frames(&mut vcx, 2);
+        assert_eq!(
+            snap(&mut vcx, handle).markdown,
+            original,
+            "vim={vim_mode}: single Cmd+Z must undo Apply all atomically"
+        );
+    }
+
+    // 3. Pressing Enter on a focused typo in Proposal under Vim Normal mode also mutates the text.
+    let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence.", true);
+    start_offline(&mut vcx, handle, LabKind::Typos);
+    vcx.simulate_keystrokes("0 w w");
+    draw_frames(&mut vcx, 2);
+    assert_eq!(
+        snap(&mut vcx, handle).lab_card_hint.as_deref(),
+        Some("teh \u{2192} the")
+    );
+    vcx.simulate_keystrokes("enter");
+    draw_frames(&mut vcx, 3);
+    let after_enter = snap(&mut vcx, handle);
+    assert_eq!(
+        after_enter.markdown, "I wrote the wierd sentence.",
+        "Enter on a focused typo in Vim Normal Proposal must apply the fix"
+    );
+    assert_eq!(after_enter.chrome.vim_badge.as_deref(), Some("NORMAL"));
+}

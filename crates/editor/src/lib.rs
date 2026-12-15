@@ -30,6 +30,7 @@ pub mod links;
 pub mod model;
 mod overflow_ops;
 pub mod paste;
+mod range_edit;
 pub mod review;
 pub mod table;
 pub mod text;
