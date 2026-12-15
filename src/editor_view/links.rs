@@ -366,7 +366,7 @@ impl EditorView {
             _ => return None,
         };
         let map = self.cache.borrow();
-        let (&bi, layout) = map.iter().find(|(_, l)| l.bounds.contains(&p))?;
+        let (&bi, layout) = map.iter().find(|(_, l)| l.bounds().contains(&p))?;
         let block = self.block_spans.get(bi)?;
         resolve_link_hit(spans, block.start, block.end, p, |r| layout.rects_for(r))
     }

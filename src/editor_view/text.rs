@@ -24,6 +24,7 @@ use super::paint_marks::{
 pub use super::review_fx::{PaintedReviewBar, ParagraphReviewMark, ReviewFlashMark, ReviewMark};
 use super::review_fx::{paint_review_underlays, prepaint_review_bars};
 use super::shaped_cache::{ShapedBlock, ShapedBlockCache, ShapedLookup};
+pub use super::table::BlockLayout;
 use super::wrap::{build_hard_line_runs, row_starts, shape_css_wrapped_segments};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 use crate::prefs;
@@ -47,6 +48,7 @@ pub struct Row {
 }
 
 /// Cached geometry for one rendered block or text field.
+#[derive(Clone)]
 pub struct TextLayout {
     pub bounds: Bounds<Pixels>,
     pub lines: Rc<[(usize, WrappedLine)]>,
@@ -54,6 +56,7 @@ pub struct TextLayout {
     pub line_height: Pixels,
     pub font_size: f32,
     pub letter_spacing: f32,
+    pub align: TextAlign,
     /// Optional spliced mid-line ghost span `(caret_byte, ghost_byte_len)`.
     pub ghost_span: Option<(usize, usize)>,
 }
@@ -116,11 +119,19 @@ impl TextLayout {
         )
     }
 
+    fn row_align_dx(&self, r: &Row) -> Pixels {
+        match self.align {
+            TextAlign::Left => px(0.0),
+            TextAlign::Center => ((self.bounds.size.width - (r.x1 - r.x0)) * 0.5).max(px(0.0)),
+            TextAlign::Right => (self.bounds.size.width - (r.x1 - r.x0)).max(px(0.0)),
+        }
+    }
+
     fn position_in_row(&self, ri: usize, index: usize) -> Point<Pixels> {
         let Some(r) = self.rows.get(ri) else {
             return self.bounds.origin;
         };
-        let x = self.x_in_row(r, index) - r.x0;
+        let x = self.row_align_dx(r) + self.x_in_row(r, index) - r.x0;
         point(self.bounds.left() + x, self.bounds.top() + r.y)
     }
 
@@ -161,7 +172,7 @@ impl TextLayout {
     pub fn caret_in_row(&self, ri: usize, window_x: Pixels) -> (usize, bool) {
         let r = &self.rows[ri];
         let (start, line) = &self.lines[r.hard];
-        let x = window_x - self.bounds.left() + r.x0;
+        let x = window_x - self.bounds.left() - self.row_align_dx(r) + r.x0;
         let l = &line.unwrapped_layout;
         let rtl = if bidi::has_rtl(&line.text) {
             bidi::index_for_x(l, &line.text, r.x0..r.x1, x)
@@ -196,8 +207,9 @@ impl TextLayout {
             }
             let (start, line) = &self.lines[r.hard];
             let top = self.bounds.top() + r.y;
+            let align_dx = self.row_align_dx(r);
             let rect = |xa: Pixels, xb: Pixels| {
-                let (xa, xb) = (xa - r.x0, xb - r.x0);
+                let (xa, xb) = (align_dx + xa - r.x0, align_dx + xb - r.x0);
                 Bounds::from_corners(
                     point(self.bounds.left() + xa, top),
                     point(self.bounds.left() + xb, top + self.line_height),
@@ -337,7 +349,7 @@ pub fn hscroll(text_w: Pixels, caret_x: Pixels, view_w: Pixels, prev: Pixels) ->
     s.max(px(0.0)).min(max)
 }
 
-pub type LayoutCache = Rc<RefCell<HashMap<usize, TextLayout>>>;
+pub type LayoutCache = Rc<RefCell<HashMap<usize, BlockLayout>>>;
 
 /// Maps a window-space point to `(block_id, local_byte_offset, at_row_end)` across visible blocks.
 pub fn hit_test(cache: &LayoutCache, p: Point<Pixels>) -> Option<(usize, usize, bool)> {
@@ -348,18 +360,19 @@ pub fn hit_test(cache: &LayoutCache, p: Point<Pixels>) -> Option<(usize, usize, 
     // Prefer a block whose vertical span contains `p.y`.
     if let Some((&id, layout)) = map
         .iter()
-        .find(|(_, l)| p.y >= l.bounds.top() && p.y <= l.bounds.bottom())
+        .find(|(_, l)| p.y >= l.bounds().top() && p.y <= l.bounds().bottom())
     {
         let (ix, end) = layout.caret_for(p);
         return Some((id, ix, end));
     }
     // Otherwise snap to the closest block vertically.
     let (&id, layout) = map.iter().min_by(|(_, a), (_, b)| {
-        let dy = |l: &TextLayout| {
-            if p.y < l.bounds.top() {
-                f32::from(l.bounds.top() - p.y)
+        let dy = |l: &BlockLayout| {
+            let b = l.bounds();
+            if p.y < b.top() {
+                f32::from(b.top() - p.y)
             } else {
-                f32::from(p.y - l.bounds.bottom())
+                f32::from(p.y - b.bottom())
             }
         };
         dy(a).total_cmp(&dy(b))
@@ -376,6 +389,7 @@ pub struct TextSpec {
     pub letter_spacing: f32,
     pub weight: FontWeight,
     pub italic: bool,
+    pub align: TextAlign,
     pub color: Hsla,
     pub wrap: bool,
     pub caret_color: Hsla,
@@ -401,6 +415,7 @@ impl TextSpec {
             letter_spacing: 0.0,
             weight: FontWeight::NORMAL,
             italic: false,
+            align: TextAlign::Left,
             color: palette.text_hsla(),
             wrap: true,
             caret_color: palette.text_hsla(),
@@ -902,6 +917,7 @@ impl Element for RichTextElement {
             line_height: lh,
             font_size: self.spec.size,
             letter_spacing: self.spec.letter_spacing,
+            align: self.spec.align,
             ghost_span: self.ghost_span,
         };
 
@@ -934,7 +950,9 @@ impl Element for RichTextElement {
             &mut pointer_hitboxes,
             window,
         );
-        self.cache.borrow_mut().insert(self.id, layout);
+        self.cache
+            .borrow_mut()
+            .insert(self.id, BlockLayout::Text(layout));
         RichTextPrepaint {
             sx,
             pointer_hitboxes,
@@ -952,7 +970,7 @@ impl Element for RichTextElement {
         cx: &mut App,
     ) {
         let cache = self.cache.borrow();
-        let Some(layout) = cache.get(&self.id) else {
+        let Some(layout) = cache.get(&self.id).and_then(BlockLayout::as_text) else {
             return;
         };
         let (lh, sx) = (layout.line_height, prepaint.sx);
@@ -1075,7 +1093,7 @@ impl Element for RichTextElement {
                 let align = if bidi::rtl_line(&line.text) {
                     TextAlign::Right
                 } else {
-                    TextAlign::Left
+                    self.spec.align
                 };
                 if let Err(err) =
                     line.paint_rows(text_origin, lh, &tops, align, Some(bounds), window, cx)

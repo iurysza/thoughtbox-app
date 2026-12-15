@@ -159,6 +159,7 @@ pub(crate) enum InputDecision<'a> {
     Pass,
     Consume,
     InsertTab,
+    TableTab(Direction),
     Command(&'a str),
     CloseOverlay,
     CloseContextAndPass,
@@ -431,6 +432,7 @@ impl InputRouter {
         vim: VimInput,
         composing: bool,
         has_inline_prediction: bool,
+        in_table: bool,
         command: Option<&'a str>,
     ) -> InputDecision<'a> {
         use InputDecision::*;
@@ -460,6 +462,9 @@ impl InputRouter {
         if !vim.modal()
             && let Some(dir) = k.tab_direction()
         {
+            if in_table {
+                return TableTab(dir);
+            }
             return if dir.forward() { InsertTab } else { Consume };
         }
         if vim.modal()

@@ -946,7 +946,7 @@ impl AppWindow {
         }
         let content = match st.format {
             ExportFormat::RichText => format!(
-                "<!doctype html><meta charset=\"utf-8\"><body>{}</body>",
+                "<!doctype html><meta charset=\"utf-8\"><style>table{{border-collapse:collapse;margin:1em 0;width:100%}}th,td{{border:1px solid rgba(128,128,128,0.28);padding:6px 10px;text-align:left}}th{{background:rgba(128,128,128,0.08);font-weight:600}}</style><body>{}</body>",
                 export_html(doc)
             ),
             format => export_text(doc, format),
@@ -988,5 +988,5 @@ fn export_html(doc: &editor::Editor) -> String {
     for block in &mut blocks {
         block.runs.retain(|run| !run.ghost);
     }
-    editor::format::blocks_to_html(&blocks)
+    editor::paste::blocks_to_semantic_html(&blocks)
 }

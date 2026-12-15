@@ -423,7 +423,83 @@ fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Fl
                     });
                 }
             }
-            BlockKind::P | BlockKind::TableHeader | BlockKind::TableRow => {
+            BlockKind::TableHeader | BlockKind::TableRow => {
+                let start = i;
+                while i < blocks.len() && blocks[i].kind.is_table() {
+                    i += 1;
+                }
+                let table_rows = &blocks[start..i];
+                let aligns = editor::table::table_aligns_at(blocks, start);
+                let ncols = aligns.len().max(1);
+                let border = crate::chrome::hsla_hex_alpha(
+                    palette.text,
+                    if palette.dark { 0.14 } else { 0.16 },
+                );
+                let inner_border = crate::chrome::hsla_hex_alpha(
+                    palette.text,
+                    if palette.dark { 0.08 } else { 0.10 },
+                );
+                let header_bg = crate::chrome::hsla_hex_alpha(
+                    palette.text,
+                    if palette.dark { 0.055 } else { 0.045 },
+                );
+                let cell_fs = (em * 0.86).clamp(11.5, 15.0);
+                let mut grid = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(border)
+                    .overflow_hidden()
+                    .text_size(px(cell_fs))
+                    .line_height(px(cell_fs * 1.48));
+                for (ri, row) in table_rows.iter().enumerate() {
+                    let is_hdr = ri == 0;
+                    let pieces = editor::format::block_pieces(row, true);
+                    let mut cells = editor::table::cell_runs_of(&pieces);
+                    cells.resize_with(ncols, Vec::new);
+                    let mut tr = div()
+                        .flex()
+                        .flex_row()
+                        .w_full()
+                        .when(is_hdr, |d| {
+                            d.bg(header_bg)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.heading_hsla())
+                        })
+                        .when(ri > 0, |d| {
+                            d.border_t_1()
+                                .border_color(if ri == 1 { border } else { inner_border })
+                        });
+                    for (ci, cell_runs) in cells.iter().enumerate() {
+                        let align = aligns.get(ci).copied().unwrap_or_default();
+                        let mut td = div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .when(ci > 0, |d| d.border_l_1().border_color(inner_border))
+                            .when(align == editor::TableAlign::Center, |d| {
+                                d.flex().justify_center()
+                            })
+                            .when(align == editor::TableAlign::Right, |d| {
+                                d.flex().justify_end()
+                            });
+                        if has_text(cell_runs) {
+                            td = td.child(styled_runs(cell_runs, palette));
+                        }
+                        tr = tr.child(td);
+                    }
+                    grid = grid.child(tr);
+                }
+                out.push(Flow {
+                    el: grid,
+                    top: 1.0 * em,
+                    bottom: 1.0 * em,
+                });
+            }
+            BlockKind::P => {
                 let pieces = editor::format::block_pieces(&blocks[i], true);
                 i += 1;
                 if has_text(&pieces) {

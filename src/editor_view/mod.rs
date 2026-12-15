@@ -19,6 +19,7 @@ mod scan;
 mod selection;
 mod selection_morph;
 mod shaped_cache;
+mod table;
 pub mod text;
 pub mod view;
 mod vim_fx;

@@ -561,7 +561,7 @@ impl EntityInputHandler for TextField {
         let p1 = layout.position_for(br.end);
         Some(Bounds::new(
             p0,
-            size((p1.x - p0.x).max(px(1.0)), layout.line_height),
+            size((p1.x - p0.x).max(px(1.0)), layout.line_height()),
         ))
     }
 

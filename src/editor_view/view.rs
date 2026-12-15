@@ -561,10 +561,21 @@ impl EditorView {
         let mut out = Vec::new();
         for bi in keys {
             if let Some(layout) = map.get(&bi) {
-                for row in layout.rows.iter() {
+                if let Some(text_layout) = layout.as_text() {
+                    for row in text_layout.rows.iter() {
+                        out.push(LineBox {
+                            origin: point(
+                                text_layout.bounds.origin.x,
+                                text_layout.bounds.origin.y + row.y,
+                            ),
+                            size: size(text_layout.bounds.size.width, row.h),
+                        });
+                    }
+                } else {
+                    let b = layout.bounds();
                     out.push(LineBox {
-                        origin: point(layout.bounds.origin.x, layout.bounds.origin.y + row.y),
-                        size: size(layout.bounds.size.width, row.h),
+                        origin: b.origin,
+                        size: b.size,
                     });
                 }
             }
@@ -707,7 +718,7 @@ impl EditorView {
             point(a.x.min(b.x), a.y),
             size(
                 (a.x - b.x).abs().max(px(1.0)),
-                b.y - a.y + layout.line_height,
+                b.y - a.y + layout.line_height(),
             ),
         ))
     }
@@ -757,11 +768,12 @@ impl EditorView {
             } else {
                 layout.position_for(local)
             };
+            let bounds = layout.bounds();
             (
                 f32::from(p.y),
-                f32::from(layout.bounds.top()),
-                f32::from(layout.bounds.size.height).max(1.0),
-                f32::from(layout.line_height),
+                f32::from(bounds.top()),
+                f32::from(bounds.size.height).max(1.0),
+                f32::from(layout.line_height()),
             )
         };
         // Content-space caret top, independent of scrolls since the cache was painted.
@@ -941,42 +953,34 @@ impl EditorView {
             let (bi, local) = self.block_local(byte)?;
             let map = self.cache.borrow();
             let cur_layout = map.get(&bi)?;
-            let ri = cur_layout.row_index_for_caret(local, self.at_row_end);
+            if let Some((ix, end)) = cur_layout.step_vertical_inside(local, self.at_row_end, down) {
+                return Some((self.block_spans[bi].start + ix, end));
+            }
             let cur_pos = if self.at_row_end {
                 cur_layout.position_at_row_end(local)
             } else {
                 cur_layout.position_for(local)
             };
             if down {
-                if ri + 1 < cur_layout.rows.len() {
-                    let (ix, end) = cur_layout.caret_in_row(ri + 1, cur_pos.x);
-                    return Some((self.block_spans[bi].start + ix, end));
-                }
                 let next_bi = bi + 1;
                 if next_bi < self.block_spans.len() {
-                    if let Some(nl) = map.get(&next_bi)
-                        && !nl.rows.is_empty()
+                    if let Some((ix, end)) = map
+                        .get(&next_bi)
+                        .and_then(|nl| nl.caret_entering_from_vertical(cur_pos.x, true))
                     {
-                        let (ix, end) = nl.caret_in_row(0, cur_pos.x);
                         return Some((self.block_spans[next_bi].start + ix, end));
                     }
                     return Some((self.block_spans[next_bi].start, false));
                 }
-            } else {
-                if ri > 0 {
-                    let (ix, end) = cur_layout.caret_in_row(ri - 1, cur_pos.x);
-                    return Some((self.block_spans[bi].start + ix, end));
+            } else if bi > 0 {
+                let prev_bi = bi - 1;
+                if let Some((ix, end)) = map
+                    .get(&prev_bi)
+                    .and_then(|pl| pl.caret_entering_from_vertical(cur_pos.x, false))
+                {
+                    return Some((self.block_spans[prev_bi].start + ix, end));
                 }
-                if bi > 0 {
-                    let prev_bi = bi - 1;
-                    if let Some(pl) = map.get(&prev_bi)
-                        && !pl.rows.is_empty()
-                    {
-                        let (ix, end) = pl.caret_in_row(pl.rows.len() - 1, cur_pos.x);
-                        return Some((self.block_spans[prev_bi].start + ix, end));
-                    }
-                    return Some((self.block_spans[prev_bi].end, false));
-                }
+                return Some((self.block_spans[prev_bi].end, false));
             }
             None
         })();
@@ -1155,7 +1159,7 @@ impl EntityInputHandler for EditorView {
         let p1 = layout.position_for(local_b);
         Some(Bounds::new(
             p0,
-            size((p1.x - p0.x).max(px(1.0)), layout.line_height),
+            size((p1.x - p0.x).max(px(1.0)), layout.line_height()),
         ))
     }
 

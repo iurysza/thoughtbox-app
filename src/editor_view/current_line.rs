@@ -438,7 +438,7 @@ pub(super) fn resolve_current_line_geometry(
 ) -> Option<CurrentLineGeometry> {
     let (block_idx, local_byte) = byte_to_block_pos(lines, caret_byte)?;
     let map = cache.borrow();
-    let layout = map.get(&block_idx)?;
+    let layout = map.get(&block_idx)?.as_text()?;
     let (row_top, row_h) = if layout.rows.is_empty() {
         (
             f32::from(layout.bounds.top()),

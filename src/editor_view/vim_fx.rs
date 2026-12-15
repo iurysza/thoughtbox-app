@@ -160,8 +160,14 @@ impl VimLayout for CacheVimLayout<'_> {
         };
         let text = &self.doc_text[span.start..span.end];
         let map = self.cache.borrow();
-        let Some(layout) = map.get(&block) else {
+        let Some(block_layout) = map.get(&block) else {
             return self.fallback_block_lines(text);
+        };
+        let layout = match block_layout {
+            super::text::BlockLayout::TableRow(tr) => {
+                return tr.visual_lines_for_vim(text, self.char_width);
+            }
+            super::text::BlockLayout::Text(t) => t,
         };
         let mut out = Vec::new();
         for r in layout.rows.iter() {
@@ -494,6 +500,7 @@ impl EditorView {
             vim,
             self.marked.is_some(),
             self.has_inline_prediction(),
+            self.doc.in_table(),
             command,
         ) {
             crate::input_router::InputDecision::Prediction(key) => {
@@ -507,6 +514,27 @@ impl EditorView {
                 self.hover = None;
                 self.hovered_link = None;
                 self.replace_selection(None, "\t", cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            crate::input_router::InputDecision::TableTab(dir) => {
+                self.dismiss_prediction();
+                self.hover = None;
+                self.hovered_link = None;
+                let rev_before = self.doc.doc_revision();
+                if self.doc.table_tab(!dir.forward()) {
+                    if self.doc.doc_revision() != rev_before {
+                        self.finish_edit(false, cx);
+                    } else {
+                        self.anchor = None;
+                        self.at_row_end = false;
+                        self.caret_lead = CaretLead::KeyboardNav;
+                        self.blink.reset_at(cx.background_executor().now());
+                        self.reveal_caret();
+                        cx.emit(EditorViewEvent::SelectionChanged);
+                        cx.notify();
+                    }
+                }
                 w.prevent_default();
                 cx.stop_propagation();
             }

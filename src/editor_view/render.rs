@@ -35,20 +35,22 @@ fn paint_scroll_fade(b: Bounds<Pixels>, bg: Hsla, w: &mut Window) {
     w.paint_vertical_fade(b, bg, solid, end, solid, end);
 }
 
-struct BlockRenderCtx<'a> {
-    palette: &'a ThemePalette,
-    lines: &'a [Line],
-    spans: &'a [Span],
-    groups: &'a [GroupSpan],
-    inline_reviews: &'a [InlineReviewSpan],
-    paragraph_reviews: &'a [(usize, ParagraphReviewMark)],
-    review_flashes: &'a [(ReviewFxKind, ReviewFxTarget, ReviewFlashSample)],
-    active_panel_range: Option<&'a Range<usize>>,
-    hovered_alt: Option<&'a (Range<usize>, Scope)>,
-    hover_tint_alpha: f32,
-    caret_alpha: f32,
-    editor_focused: bool,
-    lab_reveal: LabRevealState,
+pub(super) struct BlockRenderCtx<'a> {
+    pub(super) palette: &'a ThemePalette,
+    pub(super) lines: &'a [Line],
+    pub(super) spans: &'a [Span],
+    pub(super) groups: &'a [GroupSpan],
+    pub(super) inline_reviews: &'a [InlineReviewSpan],
+    pub(super) paragraph_reviews: &'a [(usize, ParagraphReviewMark)],
+    pub(super) review_flashes: &'a [(ReviewFxKind, ReviewFxTarget, ReviewFlashSample)],
+    pub(super) active_panel_range: Option<&'a Range<usize>>,
+    pub(super) hovered_alt: Option<&'a (Range<usize>, Scope)>,
+    pub(super) hover_tint_alpha: f32,
+    pub(super) caret_alpha: f32,
+    pub(super) editor_focused: bool,
+    pub(super) lab_reveal: LabRevealState,
+    pub(super) vw_total: f32,
+    pub(super) col_w: f32,
 }
 
 impl EditorView {
@@ -669,7 +671,17 @@ impl Render for EditorView {
                 caret_alpha,
                 editor_focused,
                 lab_reveal,
+                vw_total,
+                col_w,
             };
+            if doc_lines_list
+                .get(bi)
+                .is_some_and(|l| matches!(l.kind, LineKind::TableHeader | LineKind::TableRow))
+            {
+                return entity_for_list
+                    .read(cx)
+                    .build_table_row_element(bi, &row_ctx);
+            }
             let row_el = entity_for_list.read(cx).build_block_element(bi, &row_ctx);
             div()
                 .w_full()

@@ -424,9 +424,9 @@ fn compute_blockwise_frame(
     let offscreen_bleed = px(metrics::SELECTION_FRAME_RADIUS_PX + 2.0);
 
     let content_top =
-        first_layout.bounds.top() - px(lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind)));
-    let content_bottom =
-        last_layout.bounds.bottom() + px(lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind)));
+        first_layout.bounds().top() - px(lines.get(vf).map_or(0.0, |l| block_outer_pad_y(l.kind)));
+    let content_bottom = last_layout.bounds().bottom()
+        + px(lines.get(vl).map_or(0.0, |l| block_outer_pad_y(l.kind)));
 
     let frame_top = if vf == first_block {
         content_top - pad_y
@@ -715,8 +715,8 @@ fn collect_inline_rects(
         let row_rects = layout.rects_for(lo..hi);
         raw_rects.extend(raw_line_rects_from_layout(
             &row_rects,
-            f32::from(layout.line_height),
-            layout.font_size,
+            f32::from(layout.line_height()),
+            layout.font_size(),
         ));
     }
     (merge_line_rects(&raw_rects), has_offscreen)

@@ -87,7 +87,7 @@ impl VimLayout for OverflowVimLayout<'_> {
         let span = line.range.clone();
         let text = &self.doc_text[span.clone()];
         let map = self.cache.borrow();
-        let Some(layout) = map.get(&0) else {
+        let Some(layout) = map.get(&0).and_then(|b| b.as_text()) else {
             return self.fallback_block_lines(text);
         };
         let mut out = Vec::new();
@@ -355,7 +355,7 @@ impl OverflowEditor {
         } else {
             layout.position_for(c)
         };
-        Some((c, f32::from(p.y), f32::from(layout.line_height)))
+        Some((c, f32::from(p.y), f32::from(layout.line_height())))
     }
 
     fn is_block_caret(&self) -> bool {
@@ -415,7 +415,7 @@ impl OverflowEditor {
     fn vertical_move(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
         let next = {
             let cache = self.cache.borrow();
-            cache.get(&0).and_then(|layout| {
+            cache.get(&0).and_then(|b| b.as_text()).and_then(|layout| {
                 let c = self.caret_byte();
                 let ri = layout.row_index_for_caret(c, !self.is_block_caret() && self.at_row_end);
                 let target_ri = if down { ri + 1 } else { ri.checked_sub(1)? };
@@ -454,7 +454,7 @@ impl OverflowEditor {
             .cache
             .borrow()
             .get(&0)
-            .map_or(236.0, |l| f32::from(l.bounds.size.width).max(32.0));
+            .map_or(236.0, |l| f32::from(l.bounds().size.width).max(32.0));
         let lines = self.doc.lines();
         let doc_text = self.doc.text().to_string();
         let mut layout = OverflowVimLayout {
@@ -734,7 +734,7 @@ impl EntityInputHandler for OverflowEditor {
         let p1 = layout.position_for(br.end);
         Some(Bounds::new(
             p0,
-            size((p1.x - p0.x).max(px(1.0)), layout.line_height),
+            size((p1.x - p0.x).max(px(1.0)), layout.line_height()),
         ))
     }
 

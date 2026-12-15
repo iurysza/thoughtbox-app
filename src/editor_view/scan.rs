@@ -81,10 +81,10 @@ pub(super) fn measure_text_bounds(
                 None => continue,
             }
         } else {
-            layout.first_and_last_glyph_bounds().unwrap_or((
-                f32::from(layout.bounds.top()),
-                f32::from(layout.bounds.bottom()),
-            ))
+            let b = layout.bounds();
+            layout
+                .first_and_last_glyph_bounds()
+                .unwrap_or((f32::from(b.top()), f32::from(b.bottom())))
         };
 
         // Ignore off-screen GPUI list overdraw blocks so `text_top..text_bottom` reflects
@@ -350,10 +350,10 @@ mod tests {
     use gpui::{Bounds, point, px, size};
 
     use super::measure_text_bounds;
-    use crate::editor_view::text::{LayoutCache, Row, TextLayout};
+    use crate::editor_view::text::{BlockLayout, LayoutCache, Row, TextLayout};
     use crate::editor_view::view::CachedBlockSpan;
 
-    fn synthetic_layout(top: f32, row_ranges: &[Range<usize>], line_h: f32) -> TextLayout {
+    fn synthetic_layout(top: f32, row_ranges: &[Range<usize>], line_h: f32) -> BlockLayout {
         let rows: Vec<Row> = row_ranges
             .iter()
             .enumerate()
@@ -367,15 +367,16 @@ mod tests {
             })
             .collect();
         let total_h = (rows.len().max(1) as f32) * line_h;
-        TextLayout {
+        BlockLayout::Text(TextLayout {
             bounds: Bounds::new(point(px(100.0), px(top)), size(px(400.0), px(total_h))),
             lines: Rc::from(Vec::new()),
             rows: Rc::from(rows),
             line_height: px(line_h),
             font_size: 20.0,
             letter_spacing: 0.0,
+            align: gpui::TextAlign::Left,
             ghost_span: None,
-        }
+        })
     }
 
     #[test]

@@ -287,7 +287,7 @@ fn editor_vim_lab_and_key_precedence_matrix() {
                 assert_eq!(InputRouter::intercept(ctx), before[i], "intercept: {ctx:?}");
                 if before[i] == Pass {
                     assert_eq!(
-                        InputRouter::editor(key, mode, false, false, ctx.command),
+                        InputRouter::editor(key, mode, false, false, false, ctx.command),
                         local[i],
                         "editor: {ctx:?}"
                     );
@@ -414,7 +414,7 @@ fn escape_chain_preserves_ime_pending_and_focus_exceptions() {
     ctx.key = CTRL_BRACKET;
     assert_eq!(InputRouter::intercept(ctx), Pass);
     assert_eq!(
-        InputRouter::editor(ctx.key, ctx.vim, false, false, None),
+        InputRouter::editor(ctx.key, ctx.vim, false, false, false, None),
         Vim
     );
     ctx.vim = vim(VimMode::Normal);
@@ -422,7 +422,7 @@ fn escape_chain_preserves_ime_pending_and_focus_exceptions() {
     ctx.composing = true;
     assert_eq!(InputRouter::intercept(ctx), Pass);
     assert_eq!(
-        InputRouter::editor(ctx.key, ctx.vim, true, false, None),
+        InputRouter::editor(ctx.key, ctx.vim, true, false, false, None),
         Pass
     );
     ctx.composing = false;
@@ -446,46 +446,46 @@ fn inline_prediction_key_precedence_matrix() {
     // Non-Vim mode with active prediction: Tab accepts (beats internal InsertTab), Esc dismisses,
     // Option+Esc / F5 trigger/cycle, Shift+Tab retains editor focus (Consume).
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, true, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), false, true, false, None),
         Prediction(Accept)
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), false, true, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), false, true, false, None),
         Prediction(Dismiss)
     );
     assert_eq!(
-        InputRouter::editor(SHIFT_TAB, vim(VimMode::Off), false, true, None),
+        InputRouter::editor(SHIFT_TAB, vim(VimMode::Off), false, true, false, None),
         Consume
     );
     assert_eq!(
-        InputRouter::editor(opt_esc, vim(VimMode::Off), false, false, None),
+        InputRouter::editor(opt_esc, vim(VimMode::Off), false, false, false, None),
         Prediction(Trigger)
     );
     assert_eq!(
-        InputRouter::editor(f5, vim(VimMode::Off), false, true, None),
+        InputRouter::editor(f5, vim(VimMode::Off), false, true, false, None),
         Prediction(Trigger)
     );
     // Without an active prediction, Tab inserts a tab internally and Esc passes.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, false, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), false, false, false, None),
         InsertTab
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), false, false, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), false, false, false, None),
         Pass
     );
 
     // Vim Insert mode: Tab accepts prediction, Option+Esc triggers, but Esc still exits to Normal!
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, None),
+        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, false, None),
         Prediction(Accept)
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Insert), false, true, None),
+        InputRouter::editor(ESC, vim(VimMode::Insert), false, true, false, None),
         Vim
     );
     assert_eq!(
-        InputRouter::editor(opt_esc, vim(VimMode::Insert), false, false, None),
+        InputRouter::editor(opt_esc, vim(VimMode::Insert), false, false, false, None),
         Prediction(Trigger)
     );
 
@@ -495,19 +495,65 @@ fn inline_prediction_key_precedence_matrix() {
         vim(VimMode::Visual),
         vim(VimMode::VisualLine),
     ] {
-        assert_eq!(InputRouter::editor(TAB, mode, false, true, None), Vim);
-        assert_eq!(InputRouter::editor(ESC, mode, false, true, None), Vim);
-        assert_eq!(InputRouter::editor(opt_esc, mode, false, true, None), Vim);
+        assert_eq!(
+            InputRouter::editor(TAB, mode, false, true, false, None),
+            Vim
+        );
+        assert_eq!(
+            InputRouter::editor(ESC, mode, false, true, false, None),
+            Vim
+        );
+        assert_eq!(
+            InputRouter::editor(opt_esc, mode, false, true, false, None),
+            Vim
+        );
     }
 
     // Active IME composition always yields to IME first.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), true, true, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), true, true, false, None),
         Pass
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), true, true, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), true, true, false, None),
         Pass
+    );
+}
+
+#[test]
+fn table_tab_routing_respects_prediction_and_vim_precedence() {
+    use D::*;
+    use Direction::{Next, Previous};
+    use PredictionKey::Accept;
+
+    // Inside a table in normal editing or Vim Insert: Tab / Shift+Tab navigate cells.
+    for mode in [vim(VimMode::Off), vim(VimMode::Insert)] {
+        assert_eq!(
+            InputRouter::editor(TAB, mode, false, false, true, None),
+            TableTab(Next)
+        );
+        assert_eq!(
+            InputRouter::editor(SHIFT_TAB, mode, false, false, true, None),
+            TableTab(Previous)
+        );
+        // Active inline prediction still takes precedence over Tab, while Shift+Tab still steps back.
+        assert_eq!(
+            InputRouter::editor(TAB, mode, false, true, true, None),
+            Prediction(Accept)
+        );
+        assert_eq!(
+            InputRouter::editor(SHIFT_TAB, mode, false, true, true, None),
+            TableTab(Previous)
+        );
+    }
+    // Vim modal mode still owns Tab/Shift+Tab for cycling Alternatives.
+    assert_eq!(
+        InputRouter::editor(TAB, vim(VimMode::Normal), false, false, true, None),
+        Vim
+    );
+    assert_eq!(
+        InputRouter::editor(SHIFT_TAB, vim(VimMode::Normal), false, false, true, None),
+        Vim
     );
 }
 
