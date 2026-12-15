@@ -62,6 +62,14 @@ impl Run {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TableAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     P,
@@ -70,6 +78,8 @@ pub enum BlockKind {
     Quote,
     Ul,
     Ol,
+    TableHeader,
+    TableRow,
     Blank,
 }
 
@@ -80,14 +90,20 @@ impl BlockKind {
             BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol
         )
     }
+    pub fn is_table(self) -> bool {
+        matches!(self, BlockKind::TableHeader | BlockKind::TableRow)
+    }
 }
 
 /// One line of the document. `vid` is set on a paragraph group.
+/// For `BlockKind::TableHeader`, `table_aligns` holds one `TableAlign` per column; for all other
+/// blocks it is empty. Cells inside table blocks are separated by plain `'\t'` runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub kind: BlockKind,
     pub vid: Option<String>,
     pub runs: Vec<Run>,
+    pub table_aligns: Vec<TableAlign>,
 }
 
 impl Block {
@@ -96,6 +112,15 @@ impl Block {
             kind: BlockKind::Blank,
             vid: None,
             runs: Vec::new(),
+            table_aligns: Vec::new(),
+        }
+    }
+    pub fn new(kind: BlockKind, runs: Vec<Run>) -> Block {
+        Block {
+            kind,
+            vid: None,
+            runs,
+            table_aligns: Vec::new(),
         }
     }
     pub fn text(&self) -> String {

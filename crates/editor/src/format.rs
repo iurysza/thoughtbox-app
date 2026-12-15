@@ -200,7 +200,12 @@ enum Parsed {
     Kind(BlockKind),
 }
 
-fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
+fn finish_block(
+    kind: Parsed,
+    vid: Option<String>,
+    runs: Vec<Run>,
+    table_aligns: Vec<crate::model::TableAlign>,
+) -> Block {
     let mut merged: Vec<Run> = Vec::new();
     for run in runs {
         if run.text.is_empty() {
@@ -217,18 +222,21 @@ fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
             | BlockKind::Quote
             | BlockKind::Ul
             | BlockKind::Ol
-            | BlockKind::H(_)),
+            | BlockKind::H(_)
+            | BlockKind::TableHeader
+            | BlockKind::TableRow),
         ) => Block {
             kind: k,
             vid: None,
             runs: merged,
+            table_aligns: if k == BlockKind::TableHeader {
+                table_aligns
+            } else {
+                Vec::new()
+            },
         },
         _ if merged.is_empty() => return Block::blank(),
-        Parsed::Plain => Block {
-            kind: BlockKind::P,
-            vid: None,
-            runs: merged,
-        },
+        Parsed::Plain => Block::new(BlockKind::P, merged),
         _ => {
             let text: String = merged.iter().map(|r| r.text.as_str()).collect();
             match heading_marker(&text) {
@@ -237,17 +245,9 @@ fn finish_block(kind: Parsed, vid: Option<String>, runs: Vec<Run>) -> Block {
                     if merged[0].text.is_empty() {
                         merged.remove(0);
                     }
-                    Block {
-                        kind: BlockKind::H(level),
-                        vid: None,
-                        runs: merged,
-                    }
+                    Block::new(BlockKind::H(level), merged)
                 }
-                _ => Block {
-                    kind: BlockKind::P,
-                    vid: None,
-                    runs: merged,
-                },
+                _ => Block::new(BlockKind::P, merged),
             }
         }
     };
@@ -276,6 +276,7 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
     let mut open = false;
     let mut kind = Parsed::Auto;
     let mut block_vid: Option<String> = None;
+    let mut table_aligns: Vec<crate::model::TableAlign> = Vec::new();
     let mut runs: Vec<Run> = Vec::new();
     let mut spans: Vec<OpenSpan> = Vec::new();
     let mut links: Vec<Option<String>> = Vec::new();
@@ -299,6 +300,7 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                 kind,
                 block_vid.take(),
                 std::mem::take(&mut runs),
+                std::mem::take(&mut table_aligns),
             ));
             open = false;
             kind = Parsed::Auto;
@@ -344,7 +346,15 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                             let h_attr = attr(&attrs, "data-h")
                                 .and_then(|v| crate::chars::trim(v).parse::<f64>().ok())
                                 .unwrap_or(0.0);
-                            kind = if attr(&attrs, "data-code").is_some() {
+                            let table = attr(&attrs, "data-table");
+                            table_aligns = attr(&attrs, "data-align")
+                                .map(crate::table::decode_aligns)
+                                .unwrap_or_default();
+                            kind = if table == Some("header") {
+                                Parsed::Kind(BlockKind::TableHeader)
+                            } else if table == Some("row") {
+                                Parsed::Kind(BlockKind::TableRow)
+                            } else if attr(&attrs, "data-code").is_some() {
                                 Parsed::Kind(BlockKind::Code)
                             } else if attr(&attrs, "data-quote").is_some() {
                                 Parsed::Kind(BlockKind::Quote)
@@ -486,6 +496,14 @@ fn block_to_html(block: &Block) -> String {
         BlockKind::Quote => format!("<p data-quote{attr}>{}</p>", inner()),
         BlockKind::Ul => format!("<p data-list=\"ul\"{attr}>{}</p>", inner()),
         BlockKind::Ol => format!("<p data-list=\"ol\"{attr}>{}</p>", inner()),
+        BlockKind::TableHeader => {
+            let align = crate::table::encode_aligns(&block.table_aligns);
+            format!(
+                "<p data-table=\"header\" data-align=\"{align}\"{attr}>{}</p>",
+                inner()
+            )
+        }
+        BlockKind::TableRow => format!("<p data-table=\"row\"{attr}>{}</p>", inner()),
         BlockKind::P => {
             let plain = if heading_marker(&block.text()).is_some() {
                 " data-plain"
@@ -686,6 +704,7 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut ol = 0;
     let mut code_run: Vec<String> = Vec::new();
+    let mut table_run: Vec<&Block> = Vec::new();
     let flush = |lines: &mut Vec<String>, code_run: &mut Vec<String>| {
         if code_run.is_empty() {
             return;
@@ -703,7 +722,25 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
             lines.append(code_run);
         }
     };
+    let flush_table = |lines: &mut Vec<String>, table_run: &mut Vec<&Block>| {
+        if table_run.is_empty() {
+            return;
+        }
+        lines.extend(crate::table::serialize_table_markdown(
+            table_run,
+            |b| block_pieces(b, o.without_ghost),
+            o.markdown,
+        ));
+        table_run.clear();
+    };
     for block in blocks {
+        if block.kind.is_table() {
+            flush(&mut lines, &mut code_run);
+            ol = 0;
+            table_run.push(block);
+            continue;
+        }
+        flush_table(&mut lines, &mut table_run);
         if block.kind == BlockKind::Code {
             ol = 0;
             let raw = block_text(block, o.without_ghost);
@@ -761,6 +798,7 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
         }
     }
     flush(&mut lines, &mut code_run);
+    flush_table(&mut lines, &mut table_run);
     lines
 }
 
@@ -790,16 +828,16 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
     let mut fence_len = 0;
     let mut fence_lines = 0;
     let ticks = |line: &str| line.bytes().take_while(|b| *b == b'`').count();
-    for line in markdown.split('\n') {
+    let lines: Vec<&str> = markdown.split('\n').collect();
+    let mut idx = 0;
+    while idx < lines.len() {
+        let line = lines[idx];
+        idx += 1;
         if fence_len > 0 {
             let t = ticks(line);
             if t >= 3 && line[t..].chars().all(crate::chars::is_space) && t >= fence_len {
                 if fence_lines == 0 {
-                    blocks.push(Block {
-                        kind: BlockKind::Code,
-                        vid: None,
-                        runs: Vec::new(),
-                    });
+                    blocks.push(Block::new(BlockKind::Code, Vec::new()));
                 }
                 fence_len = 0;
                 fence_lines = 0;
@@ -810,11 +848,7 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
             } else {
                 vec![Run::plain(line)]
             };
-            blocks.push(Block {
-                kind: BlockKind::Code,
-                vid: None,
-                runs,
-            });
+            blocks.push(Block::new(BlockKind::Code, runs));
             fence_lines += 1;
             continue;
         }
@@ -828,25 +862,24 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
             blocks.push(Block::blank());
             continue;
         }
+        if let Some((table_blocks, consumed)) =
+            crate::table::parse_gfm_table(&lines[idx - 1..], to_runs)
+        {
+            blocks.extend(table_blocks);
+            idx += consumed - 1;
+            continue;
+        }
         if let Some(level) = heading_marker(line) {
             let rest = &line[level as usize + 1..];
             if single_line(rest) {
-                blocks.push(Block {
-                    kind: BlockKind::H(level),
-                    vid: None,
-                    runs: to_runs(rest),
-                });
+                blocks.push(Block::new(BlockKind::H(level), to_runs(rest)));
                 continue;
             }
         }
         if let Some(rest) = line.strip_prefix('>') {
             let rest = rest.strip_prefix(' ').unwrap_or(rest);
             if single_line(rest) {
-                blocks.push(Block {
-                    kind: BlockKind::Quote,
-                    vid: None,
-                    runs: to_runs(rest),
-                });
+                blocks.push(Block::new(BlockKind::Quote, to_runs(rest)));
                 continue;
             }
         }
@@ -854,47 +887,38 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
             && line[1..].starts_with(' ')
             && single_line(&line[2..])
         {
-            blocks.push(Block {
-                kind: BlockKind::Ul,
-                vid: None,
-                runs: to_runs(&line[2..]),
-            });
+            blocks.push(Block::new(BlockKind::Ul, to_runs(&line[2..])));
             continue;
         }
         if let Some(d) = digits_then(line, ". ")
             && single_line(&line[d + 2..])
         {
-            blocks.push(Block {
-                kind: BlockKind::Ol,
-                vid: None,
-                runs: to_runs(&line[d + 2..]),
-            });
+            blocks.push(Block::new(BlockKind::Ol, to_runs(&line[d + 2..])));
             continue;
         }
-        blocks.push(Block {
-            kind: BlockKind::P,
-            vid: None,
-            runs: to_runs(&unescape_block_start(line)),
-        });
+        blocks.push(Block::new(
+            BlockKind::P,
+            to_runs(&unescape_block_start(line)),
+        ));
     }
     if fence_len > 0 && fence_lines == 0 {
-        blocks.push(Block {
-            kind: BlockKind::Code,
-            vid: None,
-            runs: Vec::new(),
-        });
+        blocks.push(Block::new(BlockKind::Code, Vec::new()));
     }
     blocks
 }
 
-fn kind_tag(kind: BlockKind) -> String {
-    match kind {
+fn kind_tag(block: &Block) -> String {
+    match block.kind {
         BlockKind::P => "p".into(),
         BlockKind::H(l) => format!("h{l}"),
         BlockKind::Code => "code".into(),
         BlockKind::Quote => "quote".into(),
         BlockKind::Ul => "ul".into(),
         BlockKind::Ol => "ol".into(),
+        BlockKind::TableHeader => {
+            format!("th:{}", crate::table::encode_aligns(&block.table_aligns))
+        }
+        BlockKind::TableRow => "tr".into(),
         BlockKind::Blank => "blank".into(),
     }
 }
@@ -903,7 +927,7 @@ fn same_reading(a: &[Block], b: &[Block]) -> bool {
     let reading = |blocks: &[Block]| {
         blocks
             .iter()
-            .map(|bl| format!("{}|{}", kind_tag(bl.kind), reading_of(&bl.runs)))
+            .map(|bl| format!("{}|{}", kind_tag(bl), reading_of(&bl.runs)))
             .collect::<Vec<_>>()
             .join("\n")
     };

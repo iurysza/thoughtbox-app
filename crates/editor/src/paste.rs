@@ -91,8 +91,10 @@ pub fn extract_copied_selection(blocks: &[Block], start: Pos, end: Pos) -> Optio
         return None;
     }
     let single_block = start.block == end.block;
-    let partial_inline =
-        single_block && (start.offset > 0 || end.offset < blocks[start.block].len());
+    let partial_inline = single_block
+        && (start.offset > 0 || end.offset < blocks[start.block].len())
+        && (!blocks[start.block].kind.is_table()
+            || !blocks[start.block].text()[start.offset..end.offset].contains('\t'));
 
     let mut sliced: Vec<Block> = Vec::new();
     for (i, block) in blocks
@@ -118,15 +120,25 @@ pub fn extract_copied_selection(blocks: &[Block], start: Pos, end: Pos) -> Optio
                 ..r
             })
             .collect();
-        let kind = if partial_inline || (i == start.block && from > 0) {
+        let kind = if partial_inline || (i == start.block && from > 0 && !block.kind.is_table()) {
             BlockKind::P
         } else if i == end.block && to == 0 && !single_block {
             BlockKind::Blank
         } else {
             block.kind
         };
-        sliced.push(with_runs(kind, None, cleaned));
+        let mut made = with_runs(kind, None, cleaned);
+        if block.kind.is_table() && !partial_inline {
+            if sliced.last().is_none_or(|b| !b.kind.is_table()) {
+                made.kind = BlockKind::TableHeader;
+                made.table_aligns = crate::table::table_aligns_at(blocks, i);
+            } else {
+                made.kind = BlockKind::TableRow;
+            }
+        }
+        sliced.push(made);
     }
+    crate::table::normalize_table_blocks(&mut sliced);
 
     let formatted = blocks_have_formatting(&sliced);
     let plain = if formatted {
@@ -237,7 +249,7 @@ pub fn insert_blocks(blocks: &[Block], pos: Pos, parsed: &ParsedPaste) -> BlockE
     // Inline single-paragraph paste: merge runs directly into the current block at the caret.
     if parsed.inline && parsed.blocks.len() == 1 && parsed.blocks[0].kind == BlockKind::P {
         let piece = &parsed.blocks[0];
-        let inserted_runs: Vec<Run> = if parsed.rich {
+        let mut inserted_runs: Vec<Run> = if parsed.rich {
             piece.runs.clone()
         } else {
             let marks = marks_at(cur, pos.offset);
@@ -247,19 +259,65 @@ pub fn insert_blocks(blocks: &[Block], pos: Pos, parsed: &ParsedPaste) -> BlockE
                 .map(|r| marks.with_text(&r.text))
                 .collect()
         };
+        if cur.kind.is_table() {
+            for r in &mut inserted_runs {
+                if r.text.contains(['\t', '\n', '\r']) {
+                    r.text = crate::table::sanitize_cell_insert(&r.text);
+                }
+            }
+        }
+        let inserted_len: usize = inserted_runs.iter().map(|r| r.text.len()).sum();
         let kind = if cur.kind == BlockKind::Blank {
             BlockKind::P
         } else {
             cur.kind
         };
-        let updated = with_runs(
+        let mut updated = with_runs(
             kind,
             cur.vid.as_ref(),
             [left, inserted_runs, right].concat(),
         );
+        if cur.kind == BlockKind::TableHeader {
+            updated.table_aligns = cur.table_aligns.clone();
+        }
         return BlockEdit {
             blocks: splice_blocks(blocks, pos.block, 1, vec![updated]),
-            caret: Pos::new(pos.block, pos.offset + piece.len()),
+            caret: Pos::new(pos.block, pos.offset + inserted_len),
+        };
+    }
+
+    // Multi-block paste while caret is inside a table cell: collapse non-table paste into cell
+    // or insert pasted table cleanly right after the current row if pasting a table.
+    if cur.kind.is_table() {
+        let pasting_table = parsed.blocks.iter().any(|b| b.kind.is_table());
+        if pasting_table {
+            let mut made = Vec::with_capacity(parsed.blocks.len() + 1);
+            made.push(cur.clone());
+            made.extend(parsed.blocks.clone());
+            let last_idx = pos.block + parsed.blocks.len();
+            let last_len = parsed.blocks.last().map_or(0, Block::len);
+            return BlockEdit {
+                blocks: splice_blocks(blocks, pos.block, 1, made),
+                caret: Pos::new(last_idx, last_len),
+            };
+        }
+        let mut flat: Vec<Run> = Vec::new();
+        for (idx, b) in parsed.blocks.iter().enumerate() {
+            if idx > 0 {
+                flat.push(Run::plain(" "));
+            }
+            for r in &b.runs {
+                flat.push(r.with_text(crate::table::sanitize_cell_insert(&r.text)));
+            }
+        }
+        let inserted_len: usize = flat.iter().map(|r| r.text.len()).sum();
+        let mut updated = with_runs(cur.kind, cur.vid.as_ref(), [left, flat, right].concat());
+        if cur.kind == BlockKind::TableHeader {
+            updated.table_aligns = cur.table_aligns.clone();
+        }
+        return BlockEdit {
+            blocks: splice_blocks(blocks, pos.block, 1, vec![updated]),
+            caret: Pos::new(pos.block, pos.offset + inserted_len),
         };
     }
 

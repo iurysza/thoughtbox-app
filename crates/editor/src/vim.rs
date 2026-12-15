@@ -472,6 +472,11 @@ pub fn operator_range(
             Some(VimRange::Char { start, end })
         }
         Motion::LineEnd => {
+            if blocks[from.block].kind.is_table() && n == 1 {
+                let cell = crate::table::cell_bounds_at(&text, from.offset);
+                let end = Pos::new(from.block, cell.end);
+                return (end > from).then_some(VimRange::Char { start: from, end });
+            }
             let block = (from.block + n - 1).min(last);
             let end = Pos::new(block, blocks[block].len());
             (end != from).then_some(VimRange::Char { start: from, end })
@@ -664,14 +669,31 @@ pub fn delete_lines(
     let end = to.clamp(start, blocks.len() - 1);
     let register = lines_of(blocks, start, end, groups);
     if for_change {
-        let next = [&blocks[..start], &[Block::blank()], &blocks[end + 1..]].concat();
+        let replacement = if blocks[start].kind.is_table() {
+            let ncols = crate::table::cell_count(&blocks[start].text());
+            crate::table::empty_row(
+                blocks[start].kind,
+                ncols,
+                blocks[start].table_aligns.clone(),
+            )
+        } else {
+            Block::blank()
+        };
+        let next = [&blocks[..start], &[replacement], &blocks[end + 1..]].concat();
         return VimEdit {
             blocks: next,
             caret: Pos::new(start, 0),
             register: Some(register),
         };
     }
-    let remaining = [&blocks[..start], &blocks[end + 1..]].concat();
+    let mut remaining = [&blocks[..start], &blocks[end + 1..]].concat();
+    if blocks[start].kind == crate::model::BlockKind::TableHeader
+        && let Some(promoted) = remaining.get_mut(start)
+        && promoted.kind == crate::model::BlockKind::TableRow
+    {
+        promoted.kind = crate::model::BlockKind::TableHeader;
+        promoted.table_aligns = blocks[start].table_aligns.clone();
+    }
     if remaining.is_empty() {
         return VimEdit {
             blocks: vec![Block::blank()],
@@ -715,9 +737,29 @@ pub fn delete_motion_range(
 
 pub fn delete_chars(blocks: &[Block], pos: Pos, count: usize) -> Option<VimEdit> {
     let from = clamp_normal(blocks, pos);
-    let text = blocks[from.block].text();
+    let block = &blocks[from.block];
+    let text = block.text();
     if text.is_empty() {
         return None;
+    }
+    if block.kind.is_table() {
+        if text.as_bytes().get(from.offset) == Some(&b'\t') {
+            return None;
+        }
+        let cell_end = crate::table::cell_bounds_at(&text, from.offset).end;
+        let end_off = next_grapheme_offset(&text, from.offset, count.max(1)).min(cell_end);
+        if end_off <= from.offset {
+            return None;
+        }
+        return Some(delete_motion_range(
+            blocks,
+            VimRange::Char {
+                start: from,
+                end: Pos::new(from.block, end_off),
+            },
+            false,
+            None,
+        ));
     }
     let end = Pos::new(
         from.block,
@@ -771,11 +813,7 @@ pub fn put_register(
                         if runs.is_empty() {
                             Block::blank()
                         } else {
-                            Block {
-                                kind: crate::model::BlockKind::P,
-                                vid: None,
-                                runs,
-                            }
+                            Block::new(crate::model::BlockKind::P, runs)
                         }
                     }));
                 }
@@ -814,9 +852,15 @@ pub fn put_register(
 
 pub fn open_line_below(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
     let from = clamp_normal(blocks, pos);
+    let inserted = if blocks[from.block].kind.is_table() {
+        let ncols = crate::table::cell_count(&blocks[from.block].text());
+        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
+    } else {
+        Block::blank()
+    };
     let next = [
         &blocks[..=from.block],
-        &[Block::blank()],
+        &[inserted],
         &blocks[from.block + 1..],
     ]
     .concat();
@@ -825,12 +869,13 @@ pub fn open_line_below(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
 
 pub fn open_line_above(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
     let from = clamp_normal(blocks, pos);
-    let next = [
-        &blocks[..from.block],
-        &[Block::blank()],
-        &blocks[from.block..],
-    ]
-    .concat();
+    let inserted = if blocks[from.block].kind == crate::model::BlockKind::TableRow {
+        let ncols = crate::table::cell_count(&blocks[from.block].text());
+        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
+    } else {
+        Block::blank()
+    };
+    let next = [&blocks[..from.block], &[inserted], &blocks[from.block..]].concat();
     (next, Pos::new(from.block, 0))
 }
 

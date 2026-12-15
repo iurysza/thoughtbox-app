@@ -3,7 +3,7 @@
 use crate::blocks::{merge_runs, with_runs};
 use crate::format::{decode_entities, escape_attribute, escape_text};
 use crate::links::safe_href;
-use crate::model::{Block, BlockKind, Run};
+use crate::model::{Block, BlockKind, Run, TableAlign};
 
 pub(crate) const THOUGHTBOX_CLIP_MARK: &str = "<!--thoughtbox-->";
 
@@ -93,6 +93,18 @@ pub fn blocks_to_semantic_html(blocks: &[Block]) -> String {
                 ));
                 i += 1;
             }
+            BlockKind::TableHeader | BlockKind::TableRow => {
+                let start = i;
+                while i < blocks.len() && blocks[i].kind.is_table() {
+                    i += 1;
+                }
+                out.push_str(&crate::table::serialize_table_semantic_html(
+                    blocks,
+                    start,
+                    i,
+                    clean_runs_to_html,
+                ));
+            }
             BlockKind::Blank => {
                 out.push_str("<p><br></p>");
                 i += 1;
@@ -123,6 +135,7 @@ fn has_semantic_rich_tags(html: &str) -> bool {
         "<ul",
         "<ol",
         "<blockquote",
+        "<table",
         "<p>",
         "<p ",
         "<strong",
@@ -223,7 +236,17 @@ enum BlockOrigin {
     CodeLine,
     Div,
     SoftBreak,
+    TableRow,
     ExplicitBlank,
+}
+
+#[derive(Default)]
+struct HtmlTableState {
+    rows: Vec<Vec<Vec<Run>>>,
+    aligns: Vec<TableAlign>,
+    cur_row: Vec<Vec<Run>>,
+    in_cell: bool,
+    in_row: bool,
 }
 
 fn strip_invisible(text: &str) -> String {
@@ -545,6 +568,7 @@ struct HtmlParser {
     skip_stack: Vec<String>,
     style_buf: String,
     css_classes: Vec<(String, CssMarks)>,
+    table: Option<HtmlTableState>,
 }
 
 impl HtmlParser {
@@ -564,6 +588,40 @@ impl HtmlParser {
             skip_stack: Vec::new(),
             style_buf: String::new(),
             css_classes: Vec::new(),
+            table: None,
+        }
+    }
+
+    fn finish_table_cell(&mut self) {
+        if let Some(tbl) = self.table.as_mut()
+            && tbl.in_cell
+        {
+            trim_block_runs(&mut self.current_runs, false);
+            tbl.cur_row.push(merge_runs(&self.current_runs));
+            self.current_runs.clear();
+            self.current_saw_br = false;
+            tbl.in_cell = false;
+        }
+    }
+
+    fn finish_table_row(&mut self) {
+        self.finish_table_cell();
+        if let Some(tbl) = self.table.as_mut()
+            && tbl.in_row
+        {
+            if !tbl.cur_row.is_empty() {
+                tbl.rows.push(std::mem::take(&mut tbl.cur_row));
+            }
+            tbl.in_row = false;
+        }
+    }
+
+    fn finish_table(&mut self) {
+        self.finish_table_row();
+        if let Some(tbl) = self.table.take() {
+            for b in crate::table::build_html_table_blocks(tbl.rows, tbl.aligns) {
+                self.blocks.push((b, BlockOrigin::TableRow));
+            }
         }
     }
 
@@ -627,11 +685,7 @@ impl HtmlParser {
                     .push((Block::blank(), BlockOrigin::ExplicitBlank));
             } else if self.current_kind == Some(BlockKind::Code) && allow_empty_br {
                 self.blocks.push((
-                    Block {
-                        kind: BlockKind::Code,
-                        vid: None,
-                        runs: Vec::new(),
-                    },
+                    Block::new(BlockKind::Code, Vec::new()),
                     BlockOrigin::CodeLine,
                 ));
             }
@@ -795,6 +849,69 @@ impl HtmlParser {
             return;
         }
 
+        if tag == "table" {
+            if closing {
+                self.finish_table();
+            } else if self.table.is_none() {
+                self.flush_current(true);
+                self.table = Some(HtmlTableState::default());
+            }
+            return;
+        }
+        if self.table.is_some() {
+            match tag {
+                "tr" => {
+                    self.finish_table_row();
+                    if !closing && let Some(tbl) = self.table.as_mut() {
+                        tbl.in_row = true;
+                    }
+                    return;
+                }
+                "td" | "th" => {
+                    if closing {
+                        self.finish_table_cell();
+                        self.pop_style_frame(tag);
+                    } else {
+                        self.finish_table_cell();
+                        let attrs = parse_html_attrs(raw_attrs);
+                        let align = crate::table::parse_html_cell_align(
+                            get_attr(&attrs, "align"),
+                            get_attr(&attrs, "style"),
+                        );
+                        if let Some(tbl) = self.table.as_mut() {
+                            tbl.in_row = true;
+                            tbl.in_cell = true;
+                            if tbl.rows.is_empty() {
+                                tbl.aligns.push(align);
+                            }
+                        }
+                        self.push_style_frame(tag, &attrs);
+                    }
+                    return;
+                }
+                "thead" | "tbody" | "tfoot" | "colgroup" | "col" | "caption" => return,
+                "br" | "p" | "div" | "li" => {
+                    if ((tag == "br" && !closing) || (tag != "br" && closing))
+                        && !self.current_runs.is_empty()
+                        && !self
+                            .current_runs
+                            .last()
+                            .is_some_and(|r| r.text.ends_with(' '))
+                    {
+                        self.current_runs.push(Run::plain(" "));
+                    }
+                    if closing && tag != "br" {
+                        self.pop_style_frame(tag);
+                    } else if !closing && tag != "br" && !self_closing {
+                        let attrs = parse_html_attrs(raw_attrs);
+                        self.push_style_frame(tag, &attrs);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+
         if tag == "br" {
             if !closing {
                 if self.current_runs.is_empty() {
@@ -913,8 +1030,8 @@ impl HtmlParser {
                     self.push_style_frame(tag, &attrs);
                 }
             }
-            "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "tr"
-            | "dt" | "dd" => {
+            "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "dt"
+            | "dd" => {
                 if closing {
                     self.flush_current(true);
                     self.pop_style_frame(tag);
@@ -935,11 +1052,6 @@ impl HtmlParser {
                     self.push_style_frame(tag, &attrs);
                 }
             }
-            "td" | "th" => {
-                if closing && !self.current_runs.is_empty() {
-                    self.push_text(" ");
-                }
-            }
             _ => {
                 if closing {
                     self.pop_style_frame(tag);
@@ -952,6 +1064,7 @@ impl HtmlParser {
     }
 
     fn finish(mut self) -> Vec<Block> {
+        self.finish_table();
         self.flush_current(true);
         if self.blocks.is_empty() {
             return Vec::new();
@@ -998,6 +1111,7 @@ impl HtmlParser {
                         | (BlockOrigin::Div, BlockOrigin::Div)
                         | (BlockOrigin::SoftBreak, BlockOrigin::SoftBreak)
                         | (BlockOrigin::Paragraph, BlockOrigin::SoftBreak)
+                        | (BlockOrigin::TableRow, BlockOrigin::TableRow)
                 );
                 if needs_gap {
                     spaced.push(Block::blank());

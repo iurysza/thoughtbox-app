@@ -299,6 +299,18 @@ impl Editor {
                     self.register = Some(reg);
                 } else {
                     let for_change = op == Operator::Change;
+                    if for_change && n == 1 && self.blocks[pos.block].kind.is_table() {
+                        let cell = crate::table::cell_bounds_at(
+                            &self.blocks[pos.block].text(),
+                            pos.offset,
+                        );
+                        let range = VimRange::Char {
+                            start: Pos::new(pos.block, cell.start),
+                            end: Pos::new(pos.block, cell.end),
+                        };
+                        self.run_operator_on_range(Operator::Change, Some(range));
+                        return;
+                    }
                     let edit = vim::delete_lines(
                         &self.blocks,
                         pos.block,
@@ -730,6 +742,18 @@ impl Editor {
                 }
                 "S" => {
                     if let Some((pos, n)) = self.run_edit() {
+                        if n == 1 && self.blocks[pos.block].kind.is_table() {
+                            let cell = crate::table::cell_bounds_at(
+                                &self.blocks[pos.block].text(),
+                                pos.offset,
+                            );
+                            let range = VimRange::Char {
+                                start: Pos::new(pos.block, cell.start),
+                                end: Pos::new(pos.block, cell.end),
+                            };
+                            self.run_operator_on_range(Operator::Change, Some(range));
+                            return true;
+                        }
                         let edit = crate::vim_ops::change_lines(
                             &self.blocks,
                             pos.block,

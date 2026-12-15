@@ -39,6 +39,8 @@ pub enum LineKind {
     Bullet,
     /// A numbered list item and the number it shows.
     Numbered(u32),
+    TableHeader,
+    TableRow,
     Blank,
 }
 
@@ -555,6 +557,8 @@ impl Editor {
                     BlockKind::Quote => LineKind::Quote,
                     BlockKind::Ul => LineKind::Bullet,
                     BlockKind::Ol => LineKind::Numbered(number),
+                    BlockKind::TableHeader => LineKind::TableHeader,
+                    BlockKind::TableRow => LineKind::TableRow,
                     BlockKind::Blank => LineKind::Blank,
                 };
                 let start = self.starts[i];
@@ -1105,6 +1109,7 @@ impl Editor {
             && !text.contains(['\n', '\r'])
             && self.reviews.is_empty()
             && !block_has_groups(&self.blocks[start.block])
+            && !self.blocks[start.block].kind.is_table()
         {
             let block = &self.blocks[start.block];
             let base = if start != end {
@@ -1175,6 +1180,7 @@ impl Editor {
         if start.block == end.block
             && self.reviews.is_empty()
             && !block_has_groups(&self.blocks[start.block])
+            && !self.blocks[start.block].kind.is_table()
         {
             return self.delete_within_single_block(start, end);
         }
@@ -1193,12 +1199,16 @@ impl Editor {
         if start.offset == 0 {
             return self.step(None, blocks::merge_backward(&self.blocks, start.block));
         }
-        let text = self.blocks[start.block].text();
+        let block = &self.blocks[start.block];
+        let text = block.text();
+        if block.kind.is_table() && text.as_bytes().get(start.offset - 1) == Some(&b'\t') {
+            return false;
+        }
         let from = Pos::new(
             start.block,
             vim::prev_grapheme_offset(&text, start.offset, 1),
         );
-        if self.reviews.is_empty() && !block_has_groups(&self.blocks[start.block]) {
+        if self.reviews.is_empty() && !block_has_groups(block) && !block.kind.is_table() {
             return self.delete_within_single_block(from, start);
         }
         self.step(
@@ -1213,22 +1223,83 @@ impl Editor {
         if start != end {
             return self.delete_selection();
         }
-        let len = self.blocks[start.block].len();
+        let block = &self.blocks[start.block];
+        let len = block.len();
         if start.offset >= len {
             return self.step(None, blocks::merge_forward(&self.blocks, start.block));
         }
-        let text = self.blocks[start.block].text();
+        let text = block.text();
+        if block.kind.is_table() && text.as_bytes().get(start.offset) == Some(&b'\t') {
+            return false;
+        }
         let to = Pos::new(
             start.block,
             vim::next_grapheme_offset(&text, start.offset, 1),
         );
-        if self.reviews.is_empty() && !block_has_groups(&self.blocks[start.block]) {
+        if self.reviews.is_empty() && !block_has_groups(block) && !block.kind.is_table() {
             return self.delete_within_single_block(start, to);
         }
         self.step(
             Some("delete"),
             Some(blocks::delete_range(&self.blocks, start, to)),
         )
+    }
+
+    /// True when the caret sits inside a Markdown table block.
+    pub fn in_table(&self) -> bool {
+        let pos = match self.mode {
+            VimMode::Normal | VimMode::Visual | VimMode::VisualLine => self.vim.cursor,
+            _ => self.head,
+        };
+        self.blocks
+            .get(pos.block)
+            .is_some_and(|b| b.kind.is_table())
+    }
+
+    /// Moves to the next (`backward == false`) or previous (`backward == true`) table cell.
+    /// Tabbing past the last cell of the last row appends a new empty `TableRow`.
+    pub fn table_tab(&mut self, backward: bool) -> bool {
+        let pos = self.head;
+        let Some(edit) = crate::table::tab_navigate(&self.blocks, pos, backward) else {
+            return false;
+        };
+        if edit.blocks.len() != self.blocks.len() {
+            return self.step(None, Some(edit));
+        }
+        self.history.break_group();
+        self.anchor = edit.caret;
+        self.head = edit.caret;
+        true
+    }
+
+    /// Inserts an empty starter table (`cols` columns × `rows` total rows) at the caret.
+    pub fn insert_table(&mut self, cols: usize, rows: usize) -> bool {
+        if self.mode == VimMode::Normal {
+            return false;
+        }
+        let table = crate::table::starter_table(cols, rows);
+        let parsed = crate::paste::ParsedPaste {
+            blocks: table,
+            inline: false,
+            rich: true,
+        };
+        let start_block = self.ordered().0.block;
+        if !self.paste_parsed(&parsed) {
+            return false;
+        }
+        // Place caret in the first header cell of the newly inserted table.
+        if let Some(idx) = self
+            .blocks
+            .iter()
+            .enumerate()
+            .skip(start_block)
+            .find_map(|(i, b)| (b.kind == BlockKind::TableHeader).then_some(i))
+        {
+            let pos = Pos::new(idx, 0);
+            self.anchor = pos;
+            self.head = pos;
+        }
+        true
     }
 
     /// The selected text, or None for a caret.
@@ -1533,11 +1604,19 @@ impl Editor {
             "Backspace" if plain => self.backspace(),
             "Delete" if plain => self.delete_forward(),
             "Tab" if plain && !k.shift => {
+                if self.in_table() {
+                    return self.table_tab(false);
+                }
                 // A tab character over the selection, as one undo step.
                 self.replace("\t", None);
                 true
             }
-            "Tab" if plain => true,
+            "Tab" if plain => {
+                if self.in_table() {
+                    return self.table_tab(true);
+                }
+                true
+            }
             "n" | "p" if k.ctrl && !k.shift && !k.cmd => {
                 let delta = if name == "n" { 1 } else { -1 };
                 if !self.cycle(delta) {

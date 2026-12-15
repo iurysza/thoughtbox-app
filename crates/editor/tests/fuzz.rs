@@ -107,6 +107,13 @@ const VIM: &[&str] = &[
     "c",
     "y",
     "x",
+    "X",
+    "D",
+    "C",
+    "S",
+    "s",
+    "J",
+    "~",
     "p",
     "P",
     "u",
@@ -161,6 +168,96 @@ fn check(e: &Editor) {
             && e.text().is_char_boundary(r.start)
             && e.text().is_char_boundary(r.end)
     );
+}
+
+fn check_table_invariants(e: &Editor) {
+    let blocks = e.blocks();
+    let mut i = 0;
+    while i < blocks.len() {
+        if !blocks[i].kind.is_table() {
+            assert!(blocks[i].table_aligns.is_empty());
+            i += 1;
+            continue;
+        }
+        assert_eq!(blocks[i].kind, editor::BlockKind::TableHeader);
+        let ncols = editor::table::cell_count(&blocks[i].text());
+        assert_eq!(blocks[i].table_aligns.len(), ncols);
+        let start = i;
+        i += 1;
+        while i < blocks.len() && blocks[i].kind.is_table() {
+            assert_eq!(blocks[i].kind, editor::BlockKind::TableRow);
+            assert!(blocks[i].table_aligns.is_empty());
+            assert_eq!(editor::table::cell_count(&blocks[i].text()), ncols);
+            i += 1;
+        }
+        for b in &blocks[start..i] {
+            for run in &b.runs {
+                if run.text.contains('\t') {
+                    assert!(!run.is_marked(), "marked tab in table block: {run:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn random_edits_with_tables() {
+    let fixture = "# Notes\n\n| Port | Title | Path |\n| ---: | --- | :---: |\n| 8855 | **Studio** | `~/src` |\n| 4317 | review | `~/dev` |\n\nTrailing line.";
+    for seed in 1..=24u64 {
+        let mut rng = Rng::new(seed * 104_729);
+        let mut e = Editor::decode(fixture);
+        e.set_time_ms(0);
+        e.set_seed(seed);
+        let mut t = 0;
+        for _ in 0..200 {
+            t += (rng.next_f64() * 900.0) as u64;
+            e.set_time_ms(t);
+            let len = e.text().len();
+            match (rng.next_f64() * 10.0) as u32 {
+                0..=2 => {
+                    e.insert(pick(&mut rng, WORDS));
+                }
+                3 => {
+                    let a = (rng.next_f64() * (len + 1) as f64) as usize;
+                    let b = (rng.next_f64() * (len + 1) as f64) as usize;
+                    e.select(a.min(b)..a.max(b));
+                }
+                4 => {
+                    if let Some(id) = e.create_group() {
+                        let w = pick(&mut rng, WORDS).to_string();
+                        e.add_variant(&id, &format!("{w}x"));
+                    }
+                }
+                5 => {
+                    e.cycle(if rng.next_f64() < 0.5 { 1 } else { -1 });
+                }
+                6 => {
+                    let on = e.vim_mode() == editor::VimMode::Off;
+                    if rng.next_f64() < 0.25 {
+                        e.set_vim(on);
+                    }
+                }
+                7 if e.vim_mode() != editor::VimMode::Off
+                    && e.vim_mode() != editor::VimMode::Insert =>
+                {
+                    e.key(pick(&mut rng, VIM));
+                }
+                _ => {
+                    run_random_op(&mut e, &mut rng);
+                }
+            }
+            check_table_invariants(&e);
+            check(&e);
+        }
+        while e.undo() {
+            check_table_invariants(&e);
+            check(&e);
+        }
+        while e.redo() {
+            check_table_invariants(&e);
+            check(&e);
+        }
+    }
 }
 
 #[test]

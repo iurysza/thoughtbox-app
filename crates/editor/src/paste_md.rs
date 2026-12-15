@@ -23,6 +23,9 @@ pub fn parse_clipboard_markdown(text: &str) -> ParsedPaste {
     if blocks_have_formatting(&parsed) {
         return finish_parsed(parsed);
     }
+    if let Some(tsv_blocks) = crate::table::parse_tsv_table(&normalized) {
+        return finish_parsed(tsv_blocks);
+    }
     // No Markdown structure found: keep literal plain lines verbatim.
     let plain_blocks: Vec<Block> = raw_lines
         .iter()
@@ -30,11 +33,7 @@ pub fn parse_clipboard_markdown(text: &str) -> ParsedPaste {
             if line.is_empty() {
                 Block::blank()
             } else {
-                Block {
-                    kind: BlockKind::P,
-                    vid: None,
-                    runs: vec![Run::plain(*line)],
-                }
+                Block::new(BlockKind::P, vec![Run::plain(*line)])
             }
         })
         .collect();
@@ -118,17 +117,16 @@ fn parse_markdown_lines(lines: &[&str]) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut fence: Option<(u8, usize, usize)> = None; // (char, len, line_count)
 
-    for &line in lines {
+    let mut idx = 0;
+    while idx < lines.len() {
+        let line = lines[idx];
+        idx += 1;
         if let Some((fch, flen, count)) = fence {
             let trimmed = strip_optional_indent(line);
             let close_len = trimmed.bytes().take_while(|&b| b == fch).count();
             if close_len >= flen && trimmed[close_len..].chars().all(is_space) {
                 if count == 0 {
-                    blocks.push(Block {
-                        kind: BlockKind::Code,
-                        vid: None,
-                        runs: Vec::new(),
-                    });
+                    blocks.push(Block::new(BlockKind::Code, Vec::new()));
                 }
                 fence = None;
                 continue;
@@ -138,11 +136,7 @@ fn parse_markdown_lines(lines: &[&str]) -> Vec<Block> {
             } else {
                 vec![Run::plain(line)]
             };
-            blocks.push(Block {
-                kind: BlockKind::Code,
-                vid: None,
-                runs,
-            });
+            blocks.push(Block::new(BlockKind::Code, runs));
             fence = Some((fch, flen, count + 1));
             continue;
         }
@@ -155,53 +149,36 @@ fn parse_markdown_lines(lines: &[&str]) -> Vec<Block> {
             blocks.push(Block::blank());
             continue;
         }
+        if let Some((table_blocks, consumed)) =
+            crate::table::parse_gfm_table(&lines[idx - 1..], read_paste_inline)
+        {
+            blocks.extend(table_blocks);
+            idx += consumed - 1;
+            continue;
+        }
         if let Some((level, body)) = parse_atx_heading(line) {
-            blocks.push(Block {
-                kind: BlockKind::H(level),
-                vid: None,
-                runs: read_paste_inline(body),
-            });
+            blocks.push(Block::new(BlockKind::H(level), read_paste_inline(body)));
             continue;
         }
         let trimmed = strip_optional_indent(line);
         if let Some(rest) = trimmed.strip_prefix('>') {
             let body = rest.strip_prefix(' ').unwrap_or(rest);
-            blocks.push(Block {
-                kind: BlockKind::Quote,
-                vid: None,
-                runs: read_paste_inline(body),
-            });
+            blocks.push(Block::new(BlockKind::Quote, read_paste_inline(body)));
             continue;
         }
         if let Some(body) = parse_ul_prefix(line) {
-            blocks.push(Block {
-                kind: BlockKind::Ul,
-                vid: None,
-                runs: read_paste_inline(body),
-            });
+            blocks.push(Block::new(BlockKind::Ul, read_paste_inline(body)));
             continue;
         }
         if let Some(body) = parse_ol_prefix(line) {
-            blocks.push(Block {
-                kind: BlockKind::Ol,
-                vid: None,
-                runs: read_paste_inline(body),
-            });
+            blocks.push(Block::new(BlockKind::Ol, read_paste_inline(body)));
             continue;
         }
-        blocks.push(Block {
-            kind: BlockKind::P,
-            vid: None,
-            runs: read_paste_inline(line),
-        });
+        blocks.push(Block::new(BlockKind::P, read_paste_inline(line)));
     }
 
     if let Some((_, _, 0)) = fence {
-        blocks.push(Block {
-            kind: BlockKind::Code,
-            vid: None,
-            runs: Vec::new(),
-        });
+        blocks.push(Block::new(BlockKind::Code, Vec::new()));
     }
     blocks
 }

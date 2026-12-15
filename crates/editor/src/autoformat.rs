@@ -44,7 +44,12 @@ pub fn typed_inline(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
         return None;
     }
     let text = block.text();
-    let before = text.get(..pos.offset)?;
+    let cell_start = if block.kind.is_table() {
+        crate::table::cell_bounds_at(&text, pos.offset).start
+    } else {
+        0
+    };
+    let before = text.get(cell_start..pos.offset)?;
     for (mark, marker, fence) in [
         (Mark::Bold, '*', "**"),
         (Mark::Italic, '*', "*"),
@@ -77,13 +82,26 @@ pub fn typed_inline(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
         {
             continue;
         }
-        if in_code(block, open, pos.offset) {
+        let abs_open = cell_start + open;
+        let abs_words = cell_start + words;
+        let abs_close = cell_start + close;
+        if in_code(block, abs_open, pos.offset) {
             continue;
         }
         let b = pos.block;
-        let marked = blocks::set_mark(blocks, Pos::new(b, words), Pos::new(b, close), mark, true);
-        let closed = blocks::delete_range(&marked, Pos::new(b, close), pos);
-        let opened = blocks::delete_range(&closed.blocks, Pos::new(b, open), Pos::new(b, words));
+        let marked = blocks::set_mark(
+            blocks,
+            Pos::new(b, abs_words),
+            Pos::new(b, abs_close),
+            mark,
+            true,
+        );
+        let closed = blocks::delete_range(&marked, Pos::new(b, abs_close), pos);
+        let opened = blocks::delete_range(
+            &closed.blocks,
+            Pos::new(b, abs_open),
+            Pos::new(b, abs_words),
+        );
         return Some(BlockEdit {
             blocks: opened.blocks,
             caret: Pos::new(b, pos.offset - 2 * size),

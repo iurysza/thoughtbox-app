@@ -329,6 +329,9 @@ pub fn replace_chars(
     if idx + n > segs.len() {
         return None;
     }
+    if block.kind.is_table() && segs[idx..idx + n].iter().any(|g| g.text == "\t") {
+        return None;
+    }
     let start_byte = segs[idx].start;
     let end_byte = segs[idx + n - 1].end;
     let inserted = replacement.repeat(n);
@@ -396,8 +399,13 @@ pub fn delete_chars_before(blocks: &[Block], pos: Pos, count: usize) -> Option<V
     if from.offset == 0 {
         return None;
     }
-    let text = blocks[from.block].text();
-    let start_off = prev_grapheme_offset(&text, from.offset, count.max(1));
+    let block = &blocks[from.block];
+    let text = block.text();
+    let mut start_off = prev_grapheme_offset(&text, from.offset, count.max(1));
+    if block.kind.is_table() {
+        let cell_start = crate::table::cell_bounds_at(&text, from.offset).start;
+        start_off = start_off.max(cell_start);
+    }
     if start_off == from.offset {
         return None;
     }
@@ -506,7 +514,7 @@ pub fn join_lines(blocks: &[Block], from_block: usize, to_block: usize) -> Optio
     let last = blocks.len().saturating_sub(1);
     let from = from_block.min(last);
     let to = to_block.min(last);
-    if from >= to {
+    if from >= to || blocks[from..=to].iter().any(|b| b.kind.is_table()) {
         return None;
     }
     let mut merged = blocks[from].clone();
@@ -605,13 +613,24 @@ pub fn put_visual(
 /// `Ctrl+W` in Vim Insert mode: deletes one Vim word backward on the current line,
 /// or merges with the previous block when at column 0.
 pub fn delete_word_backward_insert(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
+    let block = &blocks[pos.block];
     if pos.offset == 0 {
         return merge_backward(blocks, pos.block);
     }
-    let text = blocks[pos.block].text();
-    let segs = graphemes(&text[..pos.offset.min(text.len())]);
+    let text = block.text();
+    let cell_start = if block.kind.is_table() {
+        crate::table::cell_bounds_at(&text, pos.offset).start
+    } else {
+        0
+    };
+    if block.kind.is_table() && pos.offset <= cell_start {
+        return None;
+    }
+    let segs = graphemes(&text[cell_start..pos.offset.min(text.len())]);
     if segs.is_empty() {
-        return merge_backward(blocks, pos.block);
+        return (!block.kind.is_table())
+            .then(|| merge_backward(blocks, pos.block))
+            .flatten();
     }
     let mut i = segs.len();
     while i > 0 && char_class(Some(segs[i - 1].text)) == CharClass::Space {
@@ -628,7 +647,7 @@ pub fn delete_word_backward_insert(blocks: &[Block], pos: Pos) -> Option<BlockEd
             i -= 1;
         }
     }
-    let start_byte = segs.get(i).map_or(0, |g| g.start);
+    let start_byte = cell_start + segs.get(i).map_or(0, |g| g.start);
     if start_byte >= pos.offset {
         return None;
     }
@@ -676,6 +695,7 @@ fn replace_block_bytes(block: &Block, start: usize, end: usize, replacement: &st
         kind: block.kind,
         vid: block.vid.clone(),
         runs,
+        table_aligns: block.table_aligns.clone(),
     }
 }
 
@@ -687,6 +707,7 @@ fn transform_block_graphemes(
 ) -> Block {
     let mut runs = Vec::new();
     let mut at = 0usize;
+    let is_table = block.kind.is_table();
     for run in &block.runs {
         let run_end = at + run.text.len();
         if run_end <= start || at >= end {
@@ -697,7 +718,11 @@ fn transform_block_graphemes(
             let mut rebuilt = String::with_capacity(run.text.len());
             rebuilt.push_str(&run.text[..lo]);
             for g in graphemes(&run.text[lo..hi]) {
-                rebuilt.push_str(&f(g.text));
+                if is_table && g.text == "\t" {
+                    rebuilt.push('\t');
+                } else {
+                    rebuilt.push_str(&f(g.text));
+                }
             }
             rebuilt.push_str(&run.text[hi..]);
             runs.push(run.with_text(rebuilt));
@@ -708,6 +733,7 @@ fn transform_block_graphemes(
         kind: block.kind,
         vid: block.vid.clone(),
         runs,
+        table_aligns: block.table_aligns.clone(),
     }
 }
 
@@ -749,11 +775,7 @@ fn register_to_blocks(register: &Register, active: &mut Groups) -> Vec<Block> {
                 if runs.is_empty() {
                     Block::blank()
                 } else {
-                    Block {
-                        kind: BlockKind::P,
-                        vid: None,
-                        runs: runs.clone(),
-                    }
+                    Block::new(BlockKind::P, runs.clone())
                 }
             })
             .collect();
@@ -765,11 +787,7 @@ fn register_to_blocks(register: &Register, active: &mut Groups) -> Vec<Block> {
             if l.is_empty() {
                 Block::blank()
             } else {
-                Block {
-                    kind: BlockKind::P,
-                    vid: None,
-                    runs: vec![Run::plain(l)],
-                }
+                Block::new(BlockKind::P, vec![Run::plain(l)])
             }
         })
         .collect()

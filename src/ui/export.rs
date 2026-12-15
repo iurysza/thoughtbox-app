@@ -423,7 +423,7 @@ fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Fl
                     });
                 }
             }
-            BlockKind::P => {
+            BlockKind::P | BlockKind::TableHeader | BlockKind::TableRow => {
                 let pieces = editor::format::block_pieces(&blocks[i], true);
                 i += 1;
                 if has_text(&pieces) {

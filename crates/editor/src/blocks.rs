@@ -103,9 +103,13 @@ pub fn split_runs(runs: &[Run], offset: usize) -> (Vec<Run>, Vec<Run>) {
 pub fn with_runs(kind: BlockKind, vid: Option<&String>, runs: Vec<Run>) -> Block {
     let merged = merge_runs(&runs);
     let kind = match kind {
-        BlockKind::H(_) | BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol => {
-            kind
-        }
+        BlockKind::H(_)
+        | BlockKind::Code
+        | BlockKind::Quote
+        | BlockKind::Ul
+        | BlockKind::Ol
+        | BlockKind::TableHeader
+        | BlockKind::TableRow => kind,
         _ if merged.is_empty() => BlockKind::Blank,
         _ => BlockKind::P,
     };
@@ -113,11 +117,16 @@ pub fn with_runs(kind: BlockKind, vid: Option<&String>, runs: Vec<Run>) -> Block
         kind,
         vid: vid.cloned(),
         runs: merged,
+        table_aligns: Vec::new(),
     }
 }
 
 fn like(block: &Block, runs: Vec<Run>) -> Block {
-    with_runs(block.kind, block.vid.as_ref(), runs)
+    let mut out = with_runs(block.kind, block.vid.as_ref(), runs);
+    if block.kind == BlockKind::TableHeader {
+        out.table_aligns = block.table_aligns.clone();
+    }
+    out
 }
 
 fn plain(runs: Vec<Run>) -> Block {
@@ -192,6 +201,9 @@ pub fn at_marked_edge(block: &Block, offset: usize) -> bool {
 /// exits to a plain paragraph. Elsewhere the text after the caret moves to a new paragraph.
 pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
     let block = &blocks[pos.block];
+    if block.kind.is_table() {
+        return crate::table::split_table_row(blocks, pos);
+    }
     if block.kind.is_rich() {
         if block.runs.is_empty() {
             return BlockEdit {
@@ -204,6 +216,7 @@ pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
                 kind: block.kind,
                 vid: None,
                 runs: Vec::new(),
+                table_aligns: Vec::new(),
             };
             return BlockEdit {
                 blocks: replace(blocks, pos.block, 0, vec![empty]),
@@ -237,6 +250,9 @@ pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
 /// Backspace at the start of block `index`.
 pub fn merge_backward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
     let block = &blocks[index];
+    if block.kind.is_table() {
+        return crate::table::merge_table_backward(blocks, index);
+    }
     if matches!(block.kind, BlockKind::H(_)) || block.kind.is_rich() {
         let demoted = with_runs(BlockKind::P, block.vid.as_ref(), block.runs.clone());
         return Some(BlockEdit {
@@ -248,6 +264,15 @@ pub fn merge_backward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
         return None;
     }
     let previous = &blocks[index - 1];
+    if previous.kind.is_table() {
+        if block.kind == BlockKind::Blank {
+            return Some(BlockEdit {
+                blocks: replace(blocks, index, 1, vec![]),
+                caret: Pos::new(index - 1, previous.len()),
+            });
+        }
+        return None;
+    }
     if previous.kind == BlockKind::Blank {
         return Some(BlockEdit {
             blocks: replace(blocks, index - 1, 1, vec![]),
@@ -271,12 +296,18 @@ pub fn merge_backward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
 /// Delete at the end of block `index`.
 pub fn merge_forward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
     let block = &blocks[index];
+    if block.kind.is_table() {
+        return None;
+    }
     let next = blocks.get(index + 1)?;
     if block.kind == BlockKind::Blank {
         return Some(BlockEdit {
             blocks: replace(blocks, index, 1, vec![]),
             caret: Pos::new(index, 0),
         });
+    }
+    if next.kind.is_table() {
+        return None;
     }
     let caret = Pos::new(index, block.len());
     if next.kind == BlockKind::Blank {
@@ -293,6 +324,12 @@ pub fn merge_forward(blocks: &[Block], index: usize) -> Option<BlockEdit> {
 }
 
 pub fn delete_range(blocks: &[Block], start: Pos, end: Pos) -> BlockEdit {
+    if blocks[start.block..=end.block]
+        .iter()
+        .any(|b| b.kind.is_table())
+    {
+        return crate::table::delete_table_range(blocks, start, end);
+    }
     let first = &blocks[start.block];
     let last = &blocks[end.block];
     let (left, _) = split_runs(&first.runs, start.offset);
@@ -318,9 +355,19 @@ pub fn delete_range(blocks: &[Block], start: Pos, end: Pos) -> BlockEdit {
 }
 
 pub fn insert_text(blocks: &[Block], pos: Pos, text: &str) -> BlockEdit {
+    let block = &blocks[pos.block];
+    if block.kind.is_table() {
+        let safe = crate::table::sanitize_cell_insert(text);
+        let marks = marks_at(block, pos.offset);
+        let (left, right) = split_runs(&block.runs, pos.offset);
+        let typed = like(block, [left, vec![marks.with_text(&safe)], right].concat());
+        return BlockEdit {
+            blocks: replace(blocks, pos.block, 1, vec![typed]),
+            caret: Pos::new(pos.block, pos.offset + safe.len()),
+        };
+    }
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
-    let block = &blocks[pos.block];
     let marks = marks_at(block, pos.offset);
     let (left, right) = split_runs(&block.runs, pos.offset);
     let (kind, vid) = if block.kind == BlockKind::Blank {
@@ -988,12 +1035,16 @@ pub fn normalize_blocks(blocks: &[Block], groups: &Groups) -> (Vec<Block>, Group
             block.kind
         };
         let mut cleaned = with_runs(kind, None, runs);
+        if kind == BlockKind::TableHeader {
+            cleaned.table_aligns = block.table_aligns.clone();
+        }
         if let Some(v) = block_vid {
             seen.push((v.clone(), cleaned.text()));
             cleaned.vid = Some(v);
         }
         out.push(cleaned);
     }
+    crate::table::normalize_table_blocks(&mut out);
     let mut kept = Groups::default();
     for (vid, text) in seen {
         if let Some(group) = groups.get(&vid) {

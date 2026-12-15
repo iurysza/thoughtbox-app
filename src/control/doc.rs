@@ -24,6 +24,8 @@ pub fn tag(kind: BlockKind) -> &'static str {
         BlockKind::Quote => "quote",
         BlockKind::Ul => "ul",
         BlockKind::Ol => "ol",
+        BlockKind::TableHeader => "table-header",
+        BlockKind::TableRow => "table-row",
         BlockKind::Blank => "blank",
     }
 }
