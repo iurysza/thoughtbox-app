@@ -12,54 +12,50 @@ for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
 for (const link of all('[data-repo-link]')) link.href = REPO_URL;
 
 // Single config object for the 2-video showcase.
-// To enable Maker Demo, set maker.src to the exported MP4 path (1-line swap).
 const VIDEO_TRACKS = {
   launch: {
     id: 'launch',
     label: 'Launch Film',
-    src: '../assets/video/launch-film.mp4',
-    poster: 'launch-film-poster.webp',
+    duration: '0:59',
+    src: './assets/video/launch-film.mp4',
+    poster: './assets/video/launch-film-poster.webp',
     caption: 'Launch Film (0:59) · Alternatives, Ghosting, Lens, local and cloud AI, and agent review in Thoughtbox.'
   },
   maker: {
     id: 'maker',
     label: 'Maker Demo',
-    src: null,
-    poster: '../assets/img/v2/hero.webp',
-    caption: 'Maker Demo · Personal walkthrough slot ready for Iury\'s exported clip.'
+    duration: '8:33',
+    src: './assets/video/maker-demo.mp4',
+    poster: './assets/video/maker-demo-poster.webp',
+    caption: 'Maker Demo (8:33) · Unscripted walkthrough of Alternatives, Ghosting, Overflow, Lens, and themes in a live draft.'
   }
 };
 
-// Single easy-to-edit array for the "Why I built this" inspirations section.
-// Keep quotes and URLs null until exact verbatim text and permalinks are confirmed.
+// Verbatim inspiration posts that shaped Thoughtbox.
 const INSPIRATIONS = [
   {
-    tag: 'Personal software',
+    tag: 'Alternative control',
     author: 'Jason Fried',
-    role: '37signals',
-    note: 'A reminder that a writing tool should be shaped around how you actually think, not stretched to satisfy every team workflow.',
-    quote: null,
-    url: null,
-    status: 'Reference thread · link coming soon'
+    handle: '@jasonfried',
+    date: 'Sep 30, 2026',
+    paragraphs: [
+      '“For years, maybe a decade, I\'ve wanted to build a writing tool that just did a few things I couldn\'t find anywhere else.',
+      'A system that mimicked how I think when I write. A system that provided clear affordances, features, and places to do the things I wanted to do. A way to play with my writing as I\'m writing it. A way to settle into just the right way to say something.',
+      '[…] Essentially it\'s "alternative control" at the word, sentence, and paragraph level, plus a way to dim stuff back, and stash stuff near by. Not version control, but alternative control.”'
+    ],
+    url: 'https://x.com/jasonfried/status/2105403067793584590'
   },
   {
     tag: 'Writing to think',
     author: 'Dwarkesh Patel',
-    role: 'Essayist & host',
-    note: 'On using writing to test ideas in the open, keep what holds up under scrutiny, and cut the sentences that only sound clever.',
-    quote: null,
-    url: null,
-    status: 'Reference thread · link coming soon'
-  },
-  {
-    tag: 'Third reference',
-    author: 'Reference slot',
-    role: 'To be confirmed',
-    note: 'Reserved for the third builder and post from Iury\'s inspiration list, added verbatim once the exact link is confirmed.',
-    quote: null,
-    url: null,
-    status: 'Slot ready in INSPIRATIONS config',
-    pending: true
+    handle: '@dwarkesh_sp',
+    date: 'Dec 8, 2026',
+    paragraphs: [
+      '“I personally feel like I\'m in the downlift era for writing and research.',
+      'It\'s hard to stare at a blank Google Doc. And it\'s so tempting, and requires so much less activation energy, to just yap at Claude and then hope than a clear and well organized essay outline (or research synthesis or list of interview questions) comes out the other end.',
+      'But whenever I centaur with AI, after 30 minutes of cleaning up shitty AI sentences, deleting bizarre tangents, and fixing confusing organization, I usually end up wishing I\'d just started with a blank sheet of paper instead.”'
+    ],
+    url: 'https://x.com/dwarkesh_sp/status/2130404937972568198'
   }
 ];
 
@@ -214,37 +210,50 @@ const inspirationsRoot = $('#inspirations');
 if (inspirationsRoot) {
   inspirationsRoot.replaceChildren(...INSPIRATIONS.map(item => {
     const card = document.createElement('article');
-    card.className = 'insp-card' + (item.pending ? ' is-slot' : '');
+    card.className = 'insp-card';
+
     const top = document.createElement('div');
     top.className = 'insp-top';
+
+    const head = document.createElement('div');
+    head.className = 'insp-head';
+
+    const authorGroup = document.createElement('div');
+    authorGroup.className = 'insp-author-group';
+    const heading = document.createElement('h3');
+    heading.textContent = item.author;
+    const handle = document.createElement('span');
+    handle.className = 'insp-handle';
+    handle.textContent = item.handle;
+    authorGroup.append(heading, handle);
+
     const tag = document.createElement('span');
     tag.className = 'insp-tag';
     tag.textContent = item.tag;
-    const heading = document.createElement('h3');
-    heading.textContent = item.author;
-    const role = document.createElement('p');
-    role.className = 'insp-role';
-    role.textContent = item.role;
-    const note = document.createElement('p');
-    note.className = 'insp-note';
-    note.textContent = item.quote || item.note;
-    top.append(tag, heading, role, note);
+    head.append(authorGroup, tag);
+
+    const quote = document.createElement('blockquote');
+    quote.className = 'insp-quote';
+    for (const paraText of item.paragraphs) {
+      const p = document.createElement('p');
+      p.textContent = paraText;
+      quote.append(p);
+    }
+    top.append(head, quote);
 
     const foot = document.createElement('div');
     foot.className = 'insp-foot';
-    if (item.url) {
-      const link = document.createElement('a');
-      link.className = 'insp-link';
-      link.href = item.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'Read source →';
-      foot.append(link);
-    } else {
-      const status = document.createElement('span');
-      status.textContent = item.status;
-      foot.append(status);
-    }
+    const date = document.createElement('span');
+    date.className = 'insp-date';
+    date.textContent = item.date;
+    const link = document.createElement('a');
+    link.className = 'insp-link';
+    link.href = item.url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Read post on X ↗';
+    foot.append(date, link);
+
     card.append(top, foot);
     return card;
   }));
@@ -1241,36 +1250,31 @@ setWorld(0, false);
 // Dedicated 2-Video Showcase Player
 // ---------------------------------------------------------------------------
 const launchVideo = $('#launch-video');
+const makerVideo = $('#maker-video');
 const trackLaunch = $('#track-launch');
 const trackMaker = $('#track-maker');
 const cinemaCaption = $('#cinema-caption');
 
-// If VIDEO_TRACKS.maker.src is populated later, mount the video element automatically.
-if (VIDEO_TRACKS.maker.src && trackMaker) {
-  const v = document.createElement('video');
-  v.controls = true;
-  v.playsInline = true;
-  v.preload = 'metadata';
-  v.poster = VIDEO_TRACKS.maker.poster;
-  const s = document.createElement('source');
-  s.src = VIDEO_TRACKS.maker.src;
-  s.type = 'video/mp4';
-  v.append(s);
-  trackMaker.classList.remove('maker-stage');
-  trackMaker.replaceChildren(v);
+function syncTrackMedia(videoEl, track) {
+  if (!videoEl || !track) return;
+  if (track.poster) videoEl.poster = track.poster;
+  const source = videoEl.querySelector('source');
+  if (source && track.src && source.getAttribute('src') !== track.src) {
+    source.setAttribute('src', track.src);
+    videoEl.load();
+  }
 }
+syncTrackMedia(launchVideo, VIDEO_TRACKS.launch);
+syncTrackMedia(makerVideo, VIDEO_TRACKS.maker);
 
 const selectVideoTrack = choices('#video-switch', index => {
   const isLaunch = index === 0;
   trackLaunch.hidden = !isLaunch;
   trackMaker.hidden = isLaunch;
   if (!isLaunch && launchVideo && !launchVideo.paused) launchVideo.pause();
-  const makerVid = trackMaker.querySelector('video');
-  if (isLaunch && makerVid && !makerVid.paused) makerVid.pause();
+  if (isLaunch && makerVideo && !makerVideo.paused) makerVideo.pause();
   cinemaCaption.textContent = isLaunch ? VIDEO_TRACKS.launch.caption : VIDEO_TRACKS.maker.caption;
 });
-
-$('#back-to-launch')?.addEventListener('click', () => selectVideoTrack(0));
 
 // ---------------------------------------------------------------------------
 // Local / Cloud AI Settings Switcher (#local)

@@ -1,38 +1,38 @@
 @font-face {
   font-family: Hanken;
-  src: url("../assets/fonts/hanken-grotesk-var.woff2") format("woff2");
+  src: url("./assets/fonts/hanken-grotesk-var.woff2") format("woff2");
   font-weight: 400 750;
   font-display: swap;
 }
 @font-face {
   font-family: Newsreader;
-  src: url("../assets/fonts/newsreader-var.woff2") format("woff2");
+  src: url("./assets/fonts/newsreader-var.woff2") format("woff2");
   font-weight: 300 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: Newsreader;
-  src: url("../assets/fonts/newsreader-var-italic.woff2") format("woff2");
+  src: url("./assets/fonts/newsreader-var-italic.woff2") format("woff2");
   font-weight: 300 700;
   font-style: italic;
   font-display: swap;
 }
 @font-face {
   font-family: Plex;
-  src: url("../assets/fonts/plex-mono-400.woff2") format("woff2");
+  src: url("./assets/fonts/plex-mono-400.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: Plex;
-  src: url("../assets/fonts/plex-mono-500.woff2") format("woff2");
+  src: url("./assets/fonts/plex-mono-500.woff2") format("woff2");
   font-weight: 500;
   font-display: swap;
 }
 @font-face {
   font-family: Plex;
-  src: url("../assets/fonts/plex-mono-700.woff2") format("woff2");
+  src: url("./assets/fonts/plex-mono-700.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
@@ -175,9 +175,9 @@ nav a { display: block; padding-block: 12px; color: #d3d5df; transition: color .
   will-change: opacity;
 }
 .sky-layer.is-active { opacity: 1; }
-.sky-train { background-image: url("night-train.webp"); }
-.sky-sagan { background-image: url("demon-world.webp"); }
-.sky-lighthouse { background-image: url("lighthouse.webp"); }
+.sky-train { background-image: url("./assets/img/worlds/night-train.webp"); }
+.sky-sagan { background-image: url("./assets/img/worlds/demon-world.webp"); }
+.sky-lighthouse { background-image: url("./assets/img/worlds/lighthouse.webp"); }
 
 /* Hero intro & scene-shifting control */
 .intro { text-align: center; padding: clamp(78px,6vw,112px) 20px 0; }
@@ -785,59 +785,7 @@ h3 { font-size: 18px; font-weight: 580; letter-spacing: -.02em; }
   box-shadow: 0 0 0 1px #ffffff1a, 0 14px 48px #01041696, 0 0 110px #9a95ea16;
 }
 .cinema-panel { width: 100%; height: 100%; position: relative; }
-.cinema-panel video { width: 100%; height: 100%; object-fit: cover; display: block; background: #060b1d; }
-.maker-stage { display: grid; place-items: center; overflow: hidden; }
-.maker-poster {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: .24;
-  filter: blur(2px) saturate(.9);
-  transform: scale(1.02);
-}
-.maker-overlay {
-  position: relative;
-  z-index: 1;
-  max-width: 540px;
-  padding: 28px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-.maker-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 560;
-  letter-spacing: .01em;
-  color: #ffcf9b;
-  background: rgb(232 164 92 / 12%);
-  box-shadow: inset 0 0 0 1px rgb(232 164 92 / 30%);
-  border-radius: 999px;
-  padding: 5px 13px;
-}
-.maker-overlay h3 {
-  font: 420 clamp(26px,2.5vw,36px)/1.14 Newsreader, serif;
-  letter-spacing: -.035em;
-  color: var(--ink);
-  text-wrap: balance;
-}
-.maker-overlay p { font-size: 16px; color: #cfd1e2; max-width: 460px; }
-.maker-back {
-  margin-top: 6px;
-  padding: 9px 16px;
-  border-radius: 10px;
-  font-size: 14.5px;
-  font-weight: 580;
-  color: var(--ink);
-  background: #ffffff10;
-  box-shadow: inset 0 0 0 1px #ffffff1e;
-}
+.cinema-panel video { width: 100%; height: 100%; object-fit: contain; display: block; background: #060b1d; }
 .cinema-caption { margin-top: 16px; font-size: 14.5px; color: var(--low); }
 
 /* Split feature section (Local AI) */
@@ -886,31 +834,48 @@ figure img { display: block; width: 100%; height: auto; }
   border-top: 1px solid var(--line);
   padding-block: clamp(92px,8.5vw,138px);
 }
-.why-head { max-width: 680px; }
+.why-head { max-width: 720px; }
 .why-head p { margin-top: 18px; font-size: 18px; line-height: 1.62; color: #cfd1e2; }
 .inspirations {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 22px;
-  margin-top: 44px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 46px;
+  align-items: stretch;
 }
 .insp-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 22px;
-  padding: 26px;
-  border-radius: 16px;
-  background: linear-gradient(165deg, rgb(255 255 255 / 4.5%), rgb(255 255 255 / 1.5%));
+  gap: 26px;
+  padding: 32px 34px 26px;
+  border-radius: 18px;
+  background: linear-gradient(168deg, rgb(255 255 255 / 4.8%), rgb(255 255 255 / 1.4%));
   border: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 7%), 0 14px 40px rgb(1 4 22 / 28%);
 }
-.insp-card.is-slot {
-  background: rgb(255 255 255 / 1.5%);
-  border-style: dashed;
-  border-color: rgb(223 227 255 / 18%);
+.insp-top { display: flex; flex-direction: column; gap: 20px; }
+.insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
 }
-.insp-top { display: flex; flex-direction: column; gap: 12px; }
+.insp-author-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.insp-card h3 {
+  font: 430 26px/1.12 Newsreader, serif;
+  letter-spacing: -.03em;
+  color: var(--ink);
+}
+.insp-handle {
+  font: 400 13px/1.4 Plex, monospace;
+  color: var(--low);
+}
 .insp-tag {
   width: fit-content;
   font-size: 12.5px;
@@ -918,31 +883,46 @@ figure img { display: block; width: 100%; height: auto; }
   letter-spacing: .01em;
   color: #ffc990;
   background: rgb(232 164 92 / 11%);
+  box-shadow: inset 0 0 0 1px rgb(232 164 92 / 22%);
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 4px 11px;
+  white-space: nowrap;
 }
-.insp-card.is-slot .insp-tag {
-  color: #c2c5dc;
-  background: rgb(223 227 255 / 9%);
+.insp-quote {
+  margin: 0;
+  padding-left: 18px;
+  border-left: 2px solid rgb(232 164 92 / 34%);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
 }
-.insp-card h3 {
-  font: 430 24px/1.15 Newsreader, serif;
-  letter-spacing: -.03em;
-  color: var(--ink);
+.insp-quote p {
+  font-size: 16px;
+  line-height: 1.64;
+  color: #d9dce9;
 }
-.insp-role { font-size: 13.5px; color: var(--low); margin-top: -6px; }
-.insp-note { font-size: 15.5px; line-height: 1.56; color: #c7cadc; }
 .insp-foot {
-  padding-top: 14px;
-  border-top: 1px solid rgb(223 227 255 / 9%);
+  padding-top: 16px;
+  border-top: 1px solid rgb(223 227 255 / 10%);
   font-size: 13.5px;
   color: var(--low);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
-.insp-link { color: #ffcf9a; font-weight: 560; }
+.insp-date {
+  font: 400 12.5px/1.4 Plex, monospace;
+  color: var(--low);
+}
+.insp-link {
+  color: #ffcf9a;
+  font-weight: 580;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color .16s;
+}
 
 /* Native speed */
 .speed {
@@ -973,9 +953,9 @@ footer { position: relative; isolation: isolate; overflow: hidden; padding-top: 
   transition: opacity .72s var(--ease);
 }
 .footer-layer.is-active { opacity: 1; }
-.footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("night-train.webp"); }
-.footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("demon-world.webp"); }
-.footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("lighthouse.webp"); }
+.footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/night-train.webp"); }
+.footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/demon-world.webp"); }
+.footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/lighthouse.webp"); }
 footer h2 { margin: 23px auto 14px; }
 footer p { color: #e7e5ef; }
 .footer-cta {
@@ -1040,7 +1020,7 @@ input:focus-visible { outline: none; }
 
 @media (hover: hover) {
   nav a:hover, .credits a:hover, .insp-link:hover { color: white; }
-  .commands:hover, .switch button[aria-pressed=false]:hover, .maker-back:hover { background-color: #ffffff14; color: white; }
+  .commands:hover, .switch button[aria-pressed=false]:hover { background-color: #ffffff14; color: white; }
   .nav-download:hover { background: white; transform: translateY(-1px); }
   .footer-repo:hover { color: white; text-decoration-color: rgb(255 255 255 / 72%); }
   .action:hover { background: white; transform: translateY(-2px); }
@@ -1102,9 +1082,9 @@ input:focus-visible { outline: none; }
   .intro p { font-size: 17px; max-width: 330px; margin-top: 13px; text-wrap: balance; text-shadow: 0 1px 5px #050a1c; }
   .intro br { display: none; }
   .sky { height: calc(820px + 22vw); }
-  .sky-train { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("night-train-mobile.webp"); }
-  .sky-sagan { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("demon-world-mobile.webp"); }
-  .sky-lighthouse { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("lighthouse-mobile.webp"); }
+  .sky-train { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/night-train-mobile.webp"); }
+  .sky-sagan { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/demon-world-mobile.webp"); }
+  .sky-lighthouse { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/lighthouse-mobile.webp"); }
   .scene-control { margin-top: 22px; }
   .scene-shift { min-height: 46px; font-size: 15px; padding: 0 10px 0 15px; max-width: 100%; }
   .scene-meta { font-size: 12px; padding: 3px 8px; }
@@ -1144,10 +1124,6 @@ input:focus-visible { outline: none; }
   #video-switch { width: 100%; }
   #video-switch button { flex: 1; padding: 9px 10px; font-size: 14px; }
   .cinema { margin-top: 24px; aspect-ratio: 16 / 9; }
-  .maker-stage { aspect-ratio: auto; min-height: 290px; }
-  .maker-overlay { padding: 22px 18px; gap: 10px; }
-  .maker-overlay h3 { font-size: 24px; }
-  .maker-overlay p { font-size: 14.5px; }
   .split { padding-block: 74px; gap: 26px; }
   .copy > p, .keyboard p, .why-head p { font-size: 17px; margin-top: 12px; }
   .copy .switch { margin-top: 23px; font-size: 15px; }
@@ -1158,7 +1134,9 @@ input:focus-visible { outline: none; }
   .keyboard { padding: 88px 0 80px; }
   .keypair { zoom: .84; }
   .why { padding-block: 74px; }
-  .insp-card { padding: 20px; }
+  .insp-card { padding: 24px 20px 20px; gap: 20px; }
+  .insp-quote { padding-left: 14px; }
+  .insp-quote p { font-size: 15px; line-height: 1.6; }
   .speed { padding-block: 72px 18px; gap: 32px; }
   .speed h2 { font-size: 39px; }
   .speed p { margin-top: 11px; }
@@ -1166,9 +1144,9 @@ input:focus-visible { outline: none; }
   dt { font-size: 13px; }
   .credits { padding-top: 86px; font-size: 14px; }
   footer { padding-top: 80px; }
-  .footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("night-train-mobile.webp"); }
-  .footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("demon-world-mobile.webp"); }
-  .footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("lighthouse-mobile.webp"); }
+  .footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/night-train-mobile.webp"); }
+  .footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/demon-world-mobile.webp"); }
+  .footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/lighthouse-mobile.webp"); }
 }
 @media (max-width: 520px) {
   .commands kbd { display: none; }
