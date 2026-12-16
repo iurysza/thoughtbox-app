@@ -1,64 +1,104 @@
 # Thoughtbox
 
-Thoughtbox is a native macOS writing workbench written in Rust with GPUI and Metal. It is built for thinking clearly and playing around with your ideas while keeping your writing in readable Markdown files.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/thoughtbox-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/thoughtbox-banner-light.png">
+  <img alt="Thoughtbox: Play around with ideas. A tool for thinking." src="./assets/thoughtbox-banner-dark.png">
+</picture>
 
-## What Thoughtbox does
+A native macOS writing workbench written in Rust with GPUI and Metal, built for thinking clearly and playing around with your ideas.
 
-- In-place alternatives: store multiple versions of a word, phrase, sentence or paragraph and cycle through them without losing nested alternatives inside outer scopes.
-- Ghosting and overflow: fade text instead of deleting it, stash passages into the Overflow drawer and preview where stashed text lands on the page before inserting it in one undoable step.
-- Lens scanning: run optical AI passes (Typos, Trim and five Marks passes for weak, long, convoluted, tone and filler prose) that mark or fade passages without rewriting your voice. Every typo fix waits for your approval.
-- Local and cloud AI with automatic fallback: detect running Ollama or LM Studio servers on loopback with zero setup, or connect to Google Gemini, OpenAI, Anthropic, LunaRoute or a custom endpoint. When cloud is unconfigured or fails before streaming, Thoughtbox falls back to a local server and then to built-in offline heuristics.
-- Vim mode: edit in Normal, Insert, Visual and VisualLine modes with wrapped-line layout awareness.
-- Review sidebar and CLI: inspect open drafts and attach non-destructive comments or in-place suggestions from external tools over a local Unix socket with the `thoughtbox` CLI. Review anchors follow edits and re-attach on undo.
+Keep several versions of a word, phrase, sentence or paragraph in place, fade lines out without deleting them and scan drafts with a local or cloud model. Everything saves into one plain Markdown file that other editors can still read.
 
-## File format
+- Keep nested versions of a word, phrase, sentence or paragraph in place and cycle through them with the keyboard.
+- Fade text out (`Cmd+/`) instead of deleting it, or stash passages in Overflow (`Cmd+Shift+D`) and preview where they land at your cursor before inserting them in one undoable step.
+- Scan drafts with Lens (`Cmd+K`) for typos, Trim cuts (10%, 20%, 30% or half) and five Marks passes (weak, long, convoluted, tone and filler). Lens detects running Ollama or LM Studio servers on loopback with zero setup, connects to Gemini, OpenAI, Anthropic, LunaRoute or custom endpoints, and falls back to local or offline heuristics automatically.
+- Edit in Vim Normal, Insert, Visual and VisualLine modes with wrapped-line awareness, rebind any shortcut and collaborate with external tools through the read-and-review `thoughtbox` CLI.
 
-Thoughtbox saves plain Markdown files that other editors can read. When a document contains stashed notes, alternative groups or review items, Thoughtbox appends an optional `<!-- overflow -->` section and a trailing `<!-- thoughtbox {...} -->` metadata record.
+## Install on macOS
 
-## Prerequisites
+Thoughtbox runs on Apple Silicon and Intel Macs with macOS 13 or later. Building from source requires Xcode Command Line Tools (full Xcode is not needed because Metal shaders compile at runtime), Rust `1.100.1` via `rustup` (from `rust-toolchain.toml`), Python 3 and the GitHub CLI (`gh`).
 
-- macOS with Apple Silicon or Intel and Xcode Command Line Tools (full Xcode is not required because Metal shaders compile at runtime).
-- Rust toolchain `1.100.1` via `rustup` (declared in `rust-toolchain.toml`).
-- Python 3 and `gh` CLI for initial vendored GPUI setup and verification scripts.
-
-## Setup and build
-
-1. Fetch the pinned vendored GPUI checkout and apply Thoughtbox's Metal shader patches:
+Fetch the pinned vendored GPUI base, apply the Metal shader patches and install the app bundle:
 
 ```sh
 ./setup
-```
-
-2. Verify your environment and toolchain (strip any inherited `RUSTUP_TOOLCHAIN` so `./pilot` uses the pinned toolchain):
-
-```sh
 env -u RUSTUP_TOOLCHAIN ./pilot doctor
+env -u RUSTUP_TOOLCHAIN ./scripts/install-app.sh
 ```
 
-3. Build the workspace binaries (`thoughtbox-app`, `thoughtbox`, `thoughtbox-host` and `pixel_diff`):
+The installer builds `thoughtbox-app` and `thoughtbox` with Cargo's `dist` profile, packages `~/Applications/Thoughtbox.app` and links `~/.local/bin/thoughtbox`. Pass `--fast` for a quicker thin-LTO build, or launch a debug build directly:
 
 ```sh
 env -u RUSTUP_TOOLCHAIN ./pilot build
-```
-
-4. Launch the desktop app in debug mode:
-
-```sh
 env -u RUSTUP_TOOLCHAIN cargo +1.100.1 run --bin thoughtbox-app
 ```
 
-## Verification and tests
+## Work with a draft
 
-Use `./pilot` to run static gates, unit suites, headless GPUI end-to-end tests and offscreen visual golden comparisons.
+Launch Thoughtbox from `~/Applications/Thoughtbox.app` or open a Markdown file directly:
+
+```sh
+open -a ~/Applications/Thoughtbox.app draft.md
+```
+
+Use the keyboard to explore phrasing without losing earlier takes:
+
+- Press `Cmd+Shift+A` on a word, phrase, sentence or paragraph to open Alternatives, then press `Option+]` and `Option+[` to cycle versions in place. Press `Cmd+Shift+G` to generate AI alternatives.
+- Press `Cmd+/` to fade a sentence or paragraph out while keeping it on the page, or press `Cmd+Shift+X` to stash a passage in Overflow (`Cmd+Shift+D`).
+- Press `Cmd+K` to open Lens, pick a pass and press `Esc` at any time to stop a running scan. Every typo fix waits for your approval.
+- Press `Cmd+P` to open the Command Palette, or press `Cmd+,` to configure Appearance, Shortcuts and local or cloud AI.
+- Press `Cmd+Shift+E` to export clean Markdown, rich text or plain text containing only your active choices and no faded lines.
+
+When a document holds stashed notes, alternative groups or review items, Thoughtbox appends an optional `<!-- overflow -->` section and a trailing `<!-- thoughtbox {...} -->` record while keeping the main prose plain Markdown.
+
+## How a draft flows
+
+For a single Markdown file:
+
+```mermaid
+flowchart LR
+	Draft["Plain .md draft"] -->|"Cmd+Shift+A / Cmd+/"| Explore["Alternatives, ghosting and Overflow"]
+	Explore -->|"Cmd+K"| Lens["Lens scan (local or cloud AI)"]
+	Lens -->|"Cmd+Shift+E"| Export["Clean Markdown, rich or plain text"]
+```
+
+Lens never rewrites your prose. It marks issues or fades proposed cuts so you decide what stays.
+
+## Review with external agents
+
+The bundled `thoughtbox` CLI talks to the running app over `~/Library/Application Support/Thoughtbox/control.sock`. External tools can read open drafts and attach non-destructive comments or in-place suggestions without editing document text:
+
+```sh
+thoughtbox windows --json
+thoughtbox read --format json
+thoughtbox review comment --block 2 --body "Tighten this opening." --author "Claude"
+thoughtbox review suggest --quote "very good" --replace "sharp" --body "Stronger adjective"
+```
+
+Review notes appear in the Review sidebar (`Cmd+Shift+C`), follow edits and re-attach on undo. You apply or resolve suggestions inside Thoughtbox. Run `thoughtbox --help` for batch input, focusing notes and JSON output flags.
+
+## Documentation
+
+Architecture and domain documentation lives under [ai-artifacts/](./ai-artifacts/README.md):
+
+- [Knowledge base index](./ai-artifacts/README.md): routes across all project documentation and historical archives.
+- [Domain context glossary](./ai-artifacts/CONTEXT.md): canonical terms including Alternative Group, Ghosted Text, Overflow, Lens Pass and Review Anchor.
+- [System architecture](./ai-artifacts/ARCHITECTURE.md): crate boundaries, invariants and runtime flows with Mermaid sequence diagrams.
+- [Type breakdown](./ai-artifacts/TYPE-BREAKDOWN.md): core domain types, state machines, execution pipelines, side-effect boundaries and error recovery.
+- [Architecture decision records](./ai-artifacts/docs/adr/INDEX.md): durable technical trade-offs backed by the codebase.
+- [Vendored GPUI patch series](./patches/quiet-md/README.md): custom Metal post-process shaders and patch maintenance.
+
+## Development
+
+Use `./pilot` to run static gates, unit suites, headless GPUI end-to-end tests and offscreen visual golden comparisons (always strip any inherited `RUSTUP_TOOLCHAIN`):
 
 ```sh
 # Static checks: rustfmt, architecture boundaries, dead-code budget, GPUI patches, self-tests and clippy
 env -u RUSTUP_TOOLCHAIN ./pilot check
 
-# Unit tests for the editor crate and main package
+# Unit tests for the editor crate and main package (or list all integration targets)
 env -u RUSTUP_TOOLCHAIN ./pilot test
-
-# List every discovered integration test target
 env -u RUSTUP_TOOLCHAIN ./pilot test list
 
 # Offscreen visual golden regression suite (isolated temporary HOME, no host keychain or network)
@@ -81,13 +121,4 @@ To run the pure document model tests directly:
 env -u RUSTUP_TOOLCHAIN cargo +1.100.1 test -p editor
 ```
 
-## Documentation
-
-Architecture and domain documentation lives under [ai-artifacts/](ai-artifacts/README.md):
-
-- [Knowledge base index](ai-artifacts/README.md) routes you across all project documentation and historical archives.
-- [Domain context glossary](ai-artifacts/CONTEXT.md) defines canonical Thoughtbox terms such as Alternative Group, Ghosted Text, Overflow, Lens Pass and Review Anchor.
-- [System architecture](ai-artifacts/ARCHITECTURE.md) explains crate boundaries, invariants and runtime flows with Mermaid sequence diagrams.
-- [Type breakdown](ai-artifacts/TYPE-BREAKDOWN.md) maps core domain types, state machines, execution pipelines, side-effect boundaries and error recovery.
-- [Architecture decision records](ai-artifacts/docs/adr/INDEX.md) capture durable technical trade-offs backed by the codebase.
-- [Vendored GPUI patch series](patches/quiet-md/README.md) documents the custom Metal post-process shaders and how patches are maintained.
+The pure zero-dependency UTF-8 document model, Alternatives tree, Vim engine and structural-sharing undo history live in `crates/editor/`. The native GPUI macOS app, Metal shaders, Lens client, settings and `thoughtbox` CLI live in `src/`. Integration, CLI and visual golden tests live in `tests/`.
