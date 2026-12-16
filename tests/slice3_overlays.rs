@@ -1,10 +1,8 @@
-//! Slice 3 (Overlays) headless GPUI E2E tests, driven only through real input events
+//! Overlays headless GPUI E2E tests, driven only through real input events
 //! (`VisualTestContext`) and verified through the public `UiSnapshot` / `test_support` seam.
 //!
-//! Contract: `ai-artifacts/rewrite/slice3-contract.md` §3 (24 tests). Oracle sources live in
-//! `~/dev/oss/thoughtbox-app/web/src` (`palette.ts`, `cards.ts`, `sourceview.ts`, `share.ts`,
-//! `links.ts`, `contextmenu.ts`, `doc/overlays.ts`, `popovers.css`). Every test asserts a
-//! positive side effect so it cannot pass vacuously when input events are dropped.
+//! Covers Palette, Shortcuts, Export, Share, Link popover and Context Menu interactions.
+//! Every test asserts a positive side effect so it cannot pass vacuously when input events are dropped.
 
 #![cfg(feature = "test-support")]
 

@@ -1,7 +1,4 @@
-//! Headless GPUI E2E tests for Slice 2 (Sidebars: Alternatives, Overflow, Review).
-//!
-//! Test oracle: `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` §§1, 2, 5, 6 and
-//! `ai-artifacts/rewrite/OPEN-QUESTIONS-ANSWERED.md` §§4–5.
+//! Headless GPUI E2E tests for Sidebars (Alternatives, Overflow, Review).
 //!
 //! Drives real GPUI input events through `VisualTestContext` and asserts against
 //! the split drawer model (`UiSnapshot.left_drawer: Option<AltPanelState>`,

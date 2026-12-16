@@ -1,9 +1,7 @@
 //! Headless GPUI interactive E2E tests driven exclusively through real input events
 //! (`VisualTestContext`) and verified through the public `thoughtbox` seam (`UiSnapshot`).
 //!
-//! Test oracle: `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` (source-cited spec of
-//! the original Thoughtbox app). One test per behavioural rule, named
-//! after the rule, covering defects D1–D5, focus/key routing, motion timings, IME,
+//! Covers core editing rules, focus/key routing, motion timings, IME,
 //! and large-document virtualization. Every test asserts a positive side effect so it
 //! cannot pass vacuously if input events are dropped.
 

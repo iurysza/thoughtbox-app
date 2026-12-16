@@ -1,7 +1,6 @@
 #![cfg(feature = "test-support")]
-//! Headless GPUI E2E tests for Slice 5b (Chrome, Read Mode, Word Count, Tooltips & Visual Polish).
+//! Headless GPUI E2E tests for Chrome, Read Mode, Word Count, Tooltips & Visual Polish.
 //!
-//! Test contract: `ai-artifacts/rewrite/slice5-contract.md` (§1 `ChromeSnapshot`, §2 tests #13–#19).
 //! Drives real GPUI input events through `VisualTestContext` and asserts against `UiSnapshot`.
 
 use std::time::Duration;

@@ -1,5 +1,4 @@
-//! Named motion curves and durations matching `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` §5
-//! and `ai-artifacts/rewrite/OPEN-QUESTIONS-ANSWERED.md` §1, §4, §8.
+//! Named motion curves and durations for Thoughtbox overlays, sidebars and controls.
 
 use std::time::Duration;
 
