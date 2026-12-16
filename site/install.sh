@@ -1,7 +1,7 @@
 #!/bin/sh
 # Thoughtbox macOS installer (Apple Silicon / arm64).
 # Usage:
-#   curl -fsSL https://thoughtbox.ink/install.sh | sh
+#   curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
 #
 # Optional environment variables:
 #   THOUGHTBOX_VERSION       Pin a specific release (e.g. v0.1.0 or 0.1.0)

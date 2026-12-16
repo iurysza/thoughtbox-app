@@ -2,9 +2,8 @@
 
 const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-releases/releases/latest';
 const RELEASES_URL = 'https://github.com/iurysza/thoughtbox-releases';
-const INSTALL_SH_URL = 'https://thoughtbox.ink/install.sh';
+const INSTALL_SH_URL = 'https://thoughtbox.iurysouza.dev/install.sh';
 const QUICK_INSTALL_CMD = `curl -fsSL ${INSTALL_SH_URL} | sh`;
-const HOMEBREW_CMD = 'brew install --cask iurysza/tap/thoughtbox';
 
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -1301,13 +1300,11 @@ const service = choices('#service', index => {
 const downloadMenu = $('#download-menu');
 const downloadTriggers = all('[data-download-trigger]');
 const installCmdEl = $('#dl-install-cmd');
-const brewCmdEl = $('#dl-brew-cmd');
 const copyButtons = all('[data-copy-kind]');
 const copyTimers = new WeakMap();
 let activeDownloadTrigger = null;
 
 if (installCmdEl) installCmdEl.textContent = QUICK_INSTALL_CMD;
-if (brewCmdEl) brewCmdEl.textContent = HOMEBREW_CMD;
 
 function isDownloadMenuOpen() {
   return Boolean(downloadMenu && !downloadMenu.hidden);
@@ -1398,9 +1395,7 @@ for (const trigger of downloadTriggers) {
 
 for (const btn of copyButtons) {
   btn.addEventListener('click', async () => {
-    const kind = btn.dataset.copyKind;
-    const text = kind === 'brew' ? HOMEBREW_CMD : QUICK_INSTALL_CMD;
-    await copyText(text);
+    await copyText(QUICK_INSTALL_CMD);
     const pill = btn.querySelector('[data-copy-pill]');
     if (pill) pill.textContent = 'Copied ✓';
     btn.classList.add('is-copied');

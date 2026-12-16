@@ -1007,7 +1007,7 @@ footer p { color: #e7e5ef; }
   top: 0;
   left: 0;
   z-index: 40;
-  width: min(488px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
   padding: 6px;
   border-radius: 15px;
   background: rgb(7 11 24 / 96%);
@@ -1083,16 +1083,6 @@ footer p { color: #e7e5ef; }
   line-height: 1.45;
   color: #969bb3;
   margin: 0;
-}
-.dl-sub code {
-  display: inline-block;
-  font: 400 11px/1.35 Plex, monospace;
-  color: #c8cce0;
-  background: rgb(255 255 255 / 5%);
-  border: 1px solid rgb(223 227 255 / 10%);
-  border-radius: 4px;
-  padding: 1px 5px;
-  white-space: nowrap;
 }
 .dl-cmd-box {
   width: 100%;
@@ -1281,7 +1271,6 @@ input:focus-visible { outline: none; }
   .dl-cmd-line { align-items: flex-start; overflow-x: visible; }
   .dl-cmd-line code { font-size: 11px; white-space: normal; word-break: break-word; line-height: 1.45; }
   .dl-prompt { line-height: 1.45; }
-  .dl-sub code { font-size: 10.5px; }
   .intro { padding: 62px 16px 0; }
   h1 { font-size: clamp(48px,13.2vw,72px); line-height: .99; max-width: 8em; margin: auto; }
   .intro p { font-size: 17px; max-width: 330px; margin-top: 13px; text-wrap: balance; text-shadow: 0 1px 5px #050a1c; }

@@ -294,7 +294,7 @@ cask "thoughtbox" do
   url "https://github.com/${RELEASE_REPO}/releases/download/v#{version}/Thoughtbox-#{version}-arm64.zip"
   name "Thoughtbox"
   desc "Keyboard-first native macOS writing studio with alternatives, ghosting, and Lens"
-  homepage "https://thoughtbox.ink"
+  homepage "https://thoughtbox.iurysouza.dev"
 
   livecheck do
     url :url
@@ -325,7 +325,7 @@ cask "thoughtbox" do
   url "https://github.com/${RELEASE_REPO}/releases/download/v#{version}/Thoughtbox-#{version}-arm64.zip"
   name "Thoughtbox"
   desc "Keyboard-first native macOS writing studio with alternatives, ghosting, and Lens"
-  homepage "https://thoughtbox.ink"
+  homepage "https://thoughtbox.iurysouza.dev"
 
   livecheck do
     url :url
@@ -346,7 +346,7 @@ cask "thoughtbox" do
 
     Or install without Gatekeeper prompts via:
 
-      curl -fsSL https://thoughtbox.ink/install.sh | sh
+      curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
   EOS
 
   zap trash: [
@@ -389,7 +389,7 @@ if [ "$PUBLISH" -eq 1 ]; then
 
 Quick install (zero Gatekeeper prompt):
 \`\`\`sh
-curl -fsSL https://thoughtbox.ink/install.sh | sh
+curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
 \`\`\`
 
 Homebrew:
