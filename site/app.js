@@ -13,15 +13,15 @@ const wrap = (index, length) => (index + length) % length;
 for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
 for (const link of all('[data-releases-link], [data-repo-link]')) link.href = RELEASES_URL;
 
-// Single config object for the 2-video showcase.
+// Single config object for the 2-video showcase (v14 Launch Film + Maker Demo).
 const VIDEO_TRACKS = {
   launch: {
     id: 'launch',
     label: 'Launch Film',
-    duration: '0:59',
+    duration: '1:12',
     src: './assets/video/launch-film.mp4',
     poster: './assets/video/launch-film-poster.webp',
-    caption: 'Launch Film (0:59) · Alternatives, Ghosting, Lens, local and cloud AI, and agent review in Thoughtbox.'
+    caption: 'Launch Film (1:12) · Alternatives, Ghosting, Lens, local and cloud AI, and agent review in Thoughtbox.'
   },
   maker: {
     id: 'maker',
