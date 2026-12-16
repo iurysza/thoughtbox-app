@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thoughtbox: keep every version</title>
+<meta name="description" content="Thoughtbox is a native Mac writing app. It keeps every version of a word, sentence or paragraph in place, and you drive it from the keyboard.">
+<meta name="theme-color" content="#08080b">
+<link rel="icon" type="image/png" href="../assets/img/favicon.png">
+<link rel="apple-touch-icon" href="../assets/img/apple-touch-icon.png">
+<link rel="preload" href="../assets/fonts/instrument-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="nav-in">
+    <a class="brand" href="#top" aria-label="Thoughtbox home">
+      <img src="../assets/img/icon-256.webp" width="26" height="26" alt="">
+      <span>Thoughtbox</span>
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#alternatives">Alternatives</a>
+      <a href="#features">Features</a>
+      <a href="#palette">Keyboard</a>
+      <a href="#speed">Speed</a>
+    </nav>
+    <a class="pill" href="#download">Coming soon</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="beam" aria-hidden="true"></div>
+  <div class="wrap hero-in">
+    <img class="hero-icon" src="../assets/img/icon-512.webp" width="104" height="104" alt="Thoughtbox app icon: a keycap with a lit filament bulb set into it." fetchpriority="high">
+    <h1>Keep every version.</h1>
+    <p class="lede">Thoughtbox is a writing app for the Mac. Try a word, a sentence or a paragraph several ways, and compare them where they sit.</p>
+    <div class="cta">
+      <a class="btn btn-light" href="#download"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 1.5v8.2m0 0L4.8 6.6M8 9.700l3.200-3.100M2.500 11.500v1.250c0 .690.560 1.250 1.250 1.250h8.500c.690 0 1.250-.560 1.250-1.250V11.500" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Coming soon for macOS</a>
+      <a class="btn btn-glass" href="#alternatives">Try it on this page</a>
+    </div>
+    <p class="meta">v0.1.0 pre-release <span>·</span> macOS 13 or later <span>·</span> Apple Silicon</p>
+  </div>
+  <div class="wrap">
+    <figure class="window hero-window">
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <img src="../assets/img/palette.webp" width="2560" height="1600" alt="The Thoughtbox editor with the Command Palette open, listing commands and their keyboard shortcuts." fetchpriority="high">
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="alternatives">
+  <div class="wrap">
+    <header class="head">
+      <p class="tag">Alternatives</p>
+      <h2>Write it more than one way.</h2>
+      <p class="sub">Most editors keep the last thing you typed. Thoughtbox keeps the others too. Pick a size, then press the arrow keys.</p>
+    </header>
+
+    <div class="alt glass" id="alt" tabindex="0" role="group" aria-label="Alternatives demo. Use the left and right arrow keys to change version, and the up and down arrow keys to change size.">
+      <div class="alt-bar">
+        <div class="seg" role="tablist" aria-label="Size">
+          <button role="tab" type="button" data-scope="word" aria-selected="true">Word</button>
+          <button role="tab" type="button" data-scope="sentence" aria-selected="false" tabindex="-1">Sentence</button>
+          <button role="tab" type="button" data-scope="paragraph" aria-selected="false" tabindex="-1">Paragraph</button>
+        </div>
+        <p class="alt-count"><span id="altN">1</span> of 3</p>
+      </div>
+      <div class="alt-page" aria-live="polite">
+        <p>Most writing tools keep the last thing you typed. This one <span class="v" data-scope="word" data-variants="keeps|remembers|holds on to">keeps</span> the others too.</p>
+        <p class="v" data-scope="paragraph" data-variants="Not sure a line belongs? Select it and ghost it. It stays where it is, dimmed, until you revive it or cut it.|Unsure about a line? Ghost it. It dims and stays put, and you can revive it whenever you like.|If a line might not belong, ghost it instead of deleting it. It fades and waits.">Not sure a line belongs? Select it and ghost it. It stays where it is, dimmed, until you revive it or cut it.</p>
+        <p>Lens reads the page and dims what could go. <span class="v" data-scope="sentence" data-variants="It never rewrites.|It never changes a word.|The words stay yours.">It never rewrites.</span></p>
+      </div>
+      <div class="alt-foot">
+        <div class="keys">
+          <button class="cap" type="button" data-key="ArrowLeft" aria-label="Previous version">←</button>
+          <button class="cap" type="button" data-key="ArrowRight" aria-label="Next version">→</button>
+          <span>change version</span>
+        </div>
+        <div class="keys">
+          <button class="cap" type="button" data-key="ArrowUp" aria-label="Smaller size">↑</button>
+          <button class="cap" type="button" data-key="ArrowDown" aria-label="Larger size">↓</button>
+          <span>change size</span>
+        </div>
+        <p class="alt-note">All of it is saved in one plain Markdown file.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="features">
+  <div class="wrap">
+    <header class="head">
+      <p class="tag">What is in the box</p>
+      <h2>Tools for the second draft.</h2>
+      <p class="sub">Every one of these is in the current build. The pictures are the app itself.</p>
+    </header>
+
+    <div class="bento">
+      <article class="card c-seven" id="overflow">
+        <div class="card-copy">
+          <h3>Overflow</h3>
+          <p>A drawer for spare lines. Move through it and each line previews at your cursor on the page, before you drop it in.</p>
+          <p class="combo"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd><span>open</span><kbd>⌘</kbd><kbd>↩</kbd><span>use</span></p>
+        </div>
+        <div class="card-art art-overflow"><img src="../assets/img/overflow.webp" width="2560" height="1600" loading="lazy" alt="The Overflow drawer beside the draft. A phrase selected in the drawer previews inside the paragraph on the page."></div>
+      </article>
+
+      <article class="card c-five" id="lens">
+        <div class="card-copy">
+          <h3>Lens</h3>
+          <p>Finds typos, marks weak or long sentences, and proposes cuts from 10% to 50%. It shows you. You decide.</p>
+          <p class="combo"><kbd>⌘</kbd><kbd>K</kbd><span>open Lens</span></p>
+        </div>
+        <div class="card-art art-lens"><img src="../assets/img/lens-menu.webp" width="2560" height="1600" loading="lazy" alt="The Lens menu: fix punctuation and typos, five Mark passes, and five trim levels."></div>
+      </article>
+
+      <article class="card c-half" id="tables">
+        <div class="card-copy">
+          <h3>Tables</h3>
+          <p>Markdown tables render as tables and stay editable. <kbd>Tab</kbd> moves between cells.</p>
+        </div>
+        <div class="card-art art-table"><img src="../assets/img/table-dark.webp" width="2640" height="1920" loading="lazy" alt="A rendered, editable Markdown table in the editor."></div>
+      </article>
+
+      <article class="card c-half" id="ai">
+        <div class="card-copy">
+          <h3>Your model</h3>
+          <p>Gemini, OpenAI, Anthropic or your own endpoint. Or Local: it finds Ollama or LM Studio on your Mac.</p>
+        </div>
+        <div class="card-art art-ai"><img src="../assets/img/settings-ai.webp" width="1560" height="1040" loading="lazy" alt="The AI settings tab with a Cloud and Local switch."></div>
+      </article>
+
+      <article class="card c-half" id="themes">
+        <div class="card-copy">
+          <h3>Day and night</h3>
+          <p>A dark theme by default and Thoughtbox Light for daylight. Switch with Pick Theme in the command palette.</p>
+        </div>
+        <div class="card-art art-light"><img src="../assets/img/editor-light-welcome.webp" width="2560" height="1600" loading="lazy" alt="The editor in the Thoughtbox Light theme."></div>
+      </article>
+
+      <article class="card c-wide c-flip" id="review">
+        <div class="card-copy">
+          <h3>Review, for agents</h3>
+          <p>Claude Code, Pi or Codex can read the open draft and leave comments and suggestions through the <code>thoughtbox</code> command. They cannot edit your text.</p>
+          <pre class="cli"><span>$</span> thoughtbox review suggest \
+    --quote "keeps" --replace "holds onto"</pre>
+          <p class="combo"><kbd>↑</kbd><kbd>↓</kbd><span>step</span><kbd>↩</kbd><span>apply</span></p>
+        </div>
+        <div class="card-art art-review"><img src="../assets/img/review.webp" width="2560" height="1600" loading="lazy" alt="The Review sidebar with a suggestion card and a comment card, each linked to highlighted text."></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="palette">
+  <div class="wrap">
+    <header class="head">
+      <p class="tag">Keyboard</p>
+      <h2>Every command has a key.</h2>
+      <p class="sub">This palette works. Type to filter, then press Return to jump to that part of the page.</p>
+    </header>
+
+    <div class="pal-stage">
+      <div class="pal glass" id="pal">
+        <label class="pal-in">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="7" cy="7" r="4.500" fill="none" stroke="currentColor" stroke-width="1.500"/><path d="M10.500 10.500 14 14" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/></svg>
+          <span class="sr">Filter commands</span>
+          <input id="palInput" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list">
+          <kbd>⌘</kbd><kbd>P</kbd>
+        </label>
+        <ul class="pal-list" id="palList" role="listbox" aria-label="Commands"></ul>
+        <p class="pal-foot"><span id="palStatus">17 commands</span><span class="pal-hint"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>↩</kbd> go</span></p>
+      </div>
+    </div>
+
+    <ul class="traits">
+      <li><h3>Vim, if you want it</h3><p>Normal, Insert, Visual and Visual Line modes, in the draft and in the Overflow drawer.</p></li>
+      <li><h3>Keys you can change</h3><p>Rebind any shortcut in Settings. Search the list by the key you pressed.</p></li>
+      <li><h3>Sounds like typing</h3><p>Two keystroke sound packs, Classic and Mechanical. Off is one switch away.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="speed">
+  <div class="wrap">
+    <header class="head">
+      <p class="tag">Native</p>
+      <h2>One process. No web view.</h2>
+      <p class="sub">Thoughtbox is written in Rust and drawn on the GPU with Metal.</p>
+    </header>
+    <div class="stats">
+      <div class="stat glass"><p class="n">61<small>ms</small></p><p class="l">launch to a ready document</p></div>
+      <div class="stat glass"><p class="n">46<small>MB</small></p><p class="l">memory once it settles</p></div>
+      <div class="stat glass"><p class="n">0.03<small>%</small></p><p class="l">of one CPU core while idle</p></div>
+      <div class="stat glass"><p class="n">1</p><p class="l">process, with no helpers</p></div>
+    </div>
+    <p class="fine">Medians on an Apple M4 Pro, macOS 26.5, build 109. The earlier Swift and WebKit version of the app took 522 ms, 116 MB, 1.00% and 4 processes.</p>
+  </div>
+</section>
+
+<section class="sec sec-dl" id="download">
+  <div class="beam beam-low" aria-hidden="true"></div>
+  <div class="wrap dl">
+    <img src="../assets/img/icon-512.webp" width="128" height="128" loading="lazy" alt="">
+    <h2>Not out yet.</h2>
+    <p class="sub">Thoughtbox is in pre-release at build 124. There is no public download and no waiting list. When it ships it will be a 15 MB app for Apple Silicon Macs.</p>
+    <div class="cta">
+      <span class="btn btn-glass is-off" aria-disabled="true">Download for macOS <small>soon</small></span>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="brand"><img src="../assets/img/icon-256.webp" width="20" height="20" alt=""><span>Thoughtbox</span></p>
+    <p>Made by Iury Souza</p>
+    <p class="mono">v0.1.0 · build 124</p>
+  </div>
+</footer>
+
+<script src="app.js" defer></script>
+</body>
+</html>
