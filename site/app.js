@@ -2,8 +2,6 @@
 
 const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-app/releases/latest';
 const REPO_URL = 'https://github.com/iurysza/thoughtbox-app';
-const INSTALL_SH_URL = 'https://thoughtbox.iurysouza.dev/install.sh';
-const QUICK_INSTALL_CMD = `curl -fsSL ${INSTALL_SH_URL} | sh`;
 
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -12,54 +10,6 @@ const wrap = (index, length) => (index + length) % length;
 
 for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
 for (const link of all('[data-releases-link], [data-repo-link]')) link.href = REPO_URL;
-
-// Single config object for the 2-video showcase (v14 Launch Film + Maker Demo).
-const VIDEO_TRACKS = {
-  launch: {
-    id: 'launch',
-    label: 'Launch Film',
-    duration: '1:12',
-    src: './assets/video/launch-film.mp4',
-    poster: './assets/video/launch-film-poster.webp',
-    caption: 'Launch Film (1:12) · Alternatives, Ghosting, Lens, local and cloud AI, and agent review in Thoughtbox.'
-  },
-  maker: {
-    id: 'maker',
-    label: 'Maker Demo',
-    duration: '8:33',
-    src: './assets/video/maker-demo.mp4',
-    poster: './assets/video/maker-demo-poster.webp',
-    caption: 'Maker Demo (8:33) · Unscripted walkthrough of Alternatives, Ghosting, Overflow, Lens, and themes in a live draft.'
-  }
-};
-
-// Verbatim inspiration posts that shaped Thoughtbox.
-const INSPIRATIONS = [
-  {
-    tag: 'Alternative control',
-    author: 'Jason Fried',
-    handle: '@jasonfried',
-    date: 'Sep 30, 2026',
-    paragraphs: [
-      '“For years, maybe a decade, I\'ve wanted to build a writing tool that just did a few things I couldn\'t find anywhere else.',
-      'A system that mimicked how I think when I write. A system that provided clear affordances, features, and places to do the things I wanted to do. A way to play with my writing as I\'m writing it. A way to settle into just the right way to say something.',
-      '[…] Essentially it\'s "alternative control" at the word, sentence, and paragraph level, plus a way to dim stuff back, and stash stuff near by. Not version control, but alternative control.”'
-    ],
-    url: 'https://x.com/jasonfried/status/2105403067793584590'
-  },
-  {
-    tag: 'Writing to think',
-    author: 'Dwarkesh Patel',
-    handle: '@dwarkesh_sp',
-    date: 'Dec 8, 2026',
-    paragraphs: [
-      '“I personally feel like I\'m in the downlift era for writing and research.',
-      'It\'s hard to stare at a blank Google Doc. And it\'s so tempting, and requires so much less activation energy, to just yap at Claude and then hope than a clear and well organized essay outline (or research synthesis or list of interview questions) comes out the other end.',
-      'But whenever I centaur with AI, after 30 minutes of cleaning up shitty AI sentences, deleting bizarre tangents, and fixing confusing organization, I usually end up wishing I\'d just started with a blank sheet of paper instead.”'
-    ],
-    url: 'https://x.com/dwarkesh_sp/status/2130404937972568198'
-  }
-];
 
 // Three bespoke illustrated worlds synced with hero sky, dusk footer, live draft,
 // Alternatives sidebar, and in-place Lens pass.
@@ -205,60 +155,6 @@ function choices(selector, change) {
     };
   });
   return select;
-}
-
-// Render Inspirations cards from INSPIRATIONS config
-const inspirationsRoot = $('#inspirations');
-if (inspirationsRoot) {
-  inspirationsRoot.replaceChildren(...INSPIRATIONS.map(item => {
-    const card = document.createElement('article');
-    card.className = 'insp-card';
-
-    const top = document.createElement('div');
-    top.className = 'insp-top';
-
-    const head = document.createElement('div');
-    head.className = 'insp-head';
-
-    const authorGroup = document.createElement('div');
-    authorGroup.className = 'insp-author-group';
-    const heading = document.createElement('h3');
-    heading.textContent = item.author;
-    const handle = document.createElement('span');
-    handle.className = 'insp-handle';
-    handle.textContent = item.handle;
-    authorGroup.append(heading, handle);
-
-    const tag = document.createElement('span');
-    tag.className = 'insp-tag';
-    tag.textContent = item.tag;
-    head.append(authorGroup, tag);
-
-    const quote = document.createElement('blockquote');
-    quote.className = 'insp-quote';
-    for (const paraText of item.paragraphs) {
-      const p = document.createElement('p');
-      p.textContent = paraText;
-      quote.append(p);
-    }
-    top.append(head, quote);
-
-    const foot = document.createElement('div');
-    foot.className = 'insp-foot';
-    const date = document.createElement('span');
-    date.className = 'insp-date';
-    date.textContent = item.date;
-    const link = document.createElement('a');
-    link.className = 'insp-link';
-    link.href = item.url;
-    link.target = '_blank';
-    link.rel = 'noopener';
-    link.textContent = 'Read post on X ↗';
-    foot.append(date, link);
-
-    card.append(top, foot);
-    return card;
-  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,49 +1135,14 @@ draft.onkeydown = event => {
   }
 };
 
-for (const link of all('a[href="#alternatives"]')) {
-  link.onclick = () => {
-    draft.focus({ preventScroll: true });
-    if (link.hasAttribute('data-run-lens')) {
-      setTimeout(() => {
-        if (lensMode === 'idle') runHeroLens();
-      }, 280);
-    }
-  };
-}
+$('.skip').onclick = () => draft.focus({ preventScroll: true });
 
 // Initialize World 0 (The night train)
 setWorld(0, false);
 
 // ---------------------------------------------------------------------------
-// Dedicated 2-Video Showcase Player
-// ---------------------------------------------------------------------------
-const launchVideo = $('#launch-video');
-const makerVideo = $('#maker-video');
-const trackLaunch = $('#track-launch');
-const trackMaker = $('#track-maker');
-const cinemaCaption = $('#cinema-caption');
-
-function syncTrackMedia(videoEl, track) {
-  if (!videoEl || !track) return;
-  if (track.poster) videoEl.poster = track.poster;
-  const source = videoEl.querySelector('source');
-  if (source && track.src && source.getAttribute('src') !== track.src) {
-    source.setAttribute('src', track.src);
-    videoEl.load();
-  }
-}
-syncTrackMedia(launchVideo, VIDEO_TRACKS.launch);
-syncTrackMedia(makerVideo, VIDEO_TRACKS.maker);
-
-const selectVideoTrack = choices('#video-switch', index => {
-  const isLaunch = index === 0;
-  trackLaunch.hidden = !isLaunch;
-  trackMaker.hidden = isLaunch;
-  if (!isLaunch && launchVideo && !launchVideo.paused) launchVideo.pause();
-  if (isLaunch && makerVideo && !makerVideo.paused) makerVideo.pause();
-  cinemaCaption.textContent = isLaunch ? VIDEO_TRACKS.launch.caption : VIDEO_TRACKS.maker.caption;
-});
+// Film selection is also available from the hero command palette.
+const selectVideoTrack = choices('#video-switch', setupCinema($('.cinema')));
 
 // ---------------------------------------------------------------------------
 // Local / Cloud AI Settings Switcher (#local)
@@ -1295,16 +1156,14 @@ const service = choices('#service', index => {
 });
 
 // ---------------------------------------------------------------------------
-// BetterShot-style Download Popover (nav + footer triggers, 1-click copy)
+// Shared Download popover
 // ---------------------------------------------------------------------------
 const downloadMenu = $('#download-menu');
 const downloadTriggers = all('[data-download-trigger]');
 const installCmdEl = $('#dl-install-cmd');
-const copyButtons = all('[data-copy-kind]');
-const copyTimers = new WeakMap();
+const copyButton = $('#dl-copy-install');
+let copyTimer;
 let activeDownloadTrigger = null;
-
-if (installCmdEl) installCmdEl.textContent = QUICK_INSTALL_CMD;
 
 function isDownloadMenuOpen() {
   return Boolean(downloadMenu && !downloadMenu.hidden);
@@ -1318,6 +1177,15 @@ function positionDownloadMenu(trigger) {
   const margin = 12;
   const vw = document.documentElement.clientWidth;
   const isFooter = trigger.dataset.downloadTrigger === 'footer';
+
+  // Use empty masthead space rather than covering the headline on wide screens.
+  const beside = !isFooter && rect.left - menuW - 20 > $('.brand').getBoundingClientRect().right;
+  if (beside) {
+    downloadMenu.classList.remove('is-above');
+    downloadMenu.style.left = Math.round(rect.left - menuW - 12) + 'px';
+    downloadMenu.style.top = margin + 'px';
+    return;
+  }
 
   let left = isFooter
     ? rect.left + (rect.width - menuW) / 2
@@ -1344,6 +1212,8 @@ function closeDownloadMenu(restoreFocus = false) {
   activeDownloadTrigger = null;
   for (const t of downloadTriggers) t.setAttribute('aria-expanded', 'false');
   downloadMenu.hidden = true;
+  clearTimeout(copyTimer);
+  copyButton.textContent = 'Copy';
   if (restoreFocus && prev) prev.focus();
 }
 
@@ -1357,6 +1227,7 @@ function openDownloadMenu(trigger) {
   activeDownloadTrigger = trigger;
   downloadMenu.hidden = false;
   positionDownloadMenu(trigger);
+  copyButton.focus({ preventScroll: true });
 }
 
 async function copyText(text) {
@@ -1393,21 +1264,12 @@ for (const trigger of downloadTriggers) {
   });
 }
 
-for (const btn of copyButtons) {
-  btn.addEventListener('click', async () => {
-    await copyText(QUICK_INSTALL_CMD);
-    const pill = btn.querySelector('[data-copy-pill]');
-    if (pill) pill.textContent = 'Copied ✓';
-    btn.classList.add('is-copied');
-    const prevTimer = copyTimers.get(btn);
-    if (prevTimer) clearTimeout(prevTimer);
-    copyTimers.set(btn, setTimeout(() => {
-      btn.classList.remove('is-copied');
-      if (pill) pill.textContent = 'Copy';
-      copyTimers.delete(btn);
-    }, 1800));
-  });
-}
+copyButton.onclick = async () => {
+  const copied = await copyText(installCmdEl.textContent);
+  copyButton.textContent = copied ? 'Copied' : 'Retry';
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { copyButton.textContent = 'Copy'; }, 1800);
+};
 
 document.addEventListener('click', event => {
   if (!isDownloadMenuOpen()) return;
@@ -1426,7 +1288,7 @@ window.addEventListener('resize', () => {
 // Command Palette (⌘ P)
 // ---------------------------------------------------------------------------
 const palette = $('dialog');
-const input = $('input');
+const input = $('dialog input');
 const results = $('#results');
 function openDownload() {
   window.open(DOWNLOAD_URL, '_blank', 'noopener,noreferrer');

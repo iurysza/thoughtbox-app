@@ -16,27 +16,19 @@
   <link rel="preload" href="./assets/fonts/newsreader-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="cinema.css">
+  <script defer src="cinema.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body id="top" data-world="train">
   <a class="skip" href="#alternatives">Skip to draft</a>
   <header class="mast wrap">
     <a class="brand" href="#top"><img src="./assets/img/icon-256.webp" width="46" height="46" alt="">Thoughtbox</a>
-    <nav aria-label="Features">
-      <a href="#alternatives">Alternatives</a>
-      <a href="#alternatives" data-run-lens>Lens</a>
-      <a href="#film">Film</a>
-      <a href="#local">Local AI</a>
-      <a href="#why">Why</a>
-    </nav>
-    <div class="mast-actions">
-      <button type="button" class="commands" data-open aria-haspopup="dialog">Commands <kbd>⌘ P</kbd></button>
-      <button type="button" class="nav-download" id="nav-download" data-download-trigger="nav" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 13h10"/></svg>
-        <span>Download</span>
-        <svg class="dl-chevron" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>
-      </button>
-    </div>
+    <button type="button" class="nav-download" id="nav-download" data-download-trigger="nav" aria-expanded="false" aria-controls="download-menu">
+      <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+      <span>Download</span>
+      <svg class="dl-chevron" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>
+    </button>
   </header>
 
   <main>
@@ -182,29 +174,53 @@
     </section>
 
     <section class="wrap showcase" id="film">
-      <div class="showcase-head">
-        <div class="showcase-copy">
-          <h2>See it in motion.</h2>
-          <p>Watch the launch cut or switch to the personal maker walkthrough.</p>
+      <h2>See it in motion.</h2>
+      <div class="screening">
+        <div class="cinema" role="group" aria-label="Film player" tabindex="0" aria-keyshortcuts="Space M F">
+          <video id="launch-video" data-seconds="72" playsinline preload="metadata" poster="./assets/video/launch-film-poster.webp"
+            src="./assets/video/launch-film.mp4" width="1920" height="1080" aria-label="Launch Film"></video>
+          <video id="maker-video" data-seconds="513" playsinline preload="metadata" poster="./assets/video/maker-demo-poster.webp"
+            src="./assets/video/maker-demo.mp4" width="1280" height="938" aria-label="Maker Demo" aria-hidden="true"></video>
+          <button type="button" class="play-glass" aria-label="Play Launch Film">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4Q6 2 8 3L22 11Q23.5 12 22 13L8 21Q6 22 6 20Z"/></svg>
+          </button>
+          <p role="status" class="film-status"></p>
+          <div class="transport">
+            <button type="button" class="play-toggle" aria-label="Play" title="Play (Space)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="off" d="M6 4 21 12 6 20Z"/><path class="on" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+            </button>
+            <div class="timeline">
+              <input type="range" min="0" max="72" value="0" step="0.1" aria-label="Seek">
+            </div>
+            <span class="timecode"><span>0:00</span> / <span>1:12</span></span>
+            <button type="button" class="sound-toggle" aria-label="Mute" title="Mute (M)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+                <path class="off" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.3 9.3 0 0 1 0 13"/>
+                <path class="on" d="m16 9 6 6m0-6-6 6"/>
+              </svg>
+            </button>
+            <button type="button" class="full-toggle" aria-label="Enter fullscreen" title="Enter fullscreen (F)">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="off" d="M4 10V5h5m6 0h5v5m0 4v5h-5m-6 0H4v-5"/>
+                <path class="on" d="M9 5v5H4m16 0h-5V5m0 14v-5h5M4 14h5v5"/>
+              </svg>
+            </button>
+          </div>
         </div>
-        <div class="switch" id="video-switch" role="group" aria-label="Video showcase">
-          <button type="button" aria-pressed="true">Launch Film <span class="pill-time">1:12</span></button>
-          <button type="button" aria-pressed="false">Maker Demo <span class="pill-time">8:33</span></button>
+        <div id="video-switch" role="group" aria-label="Choose a film">
+          <button type="button" aria-pressed="true" aria-controls="launch-video">
+            <span class="filmstrip"><img src="./assets/video/launch-film-poster.webp" alt=""></span>
+            <span class="film-title">Launch Film <span>1:12</span></span>
+            <span class="film-note">Editing a draft.</span>
+          </button>
+          <button type="button" aria-pressed="false" aria-controls="maker-video">
+            <span class="filmstrip"><img src="./assets/video/maker-demo-poster.webp" alt=""></span>
+            <span class="film-title">Maker Demo <span>8:33</span></span>
+            <span class="film-note">A tour with Iury.</span>
+          </button>
         </div>
       </div>
-      <div class="cinema window">
-        <div class="cinema-panel" id="track-launch">
-          <video id="launch-video" controls playsinline preload="metadata" poster="./assets/video/launch-film-poster.webp" width="1920" height="1080">
-            <source src="./assets/video/launch-film.mp4" type="video/mp4">
-          </video>
-        </div>
-        <div class="cinema-panel" id="track-maker" hidden>
-          <video id="maker-video" controls playsinline preload="metadata" poster="./assets/video/maker-demo-poster.webp" width="1280" height="938">
-            <source src="./assets/video/maker-demo.mp4" type="video/mp4">
-          </video>
-        </div>
-      </div>
-      <p class="cinema-caption" id="cinema-caption">Launch Film (1:12) · Alternatives, Ghosting, Lens, local and cloud AI, and agent review in Thoughtbox.</p>
     </section>
 
     <section class="wrap split" id="local">
@@ -226,21 +242,49 @@
       </figure>
     </section>
 
-    <section class="wrap keyboard" id="keyboard">
-      <button type="button" class="keypair" data-open aria-label="Open Command Palette" aria-haspopup="dialog">
-        <kbd>⌘<small>command</small></kbd><kbd>P</kbd>
-      </button>
-      <h2>Stay on the keys.</h2>
-      <p>Press <kbd>⌘ P</kbd> to find a command. In Thoughtbox you can rebind shortcuts or use Vim motions in both the editor and Overflow.</p>
-      <button type="button" data-open class="action" aria-haspopup="dialog">Open Command Palette</button>
-    </section>
-
     <section class="wrap why" id="why">
       <div class="why-head">
         <h2>Why I built this.</h2>
         <p>Most writing apps assume you already know what you want to say. I wanted a native Mac tool built for the messy middle of a draft, where you can hold three phrasings in the air, dim a paragraph instead of deleting it, and keep your voice intact. Two posts crystallized that conviction.</p>
       </div>
-      <div class="inspirations" id="inspirations"></div>
+      <div class="inspirations" id="inspirations">
+        <article class="post">
+          <header>
+            <span class="avatar" aria-hidden="true">JF</span>
+            <div><h3>Jason Fried</h3>@jasonfried</div>
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>
+            </svg>
+          </header>
+          <blockquote cite="https://x.com/jasonfried/status/2105403067793584590">
+            <p>For years, maybe a decade, I've wanted to build a writing tool that just did a few things I couldn't find anywhere else.</p>
+            <p>A system that mimicked how I think when I write. A system that provided clear affordances, features, and places to do the things I wanted to do. A way to play with my writing as I'm writing it. A way to settle into just the right way to say something.</p>
+            <p>[…] Essentially it's "alternative control" at the word, sentence, and paragraph level, plus a way to dim stuff back, and stash stuff near by. Not version control, but alternative control.</p>
+          </blockquote>
+          <div class="post-meta">
+            <time datetime="2026-09-30">Sep 30, 2026</time>
+            <a href="https://x.com/jasonfried/status/2105403067793584590" target="_blank" rel="noopener">View on X <span aria-hidden="true">↗</span></a>
+          </div>
+        </article>
+        <article class="post">
+          <header>
+            <span class="avatar" aria-hidden="true">DP</span>
+            <div><h3>Dwarkesh Patel</h3>@dwarkesh_sp</div>
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>
+            </svg>
+          </header>
+          <blockquote cite="https://x.com/dwarkesh_sp/status/2130404937972568198">
+            <p>I personally feel like I'm in the downlift era for writing and research.</p>
+            <p>It's hard to stare at a blank Google Doc. And it's so tempting, and requires so much less activation energy, to just yap at Claude and then hope than a clear and well organized essay outline (or research synthesis or list of interview questions) comes out the other end.</p>
+            <p>But whenever I centaur with AI, after 30 minutes of cleaning up shitty AI sentences, deleting bizarre tangents, and fixing confusing organization, I usually end up wishing I'd just started with a blank sheet of paper instead.</p>
+          </blockquote>
+          <div class="post-meta">
+            <time datetime="2026-12-08">Dec 8, 2026</time>
+            <a href="https://x.com/dwarkesh_sp/status/2130404937972568198" target="_blank" rel="noopener">View on X <span aria-hidden="true">↗</span></a>
+          </div>
+        </article>
+      </div>
     </section>
 
     <section class="wrap speed" id="speed">
@@ -266,8 +310,8 @@
     <img src="./assets/img/icon-512.webp" width="110" height="110" alt="Thoughtbox">
     <h2>A tool for thinking.</h2>
     <div class="footer-cta">
-      <button type="button" class="action footer-download" id="footer-download" data-download-trigger="footer" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">
-        <svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v8.1m0 0-3.2-3.2M8 10.3l3.2-3.2M2.8 13.2h10.4"/></svg>
+      <button type="button" class="footer-download" id="footer-download" data-download-trigger="footer" aria-expanded="false" aria-controls="download-menu">
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
         <span>Download for macOS</span>
         <svg class="dl-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>
       </button>
@@ -284,33 +328,17 @@
   </footer>
 
   <div class="dl-menu" id="download-menu" role="region" aria-label="Download Thoughtbox" hidden>
-    <div class="dl-section">
-      <div class="dl-section-head">
-        <div class="dl-title-row">
-          <svg class="dl-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5 6 8l-3.5 3.5M7.5 11.5h6"/></svg>
-          <span class="dl-title">Quick Install</span>
-          <span class="dl-badge">Recommended</span>
-        </div>
-        <p class="dl-sub">Zero Gatekeeper prompt · installs Thoughtbox.app &amp; CLI</p>
-      </div>
-      <button type="button" class="dl-cmd-box" id="dl-copy-install" data-copy-kind="install" aria-label="Copy Quick Install command">
-        <span class="dl-cmd-line"><span class="dl-prompt" aria-hidden="true">$</span><code id="dl-install-cmd">curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh</code></span>
-        <span class="dl-copy-pill" data-copy-pill>Copy</span>
-      </button>
+    <div class="dl-title-row">
+      Quick Install <span class="dl-badge">Recommended</span>
     </div>
-
-    <div class="dl-section dl-section-dmg">
-      <a class="dl-dmg-row" id="dl-dmg-link" data-download-link href="https://github.com/iurysza/thoughtbox-app/releases/latest" target="_blank" rel="noopener">
-        <span class="dl-dmg-left">
-          <svg class="dl-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v7.6m0 0-3-3m3 3 3-3M3 13h10"/></svg>
-          <span class="dl-dmg-text">
-            <span class="dl-title">Apple Silicon (.dmg)</span>
-            <span class="dl-sub">M1, M2, M3, M4 · macOS 13+</span>
-          </span>
-        </span>
-        <span class="dl-dmg-arrow" aria-hidden="true">↗</span>
-      </a>
+    <div class="dl-cmd-box">
+      <span class="dl-cmd-line"><span aria-hidden="true">$ </span><code id="dl-install-cmd">curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh</code></span>
+      <button type="button" id="dl-copy-install" aria-label="Copy Quick Install command">Copy</button>
     </div>
+    <a class="dl-dmg-row" id="dl-dmg-link" data-download-link href="https://github.com/iurysza/thoughtbox-app/releases/latest" target="_blank" rel="noopener">
+      Apple Silicon (.dmg)
+      <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M4 4h8v8"/></svg>
+    </a>
   </div>
 
   <dialog aria-label="Command Palette">
