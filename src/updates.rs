@@ -24,8 +24,8 @@ use serde::Deserialize;
 
 /// Default GitHub releases feed for Thoughtbox.
 pub const DEFAULT_FEED: &str =
-    "https://api.github.com/repos/iurysza/thoughtbox-app/releases/latest";
-/// The release asset that holds the app: `Thoughtbox-<version>.zip`.
+    "https://api.github.com/repos/iurysza/thoughtbox-releases/releases/latest";
+/// The release asset that holds the app: `Thoughtbox-<version>-arm64.zip` (or `Thoughtbox-<version>.zip`).
 pub const ASSET_PREFIX: &str = "Thoughtbox-";
 /// The most the feed's answer may take, in seconds.
 pub const TIMEOUT_SECONDS: u64 = 30;
@@ -146,12 +146,14 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
             feed.tag_name
         )
     })?;
-    let name = format!("{ASSET_PREFIX}{version}.zip");
+    let arm64_name = format!("{ASSET_PREFIX}{version}-arm64.zip");
+    let legacy_name = format!("{ASSET_PREFIX}{version}.zip");
     let zip = feed
         .assets
-        .into_iter()
-        .find(|a| a.name == name)
-        .map(|a| a.browser_download_url);
+        .iter()
+        .find(|a| a.name == arm64_name)
+        .or_else(|| feed.assets.iter().find(|a| a.name == legacy_name))
+        .map(|a| a.browser_download_url.clone());
     Ok(Release {
         version,
         zip,
@@ -202,7 +204,7 @@ fn decide(release: Release, current: &str, skipped: Option<&str>) -> Result<Upda
     }
     let url = release.url().ok_or_else(|| {
         format!(
-            "The latest release, {}, has no app to download. It has no {ASSET_PREFIX}{}.zip.",
+            "The latest release, {}, has no app to download. It has no {ASSET_PREFIX}{}-arm64.zip.",
             release.version, release.version
         )
     })?;
@@ -590,6 +592,27 @@ mod tests {
         assert_eq!(release.url(), release.zip.as_deref());
         assert_eq!(release.notes.len(), 2);
 
+        let arm64_json = serde_json::json!({
+            "tag_name": "v2.2.0",
+            "html_url": "https://gh.test/page",
+            "assets": [
+                {
+                    "name": "Thoughtbox-2.2.0.zip",
+                    "browser_download_url": "https://gh.test/download/Thoughtbox-2.2.0.zip"
+                },
+                {
+                    "name": "Thoughtbox-2.2.0-arm64.zip",
+                    "browser_download_url": "https://gh.test/download/Thoughtbox-2.2.0-arm64.zip"
+                }
+            ]
+        })
+        .to_string();
+        let arm64 = parse_release(&arm64_json).unwrap();
+        assert_eq!(
+            arm64.zip.as_deref(),
+            Some("https://gh.test/download/Thoughtbox-2.2.0-arm64.zip")
+        );
+
         let bare = parse_release(&release_json("v2.1.0", "https://gh.test", false)).unwrap();
         assert_eq!(bare.zip, None);
         assert_eq!(bare.url(), Some("https://gh.test/page"));
@@ -784,6 +807,10 @@ mod tests {
         assert_eq!(Url::parse("http://user@h/"), None);
         assert_eq!(Url::parse("http://h:notaport/"), None);
         assert_eq!(Url::parse("mailto:x"), None);
+        assert_eq!(
+            DEFAULT_FEED,
+            "https://api.github.com/repos/iurysza/thoughtbox-releases/releases/latest"
+        );
         assert!(allowed(DEFAULT_FEED));
         for near in [
             "http://127.0.0.1:1/",

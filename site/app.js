@@ -1,7 +1,10 @@
 'use strict';
 
-const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-rs/releases/latest';
-const REPO_URL = 'https://github.com/iurysza/thoughtbox-rs';
+const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-releases/releases/latest';
+const RELEASES_URL = 'https://github.com/iurysza/thoughtbox-releases';
+const INSTALL_SH_URL = 'https://thoughtbox.ink/install.sh';
+const QUICK_INSTALL_CMD = `curl -fsSL ${INSTALL_SH_URL} | sh`;
+const HOMEBREW_CMD = 'brew install --cask iurysza/tap/thoughtbox';
 
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -9,7 +12,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wrap = (index, length) => (index + length) % length;
 
 for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
-for (const link of all('[data-repo-link]')) link.href = REPO_URL;
+for (const link of all('[data-releases-link], [data-repo-link]')) link.href = RELEASES_URL;
 
 // Single config object for the 2-video showcase.
 const VIDEO_TRACKS = {
@@ -1206,6 +1209,11 @@ reduced.onchange = () => {
 draft.onkeydown = event => {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === 'Escape') {
+    if (isDownloadMenuOpen()) {
+      event.preventDefault();
+      closeDownloadMenu(true);
+      return;
+    }
     if (isToastOpen()) {
       event.preventDefault();
       event.stopPropagation();
@@ -1288,6 +1296,138 @@ const service = choices('#service', index => {
 });
 
 // ---------------------------------------------------------------------------
+// BetterShot-style Download Popover (nav + footer triggers, 1-click copy)
+// ---------------------------------------------------------------------------
+const downloadMenu = $('#download-menu');
+const downloadTriggers = all('[data-download-trigger]');
+const installCmdEl = $('#dl-install-cmd');
+const brewCmdEl = $('#dl-brew-cmd');
+const copyButtons = all('[data-copy-kind]');
+const copyTimers = new WeakMap();
+let activeDownloadTrigger = null;
+
+if (installCmdEl) installCmdEl.textContent = QUICK_INSTALL_CMD;
+if (brewCmdEl) brewCmdEl.textContent = HOMEBREW_CMD;
+
+function isDownloadMenuOpen() {
+  return Boolean(downloadMenu && !downloadMenu.hidden);
+}
+
+function positionDownloadMenu(trigger) {
+  if (!downloadMenu || !trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const menuW = downloadMenu.offsetWidth;
+  const menuH = downloadMenu.offsetHeight;
+  const margin = 12;
+  const vw = document.documentElement.clientWidth;
+  const isFooter = trigger.dataset.downloadTrigger === 'footer';
+
+  let left = isFooter
+    ? rect.left + (rect.width - menuW) / 2
+    : rect.right - menuW;
+  left = Math.max(margin, Math.min(vw - menuW - margin, left));
+
+  let openAbove = isFooter && (rect.top - menuH - 10 >= margin);
+  if (!isFooter && rect.bottom + menuH + 10 > window.innerHeight - margin && rect.top - menuH - 10 >= margin) {
+    openAbove = true;
+  }
+
+  const top = openAbove
+    ? rect.top + window.scrollY - menuH - 10
+    : rect.bottom + window.scrollY + 10;
+
+  downloadMenu.classList.toggle('is-above', openAbove);
+  downloadMenu.style.left = Math.round(left + window.scrollX) + 'px';
+  downloadMenu.style.top = Math.round(top) + 'px';
+}
+
+function closeDownloadMenu(restoreFocus = false) {
+  if (!downloadMenu || downloadMenu.hidden) return;
+  const prev = activeDownloadTrigger;
+  activeDownloadTrigger = null;
+  for (const t of downloadTriggers) t.setAttribute('aria-expanded', 'false');
+  downloadMenu.hidden = true;
+  if (restoreFocus && prev) prev.focus();
+}
+
+function openDownloadMenu(trigger) {
+  if (!downloadMenu || !trigger) return;
+  if (activeDownloadTrigger === trigger && !downloadMenu.hidden) {
+    closeDownloadMenu(false);
+    return;
+  }
+  for (const t of downloadTriggers) t.setAttribute('aria-expanded', String(t === trigger));
+  activeDownloadTrigger = trigger;
+  downloadMenu.hidden = false;
+  positionDownloadMenu(trigger);
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      // Fall through to execCommand fallback.
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+for (const trigger of downloadTriggers) {
+  trigger.addEventListener('click', event => {
+    event.stopPropagation();
+    openDownloadMenu(trigger);
+  });
+}
+
+for (const btn of copyButtons) {
+  btn.addEventListener('click', async () => {
+    const kind = btn.dataset.copyKind;
+    const text = kind === 'brew' ? HOMEBREW_CMD : QUICK_INSTALL_CMD;
+    await copyText(text);
+    const pill = btn.querySelector('[data-copy-pill]');
+    if (pill) pill.textContent = 'Copied ✓';
+    btn.classList.add('is-copied');
+    const prevTimer = copyTimers.get(btn);
+    if (prevTimer) clearTimeout(prevTimer);
+    copyTimers.set(btn, setTimeout(() => {
+      btn.classList.remove('is-copied');
+      if (pill) pill.textContent = 'Copy';
+      copyTimers.delete(btn);
+    }, 1800));
+  });
+}
+
+document.addEventListener('click', event => {
+  if (!isDownloadMenuOpen()) return;
+  if (downloadMenu.contains(event.target)) return;
+  if (event.target.closest('[data-download-trigger]')) return;
+  closeDownloadMenu(false);
+});
+
+window.addEventListener('resize', () => {
+  if (isDownloadMenuOpen() && activeDownloadTrigger) {
+    positionDownloadMenu(activeDownloadTrigger);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Command Palette (⌘ P)
 // ---------------------------------------------------------------------------
 const palette = $('dialog');
@@ -1360,6 +1500,7 @@ function filter() {
   choose(0);
 }
 function openPalette() {
+  closeDownloadMenu(false);
   palette.showModal();
   input.value = '';
   filter();
@@ -1392,6 +1533,11 @@ document.addEventListener('keydown', event => {
   }
   if (palette.open) return;
   if (event.key === 'Escape') {
+    if (isDownloadMenuOpen()) {
+      event.preventDefault();
+      closeDownloadMenu(true);
+      return;
+    }
     if (isToastOpen()) {
       event.preventDefault();
       hideMicroToast(false);
