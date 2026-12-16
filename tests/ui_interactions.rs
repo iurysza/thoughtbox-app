@@ -2,7 +2,7 @@
 //! (`VisualTestContext`) and verified through the public `thoughtbox` seam (`UiSnapshot`).
 //!
 //! Test oracle: `ai-artifacts/rewrite/ORIGINAL-BEHAVIOUR.md` (source-cited spec of
-//! `/Users/developer/dev/oss/thoughtbox-app`). One test per behavioural rule, named
+//! the original Thoughtbox app). One test per behavioural rule, named
 //! after the rule, covering defects D1–D5, focus/key routing, motion timings, IME,
 //! and large-document virtualization. Every test asserts a positive side effect so it
 //! cannot pass vacuously if input events are dropped.

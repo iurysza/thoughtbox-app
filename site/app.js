@@ -1,7 +1,7 @@
 'use strict';
 
-const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-releases/releases/latest';
-const RELEASES_URL = 'https://github.com/iurysza/thoughtbox-releases';
+const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-app/releases/latest';
+const REPO_URL = 'https://github.com/iurysza/thoughtbox-app';
 const INSTALL_SH_URL = 'https://thoughtbox.iurysouza.dev/install.sh';
 const QUICK_INSTALL_CMD = `curl -fsSL ${INSTALL_SH_URL} | sh`;
 
@@ -11,7 +11,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wrap = (index, length) => (index + length) % length;
 
 for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
-for (const link of all('[data-releases-link], [data-repo-link]')) link.href = RELEASES_URL;
+for (const link of all('[data-releases-link], [data-repo-link]')) link.href = REPO_URL;
 
 // Single config object for the 2-video showcase (v14 Launch Film + Maker Demo).
 const VIDEO_TRACKS = {

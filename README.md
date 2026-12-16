@@ -6,7 +6,7 @@
   <img alt="Thoughtbox: Play around with ideas. A tool for thinking." src="./assets/thoughtbox-banner-dark.png">
 </picture>
 
-A native macOS writing workbench written in Rust with GPUI and Metal, built for thinking clearly and playing around with your ideas.
+A native macOS writing workbench written in Rust with GPUI and Metal, built for thinking clearly and playing around with your ideas. Try the interactive demo at [thoughtbox.iurysouza.dev](https://thoughtbox.iurysouza.dev).
 
 Keep several versions of a word, phrase, sentence or paragraph in place, fade lines out without deleting them and scan drafts with a local or cloud model. Everything saves into one plain Markdown file that other editors can still read.
 
@@ -17,9 +17,23 @@ Keep several versions of a word, phrase, sentence or paragraph in place, fade li
 
 ## Install on macOS
 
-Thoughtbox runs on Apple Silicon and Intel Macs with macOS 13 or later. Building from source requires Xcode Command Line Tools (full Xcode is not needed because Metal shaders compile at runtime), Rust `1.100.1` via `rustup` (from `rust-toolchain.toml`), Python 3 and the GitHub CLI (`gh`).
+Thoughtbox runs on macOS 13 or later.
 
-Fetch the pinned vendored GPUI base, apply the Metal shader patches and install the app bundle:
+### Quick install (Apple Silicon)
+
+Install `Thoughtbox.app` and the `thoughtbox` CLI from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest) with SHA-256 verification and no Gatekeeper prompt:
+
+```sh
+curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
+```
+
+You can also download the latest Apple Silicon `.dmg` directly from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest).
+
+### Build from source
+
+Building from source works on Apple Silicon and Intel Macs and requires Xcode Command Line Tools (full Xcode is not needed because Metal shaders compile at runtime), Rust `1.100.1` via `rustup` (from `rust-toolchain.toml`), Python 3 and the GitHub CLI (`gh`).
+
+Clone [iurysza/thoughtbox-app](https://github.com/iurysza/thoughtbox-app), fetch the pinned vendored GPUI base, apply the Metal shader patches and install the app bundle:
 
 ```sh
 ./setup
@@ -122,3 +136,7 @@ env -u RUSTUP_TOOLCHAIN cargo +1.100.1 test -p editor
 ```
 
 The pure zero-dependency UTF-8 document model, Alternatives tree, Vim engine and structural-sharing undo history live in `crates/editor/`. The native GPUI macOS app, Metal shaders, Lens client, settings and `thoughtbox` CLI live in `src/`. Integration, CLI and visual golden tests live in `tests/`.
+
+## License
+
+MIT. See [LICENSE](./LICENSE).

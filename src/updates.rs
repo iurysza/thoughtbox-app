@@ -24,7 +24,7 @@ use serde::Deserialize;
 
 /// Default GitHub releases feed for Thoughtbox.
 pub const DEFAULT_FEED: &str =
-    "https://api.github.com/repos/iurysza/thoughtbox-releases/releases/latest";
+    "https://api.github.com/repos/iurysza/thoughtbox-app/releases/latest";
 /// The release asset that holds the app: `Thoughtbox-<version>-arm64.zip` (or `Thoughtbox-<version>.zip`).
 pub const ASSET_PREFIX: &str = "Thoughtbox-";
 /// The most the feed's answer may take, in seconds.
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(Url::parse("mailto:x"), None);
         assert_eq!(
             DEFAULT_FEED,
-            "https://api.github.com/repos/iurysza/thoughtbox-releases/releases/latest"
+            "https://api.github.com/repos/iurysza/thoughtbox-app/releases/latest"
         );
         assert!(allowed(DEFAULT_FEED));
         for near in [

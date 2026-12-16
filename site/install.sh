@@ -7,7 +7,7 @@
 #   THOUGHTBOX_VERSION       Pin a specific release (e.g. v0.1.0 or 0.1.0)
 #   THOUGHTBOX_APP_DIR       Install destination (default: /Applications, else ~/Applications)
 #   THOUGHTBOX_BIN_DIR       CLI symlink dir (default: /opt/homebrew/bin, else ~/.local/bin)
-#   THOUGHTBOX_REPO          GitHub release repo (default: iurysza/thoughtbox-releases)
+#   THOUGHTBOX_REPO          GitHub release repo (default: iurysza/thoughtbox-app)
 #   THOUGHTBOX_LOCAL_ZIP     Offline verification: path to a local Thoughtbox-*-arm64.zip
 #   THOUGHTBOX_LOCAL_SHA256  Offline verification: expected SHA-256 hex digest or SHA256SUMS.txt
 set -eu
@@ -64,7 +64,7 @@ main() {
     need_cmd curl
   fi
 
-  REPO="${THOUGHTBOX_REPO:-iurysza/thoughtbox-releases}"
+  REPO="${THOUGHTBOX_REPO:-iurysza/thoughtbox-app}"
   CUSTOM_APP_DIR=0
   if [ -n "${THOUGHTBOX_APP_DIR:-}" ]; then
     APP_DIR="$THOUGHTBOX_APP_DIR"

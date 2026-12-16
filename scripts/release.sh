@@ -9,7 +9,7 @@
 #   NOTARY_PROFILE="thoughtbox-notary" \
 #   ./scripts/release.sh
 #
-# Publish to GitHub Releases on iurysza/thoughtbox-releases (explicit opt-in only):
+# Publish to GitHub Releases on iurysza/thoughtbox-app (explicit opt-in only):
 #   ./scripts/release.sh --publish
 set -euo pipefail
 
@@ -20,8 +20,7 @@ if [ -x "$HOME/.cargo/bin/rustup" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
 
-RELEASE_REPO="${THOUGHTBOX_RELEASE_REPO:-iurysza/thoughtbox-releases}"
-TAP_REPO="${THOUGHTBOX_TAP_REPO:-iurysza/homebrew-tap}"
+RELEASE_REPO="${THOUGHTBOX_RELEASE_REPO:-iurysza/thoughtbox-app}"
 SIGN_ID="${SIGN_ID:-}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 PUBLISH=0
@@ -33,8 +32,8 @@ usage() {
 Usage: $0 [--publish] [--skip-build] [--version X.Y.Z]
 
 Options:
-  --publish        Upload packaged assets to GitHub Releases (${RELEASE_REPO})
-                   and print Homebrew tap update commands. Off by default.
+  --publish        Upload packaged assets to GitHub Releases (${RELEASE_REPO}).
+                   Off by default.
   --skip-build     Reuse existing target/dist/thoughtbox-app and target/dist/thoughtbox.
   --version X.Y.Z  Override version read from Cargo.toml.
   -h, --help       Show this help text.
@@ -392,10 +391,7 @@ Quick install (zero Gatekeeper prompt):
 curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
 \`\`\`
 
-Homebrew:
-\`\`\`sh
-brew install --cask iurysza/tap/thoughtbox
-\`\`\`
+Or download \`${DMG_NAME}\` below and drag Thoughtbox to Applications.
 
 ## Checksums (SHA-256)
 
@@ -411,14 +407,6 @@ EOF
 
   echo ""
   echo "==> Published ${TAG} to https://github.com/${RELEASE_REPO}/releases/tag/${TAG}"
-  echo ""
-  echo "==> Next: update ${TAP_REPO} (Casks/thoughtbox.rb):"
-  echo "  gh repo clone ${TAP_REPO} /tmp/homebrew-tap"
-  echo "  mkdir -p /tmp/homebrew-tap/Casks"
-  echo "  cp \"${CASK_PATH}\" /tmp/homebrew-tap/Casks/thoughtbox.rb"
-  echo "  git -C /tmp/homebrew-tap add Casks/thoughtbox.rb"
-  echo "  git -C /tmp/homebrew-tap commit -m \"thoughtbox ${VERSION}\""
-  echo "  git -C /tmp/homebrew-tap push origin main"
 else
   echo ""
   echo "==> Local dry-build complete (not published). Pass --publish to upload to ${RELEASE_REPO}."
