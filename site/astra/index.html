@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thoughtbox · A tool for thinking.</title>
+  <meta name="description" content="A keyboard-first writing app for Mac. Try different versions of a line, fade a passage without deleting it and read your draft through Lens.">
+  <meta name="theme-color" content="#050a1c">
+  <link rel="icon" href="../assets/img/favicon.png">
+  <link rel="apple-touch-icon" href="../assets/img/apple-touch-icon.png">
+  <link rel="preload" href="../assets/fonts/newsreader-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#alternatives">Skip to draft</a>
+  <header class="mast wrap">
+    <a class="brand" href="#top"><img src="../assets/img/icon-256.webp" width="46" height="46" alt="">Thoughtbox</a>
+    <nav aria-label="Features">
+      <a href="#alternatives">Alternatives</a>
+      <a href="#lens">Lens</a>
+      <a href="#local">Local AI</a>
+      <a href="#keyboard">Keyboard</a>
+    </nav>
+    <button class="commands" data-open aria-haspopup="dialog">Commands <kbd>⌘ P</kbd></button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="sky" aria-hidden="true"></div>
+      <div class="intro">
+        <h1>Play around with ideas.</h1>
+        <p>Thoughtbox is a keyboard-first writing app for Mac.<br> Try different versions of a line right inside your draft.</p>
+        <a class="action" href="#alternatives">Try Alternatives
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12m-5-5 5 5 5-5"/></svg>
+        </a>
+      </div>
+
+      <div class="draft-wrap" id="alternatives">
+        <div class="draft window" role="group" aria-label="Alternatives demo. Click a passage or press left and right to change versions. Command slash fades a passage." tabindex="0">
+          <div class="titlebar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h2>The night train<span>.md</span></h2>
+            <button id="overflow" aria-expanded="false" aria-controls="drawer">
+              <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="2.5" width="15" height="13" rx="3"/><path d="M11 3v12"/></svg>
+              <span>Overflow</span>
+            </button>
+          </div>
+          <div class="workspace">
+            <div class="prose" aria-live="polite">
+              <p>At dusk, the train <button data-part="word">slipped</button> into the mountains.</p>
+              <p>One by one, the windows lit up. <button data-part="sentence"><span>For a moment I could see into every carriage.</span></button><span id="landing"></span></p>
+              <p><button data-part="paragraph">In the last one, a man was reading my book.</button></p>
+            </div>
+            <aside id="drawer" hidden aria-label="Overflow drawer">
+              <h3>Overflow</h3>
+              <p id="spare">A boy pressed his nose to the glass.</p>
+              <p id="empty" hidden>The line is in your draft.</p>
+              <button id="insert">Insert at cursor</button>
+            </aside>
+          </div>
+          <div class="tools">
+            <div class="switch" id="scope" role="group" aria-label="Alternative size">
+              <button aria-pressed="true">Word</button>
+              <button aria-pressed="false">Sentence</button>
+              <button aria-pressed="false">Paragraph</button>
+            </div>
+            <div class="cycle">
+              <button aria-label="Previous version" id="prev">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
+              </button>
+              <output id="count">1 of 3</output>
+              <button aria-label="Next version" id="next">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+              </button>
+            </div>
+            <button id="fade" aria-pressed="false"><span>Fade</span><kbd>⌘ /</kbd></button>
+          </div>
+        </div>
+        <div class="guide">
+          <div>
+            <h3>Alternatives</h3>
+            <p>Click an underlined word, sentence or paragraph to cycle through three versions in place.</p>
+          </div>
+          <div>
+            <h3>Ghosting</h3>
+            <p>Press <kbd>⌘ /</kbd> to fade the selected text without deleting it. Press again to bring it back.</p>
+          </div>
+          <div>
+            <h3>Overflow</h3>
+            <p>Keep spare lines beside your draft. Open Overflow to preview a line at the cursor before you drop it in.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap split" id="lens">
+      <div class="copy">
+        <h2>Read it through Lens.</h2>
+        <p>Lens scans your draft with AI. It shows you where to look without rewriting a word.</p>
+        <div class="switch" id="passes" role="group" aria-label="Lens pass">
+          <button aria-pressed="true">Scan</button>
+          <button aria-pressed="false">Typos</button>
+          <button aria-pressed="false">Marks</button>
+          <button aria-pressed="false">Trim</button>
+        </div>
+        <div class="detail" aria-live="polite">
+          <p>Watch the beam move across the page as the model reads. In the app, press Esc to stop it.</p>
+          <p hidden>Catch misspellings and doubled words. Step through the fixes or apply them all at once.</p>
+          <p hidden>Spot hedges like “kind of” and “in my view”. Keep the ones that sound like you.</p>
+          <p hidden>Ask for a 10% cut. Lens fades the words it would remove so you can read the shorter draft first.</p>
+        </div>
+        <button id="replay">
+          <svg viewBox="0 0 18 18" width="16" height="16" aria-hidden="true"><path d="M3 8a6.3 6.3 0 1 1 1 4M3 3v5h5"/></svg>Re-scan
+        </button>
+      </div>
+      <figure class="film window">
+        <picture>
+          <source media="(max-width: 700px)" srcset="../assets/img/v2/lens-running-m.webp">
+          <img src="../assets/img/lens-running.webp" width="2560" height="1600" alt="Lens scanning Morning Notes for hedges and filler.">
+        </picture>
+        <video muted playsinline preload="none" aria-hidden="true" hidden>
+          <source media="(max-width: 700px)" src="../assets/video/lens-scan-m.mp4">
+          <source src="../assets/video/lens-scan.mp4">
+        </video>
+        <picture hidden>
+          <source media="(max-width: 700px)" srcset="../assets/img/v2/lens-typos-m.webp">
+          <img src="../assets/img/v2/lens-typos.webp" width="2560" height="1600" alt="Lens underlines three typos in red and suggests changing teh to the.">
+        </picture>
+        <picture hidden>
+          <source media="(max-width: 700px)" srcset="../assets/img/v2/lens-marks-m.webp">
+          <img src="../assets/img/v2/lens-marks.webp" width="2560" height="1600" alt="Lens marks four phrases in the draft, including really and basically.">
+        </picture>
+        <picture hidden>
+          <source media="(max-width: 700px)" srcset="../assets/img/v2/lens-trim-m.webp">
+          <img src="../assets/img/v2/lens-trim.webp" width="2560" height="1600" alt="Lens fades nine words in place, leaving 65 of 74 words.">
+        </picture>
+      </figure>
+    </section>
+
+    <section class="wrap split" id="local">
+      <div class="copy">
+        <h2>Keep it on your Mac.</h2>
+        <p>Run Lens and AI Alternatives locally or in the cloud. Turn on local fallback and your Mac takes over automatically if the cloud service goes down.</p>
+        <div class="switch" id="service" role="group" aria-label="AI service">
+          <button aria-pressed="true">Local</button>
+          <button aria-pressed="false">Cloud</button>
+        </div>
+        <div class="detail" aria-live="polite">
+          <p>Thoughtbox finds a running Ollama or LM Studio server on your Mac. No address or API key needed. Your draft stays on your machine.</p>
+          <p hidden>Choose Gemini, OpenAI, Anthropic or LunaRoute. Thoughtbox stores your API key in the macOS Keychain.</p>
+        </div>
+      </div>
+      <figure class="settings window">
+        <img src="../assets/img/v2/settings-local.webp" width="1560" height="1040" alt="Local AI settings with one Ollama model running on this Mac.">
+        <img hidden src="../assets/img/settings-ai.webp" width="1560" height="1040" alt="Cloud AI settings with Google Gemini selected and local fallback on.">
+      </figure>
+    </section>
+
+    <section class="wrap keyboard" id="keyboard">
+      <button class="keypair" data-open aria-label="Open Command Palette" aria-haspopup="dialog">
+        <kbd>⌘<small>command</small></kbd><kbd>P</kbd>
+      </button>
+      <h2>Stay on the keys.</h2>
+      <p>Press <kbd>⌘ P</kbd> to find a command. In Thoughtbox you can rebind shortcuts or use Vim motions in both the editor and Overflow.</p>
+      <button data-open class="action" aria-haspopup="dialog">Open Command Palette</button>
+    </section>
+
+    <section class="wrap speed" id="speed">
+      <div>
+        <h2>Native to the Mac.</h2>
+        <p>Thoughtbox runs in one process. Rust handles the text, and GPUI draws the page with Metal.</p>
+      </div>
+      <dl>
+        <div><dt>Launch to ready</dt><dd>61 <small>ms</small></dd></div>
+        <div><dt>Memory at rest</dt><dd>46 <small>MB</small></dd></div>
+        <div><dt>Idle CPU</dt><dd>0.03<small>%</small></dd></div>
+      </dl>
+      <p class="source">Median measurements on an Apple M4 Pro running macOS 26.5.1, Thoughtbox build 109.</p>
+    </section>
+  </main>
+
+  <footer>
+    <img src="../assets/img/icon-512.webp" width="110" height="110" alt="Thoughtbox">
+    <h2>A tool for thinking.</h2>
+    <p>Coming soon for Apple silicon Macs.</p>
+    <div class="wrap credits">
+      <span>Made by Iury Souza</span>
+      <a href="#top">Back to top ↑</a>
+    </div>
+  </footer>
+
+  <dialog aria-label="Command Palette">
+    <div class="search">
+      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+      <input type="text" autocomplete="off" spellcheck="false" aria-label="Find a command" placeholder="Find a command…" autofocus role="combobox" aria-controls="results" aria-expanded="true" aria-autocomplete="list">
+      <button id="close" aria-label="Close Command Palette"><kbd>Esc</kbd></button>
+    </div>
+    <ul id="results" role="listbox" aria-label="Commands"></ul>
+    <p id="none" hidden>No matching commands.</p>
+    <div class="help">↑ ↓ to move <span>↵ to run</span></div>
+  </dialog>
+</body>
+</html>
