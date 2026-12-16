@@ -6,7 +6,6 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wrap = (index, length) => (index + length) % length;
 
 // Single config object for the 2-video showcase.
-// Note: launch-film.mp4 is the v10 local preview draft (720p30, 59.13s) ready to swap when final master lands.
 // To enable Maker Demo, set maker.src to the exported MP4 path (1-line swap).
 const VIDEO_TRACKS = {
   launch: {
@@ -58,19 +57,22 @@ const INSPIRATIONS = [
   }
 ];
 
-// Three bespoke illustrated worlds synced with the hero sky, footer, draft prose, alternatives, and Lens targets.
+// Three bespoke illustrated worlds synced with hero sky, dusk footer, live draft,
+// Alternatives sidebar, and in-place Lens pass.
+// Every alternative in a slot is authored with matched monospace width for 0px vertical jump.
 const WORLDS = [
   {
     id: 'train',
     name: 'The night train',
     file: 'The night train',
-    passLabel: 'Hedges & Trim',
+    passLabel: 'Hedges & filler',
+    modelLabel: 'qwen3.5:27b',
     parts: [
-      ['slipped', 'wound', 'vanished'],
+      ['slipped', 'drifted', 'steamed'],
       [
         'For a moment I could see into every carriage.',
-        'I could see inside each carriage.',
-        'Every window held a different life.'
+        'Each bright pane held a quiet, separate life.',
+        'Warm amber light spilled across the sleepers.'
       ],
       [
         'in the last one, a man was reading my book.',
@@ -104,17 +106,18 @@ const WORLDS = [
     name: 'The demon-haunted world',
     file: 'A candle in the dark',
     passLabel: 'Clarity & Trim',
+    modelLabel: 'qwen3.5:27b',
     parts: [
-      ['swallows', 'erases', 'outlasts'],
+      ['swallows', 'eclipses', 'outlasts'],
       [
-        'One steady candle does not conquer the dark, it only pushes it back a step.',
-        'A single flame cannot empty the night, only hold a circle of clear air.',
+        'One small candle holds back a ring of clear night.',
+        'One steady flame keeps a circle of clear air open.',
         'The light is fragile, and that is why we guard it.'
       ],
       [
-        'It is the wick that keeps the candle burning',
-        'It is how we tell a real star from a lantern in the fog',
-        'It is the craft of looking twice before believing'
+        'It is the wick that keeps the flame alive',
+        'It tells a real star from a harbor beacon',
+        'It is the craft of looking twice at night'
       ]
     ],
     paragraphs: [
@@ -123,10 +126,10 @@ const WORLDS = [
         { t: 'part', i: 0 },
         { t: 'text', v: ' ' },
         { t: 'lens', i: 0, kind: 'trim', v: 'practically', note: 'Trim hedge: “every story” hits cleaner without it.' },
-        { t: 'text', v: ' every story we tell about it.' }
+        { t: 'text', v: ' every story we tell.' }
       ],
       [
-        { t: 'text', v: 'Reading Sagan at night, I return to science as a small flame. ' },
+        { t: 'text', v: 'Reading Sagan at night, science feels like a flame. ' },
         { t: 'part', i: 1 }
       ],
       [
@@ -142,18 +145,19 @@ const WORLDS = [
     id: 'lighthouse',
     name: 'Fogbound lighthouse',
     file: 'The headland',
-    passLabel: 'Hedges & Trim',
+    passLabel: 'Hedges & filler',
+    modelLabel: 'qwen3.5:27b',
     parts: [
-      ['settled', 'rolled', 'folded'],
+      ['settled', 'wrapped', 'drifted'],
       [
-        'The beam never stayed long enough to map the shore.',
-        'Each turn gave the sea back its edge, then took it away.',
-        'Only the mist kept a memory of where the light had been.'
+        'The beam never lingered long enough to map the cove.',
+        'Each turn gave the gray sea its edge, then moved on.',
+        'Only the mist kept a memory of where the light went.'
       ],
       [
-        'a first draft works like that lamp',
-        'an outline works like that lamp',
-        'thinking on paper works like that lamp'
+        'a messy first draft works like that lamp',
+        'an honest outline works just like a lamp',
+        'thinking on paper works like that beacon'
       ]
     ],
     paragraphs: [
@@ -162,18 +166,18 @@ const WORLDS = [
         { t: 'part', i: 0 },
         { t: 'text', v: ' ' },
         { t: 'lens', i: 0, kind: 'trim', v: 'completely', note: 'Trim adverb: let the verb carry the weight.' },
-        { t: 'text', v: ' over the cove, the water went flat as dark glass.' }
+        { t: 'text', v: ' over the cove, the water went flat.' }
       ],
       [
-        { t: 'text', v: 'Every six seconds, the headland lamp swept across the rocks. ' },
+        { t: 'text', v: 'Every six seconds, the lamp swept across the rocks. ' },
         { t: 'part', i: 1 }
       ],
       [
         { t: 'lens', i: 1, kind: 'mark', v: 'In a way,', note: 'Hedge phrase: trust the comparison.' },
         { t: 'text', v: ' ' },
         { t: 'part', i: 2 },
-        { t: 'lens', i: 2, kind: 'trim', v: ', just enough light to find the coast', note: 'Trim explanation: the image already says it.' },
-        { t: 'text', v: '.' }
+        { t: 'text', v: '. ' },
+        { t: 'lens', i: 2, kind: 'trim', v: 'Just enough to find the coast.', note: 'Trim explanation: the image already says it.' }
       ]
     ]
   }
@@ -240,22 +244,37 @@ if (inspirationsRoot) {
   }));
 }
 
-// Hero Worlds + In-Place Alternatives + Ghosting
+// ---------------------------------------------------------------------------
+// Hero Worlds + Authentic Build 124 Chrome + Left Alternatives Sidebar
+// ---------------------------------------------------------------------------
 const draft = $('.draft');
 const workspace = $('#workspace');
+const proseStage = $('.prose-stage');
 const prose = $('#prose');
 const draftTitle = $('#draft-title');
+const wordcountEl = $('#wordcount');
 const sceneMeta = $('#scene-meta');
 const shiftBtn = $('#shift-scene');
-const fadeBtn = $('#fade');
 const heroLensBtn = $('#hero-lens');
+const altsToggleBtn = $('#tb-alts-toggle');
+const altsDrawer = $('#alts-drawer');
+const altsTabs = all('#alts-tabs button');
+const altsRows = $('#alts-rows');
+const shareBtn = $('#tb-share');
+const reviewBtn = $('#tb-review');
+const overflowBtn = $('#tb-overflow');
+const toastEl = $('#tb-toast');
+
 const lensCanvas = $('#lens-canvas');
-const lensPill = $('#lens-pill');
+const lensCard = $('#lens-card');
+const lensFamilyDot = $('#lens-family-dot');
+const lensRunningDot = $('#lens-running-dot');
 const lensStatus = $('#lens-status');
 const lensDetail = $('#lens-detail');
+const lensSep = $('#lens-sep');
+const lensElapsed = $('#lens-elapsed');
 const lensStopBtn = $('#lens-stop');
-const lensResetBtn = $('#lens-reset');
-const countOut = $('#count');
+const lensDoneBtn = $('#lens-done');
 
 const worldState = WORLDS.map(w => ({
   indices: w.parts.map(() => 0),
@@ -263,8 +282,10 @@ const worldState = WORLDS.map(w => ({
   activePart: 0
 }));
 let worldIndex = 0;
+let altsOpen = false;
 let parts = [];
 let lensMarks = [];
+let toastTimer = 0;
 
 function currentWorld() {
   return WORLDS[worldIndex];
@@ -273,18 +294,116 @@ function currentState() {
   return worldState[worldIndex];
 }
 
+function showMicroToast(message) {
+  if (!toastEl) return;
+  toastEl.textContent = message;
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+  }, 1900);
+}
+
+function formatPlainDraftText() {
+  const world = currentWorld();
+  const state = currentState();
+  const lines = [world.file, ''];
+  for (const para of world.paragraphs) {
+    let text = '';
+    for (const node of para) {
+      if (node.t === 'text') text += node.v;
+      else if (node.t === 'part') text += world.parts[node.i][state.indices[node.i]];
+      else if (node.t === 'lens') text += node.v;
+    }
+    lines.push(text);
+  }
+  return lines.join('\n');
+}
+
+function updateWordCount() {
+  const world = currentWorld();
+  const state = currentState();
+  // Count active visible words & chars (matches Thoughtbox's live word/char counter; faded parts excluded).
+  let full = world.file;
+  for (const para of world.paragraphs) {
+    full += ' ';
+    for (const node of para) {
+      if (node.t === 'text') {
+        full += node.v;
+      } else if (node.t === 'part') {
+        if (!state.faded[node.i]) full += world.parts[node.i][state.indices[node.i]];
+      } else if (node.t === 'lens') {
+        full += node.v;
+      }
+    }
+  }
+  const clean = full.replace(/\s+/g, ' ').trim();
+  const words = clean ? clean.split(/\s+/).length : 0;
+  const chars = clean.length;
+  wordcountEl.textContent = `${words} ${words === 1 ? 'word' : 'words'} ${chars} ${chars === 1 ? 'char' : 'chars'}`;
+}
+
+function renderAlternativesDrawer() {
+  const world = currentWorld();
+  const state = currentState();
+  const partIdx = state.activePart;
+  const variants = world.parts[partIdx];
+  const activeIdx = state.indices[partIdx];
+
+  altsTabs.forEach((tab, i) => {
+    tab.setAttribute('aria-selected', String(i === partIdx));
+  });
+
+  altsRows.replaceChildren(...variants.map((text, rowIdx) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tb-alt-row';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(rowIdx === activeIdx));
+    btn.textContent = text;
+    btn.onclick = () => {
+      state.indices[partIdx] = rowIdx;
+      const partBtn = parts[partIdx];
+      if (partBtn) {
+        partBtn.textContent = text;
+        if (!reduced.matches) partBtn.animate([{ opacity: .42 }, {}], { duration: 160 });
+      }
+      updateControls();
+    };
+    li.append(btn);
+    return li;
+  }));
+}
+
+function setAltsOpen(open) {
+  altsOpen = Boolean(open);
+  draft.classList.toggle('alts-open', altsOpen);
+  altsToggleBtn.setAttribute('aria-pressed', String(altsOpen));
+  altsDrawer.setAttribute('aria-hidden', String(!altsOpen));
+  if (altsOpen) renderAlternativesDrawer();
+}
+
 function updateControls() {
   const world = currentWorld();
   const state = currentState();
   const idx = state.activePart;
+  const paras = all('#prose p');
+  paras.forEach(p => p.classList.remove('is-active-para'));
+
   parts.forEach((btn, i) => {
-    btn.classList.toggle('current', i === idx);
+    const isCurrent = i === idx;
+    btn.classList.toggle('current', isCurrent);
     btn.classList.toggle('faded', state.faded[i]);
+    btn.dataset.idx = String(state.indices[i]);
+    if (isCurrent && btn.parentElement) {
+      btn.parentElement.classList.add('is-active-para');
+    }
   });
-  countOut.textContent = (state.indices[idx] + 1) + ' of ' + world.parts[idx].length;
-  const isFaded = state.faded[idx];
-  fadeBtn.setAttribute('aria-pressed', isFaded);
-  $('#fade span').textContent = isFaded ? 'Revive' : 'Fade';
+
+  reviewBtn.setAttribute('aria-pressed', String(state.faded[idx]));
+  updateWordCount();
+  renderAlternativesDrawer();
 }
 
 function cycle(step) {
@@ -295,15 +414,24 @@ function cycle(step) {
   const btn = parts[idx];
   if (btn) {
     btn.textContent = world.parts[idx][state.indices[idx]];
-    if (!reduced.matches) btn.animate([{ opacity: .32 }, {}], { duration: 180 });
+    if (!reduced.matches) btn.animate([{ opacity: .42 }, {}], { duration: 160 });
   }
   updateControls();
+}
+
+function toggleFade() {
+  const state = currentState();
+  const idx = state.activePart;
+  state.faded[idx] = !state.faded[idx];
+  updateControls();
+  showMicroToast(state.faded[idx] ? 'Passage ghosted · ⌘/ to revive' : 'Passage revived');
 }
 
 function renderProse(animateSwap) {
   const world = currentWorld();
   const state = currentState();
   const build = () => {
+    draftTitle.textContent = world.file;
     const frag = document.createDocumentFragment();
     for (const para of world.paragraphs) {
       const p = document.createElement('p');
@@ -314,6 +442,7 @@ function renderProse(animateSwap) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.dataset.part = String(node.i);
+          btn.dataset.idx = String(state.indices[node.i]);
           btn.textContent = world.parts[node.i][state.indices[node.i]];
           btn.onclick = () => {
             state.activePart = node.i;
@@ -345,13 +474,13 @@ function renderProse(animateSwap) {
   };
 
   if (animateSwap && !reduced.matches) {
-    prose.classList.add('is-swapping');
+    proseStage.classList.add('is-swapping');
     setTimeout(() => {
       build();
-      requestAnimationFrame(() => prose.classList.remove('is-swapping'));
-    }, 150);
+      requestAnimationFrame(() => proseStage.classList.remove('is-swapping'));
+    }, 140);
   } else {
-    prose.classList.remove('is-swapping');
+    proseStage.classList.remove('is-swapping');
     build();
   }
 }
@@ -362,11 +491,6 @@ function setWorld(index, animate = true) {
   const world = currentWorld();
   document.body.dataset.world = world.id;
   sceneMeta.textContent = (worldIndex + 1) + ' / ' + WORLDS.length + ' · ' + world.name;
-  draftTitle.innerHTML = '';
-  draftTitle.append(document.createTextNode(world.file));
-  const ext = document.createElement('span');
-  ext.textContent = '.md';
-  draftTitle.append(ext);
 
   for (const layer of all('.sky-layer, .footer-layer')) {
     layer.classList.toggle('is-active', layer.classList.contains('sky-' + world.id));
@@ -375,16 +499,28 @@ function setWorld(index, animate = true) {
 }
 
 shiftBtn.onclick = () => setWorld(worldIndex + 1, true);
-$('#prev').onclick = () => cycle(-1);
-$('#next').onclick = () => cycle(1);
-fadeBtn.onclick = () => {
-  const state = currentState();
-  state.faded[state.activePart] = !state.faded[state.activePart];
-  updateControls();
+altsToggleBtn.onclick = () => setAltsOpen(!altsOpen);
+altsTabs.forEach((tab, i) => {
+  tab.onclick = () => {
+    currentState().activePart = i;
+    updateControls();
+  };
+});
+shareBtn.onclick = () => {
+  const txt = formatPlainDraftText();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).catch(() => {});
+  }
+  showMicroToast('Draft copied to clipboard');
+};
+reviewBtn.onclick = toggleFade;
+overflowBtn.onclick = () => {
+  showMicroToast('Overflow holds cut lines right beside your draft');
 };
 
 // ---------------------------------------------------------------------------
-// In-Place WebGL Liquid-Refraction Lens Shader (ported from shaders.metal)
+// Authentic Thoughtbox Build 124 Metal ScanShader Port (Liquid + Prism Optics)
+// + True Elastic-Pendulum Ping-Pong Choreography (src/lab_scan.rs)
 // ---------------------------------------------------------------------------
 const VERT_SRC = `
 attribute vec2 a_pos;
@@ -405,61 +541,100 @@ uniform float u_beam_y;
 uniform float u_strip_half;
 uniform float u_strength;
 uniform float u_alpha;
+uniform float u_dir;
+uniform float u_vel_norm;
+uniform float u_bloom;
+uniform vec2 u_text_x;
+uniform vec2 u_scan_x;
 uniform vec2 u_texel;
 
 vec4 sampleBlur(vec2 uv, float radius) {
   vec2 mn = u_texel * 0.5;
   vec2 mx = vec2(1.0) - mn;
   vec2 c = clamp(uv, mn, mx);
-  if (radius <= 0.15) return texture2D(u_tex, c);
+  if (radius <= 0.12) return texture2D(u_tex, c);
   vec2 o = u_texel * radius;
-  vec4 acc = texture2D(u_tex, c) * 0.32;
-  acc += texture2D(u_tex, clamp(uv + vec2( o.x,  0.0), mn, mx)) * 0.17;
-  acc += texture2D(u_tex, clamp(uv + vec2(-o.x,  0.0), mn, mx)) * 0.17;
-  acc += texture2D(u_tex, clamp(uv + vec2( 0.0,  o.y), mn, mx)) * 0.17;
-  acc += texture2D(u_tex, clamp(uv + vec2( 0.0, -o.y), mn, mx)) * 0.17;
+  vec2 d = o * 0.7071;
+  vec4 acc = texture2D(u_tex, c) * 0.24;
+  acc += texture2D(u_tex, clamp(uv + vec2( o.x,  0.0), mn, mx)) * 0.11;
+  acc += texture2D(u_tex, clamp(uv + vec2(-o.x,  0.0), mn, mx)) * 0.11;
+  acc += texture2D(u_tex, clamp(uv + vec2( 0.0,  o.y), mn, mx)) * 0.11;
+  acc += texture2D(u_tex, clamp(uv + vec2( 0.0, -o.y), mn, mx)) * 0.11;
+  acc += texture2D(u_tex, clamp(uv + vec2( d.x,  d.y), mn, mx)) * 0.08;
+  acc += texture2D(u_tex, clamp(uv + vec2(-d.x,  d.y), mn, mx)) * 0.08;
+  acc += texture2D(u_tex, clamp(uv + vec2( d.x, -d.y), mn, mx)) * 0.08;
+  acc += texture2D(u_tex, clamp(uv + vec2(-d.x, -d.y), mn, mx)) * 0.08;
   return acc;
 }
 
 void main() {
-  float signed_y = (v_uv.y - u_beam_y) / max(0.001, u_strip_half);
+  // signed_y > 0 above beam (behind downward travel), < 0 below beam
+  float signed_y = (u_beam_y - v_uv.y) / max(0.001, u_strip_half);
   float dist = abs(signed_y);
   if (dist >= 1.0 || u_alpha <= 0.001) {
     gl_FragColor = vec4(0.0);
     return;
   }
 
-  float vx = v_uv.x;
-  float edge_x = smoothstep(0.0, 0.14, vx) * smoothstep(0.0, 0.14, 1.0 - vx);
-  float warp_edge_x = smoothstep(0.0, 0.10, vx) * smoothstep(0.0, 0.10, 1.0 - vx);
+  // Exact horizontal coverage across [u_text_x.x, u_text_x.y] with outer margin feather
+  float left_span = max(0.004, u_text_x.x - u_scan_x.x);
+  float right_span = max(0.004, u_scan_x.y - u_text_x.y);
+  float left_t = clamp((v_uv.x - u_scan_x.x) / left_span, 0.0, 1.0);
+  float right_t = clamp((u_scan_x.y - v_uv.x) / right_span, 0.0, 1.0);
+  float edge_x = smoothstep(0.0, 1.0, left_t) * smoothstep(0.0, 1.0, right_t);
+  float warp_edge_x = smoothstep(0.0, 0.55, left_t) * smoothstep(0.0, 0.55, right_t);
+  if (edge_x <= 0.001) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
 
-  // Flowing liquid-glass waves + prism glint (Thoughtbox shaders.metal DNA)
+  float vx = clamp((v_uv.x - u_scan_x.x) / max(0.01, u_scan_x.y - u_scan_x.x), 0.0, 1.0);
+  float strength = u_strength * (1.0 + clamp(u_bloom, 0.0, 1.0) * 0.35);
+
+  // Authentic Build 124 palette: LAB_DARK (#c81042) & ACCENT_DARK (#817cd4)
+  vec3 u_lab = vec3(0.784, 0.063, 0.259);
+  vec3 u_accent = vec3(0.506, 0.486, 0.831);
+  vec3 cool_fringe = mix(u_accent, vec3(0.45, 0.88, 0.98), 0.44);
+  vec3 warm_fringe = mix(u_lab, vec3(1.0, 0.48, 0.66), 0.28);
+
+  // Liquid waves + directional optical wake
   float wA = sin(vx * 14.5 + u_time * 3.1 + signed_y * 4.2);
   float wB = cos(vx * 23.0 - u_time * 2.35 - signed_y * 5.4);
   float wC = sin(vx * 8.5 - u_time * 1.55 + wA * 0.85);
-  float crest = pow(max(0.0, 0.5 + 0.5 * (wA * 0.55 + wB * 0.45)), 2.1);
+  float crest = pow(max(0.0, 0.5 + 0.5 * (wA * 0.55 + wB * 0.45)), 2.2);
 
-  float trail = pow(max(0.0, 1.0 - dist), 2.35);
-  float core = exp(-dist * 13.5);
-  float glint_pos = fract(u_time * 0.48);
-  float glint = exp(-pow((vx - glint_pos) * 7.0, 2.0));
+  float behind = signed_y * (u_dir >= 0.0 ? 1.0 : -1.0);
+  float wake_len = mix(0.42, 0.92, clamp(u_vel_norm, 0.2, 1.0));
+  float wake = smoothstep(-0.04, 0.06, behind) * pow(max(0.0, 1.0 - behind / wake_len), 2.1);
 
-  // Warm amber (#e8a45c) -> lavender (#9a95ea) iridescent optical glow
-  vec3 warm = vec3(0.91, 0.64, 0.36);
-  vec3 cool = vec3(0.60, 0.58, 0.92);
-  float blend = clamp(0.5 + 0.5 * sin(vx * 5.2 - u_time * 1.25 + signed_y * 3.0), 0.0, 1.0);
-  vec3 glow_col = mix(warm, cool, clamp(blend * 0.68 + smoothstep(0.04, 0.45, dist) * 0.32, 0.0, 1.0));
-  glow_col = mix(glow_col, vec3(1.0, 0.96, 0.90), clamp(0.36 * core + 0.30 * crest * trail + 0.38 * glint * core, 0.0, 0.85));
+  // Razor-crisp optical core + tight chromatic shoulder (matches lens_s080.png & lens-running.webp)
+  float trail = pow(max(0.0, 1.0 - dist), 2.55);
+  float core = exp(-dist * 15.0);
+  float glint_pos = fract(u_time * 0.46);
+  float glint = exp(-pow((vx - glint_pos) * 7.6, 2.0));
 
-  float glow_intensity = (trail * (0.40 + 0.48 * crest + 0.30 * glint) + core * (0.68 + 0.35 * glint)) * edge_x * u_strength;
+  // Cool cyan-violet upper fringe -> crimson-rose core & lower fringe
+  float side_split = smoothstep(-0.35, 0.35, -signed_y);
+  float wave_mix = clamp(0.5 + 0.5 * sin(vx * 5.2 - u_time * 1.2 + signed_y * 3.0), 0.0, 1.0);
+  vec3 glow_col = mix(warm_fringe, cool_fringe, clamp(side_split * 0.62 + wave_mix * 0.28 + wake * 0.24, 0.0, 1.0));
+  glow_col = mix(glow_col, vec3(1.0, 0.93, 0.96), clamp(core * (0.58 + 0.25 * glint) + 0.22 * crest * trail, 0.0, 0.92));
 
-  float warp_env = pow(1.0 - smoothstep(0.08, 1.0, dist), 1.45) * warp_edge_x * u_alpha;
-  float replace_mask = pow(1.0 - smoothstep(0.04, 1.0, dist), 1.35) * warp_edge_x * u_alpha;
+  float glow_intensity = (
+    core * (0.76 + 0.30 * glint) +
+    trail * (0.34 + 0.42 * crest) +
+    wake * 0.26
+  ) * edge_x * strength;
 
-  // 2D liquid-glass refraction + RGB chromatic dispersion split
-  vec2 disp = vec2(wA * 3.6 + wC * 2.0, wB * 3.2 - wA * 1.5) * u_strength * warp_env * u_texel;
-  vec2 chroma = vec2(2.3 + 2.5 * glint, 0.55) * u_strength * warp_env * u_texel;
-  float blur_r = (1.35 + 1.2 * (0.5 + 0.5 * wA)) * u_strength * warp_env;
+  float warp_env = pow(1.0 - smoothstep(0.12, 1.0, dist), 1.35) * warp_edge_x * u_alpha;
+  float replace_mask = (1.0 - smoothstep(0.18, 1.0, dist)) * warp_edge_x * u_alpha;
+
+  // Liquid-glass glyph refraction + RGB chromatic aberration split
+  vec2 disp = vec2(
+    wA * 3.4 + wC * 1.9,
+    wB * 2.8 - wA * 1.4 - signed_y * exp(-dist * dist * 4.5) * 3.0
+  ) * strength * warp_env * u_texel;
+  vec2 chroma = vec2(2.0 + 1.8 * glint, 0.55) * strength * warp_env * u_texel;
+  float blur_r = (1.2 + 1.15 * (0.5 + 0.5 * wA)) * strength * warp_env;
   vec2 warped = v_uv + disp;
 
   vec4 r = sampleBlur(warped - chroma, blur_r);
@@ -467,7 +642,7 @@ void main() {
   vec4 b = sampleBlur(warped + chroma, blur_r);
   vec3 refracted = vec3(r.r, g.g, b.b);
 
-  vec3 lit = clamp(refracted + glow_col * glow_intensity * 0.72, 0.0, 1.0);
+  vec3 lit = clamp(refracted + glow_col * glow_intensity * 0.68, 0.0, 1.0);
   gl_FragColor = vec4(lit, clamp(replace_mask, 0.0, 1.0));
 }
 `;
@@ -475,6 +650,18 @@ void main() {
 let lensMode = 'idle'; // 'idle' | 'running' | 'ready'
 let lensRaf = 0;
 let glState = null;
+
+// Telemetry exposed for programmatic ping-pong verification
+window.__astraLens = {
+  mode: 'idle',
+  phase: 'idle',
+  beamY: 0,
+  dir: 1,
+  wentDown: false,
+  wentUp: false,
+  minY: 1,
+  maxY: 0
+};
 
 function initWebGL(canvas) {
   if (glState) return glState;
@@ -521,12 +708,17 @@ function initWebGL(canvas) {
     uStripHalf: gl.getUniformLocation(prog, 'u_strip_half'),
     uStrength: gl.getUniformLocation(prog, 'u_strength'),
     uAlpha: gl.getUniformLocation(prog, 'u_alpha'),
+    uDir: gl.getUniformLocation(prog, 'u_dir'),
+    uVelNorm: gl.getUniformLocation(prog, 'u_vel_norm'),
+    uBloom: gl.getUniformLocation(prog, 'u_bloom'),
+    uTextX: gl.getUniformLocation(prog, 'u_text_x'),
+    uScanX: gl.getUniformLocation(prog, 'u_scan_x'),
     uTexel: gl.getUniformLocation(prog, 'u_texel')
   };
   return glState;
 }
 
-// Snapshot the live prose into an offscreen 2D canvas aligned pixel-for-pixel with DOM layout.
+// Snapshot the live Thoughtbox prose stage pixel-for-pixel into a 2D canvas for WebGL refraction.
 function snapshotProse(width, height, dpr) {
   const off = document.createElement('canvas');
   off.width = Math.max(1, Math.round(width * dpr));
@@ -534,16 +726,11 @@ function snapshotProse(width, height, dpr) {
   const ctx = off.getContext('2d');
   ctx.scale(dpr, dpr);
 
-  const grad = ctx.createLinearGradient(0, 0, width, height);
-  grad.addColorStop(0, '#10162c');
-  grad.addColorStop(0.35, '#080d21');
-  grad.addColorStop(0.8, '#060b1e');
-  grad.addColorStop(1, '#0d1126');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = '#050a1c';
   ctx.fillRect(0, 0, width, height);
 
   const wsRect = workspace.getBoundingClientRect();
-  const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(proseStage, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   ctx.textBaseline = 'top';
 
@@ -566,9 +753,7 @@ function snapshotProse(width, height, dpr) {
         range.setEnd(node, end);
         const r = range.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          const x = r.left - wsRect.left;
-          const y = r.top - wsRect.top;
-          ctx.fillText(token, x, y);
+          ctx.fillText(token, r.left - wsRect.left, r.top - wsRect.top);
         }
       }
       offset = end;
@@ -576,8 +761,8 @@ function snapshotProse(width, height, dpr) {
 
     if (el.matches('[data-part]')) {
       range.selectNodeContents(el);
-      ctx.strokeStyle = el.classList.contains('current') ? '#e8a45c' : 'rgba(154, 149, 234, 0.6)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = el.classList.contains('current') ? '#98a8e2' : 'rgba(129, 124, 212, 0.72)';
+      ctx.lineWidth = 1.2;
       for (const r of range.getClientRects()) {
         const ux = r.left - wsRect.left;
         const uy = r.bottom - wsRect.top + 3;
@@ -592,55 +777,61 @@ function snapshotProse(width, height, dpr) {
   return off;
 }
 
-function drawFallbackBeam(ctx, width, height, beamY, alpha, time) {
+function drawFallbackBeam(ctx, width, height, beamY, stripHalfNorm, alpha, scanLeftNorm, scanRightNorm) {
   ctx.clearRect(0, 0, width, height);
   const cy = beamY * height;
-  const band = height * 0.22;
-  const grad = ctx.createLinearGradient(0, cy - band, 0, cy + band);
-  grad.addColorStop(0, 'rgba(154,149,234,0)');
-  grad.addColorStop(0.32, `rgba(154,149,234,${0.26 * alpha})`);
-  grad.addColorStop(0.5, `rgba(232,164,92,${0.56 * alpha})`);
-  grad.addColorStop(0.68, `rgba(154,149,234,${0.24 * alpha})`);
-  grad.addColorStop(1, 'rgba(154,149,234,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, cy - band, width, band * 2);
+  const band = Math.max(8, stripHalfNorm * height);
+  const x0 = scanLeftNorm * width;
+  const x1 = scanRightNorm * width;
+  const w = x1 - x0;
 
-  ctx.fillStyle = `rgba(255,244,226,${0.65 * alpha})`;
-  const wave = Math.sin(time * 4) * 1.5;
-  ctx.fillRect(width * 0.06, cy - 1 + wave, width * 0.88, 2);
+  const grad = ctx.createLinearGradient(0, cy - band, 0, cy + band);
+  grad.addColorStop(0, 'rgba(129,124,212,0)');
+  grad.addColorStop(0.28, `rgba(115,224,250,${0.26 * alpha})`);
+  grad.addColorStop(0.48, `rgba(200,16,66,${0.62 * alpha})`);
+  grad.addColorStop(0.52, `rgba(255,226,238,${0.86 * alpha})`);
+  grad.addColorStop(0.72, `rgba(200,16,66,${0.26 * alpha})`);
+  grad.addColorStop(1, 'rgba(200,16,66,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(x0, cy - band, w, band * 2);
 }
 
 function activeMarkCount() {
   return lensMarks.filter(m => m.classList.contains('revealed') && !m.classList.contains('dismissed')).length;
 }
 
-function updateLensPillReady(customNote) {
+function updateLensCardReady(customNote) {
   const remaining = activeMarkCount();
-  lensPill.hidden = false;
+  lensCard.hidden = false;
+  lensCard.classList.remove('is-running', 'is-ready', 'is-clear');
+  lensRunningDot.hidden = true;
+  lensSep.hidden = true;
+  lensElapsed.hidden = true;
+  lensFamilyDot.hidden = false;
   lensStopBtn.hidden = true;
-  lensResetBtn.hidden = false;
-  lensPill.classList.remove('is-running', 'is-ready', 'is-clear');
+  lensDoneBtn.hidden = false;
+
   if (remaining > 0) {
-    lensPill.classList.add('is-ready');
+    lensCard.classList.add('is-ready');
     lensStatus.textContent = remaining + (remaining === 1 ? ' mark found' : ' marks found');
-    lensDetail.textContent = customNote || 'Click a mark to dismiss';
+    lensDetail.textContent = customNote || 'Click a mark to dismiss.';
   } else {
-    lensPill.classList.add('is-clear');
+    lensCard.classList.add('is-clear');
     lensStatus.textContent = 'All clear';
-    lensDetail.textContent = 'Every mark reviewed in place';
+    lensDetail.textContent = 'Every mark reviewed in place.';
   }
 }
 
 function showMarkNote(btn) {
   if (lensMode !== 'ready' || !btn.classList.contains('revealed') || btn.classList.contains('dismissed')) return;
-  updateLensPillReady(btn.dataset.note);
+  updateLensCardReady(btn.dataset.note);
 }
 
 function dismissLensMark(btn) {
   if (!btn.classList.contains('revealed') || btn.classList.contains('dismissed')) return;
   btn.classList.add('dismissed');
   btn.tabIndex = -1;
-  updateLensPillReady();
+  updateLensCardReady();
 }
 
 function clearLensMarks() {
@@ -657,12 +848,22 @@ function stopHeroLens(resetMarks) {
   }
   lensCanvas.hidden = true;
   heroLensBtn.classList.remove('is-scanning');
+  window.__astraLens.mode = resetMarks ? 'idle' : 'ready';
+  window.__astraLens.phase = resetMarks ? 'idle' : 'ready';
+  lensCanvas.dataset.phase = window.__astraLens.phase;
   if (resetMarks) {
     clearLensMarks();
     lensMode = 'idle';
-    lensPill.hidden = true;
+    lensCard.hidden = true;
     heroLensBtn.setAttribute('aria-pressed', 'false');
   }
+}
+
+// Elastic-pendulum turnaround velocity profile from src/lab_scan.rs
+function waitingVelNorm(u) {
+  const clamped = Math.max(0, Math.min(1, u));
+  const sine = Math.pow(Math.max(0, Math.sin(Math.PI * clamped)), 0.75);
+  return 0.15 + 0.85 * sine;
 }
 
 function runHeroLens() {
@@ -670,6 +871,12 @@ function runHeroLens() {
     stopHeroLens(true);
     return;
   }
+  if (lensMode === 'ready') {
+    stopHeroLens(true);
+    return;
+  }
+  // Close Alternatives sidebar if open so prose is bright during scan
+  if (altsOpen) setAltsOpen(false);
   clearLensMarks();
   heroLensBtn.setAttribute('aria-pressed', 'true');
 
@@ -679,21 +886,29 @@ function runHeroLens() {
       m.classList.add('revealed');
       m.tabIndex = 0;
     }
-    updateLensPillReady();
+    updateLensCardReady();
     return;
   }
 
+  const world = currentWorld();
   lensMode = 'running';
   heroLensBtn.classList.add('is-scanning');
-  lensPill.hidden = false;
-  lensPill.classList.remove('is-ready', 'is-clear');
-  lensPill.classList.add('is-running');
-  lensStatus.textContent = 'Analyzing';
-  lensDetail.textContent = currentWorld().passLabel;
+  lensCard.hidden = false;
+  lensCard.classList.remove('is-ready', 'is-clear');
+  lensCard.classList.add('is-running');
+  lensFamilyDot.hidden = true;
+  lensRunningDot.hidden = false;
+  lensSep.hidden = false;
+  lensElapsed.hidden = false;
+  lensStatus.textContent = world.passLabel;
+  lensDetail.textContent = 'Analyzing with ' + world.modelLabel;
+  lensElapsed.textContent = '1s';
   lensStopBtn.hidden = false;
-  lensResetBtn.hidden = true;
+  lensDoneBtn.hidden = true;
 
   const rect = workspace.getBoundingClientRect();
+  const stageRect = proseStage.getBoundingClientRect();
+  const proseRect = prose.getBoundingClientRect();
   const width = Math.max(1, Math.round(rect.width));
   const height = Math.max(1, Math.round(rect.height));
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -716,39 +931,164 @@ function runHeroLens() {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  const wsTop = rect.top;
+  // Measure real text band [bandTop, bandBottom] & horizontal column [textLeft, textRight]
+  const bandTopPx = Math.max(24, proseRect.top - rect.top - 4);
+  const bandBottomPx = Math.min(height - 96, proseRect.bottom - rect.top + 6);
+  const bandTop = bandTopPx / height;
+  const bandBottom = Math.max(bandTop + 0.14, bandBottomPx / height);
+  const bandSpanPx = Math.max(40, (bandBottom - bandTop) * height);
+
+  const textLeftNorm = Math.max(0.02, (stageRect.left - rect.left) / width);
+  const textRightNorm = Math.min(0.98, (stageRect.right - rect.left) / width);
+  const marginNorm = 42 / width;
+  const scanLeftNorm = Math.max(0, textLeftNorm - marginNorm);
+  const scanRightNorm = Math.min(1, textRightNorm + marginNorm);
+  const baseStripHalfNorm = 34 / height; // Crisp 34px half-height matching Build 124 default (36px)
+
   const targets = lensMarks.map(el => {
     const r = el.getBoundingClientRect();
     return {
       el,
-      yNorm: (r.top + r.height * 0.5 - wsTop) / height,
+      yNorm: (r.top + r.height * 0.5 - rect.top) / height,
       shown: false
     };
   });
 
-  const duration = 2400;
-  const start = performance.now();
+  // Ping-pong choreography state (port of src/lab_scan.rs)
+  const PASS_SECS = 1.15; // ~1.15s down + ~1.15s back up = ~2.3s full ping-pong
+  const TURNAROUND_MEAN = 0.7486;
+  const avgSpeedPx = bandSpanPx / PASS_SECS;
+  const peakSpeedNorm = (avgSpeedPx / TURNAROUND_MEAN) / height;
+  const REVEAL_SECS = 0.98;
+  const FADE_OUT_SECS = 0.24;
+
+  let phase = 'waiting-down'; // 'waiting-down' -> 'waiting-up' -> 'revealing' -> 'fading-out'
+  let beamY = bandTop;
+  let dir = 1;
+  let phaseElapsed = 0;
+  let totalElapsed = 0;
+  let lastNow = performance.now();
+
+  window.__astraLens = {
+    mode: 'running',
+    phase,
+    beamY,
+    dir,
+    wentDown: false,
+    wentUp: false,
+    minY: beamY,
+    maxY: beamY
+  };
 
   const frame = now => {
     if (lensMode !== 'running') return;
-    const elapsed = now - start;
-    const t = Math.min(1, elapsed / duration);
-    // Smooth ease-in-out sweep across the draft
-    const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-    const beamY = -0.08 + eased * 1.16;
-    const fadeEdge = Math.min(1, t * 7) * Math.min(1, (1 - t) * 7);
-    const timeSec = elapsed * 0.001;
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+    lastNow = now;
+    totalElapsed += dt;
+    phaseElapsed += dt;
 
-    for (const item of targets) {
-      if (!item.shown && beamY >= item.yNorm - 0.02) {
-        item.shown = true;
-        item.el.classList.add('revealed');
-        item.el.tabIndex = 0;
+    lensElapsed.textContent = Math.max(1, Math.floor(totalElapsed + 0.35)) + 's';
+
+    let alpha = 1;
+    let thicknessScale = 1;
+    let bloomBoost = 0;
+    let velNorm = 0.8;
+
+    if (phase === 'waiting-down' || phase === 'waiting-up') {
+      alpha = Math.min(1, totalElapsed / 0.18);
+      // Substep integration at 120Hz for identical turnaround physics across frame rates
+      let rem = dt;
+      while (rem > 1e-5) {
+        const step = Math.min(rem, 1 / 120);
+        rem -= step;
+        const u = (beamY - bandTop) / Math.max(0.001, bandBottom - bandTop);
+        velNorm = waitingVelNorm(u);
+        const vNorm = peakSpeedNorm * velNorm;
+        if (phase === 'waiting-down') {
+          dir = 1;
+          beamY += vNorm * step;
+          if (beamY > bandTop + (bandBottom - bandTop) * 0.5) window.__astraLens.wentDown = true;
+          if (beamY >= bandBottom) {
+            beamY = bandBottom - (beamY - bandBottom);
+            phase = 'waiting-up';
+            dir = -1;
+            phaseElapsed = 0;
+          }
+        } else {
+          dir = -1;
+          beamY -= vNorm * step;
+          if (beamY < bandBottom - (bandBottom - bandTop) * 0.35) window.__astraLens.wentUp = true;
+          if (beamY <= bandTop) {
+            beamY = bandTop;
+            phase = 'revealing';
+            dir = 1;
+            phaseElapsed = 0;
+            break;
+          }
+        }
+      }
+    } else if (phase === 'revealing') {
+      dir = 1;
+      velNorm = 0.85;
+      const p = Math.min(1, phaseElapsed / REVEAL_SECS);
+      beamY = bandTop + (bandBottom - bandTop) * p;
+      alpha = 1;
+
+      for (const item of targets) {
+        if (!item.shown && beamY >= item.yNorm - 0.015) {
+          item.shown = true;
+          item.el.classList.add('revealed');
+          item.el.tabIndex = 0;
+        }
+      }
+
+      if (p >= 1) {
+        phase = 'fading-out';
+        phaseElapsed = 0;
+        beamY = bandBottom;
+      }
+    } else if (phase === 'fading-out') {
+      dir = 1;
+      const p = Math.min(1, phaseElapsed / FADE_OUT_SECS);
+      const easeOut = 1 - Math.pow(1 - p, 2);
+      alpha = Math.max(0, 1 - Math.pow(p, 1.6));
+      thicknessScale = Math.max(0.06, 1 - 0.94 * easeOut);
+      bloomBoost = Math.sin(p * Math.PI) * 0.55;
+      velNorm = (1 - p) * 0.4;
+      if (p >= 1) {
+        lensRaf = 0;
+        lensCanvas.hidden = true;
+        heroLensBtn.classList.remove('is-scanning');
+        lensMode = 'ready';
+        window.__astraLens.mode = 'ready';
+        window.__astraLens.phase = 'ready';
+        lensCanvas.dataset.phase = 'ready';
+        for (const item of targets) {
+          item.el.classList.add('revealed');
+          item.el.tabIndex = 0;
+        }
+        updateLensCardReady();
+        return;
       }
     }
 
+    // Update live telemetry
+    window.__astraLens.phase = phase;
+    window.__astraLens.beamY = beamY;
+    window.__astraLens.dir = dir;
+    window.__astraLens.minY = Math.min(window.__astraLens.minY, beamY);
+    window.__astraLens.maxY = Math.max(window.__astraLens.maxY, beamY);
+    lensCanvas.dataset.phase = phase;
+    lensCanvas.dataset.beamY = beamY.toFixed(4);
+    lensCanvas.dataset.dir = String(dir);
+
+    const stripHalf = Math.max(2 / height, baseStripHalfNorm * thicknessScale);
+
     if (state) {
-      const { gl, prog, buf, tex, aPos, uTex, uTime, uBeamY, uStripHalf, uStrength, uAlpha, uTexel } = state;
+      const {
+        gl, prog, buf, tex, aPos, uTex, uTime, uBeamY, uStripHalf,
+        uStrength, uAlpha, uDir, uVelNorm, uBloom, uTextX, uScanX, uTexel
+      } = state;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(prog);
@@ -758,30 +1098,23 @@ function runHeroLens() {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1i(uTex, 0);
-      gl.uniform1f(uTime, timeSec);
+      gl.uniform1f(uTime, totalElapsed);
       gl.uniform1f(uBeamY, beamY);
-      gl.uniform1f(uStripHalf, 0.22);
+      gl.uniform1f(uStripHalf, stripHalf);
       gl.uniform1f(uStrength, 1.15);
-      gl.uniform1f(uAlpha, fadeEdge);
+      gl.uniform1f(uAlpha, alpha);
+      gl.uniform1f(uDir, dir);
+      gl.uniform1f(uVelNorm, velNorm);
+      gl.uniform1f(uBloom, bloomBoost);
+      gl.uniform2f(uTextX, textLeftNorm, textRightNorm);
+      gl.uniform2f(uScanX, scanLeftNorm, scanRightNorm);
       gl.uniform2f(uTexel, dpr / lensCanvas.width, dpr / lensCanvas.height);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     } else if (fallbackCtx) {
-      drawFallbackBeam(fallbackCtx, lensCanvas.width, lensCanvas.height, beamY, fadeEdge, timeSec);
+      drawFallbackBeam(fallbackCtx, lensCanvas.width, lensCanvas.height, beamY, stripHalf, alpha, scanLeftNorm, scanRightNorm);
     }
 
-    if (t < 1) {
-      lensRaf = requestAnimationFrame(frame);
-    } else {
-      lensRaf = 0;
-      lensCanvas.hidden = true;
-      heroLensBtn.classList.remove('is-scanning');
-      lensMode = 'ready';
-      for (const item of targets) {
-        item.el.classList.add('revealed');
-        item.el.tabIndex = 0;
-      }
-      updateLensPillReady();
-    }
+    lensRaf = requestAnimationFrame(frame);
   };
 
   lensRaf = requestAnimationFrame(frame);
@@ -789,15 +1122,34 @@ function runHeroLens() {
 
 heroLensBtn.onclick = runHeroLens;
 lensStopBtn.onclick = () => stopHeroLens(true);
-lensResetBtn.onclick = () => stopHeroLens(true);
+lensDoneBtn.onclick = () => stopHeroLens(true);
+
+reduced.onchange = () => {
+  if (lensMode === 'running') {
+    stopHeroLens(false);
+    lensMode = 'ready';
+    for (const m of lensMarks) {
+      m.classList.add('revealed');
+      m.tabIndex = 0;
+    }
+    updateLensCardReady();
+  }
+};
 
 draft.onkeydown = event => {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
-  if (event.key === 'Escape' && lensMode !== 'idle') {
-    event.preventDefault();
-    stopHeroLens(true);
-    heroLensBtn.focus();
-    return;
+  if (event.key === 'Escape') {
+    if (lensMode !== 'idle') {
+      event.preventDefault();
+      stopHeroLens(true);
+      heroLensBtn.focus();
+      return;
+    }
+    if (altsOpen) {
+      event.preventDefault();
+      setAltsOpen(false);
+      return;
+    }
   }
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
     event.preventDefault();
@@ -806,7 +1158,14 @@ draft.onkeydown = event => {
 };
 
 for (const link of all('a[href="#alternatives"]')) {
-  link.onclick = () => draft.focus({ preventScroll: true });
+  link.onclick = () => {
+    draft.focus({ preventScroll: true });
+    if (link.hasAttribute('data-run-lens')) {
+      setTimeout(() => {
+        if (lensMode === 'idle') runHeroLens();
+      }, 280);
+    }
+  };
 }
 
 // Initialize World 0 (The night train)
@@ -848,58 +1207,11 @@ const selectVideoTrack = choices('#video-switch', index => {
 $('#back-to-launch')?.addEventListener('click', () => selectVideoTrack(0));
 
 // ---------------------------------------------------------------------------
-// Real-app Lens Showcase Section (#lens) + Local AI (#local)
+// Local / Cloud AI Settings Switcher (#local)
 // ---------------------------------------------------------------------------
-const film = $('#lens-video');
-function stopFilm() {
-  film.pause();
-  film.hidden = true;
-}
-function play() {
-  film.currentTime = 0;
-  film.play().catch(() => {
-    if (film.paused) film.hidden = true;
-  });
-}
-film.onplaying = () => { film.hidden = false; };
-film.onended = stopFilm;
-reduced.onchange = () => {
-  stopFilm();
-  if (lensMode === 'running') {
-    stopHeroLens(false);
-    lensMode = 'ready';
-    for (const m of lensMarks) {
-      m.classList.add('revealed');
-      m.tabIndex = 0;
-    }
-    updateLensPillReady();
-  }
-};
-const observer = new IntersectionObserver(entries => {
-  if (!entries[0].isIntersecting) return;
-  observer.disconnect();
-  if (!reduced.matches) play();
-}, { threshold: .35 });
-observer.observe($('.film'));
-
 function show(selector, index) {
   all(selector).forEach((element, i) => { element.hidden = i !== index; });
 }
-const pass = choices('#passes', index => {
-  observer.disconnect();
-  stopFilm();
-  show('.film picture', index);
-  show('#lens .detail p', index);
-  if (!index && !reduced.matches) play();
-});
-$('#replay').onclick = () => {
-  pass(0);
-  if (reduced.matches) play();
-};
-matchMedia('(max-width: 700px)').onchange = () => {
-  stopFilm();
-  film.load();
-};
 const service = choices('#service', index => {
   show('.settings img', index);
   show('#local .detail p', index);
@@ -916,15 +1228,13 @@ const commands = [
   ['Scene: The night train', '', draft, () => setWorld(0, true)],
   ['Scene: The demon-haunted world', '', draft, () => setWorld(1, true)],
   ['Scene: Fogbound lighthouse', '', draft, () => setWorld(2, true)],
+  ['Toggle Alternatives sidebar', '⌘ \\', draft, () => setAltsOpen(!altsOpen)],
   ['Next alternative', '⌥ ]', draft, () => cycle(1)],
   ['Previous alternative', '⌥ [', draft, () => cycle(-1)],
-  ['Ghost or revive text', '⌘ /', draft, () => fadeBtn.click()],
-  ['Run Lens on hero draft', '⌘ K', draft, () => runHeroLens()],
+  ['Ghost or revive text', '⌘ /', draft, toggleFade],
+  ['Run Lens on draft', '⌘ K', draft, runHeroLens],
   ['Watch Launch Film', '', $('#film'), () => selectVideoTrack(0)],
   ['Watch Maker Demo', '', $('#film'), () => selectVideoTrack(1)],
-  ['Lens: Typos', '', $('#lens'), () => pass(1)],
-  ['Lens: Marks', '', $('#lens'), () => pass(2)],
-  ['Lens: Trim', '', $('#lens'), () => pass(3)],
   ['Local AI', '', $('#local'), () => service(0)],
   ['Cloud AI', '', $('#local'), () => service(1)],
   ['Why I built this', '', $('#why')],
@@ -1002,15 +1312,27 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (palette.open) return;
-  if (event.key === 'Escape' && lensMode !== 'idle') {
-    event.preventDefault();
-    stopHeroLens(true);
-    return;
+  if (event.key === 'Escape') {
+    if (lensMode !== 'idle') {
+      event.preventDefault();
+      stopHeroLens(true);
+      return;
+    }
+    if (altsOpen) {
+      event.preventDefault();
+      setAltsOpen(false);
+      return;
+    }
   }
   if (cmd && key === 'k' && !event.altKey && !event.shiftKey) {
     event.preventDefault();
     draft.scrollIntoView({ block: 'center' });
     runHeroLens();
+    return;
+  }
+  if (cmd && key === '\\' && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    setAltsOpen(!altsOpen);
     return;
   }
   const bounds = draft.getBoundingClientRect();
@@ -1022,6 +1344,6 @@ document.addEventListener('keydown', event => {
   if (!cmd || event.altKey) return;
   if (key === '/') {
     event.preventDefault();
-    fadeBtn.click();
+    toggleFade();
   }
 });
