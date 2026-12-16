@@ -111,14 +111,21 @@ kbd { font: 500 .9em/1.5 Hanken, sans-serif; white-space: nowrap; }
 .brand { display: flex; align-items: center; gap: 8px; width: fit-content; font-size: 22px; font-weight: 660; letter-spacing: -.045em; }
 nav { display: flex; gap: clamp(18px,2.6vw,38px); }
 nav a { display: block; padding-block: 12px; color: #d3d5df; transition: color .16s; }
-.commands {
+.mast-actions {
   justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.commands {
   font-size: 14px;
+  min-height: 40px;
   border-radius: 12px;
   background: #141a30e0;
   box-shadow: inset 0 0 0 1px #ffffff1c, inset 0 2px #ffffff07, 0 3px 8px #0002;
-  padding: 9px 10px 9px 15px;
-  gap: 14px;
+  padding: 0 10px 0 14px;
+  gap: 12px;
+  white-space: nowrap;
 }
 .commands kbd, #close kbd {
   background: #ffffff0a;
@@ -128,6 +135,24 @@ nav a { display: block; padding-block: 12px; color: #d3d5df; transition: color .
   border-radius: 5px;
   font-size: 12.5px;
 }
+.nav-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 15px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: #141627;
+  font-size: 14px;
+  font-weight: 660;
+  letter-spacing: -.015em;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 white, inset 0 -2px 3px #97674542, 0 3px 10px #0003;
+  transition: background-color .16s, color .16s, transform .16s var(--ease), box-shadow .16s;
+}
+.nav-download:active { transform: scale(.97); }
 
 /* World-shifting atmospheric sky */
 .hero { position: relative; padding-bottom: 120px; }
@@ -233,6 +258,7 @@ h1 {
   color: var(--tb-dim-icon);
   border-radius: 6px;
   padding: 0;
+  cursor: pointer;
 }
 .tb-icon-btn:active { transform: scale(.94); }
 .tb-shortcuts {
@@ -674,22 +700,56 @@ h1 {
   color: rgb(245 209 192 / 78%);
 }
 
-/* Quiet micro-toast inside window (zero layout shift) */
+/* Calm Thoughtbox-style floating toast pill inside window right above bottom dock (0.00px layout shift) */
 .tb-micro-toast {
   position: absolute;
-  top: 18px;
+  bottom: 52px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, 5px);
+  opacity: 0;
   z-index: 9;
-  padding: 5px 12px;
-  border-radius: 8px;
-  background: var(--tb-popover);
-  border: 1px solid var(--tb-popover-edge);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 36px);
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgb(18 21 34 / 94%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgb(223 227 255 / 14%);
   font: 400 11.5px/16px Plex, monospace;
   color: var(--tb-text);
-  box-shadow: 0 8px 20px rgb(0 0 0 / 45%);
-  pointer-events: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 8px 22px rgb(0 0 0 / 52%);
+  cursor: pointer;
+  pointer-events: auto;
   white-space: nowrap;
+  transition: opacity .2s var(--ease), transform .2s var(--ease), border-color .16s;
+}
+.tb-micro-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.tb-micro-toast.is-above-lens {
+  bottom: auto;
+  top: 18px;
+  transform: translate(-50%, -5px);
+}
+.tb-micro-toast.is-above-lens.is-visible {
+  transform: translate(-50%, 0);
+}
+.tb-micro-toast-text {
+  color: var(--tb-text);
+}
+.tb-micro-toast-link {
+  color: #b7b2f5;
+  font-weight: 500;
+  padding-left: 9px;
+  margin-left: 1px;
+  border-left: 1px solid rgb(245 209 192 / 16%);
+  transition: color .16s;
 }
 
 .guide { display: grid; grid-template-columns: repeat(3,1fr); gap: 5%; margin-top: 44px; }
@@ -916,9 +976,40 @@ footer { position: relative; isolation: isolate; overflow: hidden; padding-top: 
 .footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("night-train.webp"); }
 .footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("demon-world.webp"); }
 .footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("lighthouse.webp"); }
-footer h2 { margin: 23px auto 10px; }
+footer h2 { margin: 23px auto 14px; }
 footer p { color: #e7e5ef; }
-.credits { display: flex; justify-content: space-between; padding-block: 100px 32px; font-size: 15px; color: #c6c8d8; }
+.footer-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 15px;
+  margin-top: 24px;
+  padding-inline: 20px;
+}
+.footer-download {
+  min-height: 52px;
+  padding: 0 26px;
+  font-size: 16.5px;
+  gap: 10px;
+}
+.footer-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14.5px;
+  color: #c8cbe0;
+}
+.footer-meta-sep { color: rgb(223 227 255 / 38%); }
+.footer-repo {
+  color: #e4e6f5;
+  text-decoration: underline;
+  text-decoration-color: rgb(223 227 255 / 32%);
+  text-underline-offset: 4px;
+  transition: color .16s, text-decoration-color .16s;
+}
+.credits { display: flex; justify-content: space-between; padding-block: 88px 32px; font-size: 15px; color: #c6c8d8; }
 
 /* Command Palette dialog */
 html:has(dialog[open]) { overflow: hidden; }
@@ -950,11 +1041,15 @@ input:focus-visible { outline: none; }
 @media (hover: hover) {
   nav a:hover, .credits a:hover, .insp-link:hover { color: white; }
   .commands:hover, .switch button[aria-pressed=false]:hover, .maker-back:hover { background-color: #ffffff14; color: white; }
+  .nav-download:hover { background: white; transform: translateY(-1px); }
+  .footer-repo:hover { color: white; text-decoration-color: rgb(255 255 255 / 72%); }
   .action:hover { background: white; transform: translateY(-2px); }
   .scene-shift:hover svg { transform: rotate(22deg) scale(1.06); }
   .action:active { transform: scale(.98); }
-  .tb-icon-btn:hover { color: rgb(245 209 192 / 60%); }
-  .tb-alts-btn:hover { color: #aca7f5; }
+  .tb-icon-btn:hover { color: rgb(245 209 192 / 82%); background: rgb(245 209 192 / 7%); }
+  .tb-alts-btn:hover { color: #aca7f5; background: rgb(129 124 212 / 12%); }
+  .tb-micro-toast:hover { border-color: rgb(223 227 255 / 24%); }
+  .tb-micro-toast-link:hover { color: #dad6ff; }
   .tb-lens-pill:hover {
     border-color: rgb(129 124 212 / 55%);
     color: var(--tb-accent);
@@ -994,11 +1089,14 @@ input:focus-visible { outline: none; }
   .sky { height: 860px; }
 }
 @media (max-width: 700px) {
-  .mast { padding-top: 13px; }
-  .brand { font-size: 19px; gap: 5px; }
-  .brand img { width: 40px; height: 40px; }
-  .commands { padding: 9px; gap: 8px; font-size: 13px; }
-  .commands kbd { font-size: 12px; }
+  .mast { padding-top: 13px; width: min(1184px, calc(100% - 28px)); gap: 10px; }
+  .brand { font-size: 18px; gap: 6px; }
+  .brand img { width: 34px; height: 34px; }
+  .mast-actions { gap: 7px; }
+  .commands { min-height: 36px; padding: 0 10px; gap: 6px; font-size: 13px; border-radius: 10px; }
+  .commands kbd { font-size: 11.5px; }
+  .nav-download { min-height: 36px; padding: 0 11px; gap: 5px; font-size: 13px; border-radius: 10px; }
+  .nav-download svg { width: 13px; height: 13px; }
   .intro { padding: 62px 16px 0; }
   h1 { font-size: clamp(48px,13.2vw,72px); line-height: .99; max-width: 8em; margin: auto; }
   .intro p { font-size: 17px; max-width: 330px; margin-top: 13px; text-wrap: balance; text-shadow: 0 1px 5px #050a1c; }
@@ -1024,6 +1122,17 @@ input:focus-visible { outline: none; }
   .tb-alts-drawer { width: min(240px, 78%); }
   .tb-alts-tabs { padding-top: 64px; }
   .tb-lens-card { bottom: 48px; width: calc(100% - 20px); padding: 9px 11px; gap: 10px; }
+  .tb-micro-toast {
+    bottom: 48px;
+    max-width: calc(100% - 24px);
+    padding: 6px 11px;
+    border-radius: 12px;
+    font-size: 10.5px;
+    line-height: 15px;
+    white-space: normal;
+    text-align: center;
+  }
+  .tb-micro-toast.is-above-lens { top: 42px; }
   .tb-lens-card-title-row strong { font-size: 11.5px; }
   .tb-lens-card-sub { font-size: 10.5px; }
   .tb-card-btn { height: 28px; padding: 0 7px 0 9px; font-size: 11px; }
@@ -1062,10 +1171,13 @@ input:focus-visible { outline: none; }
   .footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("lighthouse-mobile.webp"); }
 }
 @media (max-width: 520px) {
+  .commands kbd { display: none; }
   .pill-time { display: none; }
 }
 @media (max-width: 370px) {
   .commands kbd { display: none; }
+  .nav-download svg { display: none; }
+  .nav-download { padding: 0 10px; }
   .scene-meta { display: none; }
   .prose { font-size: 13px; }
   .switch button { padding-inline: 6px; }

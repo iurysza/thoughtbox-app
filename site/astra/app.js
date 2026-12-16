@@ -1,9 +1,15 @@
 'use strict';
 
+const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-rs/releases/latest';
+const REPO_URL = 'https://github.com/iurysza/thoughtbox-rs';
+
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wrap = (index, length) => (index + length) % length;
+
+for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
+for (const link of all('[data-repo-link]')) link.href = REPO_URL;
 
 // Single config object for the 2-video showcase.
 // To enable Maker Demo, set maker.src to the exported MP4 path (1-line swap).
@@ -264,6 +270,8 @@ const shareBtn = $('#tb-share');
 const reviewBtn = $('#tb-review');
 const overflowBtn = $('#tb-overflow');
 const toastEl = $('#tb-toast');
+const toastTextEl = $('#tb-toast-text');
+const toastLinkEl = $('#tb-toast-link');
 
 const lensCanvas = $('#lens-canvas');
 const lensCard = $('#lens-card');
@@ -286,6 +294,10 @@ let altsOpen = false;
 let parts = [];
 let lensMarks = [];
 let toastTimer = 0;
+let toastHideTimer = 0;
+let toastHovered = false;
+const TOAST_MS = 3200;
+const TOAST_FADE_MS = 220;
 
 function currentWorld() {
   return WORLDS[worldIndex];
@@ -294,30 +306,78 @@ function currentState() {
   return worldState[worldIndex];
 }
 
-function showMicroToast(message) {
-  if (!toastEl) return;
-  toastEl.textContent = message;
-  toastEl.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastEl.hidden = true;
-  }, 1900);
+function isToastOpen() {
+  return Boolean(toastEl && !toastEl.hidden && toastEl.classList.contains('is-visible'));
 }
 
-function formatPlainDraftText() {
-  const world = currentWorld();
-  const state = currentState();
-  const lines = [world.file, ''];
-  for (const para of world.paragraphs) {
-    let text = '';
-    for (const node of para) {
-      if (node.t === 'text') text += node.v;
-      else if (node.t === 'part') text += world.parts[node.i][state.indices[node.i]];
-      else if (node.t === 'lens') text += node.v;
-    }
-    lines.push(text);
+function hideMicroToast(immediate = false) {
+  if (!toastEl || toastEl.hidden) return;
+  clearTimeout(toastTimer);
+  clearTimeout(toastHideTimer);
+  toastTimer = 0;
+  toastHideTimer = 0;
+  toastHovered = false;
+  toastEl.classList.remove('is-visible');
+  if (immediate || reduced.matches) {
+    toastEl.hidden = true;
+    toastEl.classList.remove('is-above-lens');
+    return;
   }
-  return lines.join('\n');
+  toastHideTimer = setTimeout(() => {
+    toastEl.hidden = true;
+    toastEl.classList.remove('is-above-lens');
+    toastHideTimer = 0;
+  }, TOAST_FADE_MS);
+}
+
+function scheduleToastDismiss(delay = TOAST_MS) {
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastTimer = 0;
+    if (!toastHovered) hideMicroToast(false);
+  }, delay);
+}
+
+function showMicroToast(message, options = {}) {
+  if (!toastEl || !toastTextEl) return;
+  const { showDownload = false } = options;
+  clearTimeout(toastTimer);
+  clearTimeout(toastHideTimer);
+  toastTimer = 0;
+  toastHideTimer = 0;
+
+  toastTextEl.textContent = message;
+  if (toastLinkEl) {
+    toastLinkEl.href = DOWNLOAD_URL;
+    toastLinkEl.hidden = !showDownload;
+  }
+  const hasLensCard = Boolean(lensCard && !lensCard.hidden);
+  toastEl.classList.toggle('is-above-lens', hasLensCard);
+
+  if (toastEl.hidden) {
+    toastEl.hidden = false;
+    void toastEl.offsetWidth;
+  }
+  toastEl.classList.add('is-visible');
+  scheduleToastDismiss(TOAST_MS);
+}
+
+if (toastEl) {
+  toastEl.addEventListener('pointerenter', () => {
+    toastHovered = true;
+    clearTimeout(toastTimer);
+  });
+  toastEl.addEventListener('pointerleave', () => {
+    toastHovered = false;
+    if (isToastOpen()) scheduleToastDismiss(1400);
+  });
+  toastEl.addEventListener('click', event => {
+    if (event.target.closest('a')) {
+      hideMicroToast(false);
+      return;
+    }
+    hideMicroToast(false);
+  });
 }
 
 function updateWordCount() {
@@ -401,7 +461,6 @@ function updateControls() {
     }
   });
 
-  reviewBtn.setAttribute('aria-pressed', String(state.faded[idx]));
   updateWordCount();
   renderAlternativesDrawer();
 }
@@ -507,15 +566,13 @@ altsTabs.forEach((tab, i) => {
   };
 });
 shareBtn.onclick = () => {
-  const txt = formatPlainDraftText();
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).catch(() => {});
-  }
-  showMicroToast('Draft copied to clipboard');
+  showMicroToast('Share & clean export — try it in the Mac app', { showDownload: true });
 };
-reviewBtn.onclick = toggleFade;
+reviewBtn.onclick = () => {
+  showMicroToast('Agent Review sidebar — try it in the Mac app', { showDownload: true });
+};
 overflowBtn.onclick = () => {
-  showMicroToast('Overflow holds cut lines right beside your draft');
+  showMicroToast('Overflow drawer & live preview — try it in the Mac app', { showDownload: true });
 };
 
 // ---------------------------------------------------------------------------
@@ -875,8 +932,9 @@ function runHeroLens() {
     stopHeroLens(true);
     return;
   }
-  // Close Alternatives sidebar if open so prose is bright during scan
+  // Close Alternatives sidebar and any active toast so prose & Lens card stay clear
   if (altsOpen) setAltsOpen(false);
+  if (isToastOpen()) hideMicroToast(true);
   clearLensMarks();
   heroLensBtn.setAttribute('aria-pressed', 'true');
 
@@ -1139,14 +1197,22 @@ reduced.onchange = () => {
 draft.onkeydown = event => {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === 'Escape') {
+    if (isToastOpen()) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideMicroToast(false);
+      return;
+    }
     if (lensMode !== 'idle') {
       event.preventDefault();
+      event.stopPropagation();
       stopHeroLens(true);
       heroLensBtn.focus();
       return;
     }
     if (altsOpen) {
       event.preventDefault();
+      event.stopPropagation();
       setAltsOpen(false);
       return;
     }
@@ -1223,7 +1289,12 @@ const service = choices('#service', index => {
 const palette = $('dialog');
 const input = $('input');
 const results = $('#results');
+function openDownload() {
+  window.open(DOWNLOAD_URL, '_blank', 'noopener,noreferrer');
+}
+
 const commands = [
+  ['Download for macOS', '↗', null, openDownload],
   ['Shift the scene', '', draft, () => setWorld(worldIndex + 1, true)],
   ['Scene: The night train', '', draft, () => setWorld(0, true)],
   ['Scene: The demon-haunted world', '', draft, () => setWorld(1, true)],
@@ -1261,6 +1332,7 @@ function run(index) {
   const [, , target, action] = matches[index];
   palette.close();
   action?.();
+  if (!target) return;
   if (target !== draft) target.tabIndex = -1;
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: 'center' });
@@ -1297,7 +1369,10 @@ palette.onclick = event => {
 input.oninput = filter;
 input.onkeydown = event => {
   if (event.isComposing || !matches.length) return;
-  if (event.key === 'Enter') run(selected);
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    run(selected);
+  }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     choose(wrap(selected + (event.key === 'ArrowDown' ? 1 : -1), matches.length));
@@ -1313,6 +1388,11 @@ document.addEventListener('keydown', event => {
   }
   if (palette.open) return;
   if (event.key === 'Escape') {
+    if (isToastOpen()) {
+      event.preventDefault();
+      hideMicroToast(false);
+      return;
+    }
     if (lensMode !== 'idle') {
       event.preventDefault();
       stopHeroLens(true);
