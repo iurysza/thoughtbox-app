@@ -906,7 +906,7 @@ footer p { color: #e7e5ef; }
   top: 0;
   left: 0;
   z-index: 40;
-  width: min(760px, calc(100vw - 24px));
+  width: min(524px, calc(100vw - 24px));
   padding: 11px 12px 5px;
   border-radius: 15px;
   background: rgb(16 20 37 / 94%);
@@ -968,6 +968,10 @@ footer p { color: #e7e5ef; }
   padding: 5px 5px 5px 11px;
   background: #030714bf;
   border: 1px solid var(--line);
+}
+@media (max-width: 420px) {
+  .dl-cmd-box { gap: 5px; padding-left: 9px; }
+  .dl-cmd-line { letter-spacing: -.15px; }
 }
 .dl-cmd-line {
   flex: 1;

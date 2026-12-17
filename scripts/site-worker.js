@@ -1,16 +1,27 @@
 import lengths from '../.wrangler/video-lengths.json';
 
-// Workers Static Assets can return the entire MP4 for a Range request. Chrome
-// then treats the film as unseekable. Use the same handler in wrangler dev.
 export default {
   async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    if ((pathname === '/install' || pathname === '/install.sh') &&
+        (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          'Location': 'https://raw.githubusercontent.com/iurysza/thoughtbox-app/main/install.sh',
+          'Cache-Control': 'no-store'
+        }
+      });
+    }
+
+    // Static Assets can ignore Range, which makes the film unseekable in Chrome.
     const response = await env.ASSETS.fetch(request);
     if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
       return response;
     }
 
     const headers = new Headers(response.headers);
-    const size = Number(headers.get('Content-Length')) || lengths[new URL(request.url).pathname];
+    const size = Number(headers.get('Content-Length')) || lengths[pathname];
     if (!size) return response;
     headers.set('Accept-Ranges', 'bytes');
 

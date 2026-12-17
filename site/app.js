@@ -1162,7 +1162,7 @@ const service = choices('#service', index => {
 // ---------------------------------------------------------------------------
 const downloadMenu = $('#download-menu');
 const downloadTriggers = all('[data-download-trigger]');
-const installCmdEl = $('#dl-install-cmd');
+const installCommand = $('#dl-install-cmd').textContent;
 const copyButton = $('#dl-copy-install');
 let copyTimer;
 let activeDownloadTrigger = null;
@@ -1272,7 +1272,7 @@ for (const trigger of downloadTriggers) {
 }
 
 copyButton.onclick = async () => {
-  const copied = await copyText(installCmdEl.textContent);
+  const copied = await copyText(installCommand);
   if (!isDownloadMenuOpen()) return;
   copyButton.classList.toggle('is-copied', copied);
   replaceLabel(copyButton, copied ? 'Copied' : 'Retry');
