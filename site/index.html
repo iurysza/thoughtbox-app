@@ -43,10 +43,12 @@
         <h1>Play around with ideas.</h1>
         <p>Thoughtbox is a keyboard-first writing app for Mac.<br> Try different versions of a line right inside your draft.</p>
         <div class="scene-control">
-          <button class="action scene-shift" id="shift-scene" type="button" aria-label="Shift the scene to the next world">
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 9.6 5.9 14 7.5 9.6 9.1 8 13.5 6.4 9.1 2 7.5 6.4 5.9Z"/></svg>
+          <button class="scene-shift" id="shift-scene" type="button" aria-label="Shift the scene to the next world" aria-describedby="scene-meta">
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+              <path fill="currentColor" stroke="none" d="M10 0C11.4 7.6 12.4 8.6 20 10C12.4 11.4 11.4 12.4 10 20C8.6 12.4 7.6 11.4 0 10C7.6 8.6 8.6 7.6 10 0Z"/>
+            </svg>
             <span>Shift the scene</span>
-            <span class="scene-meta" id="scene-meta">1 / 3 · The night train</span>
+            <span class="scene-meta" id="scene-meta" aria-live="polite">The night train</span>
           </button>
         </div>
       </div>
@@ -66,7 +68,7 @@
           </button>
 
           <!-- Authentic Build 124 Left Alternatives Sidebar (frosted overlay, 0px prose shift) -->
-          <aside class="tb-alts-drawer" id="alts-drawer" aria-label="Alternatives sidebar" aria-hidden="true">
+          <aside class="tb-alts-drawer" id="alts-drawer" inert aria-label="Alternatives sidebar" aria-hidden="true">
             <div class="tb-alts-tabs" id="alts-tabs" role="tablist" aria-label="Alternative scope">
               <button type="button" role="tab" data-scope="0" aria-selected="true">Word</button>
               <button type="button" role="tab" data-scope="1" aria-selected="false">Sentence</button>
@@ -233,12 +235,12 @@
         </div>
         <div class="detail" aria-live="polite">
           <p>Thoughtbox finds a running Ollama or LM Studio server on your Mac. No address or API key needed. Your draft stays on your machine.</p>
-          <p hidden>Choose Gemini, OpenAI, Anthropic or LunaRoute. Thoughtbox stores your API key in the macOS Keychain.</p>
+          <p aria-hidden="true">Choose Gemini, OpenAI, Anthropic or LunaRoute. Thoughtbox stores your API key in the macOS Keychain.</p>
         </div>
       </div>
       <figure class="settings window">
         <img src="./assets/img/v2/settings-local.webp" width="1560" height="1040" alt="Local AI settings with one Ollama model running on this Mac.">
-        <img hidden src="./assets/img/settings-ai.webp" width="1560" height="1040" alt="Cloud AI settings with Google Gemini selected and local fallback on.">
+        <img aria-hidden="true" src="./assets/img/settings-ai.webp" width="1560" height="1040" alt="Cloud AI settings with Google Gemini selected and local fallback on.">
       </figure>
     </section>
 

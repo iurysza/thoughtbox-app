@@ -166,7 +166,12 @@ const proseStage = $('.prose-stage');
 const prose = $('#prose');
 const draftTitle = $('#draft-title');
 const wordcountEl = $('#wordcount');
-const sceneMeta = $('#scene-meta');
+const sceneLabels = WORLDS.map(world => {
+  const label = document.createElement('span');
+  label.textContent = world.name;
+  return label;
+});
+$('#scene-meta').replaceChildren(...sceneLabels);
 const shiftBtn = $('#shift-scene');
 const heroLensBtn = $('#hero-lens');
 const altsToggleBtn = $('#tb-alts-toggle');
@@ -201,10 +206,8 @@ let altsOpen = false;
 let parts = [];
 let lensMarks = [];
 let toastTimer = 0;
-let toastHideTimer = 0;
 let toastHovered = false;
 const TOAST_MS = 3200;
-const TOAST_FADE_MS = 220;
 
 function currentWorld() {
   return WORLDS[worldIndex];
@@ -217,31 +220,18 @@ function isToastOpen() {
   return Boolean(toastEl && !toastEl.hidden && toastEl.classList.contains('is-visible'));
 }
 
-function hideMicroToast(immediate = false) {
-  if (!toastEl || toastEl.hidden) return;
+function hideMicroToast() {
   clearTimeout(toastTimer);
-  clearTimeout(toastHideTimer);
-  toastTimer = 0;
-  toastHideTimer = 0;
   toastHovered = false;
+  toastEl.hidden = true;
   toastEl.classList.remove('is-visible');
-  if (immediate || reduced.matches) {
-    toastEl.hidden = true;
-    toastEl.classList.remove('is-above-lens');
-    return;
-  }
-  toastHideTimer = setTimeout(() => {
-    toastEl.hidden = true;
-    toastEl.classList.remove('is-above-lens');
-    toastHideTimer = 0;
-  }, TOAST_FADE_MS);
 }
 
 function scheduleToastDismiss(delay = TOAST_MS) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastTimer = 0;
-    if (!toastHovered) hideMicroToast(false);
+    if (!toastHovered) hideMicroToast();
   }, delay);
 }
 
@@ -249,11 +239,7 @@ function showMicroToast(message, options = {}) {
   if (!toastEl || !toastTextEl) return;
   const { showDownload = false } = options;
   clearTimeout(toastTimer);
-  clearTimeout(toastHideTimer);
-  toastTimer = 0;
-  toastHideTimer = 0;
-
-  toastTextEl.textContent = message;
+  replaceLabel(toastTextEl, message);
   if (toastLinkEl) {
     toastLinkEl.href = DOWNLOAD_URL;
     toastLinkEl.hidden = !showDownload;
@@ -261,10 +247,7 @@ function showMicroToast(message, options = {}) {
   const hasLensCard = Boolean(lensCard && !lensCard.hidden);
   toastEl.classList.toggle('is-above-lens', hasLensCard);
 
-  if (toastEl.hidden) {
-    toastEl.hidden = false;
-    void toastEl.offsetWidth;
-  }
+  toastEl.hidden = false;
   toastEl.classList.add('is-visible');
   scheduleToastDismiss(TOAST_MS);
 }
@@ -278,13 +261,16 @@ if (toastEl) {
     toastHovered = false;
     if (isToastOpen()) scheduleToastDismiss(1400);
   });
-  toastEl.addEventListener('click', event => {
-    if (event.target.closest('a')) {
-      hideMicroToast(false);
-      return;
-    }
-    hideMicroToast(false);
-  });
+  toastEl.addEventListener('click', hideMicroToast);
+}
+
+// A new span restarts the short focus dissolve without a timer or layout read.
+function replaceLabel(element, text) {
+  if (element.textContent === text) return;
+  const label = document.createElement('span');
+  label.textContent = text;
+  label.className = 'fresh-label';
+  element.replaceChildren(label);
 }
 
 function updateWordCount() {
@@ -321,26 +307,22 @@ function renderAlternativesDrawer() {
     tab.setAttribute('aria-selected', String(i === partIdx));
   });
 
-  altsRows.replaceChildren(...variants.map((text, rowIdx) => {
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'tb-alt-row';
-    btn.setAttribute('role', 'option');
+  // Keep the option nodes (and keyboard focus) when the selected version changes.
+  variants.forEach((text, rowIdx) => {
+    let btn = altsRows.children[rowIdx]?.firstElementChild;
+    if (!btn) {
+      const li = document.createElement('li');
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tb-alt-row';
+      btn.setAttribute('role', 'option');
+      btn.onclick = () => selectAlternative(rowIdx);
+      li.append(btn);
+      altsRows.append(li);
+    }
     btn.setAttribute('aria-selected', String(rowIdx === activeIdx));
-    btn.textContent = text;
-    btn.onclick = () => {
-      state.indices[partIdx] = rowIdx;
-      const partBtn = parts[partIdx];
-      if (partBtn) {
-        partBtn.textContent = text;
-        if (!reduced.matches) partBtn.animate([{ opacity: .42 }, {}], { duration: 160 });
-      }
-      updateControls();
-    };
-    li.append(btn);
-    return li;
-  }));
+    replaceLabel(btn, text);
+  });
 }
 
 function setAltsOpen(open) {
@@ -348,11 +330,10 @@ function setAltsOpen(open) {
   draft.classList.toggle('alts-open', altsOpen);
   altsToggleBtn.setAttribute('aria-pressed', String(altsOpen));
   altsDrawer.setAttribute('aria-hidden', String(!altsOpen));
-  if (altsOpen) renderAlternativesDrawer();
+  altsDrawer.inert = !altsOpen;
 }
 
 function updateControls() {
-  const world = currentWorld();
   const state = currentState();
   const idx = state.activePart;
   const paras = all('#prose p');
@@ -372,17 +353,20 @@ function updateControls() {
   renderAlternativesDrawer();
 }
 
-function cycle(step) {
-  const world = currentWorld();
+function selectAlternative(index) {
   const state = currentState();
   const idx = state.activePart;
-  state.indices[idx] = wrap(state.indices[idx] + step, world.parts[idx].length);
-  const btn = parts[idx];
-  if (btn) {
-    btn.textContent = world.parts[idx][state.indices[idx]];
-    if (!reduced.matches) btn.animate([{ opacity: .42 }, {}], { duration: 160 });
+  if (state.indices[idx] !== index) {
+    state.indices[idx] = index;
+    replaceLabel(parts[idx], currentWorld().parts[idx][index]);
   }
   updateControls();
+}
+
+function cycle(step) {
+  const state = currentState();
+  const idx = state.activePart;
+  selectAlternative(wrap(state.indices[idx] + step, currentWorld().parts[idx].length));
 }
 
 function toggleFade() {
@@ -396,58 +380,52 @@ function toggleFade() {
 function renderProse(animateSwap) {
   const world = currentWorld();
   const state = currentState();
-  const build = () => {
-    draftTitle.textContent = world.file;
-    const frag = document.createDocumentFragment();
-    for (const para of world.paragraphs) {
-      const p = document.createElement('p');
-      for (const node of para) {
-        if (node.t === 'text') {
-          p.append(document.createTextNode(node.v));
-        } else if (node.t === 'part') {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.dataset.part = String(node.i);
-          btn.dataset.idx = String(state.indices[node.i]);
-          btn.textContent = world.parts[node.i][state.indices[node.i]];
-          btn.onclick = () => {
-            state.activePart = node.i;
-            cycle(1);
-          };
-          p.append(btn);
-        } else if (node.t === 'lens') {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'lens-mark';
-          btn.dataset.lens = String(node.i);
-          btn.dataset.kind = node.kind;
-          btn.dataset.note = node.note;
-          btn.title = node.note;
-          btn.tabIndex = -1;
-          btn.textContent = node.v;
-          btn.onclick = () => dismissLensMark(btn);
-          btn.onpointerenter = () => showMarkNote(btn);
-          btn.onfocus = () => showMarkNote(btn);
-          p.append(btn);
-        }
+  draftTitle.textContent = world.file;
+  const frag = document.createDocumentFragment();
+  for (const para of world.paragraphs) {
+    const p = document.createElement('p');
+    for (const node of para) {
+      if (node.t === 'text') {
+        p.append(document.createTextNode(node.v));
+      } else if (node.t === 'part') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.part = String(node.i);
+        btn.dataset.idx = String(state.indices[node.i]);
+        btn.textContent = world.parts[node.i][state.indices[node.i]];
+        btn.onclick = () => {
+          state.activePart = node.i;
+          cycle(1);
+        };
+        p.append(btn);
+      } else if (node.t === 'lens') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lens-mark';
+        btn.dataset.lens = String(node.i);
+        btn.dataset.kind = node.kind;
+        btn.dataset.note = node.note;
+        btn.title = node.note;
+        btn.tabIndex = -1;
+        btn.textContent = node.v;
+        btn.onclick = () => dismissLensMark(btn);
+        btn.onpointerenter = () => showMarkNote(btn);
+        btn.onfocus = () => showMarkNote(btn);
+        p.append(btn);
       }
-      frag.append(p);
     }
-    prose.replaceChildren(frag);
-    parts = all('#prose [data-part]');
-    lensMarks = all('#prose .lens-mark');
-    updateControls();
-  };
-
+    frag.append(p);
+  }
+  prose.replaceChildren(frag);
+  parts = all('#prose [data-part]');
+  lensMarks = all('#prose .lens-mark');
+  updateControls();
+  // Swap synchronously so rapid presses and Lens always see the current draft.
   if (animateSwap && !reduced.matches) {
-    proseStage.classList.add('is-swapping');
-    setTimeout(() => {
-      build();
-      requestAnimationFrame(() => proseStage.classList.remove('is-swapping'));
-    }, 140);
-  } else {
-    proseStage.classList.remove('is-swapping');
-    build();
+    for (const animation of proseStage.getAnimations()) animation.cancel();
+    proseStage.animate([{ opacity: .25, filter: 'blur(2px)' }, {}], {
+      duration: 260, easing: getComputedStyle(proseStage).getPropertyValue('--ease')
+    });
   }
 }
 
@@ -456,7 +434,8 @@ function setWorld(index, animate = true) {
   worldIndex = wrap(index, WORLDS.length);
   const world = currentWorld();
   document.body.dataset.world = world.id;
-  sceneMeta.textContent = (worldIndex + 1) + ' / ' + WORLDS.length + ' · ' + world.name;
+  sceneLabels.forEach((label, i) => label.setAttribute('aria-hidden', i !== worldIndex));
+  shiftBtn.setAttribute('aria-label', `Shift the scene to the next world, ${worldIndex + 1} of ${WORLDS.length}`);
 
   for (const layer of all('.sky-layer, .footer-layer')) {
     layer.classList.toggle('is-active', layer.classList.contains('sky-' + world.id));
@@ -702,7 +681,7 @@ function snapshotProse(width, height, dpr) {
   while ((node = walker.nextNode())) {
     const str = node.nodeValue;
     if (!str || !str.trim()) continue;
-    const el = node.parentElement;
+    const el = node.parentElement.closest('button') || node.parentElement;
     const style = getComputedStyle(el);
     ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     ctx.fillStyle = style.color;
@@ -777,12 +756,12 @@ function updateLensCardReady(customNote) {
 
   if (remaining > 0) {
     lensCard.classList.add('is-ready');
-    lensStatus.textContent = remaining + (remaining === 1 ? ' mark found' : ' marks found');
-    lensDetail.textContent = customNote || 'Click a mark to dismiss.';
+    replaceLabel(lensStatus, remaining + (remaining === 1 ? ' mark found' : ' marks found'));
+    replaceLabel(lensDetail, customNote || 'Click a mark to dismiss.');
   } else {
     lensCard.classList.add('is-clear');
-    lensStatus.textContent = 'All clear';
-    lensDetail.textContent = 'Every mark reviewed in place.';
+    replaceLabel(lensStatus, 'All clear');
+    replaceLabel(lensDetail, 'Every mark reviewed in place.');
   }
 }
 
@@ -841,7 +820,7 @@ function runHeroLens() {
   }
   // Close Alternatives sidebar and any active toast so prose & Lens card stay clear
   if (altsOpen) setAltsOpen(false);
-  if (isToastOpen()) hideMicroToast(true);
+  if (isToastOpen()) hideMicroToast();
   clearLensMarks();
   heroLensBtn.setAttribute('aria-pressed', 'true');
 
@@ -1090,6 +1069,8 @@ lensStopBtn.onclick = () => stopHeroLens(true);
 lensDoneBtn.onclick = () => stopHeroLens(true);
 
 reduced.onchange = () => {
+  if (!reduced.matches) return;
+  for (const animation of proseStage.getAnimations()) animation.cancel();
   if (lensMode === 'running') {
     stopHeroLens(false);
     lensMode = 'ready';
@@ -1112,7 +1093,7 @@ draft.onkeydown = event => {
     if (isToastOpen()) {
       event.preventDefault();
       event.stopPropagation();
-      hideMicroToast(false);
+      hideMicroToast();
       return;
     }
     if (lensMode !== 'idle') {
@@ -1148,7 +1129,7 @@ const selectVideoTrack = choices('#video-switch', setupCinema($('.cinema')));
 // Local / Cloud AI Settings Switcher (#local)
 // ---------------------------------------------------------------------------
 function show(selector, index) {
-  all(selector).forEach((element, i) => { element.hidden = i !== index; });
+  all(selector).forEach((element, i) => { element.setAttribute('aria-hidden', i !== index); });
 }
 const service = choices('#service', index => {
   show('.settings img', index);
@@ -1180,6 +1161,7 @@ function positionDownloadMenu(trigger) {
 
   // Use empty masthead space rather than covering the headline on wide screens.
   const beside = !isFooter && rect.left - menuW - 20 > $('.brand').getBoundingClientRect().right;
+  downloadMenu.classList.toggle('is-beside', beside);
   if (beside) {
     downloadMenu.classList.remove('is-above');
     downloadMenu.style.left = Math.round(rect.left - menuW - 12) + 'px';
@@ -1213,7 +1195,6 @@ function closeDownloadMenu(restoreFocus = false) {
   for (const t of downloadTriggers) t.setAttribute('aria-expanded', 'false');
   downloadMenu.hidden = true;
   clearTimeout(copyTimer);
-  copyButton.textContent = 'Copy';
   if (restoreFocus && prev) prev.focus();
 }
 
@@ -1225,6 +1206,11 @@ function openDownloadMenu(trigger) {
   }
   for (const t of downloadTriggers) t.setAttribute('aria-expanded', String(t === trigger));
   activeDownloadTrigger = trigger;
+  copyButton.classList.remove('is-copied');
+  copyButton.textContent = 'Copy';
+  const fromFooter = trigger.dataset.downloadTrigger === 'footer';
+  downloadMenu.classList.toggle('from-footer', fromFooter);
+  downloadMenu.classList.toggle('is-above', fromFooter);
   downloadMenu.hidden = false;
   positionDownloadMenu(trigger);
   copyButton.focus({ preventScroll: true });
@@ -1266,9 +1252,14 @@ for (const trigger of downloadTriggers) {
 
 copyButton.onclick = async () => {
   const copied = await copyText(installCmdEl.textContent);
-  copyButton.textContent = copied ? 'Copied' : 'Retry';
+  if (!isDownloadMenuOpen()) return;
+  copyButton.classList.toggle('is-copied', copied);
+  replaceLabel(copyButton, copied ? 'Copied' : 'Retry');
   clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => { copyButton.textContent = 'Copy'; }, 1800);
+  copyTimer = setTimeout(() => {
+    copyButton.classList.remove('is-copied');
+    replaceLabel(copyButton, 'Copy');
+  }, 1800);
 };
 
 document.addEventListener('click', event => {
@@ -1397,7 +1388,7 @@ document.addEventListener('keydown', event => {
     }
     if (isToastOpen()) {
       event.preventDefault();
-      hideMicroToast(false);
+      hideMicroToast();
       return;
     }
     if (lensMode !== 'idle') {

@@ -43,10 +43,11 @@
   inset: 0;
   object-fit: contain;
   cursor: pointer;
-  transition: opacity .42s var(--ease);
+  transition: opacity .36s var(--ease), filter .32s var(--ease);
 }
-.cinema video[aria-hidden=true] { opacity: 0; pointer-events: none; }
+.cinema video[aria-hidden=true] { opacity: 0; filter: blur(2px); pointer-events: none; }
 .play-glass {
+  transition: opacity .2s var(--ease), transform .24s var(--ease), background-color .16s;
   width: clamp(54px, 7vw, 84px);
   aspect-ratio: 1;
   position: absolute;
@@ -61,7 +62,7 @@
   box-shadow: inset 0 1px 2px #ffffff40, 0 3px 20px #0005, 0 0 34px #ffcbb31c;
 }
 .play-glass svg { width: 36%; fill: #fff6eb; stroke: none; }
-.playing .play-glass { opacity: 0; transform: scale(.88); pointer-events: none; }
+.playing .play-glass { opacity: 0; transform: scale(.94); pointer-events: none; }
 .film-status {
   position: absolute;
   inset: auto 0 25%;
@@ -79,12 +80,13 @@
   inset: auto 0 0;
   padding: 54px 15px 11px;
   background: linear-gradient(transparent, #020411df);
-  transition: opacity .28s, transform .28s var(--ease);
+  transition: opacity .22s var(--ease), transform .24s var(--ease);
   pointer-events: none;
 }
 .transport > * { pointer-events: auto; }
 .playing.idle:not(:has(:focus-visible)) .transport {
   opacity: var(--rest-opacity, 0);
+  transform: translateY(var(--rest-shift, 5px));
 }
 @media (hover: hover) {
   .playing.idle:not(:has(:focus-visible)) .transport > * { pointer-events: none; }
@@ -150,7 +152,7 @@
   border: 1px solid transparent;
 }
 #video-switch button[aria-pressed=true] {
-  background: linear-gradient(110deg, #ffdab70f, #f8eaff04);
+  background-color: #ffdab70c;
   color: var(--ink);
   border-color: #f7d1b73d;
   box-shadow: inset 0 1px #ffdcc10a;
@@ -185,12 +187,12 @@
   font-weight: 610;
   letter-spacing: -.025em;
 }
-.film-title span { font: 400 13px/1 Plex, monospace; color: var(--low); }
+.film-title span { transition: color .16s; font: 400 13px/1 Plex, monospace; color: var(--low); }
 [aria-pressed=true] .film-title span { color: #f0c9a9; }
 .film-note { color: var(--low); font-size: 15px; align-self: start; }
 
 @media (hover: hover) {
-  .play-glass:hover { transform: scale(1.06); background-color: #593e4366; }
+  .play-glass:hover:not(:active) { transform: scale(1.035); background-color: #593e4366; }
   .transport button:hover { background-color: #ffffff1a; }
   .timeline:hover::before { transform: scaleY(1.22); }
   #video-switch button:hover { background-color: #ffffff08; color: white; }
@@ -207,7 +209,7 @@
   .cinema:not(:fullscreen) video { height: calc(100% - 40px); }
   .cinema:not(:fullscreen) .play-glass { bottom: 40px; }
   .transport { padding: 0 4px; gap: 0; background: #070b18; }
-  .cinema:not(:fullscreen) .transport { --rest-opacity: .55; }
+  .cinema:not(:fullscreen) .transport { --rest-opacity: .55; --rest-shift: 0px; }
   .transport button { width: 34px; }
   .transport svg { width: 17px; }
   .timecode { font-size: 10px; margin: 0 3px; }
