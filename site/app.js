@@ -1,6 +1,5 @@
 'use strict';
 
-const DOWNLOAD_URL = 'https://github.com/iurysza/thoughtbox-app/releases/latest';
 const REPO_URL = 'https://github.com/iurysza/thoughtbox-app';
 
 const $ = selector => document.querySelector(selector);
@@ -8,7 +7,6 @@ const all = selector => [...document.querySelectorAll(selector)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const wrap = (index, length) => (index + length) % length;
 
-for (const link of all('[data-download-link]')) link.href = DOWNLOAD_URL;
 for (const link of all('[data-releases-link], [data-repo-link]')) link.href = REPO_URL;
 
 // Three bespoke illustrated worlds synced with hero sky, dusk footer, live draft,
@@ -241,7 +239,6 @@ function showMicroToast(message, options = {}) {
   clearTimeout(toastTimer);
   replaceLabel(toastTextEl, message);
   if (toastLinkEl) {
-    toastLinkEl.href = DOWNLOAD_URL;
     toastLinkEl.hidden = !showDownload;
   }
   const hasLensCard = Boolean(lensCard && !lensCard.hidden);
@@ -353,12 +350,26 @@ function updateControls() {
   renderAlternativesDrawer();
 }
 
+// Like paint_marks.rs, center dots on the last line, not the full button.
+function positionDots(btn) {
+  const range = document.createRange();
+  range.selectNodeContents(btn.lastChild);
+  const lines = range.getClientRects();
+  const last = lines[lines.length - 1];
+  if (last) btn.style.setProperty('--dot-center', (last.left - btn.getBoundingClientRect().left + last.width / 2) + 'px');
+}
+const dotObserver = new ResizeObserver(() => parts.forEach(positionDots));
+dotObserver.observe(prose);
+document.fonts.ready.then(() => parts.forEach(positionDots));
+
 function selectAlternative(index) {
   const state = currentState();
   const idx = state.activePart;
   if (state.indices[idx] !== index) {
+    draftSounds.tick(parts[idx], state.indices[idx], index);
     state.indices[idx] = index;
     replaceLabel(parts[idx], currentWorld().parts[idx][index]);
+    positionDots(parts[idx]);
   }
   updateControls();
 }
@@ -393,6 +404,10 @@ function renderProse(animateSwap) {
         btn.dataset.part = String(node.i);
         btn.dataset.idx = String(state.indices[node.i]);
         btn.textContent = world.parts[node.i][state.indices[node.i]];
+        btn.onfocus = () => {
+          state.activePart = node.i;
+          updateControls();
+        };
         btn.onclick = () => {
           state.activePart = node.i;
           cycle(1);
@@ -418,6 +433,7 @@ function renderProse(animateSwap) {
   }
   prose.replaceChildren(frag);
   parts = all('#prose [data-part]');
+  parts.forEach(positionDots);
   lensMarks = all('#prose .lens-mark');
   updateControls();
   // Swap synchronously so rapid presses and Lens always see the current draft.
@@ -785,6 +801,7 @@ function clearLensMarks() {
 }
 
 function stopHeroLens(resetMarks) {
+  draftSounds.stop();
   if (lensRaf) {
     cancelAnimationFrame(lensRaf);
     lensRaf = 0;
@@ -825,6 +842,7 @@ function runHeroLens() {
   heroLensBtn.setAttribute('aria-pressed', 'true');
 
   if (reduced.matches) {
+    draftSounds.scan(true);
     lensMode = 'ready';
     for (const m of lensMarks) {
       m.classList.add('revealed');
@@ -836,6 +854,7 @@ function runHeroLens() {
 
   const world = currentWorld();
   lensMode = 'running';
+  draftSounds.scan();
   heroLensBtn.classList.add('is-scanning');
   lensCard.hidden = false;
   lensCard.classList.remove('is-ready', 'is-clear');
@@ -965,6 +984,7 @@ function runHeroLens() {
           if (beamY <= bandTop) {
             beamY = bandTop;
             phase = 'revealing';
+            draftSounds.reveal();
             dir = 1;
             phaseElapsed = 0;
             break;
@@ -1000,6 +1020,7 @@ function runHeroLens() {
       bloomBoost = Math.sin(p * Math.PI) * 0.55;
       velNorm = (1 - p) * 0.4;
       if (p >= 1) {
+        draftSounds.finish();
         lensRaf = 0;
         lensCanvas.hidden = true;
         heroLensBtn.classList.remove('is-scanning');
@@ -1282,11 +1303,11 @@ const palette = $('dialog');
 const input = $('dialog input');
 const results = $('#results');
 function openDownload() {
-  window.open(DOWNLOAD_URL, '_blank', 'noopener,noreferrer');
+  $('#dl-dmg-link').click();
 }
 
 const commands = [
-  ['Download for macOS', '↗', null, openDownload],
+  ['Download for macOS', '↓', null, openDownload],
   ['Shift the scene', '', draft, () => setWorld(worldIndex + 1, true)],
   ['Scene: The night train', '', draft, () => setWorld(0, true)],
   ['Scene: The demon-haunted world', '', draft, () => setWorld(1, true)],

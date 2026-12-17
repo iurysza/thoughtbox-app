@@ -345,7 +345,7 @@ cask "thoughtbox" do
 
     Or install without Gatekeeper prompts via:
 
-      curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
+      curl -fsSL https://raw.githubusercontent.com/iurysza/thoughtbox-app/main/install.sh | sh
   EOS
 
   zap trash: [
@@ -388,7 +388,7 @@ if [ "$PUBLISH" -eq 1 ]; then
 
 Quick install (zero Gatekeeper prompt):
 \`\`\`sh
-curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/iurysza/thoughtbox-app/main/install.sh | sh
 \`\`\`
 
 Or download \`${DMG_NAME}\` below and drag Thoughtbox to Applications.
