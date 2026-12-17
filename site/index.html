@@ -180,7 +180,8 @@
       <h2>See it in motion.</h2>
       <div class="screening">
         <div class="cinema" role="group" aria-label="Film player" tabindex="0" aria-keyshortcuts="Space M F">
-          <video id="launch-video" data-seconds="72" playsinline preload="metadata" poster="./assets/video/launch-film-poster.webp"
+          <!-- Launch Film: v24 locked master, 1080p60. -->
+          <video id="launch-video" data-seconds="70.55" playsinline preload="metadata" poster="./assets/video/launch-film-poster.webp"
             src="./assets/video/launch-film.mp4" width="1920" height="1080" aria-label="Launch Film"></video>
           <video id="maker-video" data-seconds="513" playsinline preload="metadata" poster="./assets/video/maker-demo-poster.webp"
             src="./assets/video/maker-demo.mp4" width="1280" height="938" aria-label="Maker Demo" aria-hidden="true"></video>
@@ -193,9 +194,9 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path class="off" d="M6 4 21 12 6 20Z"/><path class="on" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
             </button>
             <div class="timeline">
-              <input type="range" min="0" max="72" value="0" step="0.1" aria-label="Seek">
+              <input type="range" min="0" max="70.55" value="0" step="0.1" aria-label="Seek">
             </div>
-            <span class="timecode"><span>0:00</span> / <span>1:12</span></span>
+            <span class="timecode"><span>0:00</span> / <span>1:11</span></span>
             <button type="button" class="sound-toggle" aria-label="Mute" title="Mute (M)">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 9h4l5-4v14l-5-4H3Z"/>
@@ -214,7 +215,7 @@
         <div id="video-switch" role="group" aria-label="Choose a film">
           <button type="button" aria-pressed="true" aria-controls="launch-video">
             <span class="filmstrip"><img src="./assets/video/launch-film-poster.webp" alt=""></span>
-            <span class="film-title">Launch Film <span>1:12</span></span>
+            <span class="film-title">Launch Film <span>1:11</span></span>
             <span class="film-note">Editing a draft.</span>
           </button>
           <button type="button" aria-pressed="false" aria-controls="maker-video">

@@ -43,7 +43,7 @@ function setupCinema(player) {
   }
 
   function syncTime() {
-    elapsed.textContent = clock(video.currentTime);
+    elapsed.textContent = video.ended ? total.textContent : clock(video.currentTime);
     seek.value = video.currentTime;
     seek.setAttribute('aria-valuetext', elapsed.textContent + ' of ' + total.textContent);
     player.style.setProperty('--played', (100 * video.currentTime / seek.max) + '%');
@@ -53,7 +53,7 @@ function setupCinema(player) {
     // Metadata can be deferred until the first tap on mobile.
     const duration = video.duration || Number(video.dataset.seconds);
     seek.max = duration;
-    total.textContent = clock(duration);
+    total.textContent = clock(Math.round(duration));
     let buffered = 0;
     for (let i = 0; i < video.buffered.length; i++) {
       if (video.buffered.start(i) <= video.currentTime) buffered = video.buffered.end(i);
@@ -62,17 +62,26 @@ function setupCinema(player) {
     syncTime();
   }
 
+  function showPlaybackError() {
+    video.pause();
+    status.textContent = 'Could not play this film. Try again.';
+    syncControls();
+  }
+
   async function togglePlay() {
-    if (!video.paused) {
+    if (!video.paused && !video.error) {
       video.pause();
       return;
     }
     status.textContent = '';
     if (document.activeElement === glass) player.focus({ preventScroll: true });
+    const reel = video;
     try {
-      await video.play();
+      // play() alone reuses a failed resource without making another request.
+      if (reel.error) reel.load();
+      await reel.play();
     } catch (error) {
-      if (error.name !== 'AbortError') status.textContent = 'Could not play this film. Try again.';
+      if (reel === video && error.name !== 'AbortError') showPlaybackError();
     }
   }
 
@@ -98,6 +107,9 @@ function setupCinema(player) {
       reel.addEventListener(event, () => { if (reel === video) syncTrack(); });
     }
     reel.addEventListener('timeupdate', () => { if (reel === video) syncTime(); });
+    reel.addEventListener('error', () => {
+      if (reel === video && player.classList.contains('playing')) showPlaybackError();
+    });
     reel.onclick = togglePlay;
   }
 

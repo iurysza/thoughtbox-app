@@ -1,0 +1,60 @@
+import lengths from '../.wrangler/video-lengths.json';
+
+// Workers Static Assets can return the entire MP4 for a Range request. Chrome
+// then treats the film as unseekable. Use the same handler in wrangler dev.
+export default {
+  async fetch(request, env) {
+    const response = await env.ASSETS.fetch(request);
+    if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
+      return response;
+    }
+
+    const headers = new Headers(response.headers);
+    const size = Number(headers.get('Content-Length')) || lengths[new URL(request.url).pathname];
+    if (!size) return response;
+    headers.set('Accept-Ranges', 'bytes');
+
+    // Media elements use a single range. Ignore malformed or multipart ranges.
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get('Range'));
+    const validator = request.headers.get('If-Range');
+    if (request.method !== 'GET' || !match || (!match[1] && !match[2]) ||
+        (validator && validator !== headers.get('ETag'))) {
+      return new Response(response.body, { headers });
+    }
+
+    const [, first, last] = match;
+    const start = first ? Number(first) : Math.max(0, size - Number(last));
+    const end = first && last ? Math.min(Number(last), size - 1) : size - 1;
+    if (start > end) {
+      response.body.cancel();
+      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+    }
+
+    headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
+    headers.set('Content-Length', String(end - start + 1));
+    const body = start === 0 && end === size - 1
+      ? response.body
+      : sliceStream(response.body, start, end + 1);
+    return new Response(body, { status: 206, headers });
+  }
+};
+
+// Send a known-length response without buffering one whole film per scrub.
+function sliceStream(body, start, limit) {
+  const { readable, writable } = new FixedLengthStream(limit - start);
+  const writer = writable.getWriter();
+  async function copy() {
+    let offset = 0;
+    for await (const chunk of body) {
+      const next = offset + chunk.byteLength;
+      if (next > start) {
+        await writer.write(chunk.subarray(Math.max(0, start - offset), limit - offset));
+      }
+      if (next >= limit) break;
+      offset = next;
+    }
+    await writer.close();
+  }
+  copy().catch(error => writer.abort(error));
+  return readable;
+}
