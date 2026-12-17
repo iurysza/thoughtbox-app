@@ -7,21 +7,35 @@ function setupCinema(player) {
   const play = player.querySelector('.play-toggle');
   const sound = player.querySelector('.sound-toggle');
   const full = player.querySelector('.full-toggle');
-  const seek = player.querySelector('input');
+  const timeline = player.querySelector('.timeline');
+  const seek = timeline.querySelector('input');
+  const preview = timeline.querySelector('.seek-preview');
   const [elapsed, total] = player.querySelectorAll('.timecode span');
   const status = player.querySelector('.film-status');
   let video = reels[0];
   let idleTimer;
+  let frame;
 
   function clock(seconds) {
     return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+  }
+
+  // Media timeupdate events alone can be a quarter second apart.
+  function drawPlayhead() {
+    timeline.style.setProperty('--played', video.currentTime / seek.max);
+    if (!video.paused && !player.classList.contains('idle')) {
+      frame = requestAnimationFrame(drawPlayhead);
+    } else {
+      frame = null;
+    }
   }
 
   function showControls() {
     player.classList.remove('idle');
     clearTimeout(idleTimer);
     if (!video.paused) {
-      idleTimer = setTimeout(() => player.classList.add('idle'), 2000);
+      if (!frame) drawPlayhead();
+      idleTimer = setTimeout(() => player.classList.add('idle'), 1800);
     }
   }
 
@@ -46,7 +60,7 @@ function setupCinema(player) {
     elapsed.textContent = video.ended ? total.textContent : clock(video.currentTime);
     seek.value = video.currentTime;
     seek.setAttribute('aria-valuetext', elapsed.textContent + ' of ' + total.textContent);
-    player.style.setProperty('--played', (100 * video.currentTime / seek.max) + '%');
+    if (!frame) drawPlayhead();
   }
 
   function syncTrack() {
@@ -58,7 +72,7 @@ function setupCinema(player) {
     for (let i = 0; i < video.buffered.length; i++) {
       if (video.buffered.start(i) <= video.currentTime) buffered = video.buffered.end(i);
     }
-    player.style.setProperty('--buffered', (100 * buffered / duration) + '%');
+    timeline.style.setProperty('--buffered', buffered / duration);
     syncTime();
   }
 
@@ -123,6 +137,23 @@ function setupCinema(player) {
     syncTime();
     showControls();
   };
+  function previewTime(event) {
+    const { left, width } = seek.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (event.clientX - left) / width));
+    timeline.style.setProperty('--preview', (fraction * 100) + '%');
+    preview.textContent = fraction === 1 ? total.textContent : clock(fraction * seek.max);
+    preview.hidden = false;
+  }
+
+  function hidePreview() {
+    preview.hidden = true;
+    timeline.style.removeProperty('--preview');
+  }
+
+  seek.onpointerenter = seek.onpointerdown = seek.onpointermove = previewTime;
+  seek.onkeydown = hidePreview;
+  seek.onpointerleave = seek.onpointercancel = hidePreview;
+  seek.onpointerup = event => { if (event.pointerType === 'touch') hidePreview(); };
   player.onpointermove = player.onfocusin = showControls;
   player.onkeydown = event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -146,6 +177,7 @@ function setupCinema(player) {
     }
     for (const reel of reels) reel.setAttribute('aria-hidden', String(reel !== video));
     status.textContent = '';
+    hidePreview();
     syncTrack();
     syncControls();
   }

@@ -26,15 +26,13 @@
 .cinema {
   position: relative;
   overflow: hidden;
-  border-radius: 17px;
+  border-radius: 0; /* Keep all four corners of the frame. */
   aspect-ratio: 16/9;
   background: #02040e;
   box-shadow: 0 0 0 1px #ffffff29, 0 12px 40px #01041688;
   color: #fff;
-  --wave: url("./assets/video/launch-film-wave.svg");
 }
-.cinema:has(#maker-video[aria-hidden=false]) { --wave: url("./assets/video/maker-demo-wave.svg"); }
-.cinema:fullscreen { border-radius: 0; width: 100%; height: 100%; background: black; }
+.cinema:fullscreen { width: 100%; height: 100%; background: black; }
 .cinema video {
   display: block;
   width: 100%;
@@ -78,19 +76,17 @@
   gap: 5px;
   position: absolute;
   inset: auto 0 0;
-  padding: 54px 15px 11px;
-  background: linear-gradient(transparent, #020411df);
+  padding: 44px 15px 9px;
+  background: linear-gradient(#02041100, #02041120 24%, #02041199 70%, #020411d9);
   transition: opacity .22s var(--ease), transform .24s var(--ease);
   pointer-events: none;
 }
 .transport > * { pointer-events: auto; }
-.playing.idle:not(:has(:focus-visible)) .transport {
-  opacity: var(--rest-opacity, 0);
-  transform: translateY(var(--rest-shift, 5px));
+.playing.idle:not(:has(.timeline:active)) .transport {
+  opacity: 0;
+  transform: translateY(4px);
 }
-@media (hover: hover) {
-  .playing.idle:not(:has(:focus-visible)) .transport > * { pointer-events: none; }
-}
+.playing.idle:not(:has(.timeline:active)) .transport > * { pointer-events: none; }
 .transport button { width: 40px; height: 40px; border-radius: 9px; }
 .transport svg { width: 21px; stroke-width: 1.8; }
 .play-toggle svg { fill: currentColor; }
@@ -104,25 +100,56 @@
 }
 .timecode span:first-child { color: white; }
 
-/* These masks are 196 RMS samples from each soundtrack. */
+/* Keep the whole 40px row draggable around the fine track. */
 .timeline { position: relative; flex: 1; height: 40px; margin: 0 8px; }
-.timeline::before, .timeline::after {
-  content: "";
+.progress {
   position: absolute;
-  inset: 9px 0;
-  pointer-events: none;
-  background: linear-gradient(to right, #ffdab7 var(--played), #eeeaff99 var(--played) var(--buffered), #eeeaff52 var(--buffered));
-  mask: var(--wave) center/100% 100% no-repeat;
+  inset: 19px 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #ffffff47;
   transition: transform .16s var(--ease);
 }
+.progress::before, .progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+}
+.progress::before {
+  background: #ffffff52;
+  transform: scaleX(var(--buffered));
+  transition: transform .2s ease-out;
+}
+.progress::after { background: #ffdab7; transform: scaleX(var(--played)); }
 .timeline::after {
-  inset: 7px auto 7px var(--played);
-  width: 3px;
-  margin-left: -1.5px;
-  background: #fff1da;
-  box-shadow: 0 0 8px #ffcaa27a;
-  border-radius: 3px;
-  mask: none;
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: var(--preview, calc(var(--played) * 100%));
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  background: #fff4e4;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #0006;
+  opacity: 0;
+  transition: opacity .12s;
+  pointer-events: none;
+}
+.timeline:has(:focus-visible, .seek-preview:not([hidden]))::after { opacity: 1; }
+.seek-preview {
+  position: absolute;
+  bottom: calc(50% + 13px);
+  left: var(--preview);
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #080b17ed;
+  box-shadow: 0 1px 6px #0003, 0 0 0 1px #ffffff1a;
+  color: #fff;
+  font: 400 12px/1.2 Plex, monospace;
+  pointer-events: none;
 }
 .timeline input {
   appearance: none;
@@ -194,28 +221,25 @@
 @media (hover: hover) {
   .play-glass:hover:not(:active) { transform: scale(1.035); background-color: #593e4366; }
   .transport button:hover { background-color: #ffffff1a; }
-  .timeline:hover::before { transform: scaleY(1.22); }
+  .timeline:hover .progress { transform: scaleY(1.5); }
   #video-switch button:hover { background-color: #ffffff08; color: white; }
 }
 @media (max-width: 920px) {
   #video-switch { gap: 10px; }
-  #video-switch button { grid-template-columns: 1fr; gap: 6px; padding: 10px; }
+  #video-switch button { grid-template-columns: 1fr; align-content: start; gap: 6px; padding: 10px; }
   .filmstrip { grid-row: auto; }
   .film-note { font-size: 14px; }
 }
+@media (pointer: coarse) {
+  .timeline::after { opacity: 1; }
+  .progress { transform: scaleY(1.5); }
+}
 @media (max-width: 700px) {
-  .cinema { border-radius: 10px; }
-  .cinema:not(:fullscreen) { padding-bottom: 40px; box-sizing: content-box; }
-  .cinema:not(:fullscreen) video { height: calc(100% - 40px); }
-  .cinema:not(:fullscreen) .play-glass { bottom: 40px; }
-  .transport { padding: 0 4px; gap: 0; background: #070b18; }
-  .cinema:not(:fullscreen) .transport { --rest-opacity: .55; --rest-shift: 0px; }
+  .transport { padding: 18px 4px 0; gap: 0; }
   .transport button { width: 34px; }
   .transport svg { width: 17px; }
   .timecode { font-size: 10px; margin: 0 3px; }
   .timeline { margin: 0 8px 0 4px; }
-  .timeline::before { mask: none; inset-block: 18px; border-radius: 3px; }
-  .timeline::after { height: 10px; width: 10px; top: 15px; margin-left: -5px; border-radius: 50%; }
   #video-switch { margin-top: 14px; gap: 6px; }
   #video-switch button { padding: 7px; border-radius: 10px; gap: 3px; }
   .film-title { margin-top: 5px; font-size: clamp(13px, 4vw, 15px); }
@@ -223,5 +247,5 @@
   .film-note { font-size: 13px; line-height: 1.35; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cinema video, .transport, .timeline::before, .screening::after { transition: none; }
+  .cinema video, .transport, .timeline::after, .progress, .progress::before, .screening::after { transition: none; }
 }

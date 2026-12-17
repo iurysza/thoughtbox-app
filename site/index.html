@@ -194,6 +194,8 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path class="off" d="M6 4 21 12 6 20Z"/><path class="on" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
             </button>
             <div class="timeline">
+              <span class="progress" aria-hidden="true"></span>
+              <span class="seek-preview" aria-hidden="true" hidden></span>
               <input type="range" min="0" max="70.55" value="0" step="0.1" aria-label="Seek">
             </div>
             <span class="timecode"><span>0:00</span> / <span>1:11</span></span>
@@ -221,7 +223,7 @@
           <button type="button" aria-pressed="false" aria-controls="maker-video">
             <span class="filmstrip"><img src="./assets/video/maker-demo-poster.webp" alt=""></span>
             <span class="film-title">Maker Demo <span>8:33</span></span>
-            <span class="film-note">A tour with Iury.</span>
+            <span class="film-note">A rambling tour with Iury.</span>
           </button>
         </div>
       </div>
@@ -254,7 +256,7 @@
       <div class="inspirations" id="inspirations">
         <article class="post">
           <header>
-            <span class="avatar" aria-hidden="true">JF</span>
+            <img class="avatar" src="./assets/img/avatars/jasonfried.webp" width="46" height="46" alt="">
             <div><h3>Jason Fried</h3>@jasonfried</div>
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>
@@ -272,7 +274,7 @@
         </article>
         <article class="post">
           <header>
-            <span class="avatar" aria-hidden="true">DP</span>
+            <img class="avatar" src="./assets/img/avatars/dwarkesh_sp.webp" width="46" height="46" alt="">
             <div><h3>Dwarkesh Patel</h3>@dwarkesh_sp</div>
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>

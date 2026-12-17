@@ -811,20 +811,10 @@ figure img { display: block; width: 100%; height: auto; }
 .post h3 { font: 700 17px/1.4 system-ui, sans-serif; color: #f1f3f9; }
 .post header svg { margin-left: auto; align-self: flex-start; margin-top: 5px; color: #d9deeb; }
 .avatar {
-  width: 46px;
-  height: 46px;
-  display: grid;
-  place-items: center;
+  flex-shrink: 0;
   border-radius: 50%;
-  font: 540 22px/1 Newsreader, serif;
-  letter-spacing: -.07em;
-  padding-top: 4px;
-  color: #392825;
-  background: linear-gradient(145deg,#ffe4c5,#c78f78);
-}
-.post + .post .avatar {
-  background: linear-gradient(145deg,#d9e8ff,#858ac5);
-  color: #191b3c;
+  outline: 1px solid #ffffff1a;
+  outline-offset: -1px;
 }
 .post blockquote { margin: 20px 0 24px; }
 .post blockquote p {
@@ -1154,7 +1144,7 @@ dialog:not([open])::backdrop { opacity: 0; }
   .post blockquote p { font-size: 16px; }
   .post h3 { font-size: 16px; }
   .post header { font-size: 14px; gap: 10px; }
-  .avatar { width: 41px; height: 41px; font-size: 20px; }
+  .avatar { width: 41px; height: 41px; }
   .speed { padding-block: 72px 18px; gap: 32px; }
   .speed h2 { font-size: 39px; }
   .speed p { margin-top: 11px; }
