@@ -10,6 +10,9 @@
 /assets/video/*
   Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
 
+/og-image.jpg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /*.css
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
