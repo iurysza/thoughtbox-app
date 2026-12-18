@@ -40,7 +40,7 @@ const atmosphere = (() => {
       const { name } = gl.getActiveUniform(program, i);
       u[name] = gl.getUniformLocation(program, name);
     }
-    const textures = ['uFrom','uTo','uCraft','uNoise'].map((name, i) => {
+    const textures = ['uFrom','uTo','uCraft','uNoise','uFromFront','uToFront'].map((name, i) => {
       const tex = gl.createTexture();
       gl.uniform1i(u[name], i);
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -64,16 +64,25 @@ const atmosphere = (() => {
       bind(i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map);
     }
+    // Ground behind the vehicles in one unit, foreground pines in another.
+    function uploadLayers(map) {
+      upload(1, map.ground);
+      upload(5, map.front);
+      map.ground.close?.();
+      map.front.close?.();
+    }
     upload(2, craft);
     let stateDirty = true;
     return {
       resize() {
         gl.viewport(0, 0, canvas.width, canvas.height);
-        upload(1, landscape.map(to, width, scale));
+        uploadLayers(landscape.map(to, width, scale));
         gl.uniform1i(u.uFrozen, false);
         // Both samplers must be complete, including on the very first frame.
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, textures[1]);
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, textures[5]);
         gl.uniform1f(u.uWidth, width);
         stateDirty = true;
       },
@@ -86,12 +95,14 @@ const atmosphere = (() => {
           gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, canvas.width, canvas.height, 0);
         } else {
           [textures[0], textures[1]] = [textures[1], textures[0]];
+          [textures[4], textures[5]] = [textures[5], textures[4]];
           bind(0);
+          bind(4);
         }
         gl.uniform1i(u.uFrozen, interrupted);
         stateDirty = true;
       },
-      prepare(map) { upload(1, map); map.close?.(); stateDirty = true; },
+      prepare(map) { uploadLayers(map); stateDirty = true; },
       markDirty() { stateDirty = true; },
       draw() {
         if (stateDirty) {
@@ -125,7 +136,7 @@ const atmosphere = (() => {
           ctx.fillRect(x + Math.sin(i + time) * 7, 313 + i, 8 + i % 23, .85);
         }
       }
-      ctx.drawImage(map, 0, 0, width, 760);
+      ctx.drawImage(map.ground, 0, 0, width, 760);
       const x = ((ride === 2 ? .62 : .21) * width + time * [36,52,22][ride]) % (width + 310);
       if (ride === 1) {
         // Same pivot as the shader: midway between the wheels, on the road.
@@ -139,6 +150,8 @@ const atmosphere = (() => {
         const y = ride ? 97 - 12 * x / width : 386;
         ctx.drawImage(craft, 0, ride * 128, 640, 128, x - 300, y - 32, 320, 64);
       }
+      // Foreground pines pass in front of the train and car.
+      ctx.drawImage(map.front, 0, 0, width, 760);
       ctx.fillStyle = weather ? '#ffffffe5' : '#ffe3a899';
       for (let i = 0; i < width / 3; i++) {
         const v = time * [8,324,30][weather] * (1 + i % 4 * .2);
@@ -149,7 +162,7 @@ const atmosphere = (() => {
     }
     return {
       resize() { output.width = canvas.width; output.height = canvas.height; current = landscape.map(to, width, scale); },
-      change() { previous?.close?.(); previous = current; },
+      change() { previous?.ground.close?.(); previous?.front.close?.(); previous = current; },
       prepare(map) { current = map; },
       markDirty() {},
       draw() {
@@ -337,9 +350,9 @@ const atmosphere = (() => {
       // Same URL, version stamp included, as the page's own landscape.js: the
       // worker can never bake a road from a different release than the car.
       worker = new Worker(document.querySelector('script[src*="landscape.js"]').src);
-      worker.onmessage = ({ data: { id, image } }) => {
-        if (id === generation) commit(image);
-        else image.close();
+      worker.onmessage = ({ data: { id, layers } }) => {
+        if (id === generation) commit(layers);
+        else { layers.ground.close(); layers.front.close(); }
       };
       worker.onerror = () => {
         worker.terminate();

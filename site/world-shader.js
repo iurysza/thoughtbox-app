@@ -4,7 +4,7 @@ const worldShader = `#version 300 es
 precision highp float;
 in vec2 uv;
 out vec4 pixel;
-uniform sampler2D uFrom, uTo, uCraft, uNoise;
+uniform sampler2D uFrom, uTo, uCraft, uNoise, uFromFront, uToFront;
 uniform vec4 fromState, toState;
 uniform vec2 uOrigin, uPointer, uPulse;
 uniform float uTransition, uTime, uAge, uWidth;
@@ -40,7 +40,8 @@ vec3 water(vec2 p, float hour) {
 // car rides exactly the curve the terrain map baked, on every aspect ratio.
 ${landscape.roadGlsl}
 
-vec3 travel(vec3 color, vec2 p, float ride) {
+vec3 travel(vec3 color, vec2 p, float ride, out vec3 glow) {
+  glow = vec3(0.);
   // Fast vertical band rejection skips trig, mod and sprite fetches on >80% of fragments.
   if (ride==0.) {
     if (abs(p.y-386.)>42.) return color;
@@ -84,7 +85,8 @@ vec3 travel(vec3 color, vec2 p, float ride) {
     halo += .2*bell(vec2((offset.x-44.)/46.,(offset.y-1.5)/3.2));
     color += vec3(1.,.13,.1)*.12*bell((offset-vec2(-48.,-3.))/vec2(7.,3.5));
   }
-  return color + vec3(1.,.69,.27)*halo*pulse;
+  glow = vec3(1.,.69,.27)*halo*pulse;
+  return color + glow;
 }
 
 float particles(vec2 p, float size, float speed, float kind) {
@@ -107,7 +109,7 @@ float particles(vec2 p, float size, float speed, float kind) {
   return mote*light*(dust ? .55 : rain ? .43 : .87);
 }
 
-vec3 scene(sampler2D terrain, vec4 state, vec2 p) {
+vec3 scene(sampler2D terrain, sampler2D front, vec4 state, vec2 p) {
   float hour = state.x;
   bool day = hour==1.;
   bool night = hour==2.;
@@ -117,22 +119,37 @@ vec3 scene(sampler2D terrain, vec4 state, vec2 p) {
   vec3 color = ground.rgb;
   if (state.z==1. && ground.a<1.) color = mix(water(p,hour),color,ground.a);
   vec3 light = night ? vec3(.62,.77,1.) : vec3(1.,.67,.43);
+  // Mist and motes veil both layers alike, so the pines keep their old look.
+  vec3 veil = vec3(0.);
   if (p.y<520.) {
     float dissolve = 1.-smoothstep(390.,520.,p.y);
     vec2 breeze = (p+vec2(3.*uTime,0.))/vec2(29000.,4600.);
     float mist = fog(breeze);
     float band = dissolve*bell(vec2(0.,(p.y-325.)/82.));
-    color += light*(mist-.45)*(band*(state.z==2. ? .62 : .16)+.10*dissolve);
+    veil += light*(mist-.45)*(band*(state.z==2. ? .62 : .16)+.10*dissolve);
     if (day) {
       if (band>.003) {
         float caustic = fog(vec2((p.x+.51*p.y)/13500.-uTime*.0008,.2));
-        color += vec3(1.,.82,.54)*.19*smoothstep(.44,.8,caustic)*band;
+        veil += vec3(1.,.82,.54)*.19*smoothstep(.44,.8,caustic)*band;
       }
     } else {
-      color += particles(p,63.,0.,0.)*vec3(.69,.78,1.)*.45*dissolve;
+      veil += particles(p,63.,0.,0.)*vec3(.69,.78,1.)*.45*dissolve;
     }
   }
-  color = travel(color,p,state.y);
+  vec3 glow;
+  color = travel(color+veil,p,state.y,glow);
+  // Foreground pines stand between the camera and the vehicle. Headlight
+  // scatter wraps their needle edges like backlit mist; the cores stay dark.
+  vec4 near = texture(front,loc);
+  if (near.a>0.) {
+    color = mix(color,near.rgb+veil,near.a);
+    if (glow.r>.004) {
+      vec2 r = vec2(2.6)/size;
+      float cover = .25*(texture(front,loc+vec2(r.x,0.)).a+texture(front,loc-vec2(r.x,0.)).a
+        +texture(front,loc+vec2(0.,r.y)).a+texture(front,loc-vec2(0.,r.y)).a);
+      color += glow*near.a*(.08+.5*(1.-cover));
+    }
+  }
   if (state.w==1.) {
     color = mix(color,vec3(.18,.26,.39),.18);
     float dew = texture(uNoise,p/1250.).b;
@@ -164,7 +181,7 @@ void main() {
   float finishing = 1.;
   vec3 color;
   if (uTransition>=1.) {
-    color = scene(uTo,toState,p);
+    color = scene(uTo,uToFront,toState,p);
   } else {
     vec2 delta = uv-uOrigin;
     float radius = length(max(uOrigin,1.-uOrigin)*size);
@@ -176,14 +193,14 @@ void main() {
     if (uFrozen) finishing = blend;
     // Only evaluate both scenes inside the narrow active wipe front.
     if (blend<=.001) {
-      color = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,fromState,p);
+      color = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,uFromFront,fromState,p);
     } else if (blend>=.999) {
-      color = scene(uTo,toState,p);
+      color = scene(uTo,uToFront,toState,p);
     } else {
       float edge = 4.*blend*(1.-blend);
       vec2 bend = swirl*22.*edge;
-      vec3 old = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,fromState,p+bend);
-      vec3 next = scene(uTo,toState,p-bend);
+      vec3 old = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,uFromFront,fromState,p+bend);
+      vec3 next = scene(uTo,uToFront,toState,p-bend);
       color = mix(old,next,blend);
       color += edge*mix(vec3(.09,.065,.115),vec3(.24,.14,.048),blend);
     }

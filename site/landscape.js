@@ -95,9 +95,11 @@ const landscape = (() => {
   const roadGlsl = `float roadY(float x) { return ${f(base)}-${f(a1)}*sin(x*${f(k1)}+${f(p1)})-${f(a2)}*sin(x*${f(k2)}+${f(p2)}); }
 float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2 * k2)}*cos(x*${f(k2)}+${f(p2)}); }`;
 
+  // Two layers: everything behind the vehicles, and the foreground ridge
+  // with its pines, which the renderers composite over the train and car.
   function map([time, ride, place], w, scale) {
-    const c = surface(w, 760, scale);
-    const { glow, wash, path, disc } = brush(c);
+    let c = surface(w, 760, scale);
+    let { glow, wash, path, disc } = brush(c);
     let seed = 8723;
     const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     const { sky, hills, light, haze, edge, stone } = palettes[time];
@@ -177,6 +179,7 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
         glow(sun, valley, w * .53, 147, haze + (layer < 3 ? '91' : '60'));
         glow(w * .47, valley, w * .59, 75, haze + '49');
       }
+      return line;
     }
     if (place === 0) {
       ridge([[0,237],[.09,290],[.15,320],[.23,226],[.26,243],[.29,220],[.4,337],[.53,315],[.61,346],[.73,235],[.76,255],[.82,195],[.86,224],[.92,159],[1,251]], 0, 1.3, 0, true);
@@ -250,8 +253,25 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
         c.fillRect(i, road(i) - 11, 1.5, 5);
       }
     }
-    ridge([[0,349],[.029,405],[.105,495],[.3,558],[.48,457],[.59,425],[.76,487],[.94,448],[1,366]], 5, .61, place === 2 ? 73 : 25);
-    return c.canvas;
+    const ground = c.canvas;
+    c = surface(w, 760, scale);
+    ({ glow, wash, path, disc } = brush(c));
+    const line = ridge([[0,349],[.029,405],[.105,495],[.3,558],[.48,457],[.59,425],[.76,487],[.94,448],[1,366]], 5, .61, place === 2 ? 73 : 25);
+    // A few sentinel pines close to the camera whose tips rise just past the
+    // deck, so vehicles visibly pass behind them. Tip heights are in world
+    // units: the deck sits at 386, carriage roofs at 369.
+    seed = 5113 + place;
+    const stands = [
+      [[.045, 352], [.072, 371], [.235, 361], [.262, 379], [.585, 356], [.612, 374], [.83, 349], [.857, 368], [.96, 360]],
+      [[.03, 366], [.055, 380], [.93, 358], [.958, 375]],
+      [[.14, 344], [.165, 362], [.4, 352], [.68, 340], [.705, 360], [.9, 349]]
+    ][place];
+    for (const [u, tip] of stands) {
+      const x = u * w;
+      const y = line.reduce((best, p) => Math.abs(p[0] - x) < Math.abs(best[0] - x) ? p : best)[1] + 4;
+      pine(x, y, y - tip + rand() * 6, hills[5]);
+    }
+    return { ground, front: c.canvas };
   }
 
   // One strip per vehicle, facing right. The shader adds headlight scatter,
@@ -306,7 +326,8 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
 // Transfer finished terrain, never the thousands of individual brush strokes.
 if (typeof document === 'undefined') {
   self.onmessage = ({ data: { id, indices, width, scale } }) => {
-    const image = landscape.map(indices, width, scale).transferToImageBitmap();
-    self.postMessage({ id, image }, [image]);
+    const { ground, front } = landscape.map(indices, width, scale);
+    const layers = { ground: ground.transferToImageBitmap(), front: front.transferToImageBitmap() };
+    self.postMessage({ id, layers }, [layers.ground, layers.front]);
   };
 }
