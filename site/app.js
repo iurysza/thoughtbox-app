@@ -15,29 +15,28 @@ const world = {
     ['dusk', 'morning', 'midnight'],
     ['train', 'car', 'plane'],
     ['toward the mountains', 'along the coast', 'past the pines'],
-    ['The air was still.', 'Rain blurred the glass.', 'Snow brushed the glass.']
+    ['The cold air was still.', 'Rain streaked the glass.', 'Snow clung to the glass.']
   ],
-  cuts: ['I was almost home.'],
+  cuts: ['I was already keeping score.'],
   paragraphs: [
     [
-      { t: 'lead' }, { t: 'part', i: 0 },
+      { t: 'text', v: 'By ' }, { t: 'part', i: 0 },
       { t: 'text', v: ', the ' }, { t: 'part', i: 1 },
-      { t: 'text', v: ' slipped ' },
-      { t: 'lens', kind: 'trim', v: 'silently', note: '“Slipped” already carries the quiet.' },
+      { t: 'text', v: ' carried me ' },
+      { t: 'lens', kind: 'trim', v: 'dutifully', note: 'The trip already sounds obligatory.' },
       { t: 'text', v: ' ' }, { t: 'part', i: 2 }, { t: 'text', v: '. ' }, { t: 'cut', i: 0 }
     ],
     [
       { t: 'part', i: 3 },
-      { t: 'text', v: ' In the pocket of my coat I found a ' }, { t: 'em', v: 'note' },
-      { t: 'text', v: ' in my father’s hand.' }
+      { t: 'text', v: ' In my coat sat the ' }, { t: 'em', v: 'same' },
+      { t: 'text', v: ' postcard Mother had mailed twice.' }
     ],
     [
-      { t: 'text', v: 'If you get lost, ' },
-      { t: 'lens', kind: 'mark', v: 'just', note: 'Try the invitation without “just”.' },
-      { t: 'text', v: ' ' }, { t: 'strong', v: 'call.' },
-      { t: 'text', v: ' I’ll ' },
-      { t: 'lens', kind: 'mark', v: 'probably', note: 'A hedge. Is he promising to wait up?' },
-      { t: 'text', v: ' be up.' }
+      { t: 'text', v: 'No ' }, { t: 'strong', v: 'rush' }, { t: 'text', v: ', ' },
+      { t: 'lens', kind: 'mark', v: 'really', note: 'Filler. Cut it and let the barb land.' },
+      { t: 'text', v: '. Your father ' },
+      { t: 'lens', kind: 'mark', v: 'probably', note: 'Hedge. She knows he’s watching the door.' },
+      { t: 'text', v: ' won’t notice.' }
     ]
   ]
 };
@@ -164,10 +163,6 @@ function replaceLabel(element, text) {
   element.replaceChildren(label);
 }
 
-function leadIn() {
-  return state.indices[0] === 1 ? 'One ' : 'At ';
-}
-
 function updateWordCount() {
   // Count active visible words & chars (matches Thoughtbox's live word/char counter; faded parts excluded).
   const version = i => state.faded[i] ? '' : world.parts[i][state.indices[i]];
@@ -175,8 +170,7 @@ function updateWordCount() {
   for (const para of world.paragraphs) {
     full += ' ';
     for (const node of para) {
-      if (node.t === 'lead') full += leadIn();
-      else if (node.t === 'part') full += version(node.i);
+      if (node.t === 'part') full += version(node.i);
       else if (node.t === 'cut') full += state.cuts[node.i] ? '' : world.cuts[node.i];
       else full += node.v;
     }
@@ -310,9 +304,7 @@ function renderProse() {
   for (const [index, para] of world.paragraphs.entries()) {
     const p = document.createElement(index === 2 ? 'blockquote' : 'p');
     for (const node of para) {
-      if (node.t === 'lead') {
-        p.append(document.createTextNode(leadIn()));
-      } else if (node.t === 'text') {
+      if (node.t === 'text') {
         p.append(document.createTextNode(node.v));
       } else if (node.t === 'em' || node.t === 'strong') {
         const inline = document.createElement(node.t);
@@ -379,7 +371,6 @@ function setTime(time) {
     };
     proseStage.animate([{ opacity: 0 }, { opacity: 0, offset: .36 }, { opacity: 1 }], 465);
   }
-  prose.firstChild.firstChild.data = leadIn();
   document.body.dataset.world = workspace.dataset.world = time;
   if (!changeType) return;
   for (const image of all('.settings img')) {
