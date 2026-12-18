@@ -152,14 +152,53 @@ const atmosphere = (() => {
       }
       // Foreground pines pass in front of the train and car.
       ctx.drawImage(map.front, 0, 0, width, 760);
-      ctx.fillStyle = weather ? '#ffffffe5' : '#ffe3a899';
+      weather ? precipitation(weather, hour) : motes();
+    }
+    // Fixed random drops in a few depth planes: each has its own place,
+    // speed, length and strength, so nothing lines up in rows or columns.
+    const drops = Array.from({ length: 420 }, (_, i) => {
+      const r = n => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return v - Math.floor(v); };
+      const depth = i % 4;
+      return { x: r(1), y: r(2), depth, speed: .78 + .44 * r(3), len: .6 + .8 * r(4) * r(4), alpha: .4 + .6 * r(5), sway: r(6) * 6.28 };
+    });
+    function precipitation(weather, hour) {
+      const rain = weather === 1;
+      ctx.lineCap = 'round';
+      for (const d of drops) {
+        if (!rain && d.depth === 3 && d.x > .5) continue;
+        const fall = time * d.speed * (rain ? [250,410,540,790][d.depth] : [22,31,44,60][d.depth]);
+        const y = ((d.y * 860 + fall) % 860) - 50;
+        const drift = rain ? -.22 * y : 14 * Math.sin(y * .0047 + time * .23 + d.sway) - .22 * fall + 9 * Math.sin(time * (.8 + d.speed) + d.sway);
+        const x = (((d.x * (width + 300) + drift) % (width + 300)) + width + 300) % (width + 300) - 150;
+        if (rain) {
+          const len = [14,28,43,69][d.depth] * d.len;
+          ctx.strokeStyle = hour === 1 ? '#5c6a7e' : '#c4d4ff';
+          ctx.globalAlpha = Math.min(1, outerAlpha * d.alpha * [.16,.24,.3,.38][d.depth] * (hour === 1 ? .9 : 1));
+          ctx.lineWidth = [.5,.7,.9,1.3][d.depth];
+          ctx.beginPath();
+          ctx.moveTo(x + .22 * len, y - len);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#f5f8ff';
+          ctx.globalAlpha = outerAlpha * d.alpha * .8;
+          ctx.beginPath();
+          ctx.arc(x, y, [.6,1.1,1.8,2.6][d.depth] * (.6 + .6 * d.len), 0, 6.283);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = outerAlpha;
+    }
+    function motes() {
+      ctx.fillStyle = '#ffe3a899';
       for (let i = 0; i < width / 3; i++) {
-        const v = time * [8,324,30][weather] * (1 + i % 4 * .2);
+        const v = time * 8 * (1 + i % 4 * .2);
         const dx = (i * 371.4 + width - v * .22 % width) % width;
         const dy = (i * i * .73 + v) % 760;
-        ctx.fillRect(dx, dy, 1, [1,9,2][weather]);
+        ctx.fillRect(dx, dy, 1, 1);
       }
     }
+    let outerAlpha = 1;
     return {
       resize() { output.width = canvas.width; output.height = canvas.height; current = landscape.map(to, width, scale); },
       change() { previous?.ground.close?.(); previous?.front.close?.(); previous = current; },
@@ -167,10 +206,11 @@ const atmosphere = (() => {
       markDirty() {},
       draw() {
         ctx.setTransform(canvas.width / width, 0, 0, canvas.height / 760, 0, 0);
+        outerAlpha = 1;
         if (progress < 1) draw(previous, from);
-        ctx.globalAlpha = progress * progress * (3 - 2 * progress);
+        outerAlpha = ctx.globalAlpha = progress * progress * (3 - 2 * progress);
         draw(current, to);
-        ctx.globalAlpha = 1;
+        outerAlpha = ctx.globalAlpha = 1;
       }
     };
   }

@@ -89,24 +89,94 @@ vec3 travel(vec3 color, vec2 p, float ride, out vec3 glow) {
   return color + glow;
 }
 
-float particles(vec2 p, float size, float speed, float kind) {
-  bool rain = kind==1.;
-  bool dust = kind==0.;
+float particles(vec2 p, float size, float speed) {
   p.y -= uTime*speed;
-  p.x += rain ? .28*uTime*speed : sin(p.y*.008+uTime*.7)*12.+uTime*speed*.27;
+  p.x += sin(p.y*.008+uTime*.7)*12.+uTime*speed*.27;
   vec2 cell = floor(p/size);
   vec3 rnd = texture(uNoise,(cell+.5)/256.).rgb;
   vec2 v = mod(p,size)-size*(.2+.6*rnd.xy);
-  if (rain) v.x += v.y*.28;
   float radius = (.45+rnd.z*rnd.z*1.9)*(size/64.);
-  vec2 axes = rain ? vec2(.63,9.) : vec2(radius);
-  vec2 q = v/axes;
-  float d2 = dot(q,q);
+  float d2 = dot(v,v)/(radius*radius);
   // Outside 3-sigma halo (0.15*exp(-54/9) < 0.0004): skip both exp() and sin().
   if (d2>54.) return 0.;
   float light = .53+.46*sin(rnd.y*22.+uTime*1.7);
-  float mote = exp(-d2)+.15*exp(-d2*.1111111);
-  return mote*light*(dust ? .55 : rain ? .43 : .87);
+  return (exp(-d2)+.15*exp(-d2*.1111111))*light*.55;
+}
+
+// Integer-lattice hashes (Dave Hoskins): no sin(), no visible structure.
+vec3 hash32(vec2 p) {
+  vec3 q = fract(p.xyx*vec3(.1031,.1030,.0973));
+  q += dot(q,q.yxz+33.33);
+  return fract((q.xxy+q.yzz)*q.zyx);
+}
+float hash12(vec2 p) {
+  vec3 q = fract(p.xyx*.1031);
+  q += dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+
+// One depth plane of rain. Each column falls at its own speed from its own
+// phase, so rows never line up; each cell keeps a drop only by chance and
+// places it anywhere inside, with its own length, width and strength.
+// A drop's trail reaches up into the cell above, so both rows are checked.
+float rainLayer(vec2 p, vec2 cell, float fall, vec2 len, float wide, float seed, float keep) {
+  p.x -= p.y*(.2+.02*seed) + 9.*sin(uTime*.31+seed*1.7+p.y*.0011);
+  float col = floor(p.x/cell.x);
+  float cs = hash12(vec2(col,seed*17.3));
+  float y = p.y - uTime*fall*(.78+.44*cs) - cs*cell.y*7.;
+  float row = floor(y/cell.y);
+  float sum = 0.;
+  for (int k=0; k<2; k++) {
+    vec2 id = vec2(col,row+float(k)) + seed*vec2(71.,113.);
+    vec3 h = hash32(id);
+    if (h.x>keep) continue;
+    float g = hash12(id.yx+.5);
+    float l = mix(len.x,len.y,h.y*h.y);
+    float w = wide*(.65+.7*g);
+    vec2 tip = vec2((col+.12+.76*fract(h.z*7.13))*cell.x, (row+float(k)+.15+.85*h.z)*cell.y);
+    float dy = tip.y-y;  // distance up the trail from the tip
+    if (dy < -2.5 || dy > l) continue;
+    float t = clamp(dy/l,0.,1.);
+    float dx = (p.x-tip.x)/(w*(.55+.45*(1.-t)));
+    float body = pow(1.-t,1.7)*exp(-dx*dx);
+    float head = exp(-dot(vec2(dx,dy/1.6),vec2(dx,dy/1.6)))*.55;
+    sum += (body+head)*(.45+.55*fract(h.y*13.7+g));
+  }
+  return sum;
+}
+
+float rain(vec2 p) {
+  return .14*rainLayer(p,vec2(5.3,47.9),250.,vec2(8.,20.),.42,1.,.55)
+    + .26*rainLayer(p+vec2(311.,0.),vec2(13.7,97.3),410.,vec2(18.,38.),.55,2.,.5)
+    + .34*rainLayer(p+vec2(97.,0.),vec2(23.9,151.1),540.,vec2(28.,58.),.68,3.,.45)
+    + .46*rainLayer(p+vec2(53.,0.),vec2(57.1,241.7),790.,vec2(46.,92.),1.05,4.,.32);
+}
+
+// One depth plane of snow: sparse random flakes, per-column fall speed and
+// per-flake flutter, sized from the plane's depth.
+float snowLayer(vec2 p, float cell, float fall, float r, float seed, float keep) {
+  p.x += 14.*sin(p.y*.0047+uTime*.23+seed) - uTime*fall*.22;
+  float col = floor(p.x/cell);
+  float cs = hash12(vec2(col,seed*29.1));
+  float y = p.y - uTime*fall*(.7+.6*cs) - cs*cell*9.;
+  vec2 id = vec2(col,floor(y/cell)) + seed*vec2(53.,97.);
+  vec3 h = hash32(id);
+  if (h.x>keep) return 0.;
+  float size = r*(.55+.9*h.y*h.y);
+  float amp = .18*cell;
+  vec2 at = (floor(vec2(col,y/cell))+.5+(vec2(h.z,fract(h.y*9.31))-.5)*.5)*cell;
+  at.x += amp*sin(uTime*(.8+1.3*h.z)+h.y*40.);
+  vec2 v = vec2(p.x,y)-at;
+  float d2 = dot(v,v)/(size*size);
+  if (d2>40.) return 0.;
+  return (exp(-d2)+.12*exp(-d2*.12))*(.55+.45*h.z);
+}
+
+float snow(vec2 p) {
+  return .5*snowLayer(p,13.3,20.,.75,1.,.6)
+    + .7*snowLayer(p+vec2(173.,0.),27.9,28.,1.25,2.,.55)
+    + .85*snowLayer(p+vec2(41.,0.),53.7,38.,2.,3.,.5)
+    + .95*snowLayer(p+vec2(311.,0.),109.3,52.,3.1,4.,.38);
 }
 
 vec3 scene(sampler2D terrain, sampler2D front, vec4 state, vec2 p) {
@@ -133,7 +203,7 @@ vec3 scene(sampler2D terrain, sampler2D front, vec4 state, vec2 p) {
         veil += vec3(1.,.82,.54)*.19*smoothstep(.44,.8,caustic)*band;
       }
     } else {
-      veil += particles(p,63.,0.,0.)*vec3(.69,.78,1.)*.45*dissolve;
+      veil += particles(p,63.,0.)*vec3(.69,.78,1.)*.45*dissolve;
     }
   }
   vec3 glow;
@@ -155,15 +225,20 @@ vec3 scene(sampler2D terrain, sampler2D front, vec4 state, vec2 p) {
     float dew = texture(uNoise,p/1250.).b;
     color += .075*smoothstep(.80,1.,dew)*(.7+.3*sin(uTime*2.+dew*9.));
   }
-  // When clear (state.w==0), dust fades to zero above loc.y<=0.26; skip both passes.
-  if (state.w!=0. || loc.y>.26) {
-    vec3 tint = state.w==0. ? light : vec3(.9,.95,1.);
-    float speed = state.w==1. ? 370. : state.w==2. ? 28. : -7.;
-    float field = particles(p, state.w==1. ? 41. : 56.,speed,state.w);
-    field += particles(p+123.,83.,speed*1.45,state.w);
-    if (state.w==0.) field *= smoothstep(.26,.65,loc.y);
-    if (day && state.w!=0.) tint -= smoothstep(.5,.91,color)*1.13;
-    color += tint*field;
+  if (state.w==1.) {
+    float r = rain(p);
+    float lum = dot(color,vec3(.3,.59,.11));
+    // Morning: cool translucent slate on the bright sky, silver on the hills.
+    // Dusk and midnight: backlit silver-blue. Headlights warm the drops.
+    vec3 drop = day ? mix(vec3(.93,.96,1.),vec3(.4,.47,.58),smoothstep(.45,.75,lum)) : vec3(.72,.82,1.);
+    color = mix(color,drop,clamp(r*(day ? 1.35 : .9),0.,.65)) + glow*r*1.6;
+  } else if (state.w==2.) {
+    float s = snow(p);
+    color = mix(color,vec3(.96,.98,1.),clamp(s*(day ? 1. : .95),0.,.92)) + glow*s*.8;
+  } else if (loc.y>.26) {
+    // Still air: a few warm motes low in the frame.
+    float field = particles(p,56.,-7.)+particles(p+123.,83.,-10.15);
+    color += light*field*smoothstep(.26,.65,loc.y);
   }
   return color;
 }
