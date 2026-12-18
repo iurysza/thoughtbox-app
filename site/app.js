@@ -9,84 +9,38 @@ const wrap = (index, length) => (index + length) % length;
 
 for (const link of all('[data-releases-link], [data-repo-link]')) link.href = REPO_URL;
 
-// Each scene keeps its own choices, cuts and active passage.
-const WORLDS = [
-  {
-    id: 'train',
-    name: 'Night Train',
-    scopes: ['Word', 'Sentence', 'Paragraph'],
-    file: 'The night train',
-    passLabel: 'Hedges & filler',
-    modelLabel: 'qwen3.5:27b',
-    parts: [
-      ['slipped', 'drifted', 'steamed'],
-      [
-        'For a moment I could see into every carriage.',
-        'Each bright pane held a quiet, separate life.',
-        'Warm amber light spilled across the sleepers.'
-      ],
-      [
-        'in the last one, a man was reading my book.',
-        'in the last one, a man looked up and waved.',
-        'in the last window I saw my own reflection.'
-      ]
+// The four indices are also the shader's time, vehicle, terrain and weather.
+const world = {
+  parts: [
+    ['dusk', 'morning', 'midnight'],
+    ['train', 'car', 'plane'],
+    ['toward the mountains', 'along the coast', 'past the pines'],
+    ['The air was still.', 'Rain blurred the glass.', 'Snow brushed the glass.']
+  ],
+  cuts: ['I was almost home.'],
+  paragraphs: [
+    [
+      { t: 'lead' }, { t: 'part', i: 0 },
+      { t: 'text', v: ', the ' }, { t: 'part', i: 1 },
+      { t: 'text', v: ' slipped ' },
+      { t: 'lens', kind: 'trim', v: 'silently', note: '“Slipped” already carries the quiet.' },
+      { t: 'text', v: ' ' }, { t: 'part', i: 2 }, { t: 'text', v: '. ' }, { t: 'cut', i: 0 }
     ],
-    paragraphs: [
-      [
-        { t: 'text', v: 'At dusk, the train ' },
-        { t: 'part', i: 0 },
-        { t: 'text', v: ' ' },
-        { t: 'lens', i: 0, kind: 'trim', v: 'silently', note: 'Trim filler: “slipped” already carries the quiet.' },
-        { t: 'text', v: ' into the mountains.' }
-      ],
-      [
-        { t: 'text', v: 'One by one, the windows lit up. ' },
-        { t: 'part', i: 1 }
-      ],
-      [
-        { t: 'lens', i: 1, kind: 'mark', v: 'Somehow,', note: 'Soft hedge: open straight on the image.' },
-        { t: 'text', v: ' ' },
-        { t: 'part', i: 2 },
-        { t: 'text', v: ' ' },
-        { t: 'lens', i: 2, kind: 'trim', v: 'As if he knew the ending.', note: 'Trim: let the scene end on the book.' }
-      ]
-    ]
-  },
-  {
-    id: 'essay',
-    name: 'Morning Essay',
-    scopes: ['Title', 'Phrase', 'Sentence'],
-    passLabel: 'Hedges & filler',
-    modelLabel: 'qwen3.5:27b',
-    parts: [
-      ['The second search', 'Who sent whom?', 'A tale of two clicks'],
-      ['both visits.', 'both clicks.', 'both trips.'],
-      ['a bookmark.', 'a shortcut.', 'a signpost.']
+    [
+      { t: 'part', i: 3 },
+      { t: 'text', v: ' In the pocket of my coat I found a ' }, { t: 'em', v: 'note' },
+      { t: 'text', v: ' in my father’s hand.' }
     ],
-    cuts: ['Same reader. Same route.', 'A subtle distinction.'],
-    paragraphs: [
-      [
-        { t: 'text', v: 'On Monday I google “election results” and ' },
-        { t: 'lens', kind: 'trim', v: 'eventually', note: 'Trim: does the delay matter?' },
-        { t: 'text', v: ' land on the ' },
-        { t: 'em', v: 'Times' },
-        { t: 'text', v: '. On Tuesday I ' },
-        { t: 'lens', kind: 'mark', v: 'just', note: 'Filler: try the sentence without “just”.' },
-        { t: 'text', v: ' google “New York Times”. ' },
-        { t: 'cut', i: 0 },
-        { t: 'text', v: ' In the traffic report, Google gets credit for ' },
-        { t: 'part', i: 1 }
-      ],
-      [
-        { t: 'cut', i: 1 },
-        { t: 'text', v: ' On Monday Google was a ' },
-        { t: 'strong', v: 'newsstand' },
-        { t: 'text', v: '. On Tuesday it was ' },
-        { t: 'part', i: 2 }
-      ]
+    [
+      { t: 'text', v: 'If you get lost, ' },
+      { t: 'lens', kind: 'mark', v: 'just', note: 'Try the invitation without “just”.' },
+      { t: 'text', v: ' ' }, { t: 'strong', v: 'call.' },
+      { t: 'text', v: ' I’ll ' },
+      { t: 'lens', kind: 'mark', v: 'probably', note: 'A hedge. Is he promising to wait up?' },
+      { t: 'text', v: ' be up.' }
     ]
-  }
-];
+  ]
+};
 
 function choices(selector, change) {
   const buttons = all(selector + ' button');
@@ -115,15 +69,7 @@ const draft = $('.draft');
 const workspace = $('#workspace');
 const proseStage = $('.prose-stage');
 const prose = $('#prose');
-const draftTitle = $('#draft-title');
 const wordcountEl = $('#wordcount');
-const sceneLabels = WORLDS.map(world => {
-  const label = document.createElement('span');
-  label.textContent = world.name;
-  return label;
-});
-$('#scene-meta').replaceChildren(...sceneLabels);
-const shiftBtn = $('#shift-scene');
 const heroLensBtn = $('#hero-lens');
 const altsToggleBtn = $('#tb-alts-toggle');
 const altsDrawer = $('#alts-drawer');
@@ -147,27 +93,20 @@ const lensElapsed = $('#lens-elapsed');
 const lensStopBtn = $('#lens-stop');
 const lensDoneBtn = $('#lens-done');
 
-const worldState = WORLDS.map(w => ({
-  indices: w.parts.map(() => 0),
-  faded: w.parts.map(() => false),
-  cuts: w.cuts?.map(() => true),
-  activeCut: w.cuts ? 0 : null,
+const state = {
+  indices: world.parts.map(() => 0),
+  faded: world.parts.map(() => false),
+  cuts: world.cuts.map(() => true),
+  activeCut: 0,
   activePart: 0
-}));
-let worldIndex = 0;
+};
 let altsOpen = false;
 let parts = [];
 let lensMarks = [];
+let inkVersion = 0;
 let toastTimer = 0;
 let toastHovered = false;
 const TOAST_MS = 3200;
-
-function currentWorld() {
-  return WORLDS[worldIndex];
-}
-function currentState() {
-  return worldState[worldIndex];
-}
 
 function isToastOpen() {
   return Boolean(toastEl && !toastEl.hidden && toastEl.classList.contains('is-visible'));
@@ -225,16 +164,19 @@ function replaceLabel(element, text) {
   element.replaceChildren(label);
 }
 
+function leadIn() {
+  return state.indices[0] === 1 ? 'One ' : 'At ';
+}
+
 function updateWordCount() {
-  const world = currentWorld();
-  const state = currentState();
   // Count active visible words & chars (matches Thoughtbox's live word/char counter; faded parts excluded).
   const version = i => state.faded[i] ? '' : world.parts[i][state.indices[i]];
-  let full = world.file ?? version(0);
+  let full = $('#draft-title').textContent;
   for (const para of world.paragraphs) {
     full += ' ';
     for (const node of para) {
-      if (node.t === 'part') full += version(node.i);
+      if (node.t === 'lead') full += leadIn();
+      else if (node.t === 'part') full += version(node.i);
       else if (node.t === 'cut') full += state.cuts[node.i] ? '' : world.cuts[node.i];
       else full += node.v;
     }
@@ -246,14 +188,11 @@ function updateWordCount() {
 }
 
 function renderAlternativesDrawer() {
-  const world = currentWorld();
-  const state = currentState();
   const partIdx = state.activePart;
   const variants = world.parts[partIdx];
   const activeIdx = state.indices[partIdx];
 
   altsTabs.forEach((tab, i) => {
-    if (tab.textContent !== world.scopes[i]) tab.textContent = world.scopes[i];
     tab.setAttribute('aria-selected', String(i === partIdx));
   });
 
@@ -284,14 +223,13 @@ function setAltsOpen(open) {
 }
 
 function updateControls() {
-  const state = currentState();
   const idx = state.activePart;
   for (const cut of all('#prose [data-cut]')) {
     const faded = state.cuts[cut.dataset.cut];
     cut.classList.toggle('faded', faded);
     cut.setAttribute('aria-pressed', String(faded));
   }
-  for (const p of all('.prose-stage .is-active-para')) p.classList.remove('is-active-para');
+  for (const p of all('#prose .is-active-para')) p.classList.remove('is-active-para');
 
   parts.forEach((btn, i) => {
     const isCurrent = i === idx;
@@ -319,31 +257,34 @@ const dotObserver = new ResizeObserver(() => parts.forEach(positionDots));
 dotObserver.observe(prose);
 
 function selectAlternative(index) {
-  const state = currentState();
   const idx = state.activePart;
   state.activeCut = null;
   if (state.indices[idx] !== index) {
-    atmosphere.pulse();
-    draftSounds.tick(parts[idx], state.indices[idx], index);
+    const button = parts[idx];
+    const origin = button.getBoundingClientRect();
+    draftSounds.tick(button, state.indices[idx], index);
     state.indices[idx] = index;
-    replaceLabel(parts[idx], currentWorld().parts[idx][index]);
-    positionDots(parts[idx]);
+    inkVersion++;
+    atmosphere.change(state.indices, origin);
+    if (idx === 0) setTime(world.parts[0][index]);
+    replaceLabel(button, world.parts[idx][index]);
+    positionDots(button);
   }
   updateControls();
 }
 
 function cycle(step) {
-  const state = currentState();
   const idx = state.activePart;
-  selectAlternative(wrap(state.indices[idx] + step, currentWorld().parts[idx].length));
+  selectAlternative(wrap(state.indices[idx] + step, world.parts[idx].length));
 }
 
 function toggleFade() {
-  const state = currentState();
   const flags = state.activeCut == null ? state.faded : state.cuts;
   const idx = state.activeCut ?? state.activePart;
   flags[idx] = !flags[idx];
-  atmosphere.pulse();
+  inkVersion++;
+  const target = state.activeCut == null ? parts[idx] : $('#prose [data-cut]');
+  atmosphere.pulse(target.getBoundingClientRect());
   updateControls();
   showMicroToast(flags[idx] ? 'Passage faded · ⌘/ to revive' : 'Passage revived');
 }
@@ -351,8 +292,6 @@ function toggleFade() {
 $('#guide-fade').onclick = toggleFade;
 
 function renderProse() {
-  const world = currentWorld();
-  const state = currentState();
   function alternative(i) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -367,12 +306,13 @@ function renderProse() {
     btn.onclick = () => { activate(); cycle(1); };
     return btn;
   }
-  draftTitle.replaceChildren(world.file ?? alternative(0));
   const frag = document.createDocumentFragment();
   for (const [index, para] of world.paragraphs.entries()) {
-    const p = document.createElement(world.id === 'essay' && index === 1 ? 'blockquote' : 'p');
+    const p = document.createElement(index === 2 ? 'blockquote' : 'p');
     for (const node of para) {
-      if (node.t === 'text') {
+      if (node.t === 'lead') {
+        p.append(document.createTextNode(leadIn()));
+      } else if (node.t === 'text') {
         p.append(document.createTextNode(node.v));
       } else if (node.t === 'em' || node.t === 'strong') {
         const inline = document.createElement(node.t);
@@ -408,59 +348,53 @@ function renderProse() {
     frag.append(p);
   }
   prose.replaceChildren(frag);
-  parts = all('.prose-stage [data-part]');
+  parts = all('#prose [data-part]');
   parts.forEach(positionDots);
   document.fonts.ready.then(() => parts.forEach(positionDots));
   lensMarks = all('#prose .lens-mark');
   updateControls();
 }
 
-// The first impression of the essay must already be in its final metrics.
-const essayFonts = Promise.allSettled([
-  document.fonts.load('455 26px Fraunces'),
-  document.fonts.load('italic 455 26px Fraunces')
-]);
-let transition;
-let requestedWorld = 0;
-function setWorld(index, animate = true) {
-  stopHeroLens(true);
-  hideMicroToast();
-  const next = wrap(index, WORLDS.length);
-  requestedWorld = next;
-  const apply = () => {
-    if (next !== requestedWorld) return;
-    worldIndex = next;
-    const world = currentWorld();
-    document.body.dataset.world = world.id;
-    for (const image of all('.settings img')) {
-      image.dataset.nightSrc ??= image.getAttribute('src');
-      image.src = world.id === 'essay' ? image.dataset.paperSrc : image.dataset.nightSrc;
+// Crossfade the type specimen independently of the live GPU canvas. The
+// outgoing copy is inert, so focus, Lens marks and the drawer stay live.
+let outgoing;
+function setTime(time) {
+  const paper = time === 'morning';
+  const changeType = paper !== (document.body.dataset.world === 'morning');
+  if (changeType && !reduced.matches) {
+    outgoing?.remove();
+    outgoing = document.createElement('div');
+    outgoing.className = 'outgoing';
+    outgoing.inert = true;
+    outgoing.dataset.world = document.body.dataset.world;
+    for (const token of ['--tb-heading', '--tb-text']) {
+      outgoing.style.setProperty(token, getComputedStyle(proseStage).getPropertyValue(token));
     }
-    document.querySelector('meta[name=theme-color]').content = world.id === 'essay' ? '#f6f1ea' : '#050a1c';
-    sceneLabels.forEach((label, i) => label.setAttribute('aria-hidden', i !== worldIndex));
-    shiftBtn.setAttribute('aria-label', 'Shift the scene to ' + WORLDS[1 - next].name);
-    atmosphere.setScene(world.id);
-    renderProse();
-  };
-  transition?.skipTransition();
-  if (!animate || reduced.matches || !document.startViewTransition) {
-    apply();
-    return;
+    const copy = proseStage.cloneNode(true);
+    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
+    outgoing.append(copy);
+    workspace.append(outgoing);
+    outgoing.onanimationend = event => {
+      if (event.target === event.currentTarget) event.currentTarget.remove();
+    };
+    proseStage.animate([{ opacity: 0 }, { opacity: 0, offset: .36 }, { opacity: 1 }], 465);
   }
-  const origin = shiftBtn.getBoundingClientRect();
-  const y = Math.max(0, Math.min(innerHeight, origin.top + origin.height / 2));
-  const root = document.documentElement.style;
-  root.setProperty('--iris-y', y + 'px');
-  root.setProperty('--iris-r', Math.hypot(innerWidth / 2, Math.max(y, innerHeight - y)) + 'px');
-  transition = document.startViewTransition(() => next ? essayFonts.then(apply) : apply());
+  prose.firstChild.firstChild.data = leadIn();
+  document.body.dataset.world = workspace.dataset.world = time;
+  if (!changeType) return;
+  for (const image of all('.settings img')) {
+    image.dataset.nightSrc ??= image.getAttribute('src');
+    image.src = paper ? image.dataset.paperSrc : image.dataset.nightSrc;
+  }
+  $('meta[name=theme-color]').content = paper ? '#efe4e0' : '#050a1c';
+  requestAnimationFrame(() => parts.forEach(positionDots));
 }
 
-shiftBtn.onclick = () => setWorld(1 - requestedWorld);
 altsToggleBtn.onclick = () => setAltsOpen(!altsOpen);
 altsTabs.forEach((tab, i) => {
   tab.onclick = () => {
-    currentState().activeCut = null;
-    currentState().activePart = i;
+    state.activeCut = null;
+    state.activePart = i;
     updateControls();
   };
 });
@@ -588,9 +522,8 @@ function runHeroLens() {
     return;
   }
 
-  const world = currentWorld();
   lensMode = 'running';
-  atmosphere.pulse();
+  atmosphere.pulse(heroLensBtn.getBoundingClientRect());
   draftSounds.scan();
   heroLensBtn.classList.add('is-scanning');
   lensCard.hidden = false;
@@ -600,8 +533,8 @@ function runHeroLens() {
   lensRunningDot.hidden = false;
   lensSep.hidden = false;
   lensElapsed.hidden = false;
-  lensStatus.textContent = world.passLabel;
-  lensDetail.textContent = 'Analyzing with ' + world.modelLabel;
+  lensStatus.textContent = 'Hedges & filler';
+  lensDetail.textContent = 'Analyzing with qwen3.5:27b';
   lensElapsed.textContent = '1s';
   lensStopBtn.hidden = false;
   lensDoneBtn.hidden = true;
@@ -617,7 +550,7 @@ function runHeroLens() {
   lensCanvas.height = Math.round(height * dpr);
   lensCanvas.hidden = false;
 
-  const snap = snapshotProse(width, height, dpr);
+  let scannedVersion = inkVersion;
   const state = initWebGL(lensCanvas);
   const fallbackCtx = state ? null : lensCanvas.getContext('2d');
 
@@ -626,7 +559,7 @@ function runHeroLens() {
     gl.viewport(0, 0, lensCanvas.width, lensCanvas.height);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, snap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, snapshotProse(width, height, dpr));
     // The browser composites straight alpha over the live draft.
     gl.disable(gl.BLEND);
   }
@@ -721,7 +654,7 @@ function runHeroLens() {
           if (beamY <= bandTop) {
             beamY = bandTop;
             phase = 'revealing';
-            atmosphere.pulse();
+            atmosphere.pulse(heroLensBtn.getBoundingClientRect());
             draftSounds.reveal();
             dir = 1;
             phaseElapsed = 0;
@@ -800,8 +733,18 @@ function runHeroLens() {
       gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
+      // Keep the refraction and mark positions on the live words even if
+      // the reader switches typefaces halfway through a scan.
+      if (scannedVersion !== inkVersion) {
+        scannedVersion = inkVersion;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, snapshotProse(width, height, dpr));
+        for (const target of targets) {
+          const box = target.el.getBoundingClientRect();
+          target.yNorm = (box.top + box.height / 2 - workspace.getBoundingClientRect().top) / height;
+        }
+      }
       gl.uniform1i(uTex, 0);
-      gl.uniform1i(state.uPaper, world.id === 'essay');
+      gl.uniform1i(state.uPaper, document.body.dataset.world === 'morning');
       gl.uniform1f(uTime, totalElapsed);
       gl.uniform1f(uBeamY, beamY);
       gl.uniform1f(uStripHalf, stripHalf);
@@ -830,6 +773,7 @@ lensDoneBtn.onclick = () => stopHeroLens(true);
 
 reduced.onchange = () => {
   if (!reduced.matches) return;
+  outgoing?.remove();
   for (const animation of proseStage.getAnimations()) animation.cancel();
   if (lensMode === 'running') {
     stopHeroLens(false);
@@ -878,8 +822,11 @@ draft.onkeydown = event => {
 
 $('.skip').onclick = () => draft.focus({ preventScroll: true });
 
-// Initialize World 0 (The night train)
-setWorld(0, false);
+Promise.allSettled([
+  document.fonts.load('italic 455 26px Fraunces'),
+  document.fonts.load('455 26px Fraunces')
+]);
+renderProse();
 
 // ---------------------------------------------------------------------------
 // Film selection is also available from the hero command palette.
@@ -1048,8 +995,6 @@ function openDownload() {
 
 const commands = [
   ['Download for macOS', '↓', null, openDownload],
-  ['Shift the scene', '', draft, () => setWorld(worldIndex + 1, true)],
-  ...WORLDS.map((world, i) => ['Scene: ' + world.name, '', draft, () => setWorld(i)]),
   ['Toggle Alternatives sidebar', '⌘ \\', draft, () => setAltsOpen(!altsOpen)],
   ['Next alternative', '⌥ ]', draft, () => cycle(1)],
   ['Previous alternative', '⌥ [', draft, () => cycle(-1)],

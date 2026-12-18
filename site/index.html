@@ -21,11 +21,13 @@
   <link rel="stylesheet" href="scenes.css">
   <script defer src="cinema.js"></script>
   <script defer src="sounds.js"></script>
+  <script defer src="landscape.js"></script>
+  <script defer src="world-shader.js"></script>
   <script defer src="atmosphere.js"></script>
   <script defer src="lens.js"></script>
   <script defer src="app.js"></script>
 </head>
-<body id="top" data-world="train">
+<body id="top" data-world="dusk">
   <a class="skip" href="#alternatives">Skip to draft</a>
   <header class="mast wrap">
     <a class="brand" href="#top"><img src="./assets/img/icon-256.webp" width="46" height="46" alt="">Thoughtbox</a>
@@ -42,18 +44,7 @@
 
       <div class="intro">
         <h1>A place to think.</h1>
-        <p>A writing workbench for Mac.<br> Try a sentence three ways. Keep all three.</p>
-        <div class="scene-control">
-          <button class="scene-shift" id="shift-scene" type="button" aria-label="Shift the scene" aria-describedby="scene-meta">
-            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="7"/>
-              <path d="M12 5a7 7 0 0 0 0 14Z" fill="currentColor" stroke="none"/>
-              <path d="M12 1v1m0 20v1M1 12h1m20 0h1M4 4l.8.8m14.4 14.4.8.8M4 20l.8-.8M19.2 4.8 20 4"/>
-            </svg>
-            <span>Shift the scene</span>
-            <span class="scene-meta" id="scene-meta" aria-live="polite">Night Train</span>
-          </button>
-        </div>
+        <p>A writing workbench for Mac.<br> Change any underlined word. Watch the world follow.</p>
       </div>
 
       <div class="draft-wrap" id="alternatives">
@@ -73,9 +64,10 @@
           <!-- Authentic Build 124 Left Alternatives Sidebar (frosted overlay, 0px prose shift) -->
           <aside class="tb-alts-drawer" id="alts-drawer" inert aria-label="Alternatives sidebar" aria-hidden="true">
             <div class="tb-alts-tabs" id="alts-tabs" role="tablist" aria-label="Alternative scope">
-              <button type="button" role="tab" data-scope="0" aria-selected="true">Word</button>
-              <button type="button" role="tab" data-scope="1" aria-selected="false">Sentence</button>
-              <button type="button" role="tab" data-scope="2" aria-selected="false">Paragraph</button>
+              <button type="button" role="tab" data-scope="0" aria-selected="true">Time</button>
+              <button type="button" role="tab" data-scope="1" aria-selected="false">Ride</button>
+              <button type="button" role="tab" data-scope="2" aria-selected="false">Place</button>
+              <button type="button" role="tab" data-scope="3" aria-selected="false">Sky</button>
             </div>
             <ul class="tb-alts-rows" id="alts-rows" role="listbox" aria-label="Versions"></ul>
           </aside>
@@ -83,7 +75,7 @@
           <!-- Centered Thoughtbox Prose Stage + WebGL Metal-ported ScanShader Overlay -->
           <div class="workspace" id="workspace">
             <div class="prose-stage">
-              <h1 class="doc-heading" id="draft-title">The night train</h1>
+              <h1 class="doc-heading" id="draft-title">The way home</h1>
               <div class="prose" id="prose" aria-live="polite"></div>
             </div>
             <canvas class="lens-canvas" id="lens-canvas" aria-hidden="true" hidden></canvas>

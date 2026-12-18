@@ -19,6 +19,10 @@ const draftSounds = (() => {
     }
   }
 
+  // Opening the audio device can take longer than a frame. Start on the
+  // press, so the first release can play the tick and start the GPU wash.
+  document.querySelector('.draft').addEventListener('pointerdown', unlock, { once: true });
+
   // src/sound.rs::tick: sample the triangle directly (a browser oscillator is band-limited).
   function classicTick(hz) {
     const buffer = context.createBuffer(1, 2400, 48000);
