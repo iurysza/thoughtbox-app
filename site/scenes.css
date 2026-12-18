@@ -44,6 +44,25 @@ body, .draft, .guide p, .guide kbd, .post, .post blockquote p,
   .inspirations { margin-top: 64px; }
 }
 @media (max-width: 700px) { .why-head p { font-size: 20px; } }
+.why-copy > p + p { margin-top: .85em; }
+.why-head .why-quote {
+  margin: 0 0 1.1em;
+  padding: .05em 0 .1em 22px;
+  border-left: 2px solid #8d86e07a;
+}
+.why-head .why-quote p {
+  margin: 0;
+  font: italic 460 29px/1.34 Newsreader, serif;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+[data-world=morning] .why-head .why-quote { border-color: #5a54c470; }
+@media (max-width: 920px) { .why-copy { margin-top: 18px; } .why-copy > p:first-of-type { margin-top: 0; } }
+@media (max-width: 700px) {
+  .why-head .why-quote { padding-left: 16px; }
+  .why-head .why-quote p { font-size: 23.5px; }
+}
 
 /* Thoughtbox Light: src/prefs.rs THEMES and Theme::colors. Glaze the
    native paper with the rosy transmission of the reference window. */
