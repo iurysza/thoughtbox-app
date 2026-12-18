@@ -127,8 +127,18 @@ const atmosphere = (() => {
       }
       ctx.drawImage(map, 0, 0, width, 760);
       const x = ((ride === 2 ? .62 : .21) * width + time * [36,52,22][ride]) % (width + 310);
-      const y = [386, landscape.road(x / width, width), 97 - 12 * x / width][ride];
-      ctx.drawImage(craft, 0, ride * 128, 640, 128, x - 300, y - 32, 320, 64);
+      if (ride === 1) {
+        // Same pivot as the shader: midway between the wheels, on the road.
+        const cx = x - 24;
+        ctx.save();
+        ctx.translate(cx, landscape.road(cx));
+        ctx.rotate(Math.atan(landscape.roadSlope(cx)));
+        ctx.drawImage(craft, 0, 128, 640, 128, -276, -32, 320, 64);
+        ctx.restore();
+      } else {
+        const y = ride ? 97 - 12 * x / width : 386;
+        ctx.drawImage(craft, 0, ride * 128, 640, 128, x - 300, y - 32, 320, 64);
+      }
       ctx.fillStyle = weather ? '#ffffffe5' : '#ffe3a899';
       for (let i = 0; i < width / 3; i++) {
         const v = time * [8,324,30][weather] * (1 + i % 4 * .2);

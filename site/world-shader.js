@@ -36,6 +36,11 @@ vec3 water(vec2 p, float hour) {
   return sea + path*(.14+.91*glint)*light;
 }
 
+// Rolling hills in world units (760 high), so every aspect ratio shares the
+// same gentle grades: at most ~6.5 degrees. Mirrors landscape.road/roadSlope.
+float roadY(float x) { return 393.-7.4*sin(x*.008267+.6)-2.8*sin(x*.01904+2.1); }
+float roadSlope(float x) { return -.06118*cos(x*.008267+.6)-.05331*cos(x*.01904+2.1); }
+
 vec3 travel(vec3 color, vec2 p, float ride) {
   // Fast vertical band rejection skips trig, mod and sprite fetches on >80% of fragments.
   if (ride==0.) {
@@ -49,13 +54,19 @@ vec3 travel(vec3 color, vec2 p, float ride) {
   float speed = ride==0. ? 36. : ride==1. ? 52. : 22.;
   float x = mod(uTime*speed + (ride==2. ? .62 : .21)*uWidth, uWidth+tail);
   float f = p.x/uWidth;
-  float y = ride==0. ? 386. : ride==1. ? 393.-min(1.,uWidth/850.)*(18.*cos(7.*f+1.)+13.*sin(13.*f)) : 97.-12.*f;
-  vec2 offset = p-vec2(x,y);
-  // The headlight reaches the bend just before the next vehicle enters.
-  if (offset.x < -uWidth-tail+155.) offset.x += uWidth+tail;
-  if (ride==2. && offset.x < -72.) {
-    float wake = smoothstep(-330.,-85.,offset.x)*bell(vec2((offset.x+72.)/135., (offset.y+sin(f*36.)*.8)/(1.-.023*offset.x)));
-    color += vec3(.15,.16,.19)*wake;
+  vec2 offset;
+  if (ride==1.) {
+    // Pivot the car on the road midway between its wheels, in world units,
+    // so both tyres sit on the same curve the terrain map drew.
+    float cx = x-24.;
+    // The headlight reaches the bend just before the next vehicle enters.
+    if (p.x-cx < -uWidth-tail+179.) cx -= uWidth+tail;
+    vec2 fwd = normalize(vec2(1.,roadSlope(cx)));
+    vec2 d = p-vec2(cx,roadY(cx));
+    offset = vec2(dot(d,fwd)-24., dot(d,vec2(-fwd.y,fwd.x)));
+  } else {
+    offset = p-vec2(x, ride==0. ? 386. : 97.-12.*f);
+    if (offset.x < -uWidth-tail+155.) offset.x += uWidth+tail;
   }
   if (abs(offset.y)>42. || offset.x < -310. || offset.x>156.) return color;
   vec2 sprite = offset+vec2(300.,32.);
@@ -68,6 +79,11 @@ vec3 travel(vec3 color, vec2 p, float ride) {
   float halo = .36*bell(lamp/vec2(22.,15.))+.84*bell(lamp/5.);
   if (ride!=2. && lamp.x>0.) {
     halo += .63*bell(lamp/vec2(66.,2.+.16*lamp.x));
+  }
+  if (ride==1.) {
+    // Warm pool on the asphalt ahead and a faint ruby taillight.
+    halo += .2*bell(vec2((offset.x-44.)/46.,(offset.y-1.5)/3.2));
+    color += vec3(1.,.13,.1)*.12*bell((offset-vec2(-48.,-3.))/vec2(7.,3.5));
   }
   return color + vec3(1.,.69,.27)*halo*pulse;
 }

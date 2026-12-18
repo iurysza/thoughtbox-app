@@ -84,7 +84,10 @@ const landscape = (() => {
     return result;
   }
 
-  function road(x, w) { return 393 - Math.min(1, w / 850) * (18 * Math.cos(7 * x + 1) + 13 * Math.sin(13 * x)); }
+  // Rolling hills in world units, never stretched by aspect ratio: the
+  // grade stays under ~6.5 degrees on phones and wide windows alike.
+  function road(x) { return 393 - 7.4 * Math.sin(x * .008267 + .6) - 2.8 * Math.sin(x * .01904 + 2.1); }
+  function roadSlope(x) { return -.06118 * Math.cos(x * .008267 + .6) - .05331 * Math.cos(x * .01904 + 2.1); }
 
   function map([time, ride, place], w, scale) {
     const c = surface(w, 760, scale);
@@ -231,14 +234,14 @@ const landscape = (() => {
       for (let i = 0; i < w; i += 9) c.fillRect(i, 382, 1, 4);
       c.fillRect(0, 382, w, .55);
     } else if (ride === 1) {
-      const line = Array.from({ length: 301 }, (_, i) => [w * i / 300, road(i / 300, w)]);
+      const line = Array.from({ length: 301 }, (_, i) => [w * i / 300, road(w * i / 300)]);
       path([...line, [w,760],[0,760]], wash(381, 485, hills[3], hills[5]));
       path(line, stone, 14);
       path(line, edge + 'ce', 1.1);
       for (const dy of [-7, 7]) path(line.map(([x,y]) => [x, y + dy]), light + 'a7', 1.35);
       for (let i = 0; i < w; i += 23) {
         c.fillStyle = stone;
-        c.fillRect(i, road(i/w, w) - 11, 1.5, 5);
+        c.fillRect(i, road(i) - 11, 1.5, 5);
       }
     }
     ridge([[0,349],[.029,405],[.105,495],[.3,558],[.48,457],[.59,425],[.76,487],[.94,448],[1,366]], 5, .61, place === 2 ? 73 : 25);
@@ -276,7 +279,7 @@ const landscape = (() => {
       disc(x,95,3.8,'#110e23');
       disc(x,95,1.8,'#89696a');
     }
-    glow(252,91,17,8,'#ff2821');
+    glow(253,91,10,5,'#ff2821a6');
     disc(253,91,2,'#ff3623');
     disc(297,91,2.1,'#ffebbe');
     disc(301,92,2,'#fffef2');
@@ -291,7 +294,7 @@ const landscape = (() => {
     disc(215,184,1.4,'#ff5844');
     return c.canvas;
   }
-  return { map, craft, road, palettes };
+  return { map, craft, road, roadSlope, palettes };
 })();
 
 // Transfer finished terrain, never the thousands of individual brush strokes.
