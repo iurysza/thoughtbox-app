@@ -15,28 +15,34 @@ const world = {
     ['dusk', 'morning', 'midnight'],
     ['train', 'car', 'plane'],
     ['toward the mountains', 'along the coast', 'past the pines'],
-    ['The cold air was still.', 'Rain streaked the glass.', 'Snow clung to the glass.']
+    ['The air was still.', 'Rain streaked the glass.', 'Snow clung to the glass.']
   ],
-  cuts: ['I was already keeping score.'],
+  paragraphTakes: [
+    'By dusk, the train was gliding quietly toward the mountains.',
+    'By morning, the car was gliding quietly along the coast.',
+    'By midnight, the plane was gliding quietly past the pines.'
+  ],
+  cuts: ['I hadn’t told anyone I was leaving.'],
   paragraphs: [
     [
       { t: 'text', v: 'By ' }, { t: 'part', i: 0 },
       { t: 'text', v: ', the ' }, { t: 'part', i: 1 },
-      { t: 'text', v: ' carried me ' },
-      { t: 'lens', kind: 'trim', v: 'dutifully', note: 'The trip already sounds obligatory.' },
+      { t: 'text', v: ' was gliding ' },
+      { t: 'lens', kind: 'trim', v: 'quietly', note: 'Redundant. ‘Gliding’ already implies quiet.' },
       { t: 'text', v: ' ' }, { t: 'part', i: 2 }, { t: 'text', v: '. ' }, { t: 'cut', i: 0 }
     ],
     [
       { t: 'part', i: 3 },
-      { t: 'text', v: ' In my coat sat the ' }, { t: 'em', v: 'same' },
-      { t: 'text', v: ' postcard Mother had mailed twice.' }
+      { t: 'text', v: ' Beside me sat a secondhand paperback, opened to a ' },
+      { t: 'lens', kind: 'mark', v: 'rather', note: 'Weakener. ‘Furious’ stands stronger alone.' },
+      { t: 'text', v: ' ' }, { t: 'em', v: 'furious' },
+      { t: 'text', v: ' pencil note in the margin.' }
     ],
     [
-      { t: 'text', v: 'No ' }, { t: 'strong', v: 'rush' }, { t: 'text', v: ', ' },
-      { t: 'lens', kind: 'mark', v: 'really', note: 'Filler. Cut it and let the barb land.' },
-      { t: 'text', v: '. Your father ' },
-      { t: 'lens', kind: 'mark', v: 'probably', note: 'Hedge. She knows he’s watching the door.' },
-      { t: 'text', v: ' won’t notice.' }
+      { t: 'text', v: 'This is ' }, { t: 'strong', v: 'mostly' },
+      { t: 'text', v: ' true, which is ' },
+      { t: 'lens', kind: 'mark', v: 'somehow', note: 'Hedge. Cut it so the punchline lands harder.' },
+      { t: 'text', v: ' worse than being wrong.' }
     ]
   ]
 };
@@ -92,12 +98,19 @@ const lensElapsed = $('#lens-elapsed');
 const lensStopBtn = $('#lens-stop');
 const lensDoneBtn = $('#lens-done');
 
+const SCOPE_WORD = 0;
+const SCOPE_SENTENCE = 1;
+const SCOPE_PARAGRAPH = 2;
+
 const state = {
   indices: world.parts.map(() => 0),
   faded: world.parts.map(() => false),
   cuts: world.cuts.map(() => true),
   activeCut: 0,
-  activePart: 0
+  activePart: 0,
+  activeWordPart: 0,
+  activeSentencePart: 3,
+  activeScope: SCOPE_WORD
 };
 let altsOpen = false;
 let parts = [];
@@ -181,13 +194,39 @@ function updateWordCount() {
   wordcountEl.textContent = `${words} ${words === 1 ? 'word' : 'words'} ${chars} ${chars === 1 ? 'char' : 'chars'}`;
 }
 
+function activatePart(partIdx) {
+  state.activeCut = null;
+  state.activePart = partIdx;
+  if (partIdx <= 1) {
+    state.activeWordPart = partIdx;
+    state.activeScope = SCOPE_WORD;
+  } else {
+    state.activeSentencePart = partIdx;
+    state.activeScope = SCOPE_SENTENCE;
+  }
+}
+
+function activeParagraphTake() {
+  const [a, b, c] = state.indices;
+  return a === b && b === c ? a : -1;
+}
+
 function renderAlternativesDrawer() {
-  const partIdx = state.activePart;
-  const variants = world.parts[partIdx];
-  const activeIdx = state.indices[partIdx];
+  const scope = state.activeScope;
+  let variants;
+  let activeIdx;
+
+  if (scope === SCOPE_PARAGRAPH) {
+    variants = world.paragraphTakes;
+    activeIdx = activeParagraphTake();
+  } else {
+    const partIdx = scope === SCOPE_WORD ? state.activeWordPart : state.activeSentencePart;
+    variants = world.parts[partIdx];
+    activeIdx = state.indices[partIdx];
+  }
 
   altsTabs.forEach((tab, i) => {
-    tab.setAttribute('aria-selected', String(i === partIdx));
+    tab.setAttribute('aria-selected', String(i === scope));
   });
 
   // Keep the option nodes (and keyboard focus) when the selected version changes.
@@ -199,7 +238,16 @@ function renderAlternativesDrawer() {
       btn.type = 'button';
       btn.className = 'tb-alt-row';
       btn.setAttribute('role', 'option');
-      btn.onclick = () => selectAlternative(rowIdx);
+      btn.onclick = () => selectScopeRow(rowIdx);
+      btn.onkeydown = event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const next = wrap(rowIdx + (event.key === 'ArrowDown' ? 1 : -1), 3);
+        const nextBtn = altsRows.children[next]?.firstElementChild;
+        if (nextBtn) nextBtn.focus();
+        selectScopeRow(next);
+      };
       li.append(btn);
       altsRows.append(li);
     }
@@ -218,6 +266,7 @@ function setAltsOpen(open) {
 
 function updateControls() {
   const idx = state.activePart;
+  const isParagraphScope = state.activeScope === SCOPE_PARAGRAPH;
   for (const cut of all('#prose [data-cut]')) {
     const faded = state.cuts[cut.dataset.cut];
     cut.classList.toggle('faded', faded);
@@ -226,7 +275,7 @@ function updateControls() {
   for (const p of all('#prose .is-active-para')) p.classList.remove('is-active-para');
 
   parts.forEach((btn, i) => {
-    const isCurrent = i === idx;
+    const isCurrent = isParagraphScope ? i < 3 : i === idx;
     btn.classList.toggle('current', isCurrent);
     btn.classList.toggle('faded', state.faded[i]);
     btn.dataset.idx = String(state.indices[i]);
@@ -262,12 +311,51 @@ function selectAlternative(index) {
     atmosphere.change(state.indices, origin);
     if (idx === 0) setTime(world.parts[0][index]);
     replaceLabel(button, world.parts[idx][index]);
-    positionDots(button);
+    parts.forEach(positionDots);
   }
   updateControls();
 }
 
+function selectParagraphTake(takeIdx) {
+  state.activeCut = null;
+  state.activeScope = SCOPE_PARAGRAPH;
+  state.activePart = 0;
+  const changed = [0, 1, 2].some(i => state.indices[i] !== takeIdx);
+  if (changed) {
+    const para = prose.firstElementChild || parts[0];
+    const origin = para.getBoundingClientRect();
+    draftSounds.tick(para, state.indices[0], takeIdx);
+    const timeChanged = state.indices[0] !== takeIdx;
+    for (const i of [0, 1, 2]) {
+      if (state.indices[i] !== takeIdx) {
+        state.indices[i] = takeIdx;
+        replaceLabel(parts[i], world.parts[i][takeIdx]);
+      }
+    }
+    inkVersion++;
+    atmosphere.change(state.indices, origin);
+    if (timeChanged) setTime(world.parts[0][takeIdx]);
+    parts.forEach(positionDots);
+  }
+  updateControls();
+}
+
+function selectScopeRow(rowIdx) {
+  if (state.activeScope === SCOPE_PARAGRAPH) {
+    selectParagraphTake(rowIdx);
+  } else {
+    state.activePart = state.activeScope === SCOPE_WORD ? state.activeWordPart : state.activeSentencePart;
+    selectAlternative(rowIdx);
+  }
+}
+
 function cycle(step) {
+  if (state.activeScope === SCOPE_PARAGRAPH) {
+    const current = activeParagraphTake();
+    const base = current === -1 ? state.indices[0] : current;
+    selectParagraphTake(wrap(base + step, world.paragraphTakes.length));
+    return;
+  }
   const idx = state.activePart;
   selectAlternative(wrap(state.indices[idx] + step, world.parts[idx].length));
 }
@@ -292,12 +380,17 @@ function renderProse() {
     btn.dataset.part = String(i);
     btn.dataset.idx = String(state.indices[i]);
     btn.textContent = world.parts[i][state.indices[i]];
-    const activate = () => {
-      state.activeCut = null;
-      state.activePart = i;
+    btn.onfocus = () => { activatePart(i); updateControls(); };
+    btn.onclick = () => { activatePart(i); cycle(1); };
+    btn.onkeydown = event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = wrap(i + (event.key === 'ArrowDown' ? 1 : -1), parts.length);
+      activatePart(next);
+      updateControls();
+      parts[next].focus();
     };
-    btn.onfocus = () => { activate(); updateControls(); };
-    btn.onclick = () => { activate(); cycle(1); };
     return btn;
   }
   const frag = document.createDocumentFragment();
@@ -381,12 +474,25 @@ function setTime(time) {
   requestAnimationFrame(() => parts.forEach(positionDots));
 }
 
+function selectScope(scopeIdx) {
+  state.activeCut = null;
+  state.activeScope = scopeIdx;
+  if (scopeIdx === SCOPE_WORD) state.activePart = state.activeWordPart;
+  else if (scopeIdx === SCOPE_SENTENCE) state.activePart = state.activeSentencePart;
+  else state.activePart = 0;
+  updateControls();
+}
+
 altsToggleBtn.onclick = () => setAltsOpen(!altsOpen);
 altsTabs.forEach((tab, i) => {
-  tab.onclick = () => {
-    state.activeCut = null;
-    state.activePart = i;
-    updateControls();
+  tab.onclick = () => selectScope(i);
+  tab.onkeydown = event => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = wrap(i + (event.key === 'ArrowRight' ? 1 : -1), altsTabs.length);
+    altsTabs[next].focus();
+    selectScope(next);
   };
 });
 shareBtn.onclick = () => {

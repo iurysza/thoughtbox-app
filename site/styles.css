@@ -336,7 +336,7 @@ h1 {
   padding: 96px 14px 0 18px;
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 12px;
 }
 .tb-alts-tabs button {
   font: italic 460 16.5px/24px Newsreader, serif;
@@ -357,7 +357,7 @@ h1 {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .tb-alts-rows li { margin: 0; }
 .tb-alt-row {
@@ -397,10 +397,10 @@ h1 {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 70px 40px 0;
+  padding: 64px 40px 0;
 }
 .prose-stage {
-  width: 752px;
+  width: 768px;
   max-width: 100%;
 }
 .doc-heading {
@@ -409,7 +409,7 @@ h1 {
   letter-spacing: -.025em;
   color: var(--tb-heading);
   text-shadow: none;
-  margin: 0 0 30px;
+  margin: 0 0 24px;
   text-wrap: initial;
   transition: opacity .22s var(--ease);
 }
@@ -425,7 +425,7 @@ h1 {
   text-wrap: initial;
   transition: opacity .22s var(--ease);
 }
-.prose p + p { margin-top: 28px; }
+.prose p + p { margin-top: 24px; }
 
 /* Authentic Build 124 subtle dimming of inactive paragraphs while Alternatives sidebar is open (0px layout shift) */
 .draft.alts-open :is(.doc-heading, .prose > *):not(.is-active-para) { opacity: .48; }
@@ -1062,8 +1062,8 @@ dialog:not([open])::backdrop { opacity: 0; }
   .tb-share { bottom: 16px; left: 16px; }
   .tb-bottom-center { bottom: 12px; gap: 10px; }
   .tb-bottom-right { bottom: 16px; right: 16px; gap: 8px; }
-  .workspace { padding: 62px 20px 0; }
-  .doc-heading { font-size: 22px; height: 38px; margin-bottom: 20px; }
+  .workspace { padding: 54px 20px 0; }
+  .doc-heading { font-size: 22px; height: 38px; margin-bottom: 16px; }
   .prose { font-size: 14.5px; line-height: 1.74; letter-spacing: -.015em; }
   .prose p + p { margin-top: 16px; min-height: 3lh; }
   .prose button { text-wrap: balance; }

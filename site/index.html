@@ -51,7 +51,7 @@
       <div class="draft-wrap" id="alternatives">
         <div class="draft window" role="group" aria-label="Interactive Thoughtbox editor. Click underlined text or press arrow keys to cycle alternatives, press Command slash to fade, toggle the Alternatives sidebar, or click Lens to scan." tabindex="0">
           <!-- Authentic Build 124 Top Chrome -->
-          <span class="tb-wordcount" id="wordcount" aria-live="off">37 words 214 chars</span>
+          <span class="tb-wordcount" id="wordcount" aria-live="off">44 words 249 chars</span>
           <button type="button" class="tb-icon-btn tb-shortcuts" id="tb-shortcuts" data-open aria-label="Open Command Palette (⌘P)" title="Command Palette (⌘P)">
             <svg width="26" height="18" viewBox="-13 -9 26 18" aria-hidden="true">
               <rect x="-9" y="-6.5" width="18" height="13" rx="3.2" stroke-width="1.35"/>
@@ -65,10 +65,9 @@
           <!-- Authentic Build 124 Left Alternatives Sidebar (frosted overlay, 0px prose shift) -->
           <aside class="tb-alts-drawer" id="alts-drawer" inert aria-label="Alternatives sidebar" aria-hidden="true">
             <div class="tb-alts-tabs" id="alts-tabs" role="tablist" aria-label="Alternative scope">
-              <button type="button" role="tab" data-scope="0" aria-selected="true">Time</button>
-              <button type="button" role="tab" data-scope="1" aria-selected="false">Ride</button>
-              <button type="button" role="tab" data-scope="2" aria-selected="false">Place</button>
-              <button type="button" role="tab" data-scope="3" aria-selected="false">Sky</button>
+              <button type="button" role="tab" data-scope="word" aria-selected="true">Word</button>
+              <button type="button" role="tab" data-scope="sentence" aria-selected="false">Sentence</button>
+              <button type="button" role="tab" data-scope="paragraph" aria-selected="false">Paragraph</button>
             </div>
             <ul class="tb-alts-rows" id="alts-rows" role="listbox" aria-label="Versions"></ul>
           </aside>
@@ -76,7 +75,7 @@
           <!-- Centered Thoughtbox Prose Stage + WebGL Metal-ported ScanShader Overlay -->
           <div class="workspace" id="workspace">
             <div class="prose-stage">
-              <h1 class="doc-heading" id="draft-title">One last Christmas</h1>
+              <h1 class="doc-heading" id="draft-title">The margin note</h1>
               <div class="prose" id="prose" aria-live="polite"></div>
             </div>
             <canvas class="lens-canvas" id="lens-canvas" aria-hidden="true" hidden></canvas>

@@ -93,12 +93,12 @@ body, .draft, .guide p, .guide kbd, .post, .post blockquote p,
   letter-spacing: -.032em;
 }
 [data-world=morning] > .prose-stage .prose {
-  font: 455 26px/1.65 Fraunces, serif;
+  font: 455 24.5px/1.64 Fraunces, serif;
   letter-spacing: -.015em;
 }
 [data-world=morning] > .prose-stage button { font-optical-sizing: auto; }
 .prose blockquote {
-  margin: 32px 0 0;
+  margin: 26px 0 0;
   padding: .29em .6em;
   border-radius: 0 6px 6px 0;
   border-left: 2px solid #666981;
