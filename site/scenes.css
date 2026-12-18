@@ -1,0 +1,191 @@
+/* One continuous exposure, from the scene switch to the farthest corner. */
+::view-transition-old(root), ::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) { animation: iris .58s cubic-bezier(.27,.65,.24,1) both; }
+@keyframes iris {
+  from { clip-path: circle(0 at 50% var(--iris-y)); filter: brightness(1.34); }
+  to { clip-path: circle(var(--iris-r) at 50% var(--iris-y)); filter: brightness(1); }
+}
+@media (prefers-reduced-motion: reduce) { ::view-transition-new(root) { animation: none; } }
+
+.sky, .footer-sky {
+  position: absolute;
+  inset: -70px 0 auto;
+  z-index: -1;
+  height: 900px;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(black 58%, transparent);
+}
+.footer-sky { inset: 0; height: 100%; mask-image: linear-gradient(transparent, black 64%, #0007 92%); }
+.plate, .flare { position: absolute; inset: 0 -24px; }
+.plate { background: url('./assets/img/worlds/night-train.webp') center / 100% 100% no-repeat; }
+.plate canvas { position: absolute; width: 100%; }
+.flare {
+  background: radial-gradient(ellipse 32% 26% at 50% 34%, #ffad7d5e, #e0859650 20%, #7b8ade26 52%, transparent),
+              linear-gradient(112deg, transparent 38%, #a1aeff18 42%, transparent 46%);
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse 52% 56% at 50% 48%, black 47%, transparent 85%);
+}
+.footer-sky .plate { opacity: .49; }
+[data-world=train] .sky::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 32% 21% at 50% 30%, #060b21b8, transparent);
+}
+.footer-sky .flare { top: 35%; }
+@media (max-width: 700px) {
+  [data-world=train] .sky::after { background: radial-gradient(ellipse 65% 18% at 50% 25%, #060b217d, transparent); }
+  .sky { inset-block-start: -49px; height: 760px; }
+  .plate { background-image: url('./assets/img/worlds/night-train-mobile.webp'); }
+}
+
+/* The app's status line and selection language carry through both drafts. */
+.tb-wordcount::after { content: 'INSERT'; display: block; margin-top: 3px; color: var(--tb-faint-lit); }
+.prose-stage button:active { transform: none; }
+.prose-stage button[data-part] { text-decoration-skip-ink: none; }
+.prose-stage button[data-part]::after { bottom: -.13em; }
+.guide h3 { font: 510 27px/1.1 Newsreader, serif; letter-spacing: -.035em; }
+#guide-fade { letter-spacing: inherit; gap: 12px; }
+#guide-fade kbd { font-size: 13px; color: var(--muted); box-shadow: 0 0 0 1px var(--line); padding: 1px 5px; border-radius: 5px; }
+#guide-fade:hover { color: var(--tb-hover); }
+.why-head p { font: 420 23px/1.5 Newsreader, serif; letter-spacing: -.014em; }
+@media (min-width: 921px) {
+  .why-head { max-width: none; display: grid; grid-template-columns: 1fr 1.46fr; gap: 7%; }
+  .why-head p { margin-top: 0; }
+  .inspirations { margin-top: 64px; }
+}
+@media (max-width: 700px) { .why-head p { font-size: 20px; } }
+
+/* Thoughtbox Light: src/prefs.rs THEMES and Theme::colors. Glaze the
+   native paper with the rosy transmission of the reference window. */
+[data-world=essay] {
+  color-scheme: light;
+  --tb-bg: #f6f1ea;
+  --tb-text: #2a2438;
+  --tb-heading: #352e51;
+  --tb-accent: #5a54c4;
+  --tb-hover: var(--tb-accent);
+  --tb-panel: #efe9e0;
+  --tb-popover: #fbf8f3;
+  --tb-popover-edge: #ddd5c9;
+  --tb-edge: color-mix(in srgb, var(--tb-bg), var(--tb-text) 12%);
+  --tb-dim-icon: color-mix(in srgb, var(--tb-bg), var(--tb-text) 46%);
+  --tb-dim-text: color-mix(in srgb, var(--tb-bg), var(--tb-text) 62%);
+  --tb-faint: color-mix(in srgb, var(--tb-bg), var(--tb-text) 24%);
+  --tb-faint-lit: color-mix(in srgb, var(--tb-bg), var(--tb-text) 34%);
+  --tb-lab-label: var(--tb-dim-text);
+  --night: var(--tb-bg);
+  --ink: var(--tb-text);
+  --muted: #5e5263;
+  --low: #746676;
+  --line: #47334b28;
+  --shadow: 0 1px 2px #481d3412, 0 7px 25px #60384215, 0 24px 64px #47232f1c;
+}
+[data-world=essay] .plate { background: none; filter: blur(9px); }
+[data-world=essay] .flare {
+  background: radial-gradient(ellipse 34% 37% at 50% 33%, #ffffeebb, #ffdc9133 56%, transparent),
+              linear-gradient(118deg, transparent 46%, #fff8cc62 50%, transparent 59%);
+}
+[data-world=essay] :focus-visible { outline-color: var(--tb-accent); }
+[data-world=essay] .intro h1 { color: #2e2539; text-shadow: 0 2px 18px #fffae470; }
+[data-world=essay] .intro p { color: #473944; text-shadow: none; }
+[data-world=essay] :is(.scene-shift, [data-download-trigger]) {
+  color: var(--ink);
+  background: linear-gradient(170deg, #fffdfa9e, #fffbf359), #fff0dd52;
+  border-color: #59334342;
+  box-shadow: inset 0 1px #fffef1b8, 0 2px 5px #4d1f3512, 0 10px 24px #572f3912;
+}
+[data-world=essay] :is(.scene-shift, [data-download-trigger]):is(:hover, [aria-expanded=true]) { background-color: #fffaf5; border-color: #68435a80; }
+[data-world=essay] :is(.scene-shift, [data-download-trigger]) svg:first-child { color: #714359; filter: none; }
+[data-world=essay] .scene-shift svg { transform: rotate(180deg); }
+[data-world=essay] .scene-meta { color: #764253; border-color: #7143594d; }
+[data-world=essay] .window { box-shadow: var(--shadow); }
+[data-world=essay] .draft {
+  background-color: color-mix(in srgb, var(--tb-bg), #da7e84 10%);
+  background-image: linear-gradient(118deg, #9fb3ab26, transparent 28%, #ffc7c323 68%, #938da317);
+  box-shadow: 0 0 0 1px #4e374773, inset 0 1px #fffcf979, 0 0 0 6px #ffeede63, var(--shadow);
+}
+[data-world=essay] .doc-heading {
+  font: 730 42px/1.23 Fraunces, serif;
+  letter-spacing: -.032em;
+}
+[data-world=essay] .prose {
+  font: 455 26px/1.65 Fraunces, serif;
+  letter-spacing: -.015em;
+}
+[data-world=essay] .prose-stage button { font-optical-sizing: auto; }
+[data-world=essay] .prose p { min-height: 4lh; }
+.prose blockquote {
+  margin: 18px 0 0;
+  padding: .29em .6em;
+  border-radius: 0 6px 6px 0;
+  border-left: 2px solid #5a54c477;
+  background: #8f4f880d;
+  color: #51445a;
+}
+[data-world=essay] .prose-stage button[data-part] { text-decoration-color: #6758b28a; text-underline-offset: .21em; }
+[data-world=essay] .doc-heading button {
+  background: #7763ac1a;
+  border-radius: 7px;
+  box-shadow: 0 0 10px 5px #7763ac10;
+  text-decoration-color: #8f4f8880;
+  text-decoration-thickness: 1px;
+}
+[data-world=essay] .prose-stage button[data-part]::after {
+  bottom: -.14em;
+  background: radial-gradient(circle at var(--active-dot) 50%, var(--tb-accent) 1.5px, transparent 2px),
+              radial-gradient(circle, transparent .85px, #807e9d 1px 1.5px, transparent 2px) 0 0 / 5px 5px;
+}
+[data-world=essay] .prose-stage button[data-part]:is(:focus-visible,:hover) { background: #817cd42b; text-decoration-color: var(--tb-accent); }
+[data-world=essay] .prose-stage button.faded { color: inherit; opacity: .21; }
+[data-world=essay] .prose-stage button.faded:is(:focus-visible,:hover) { opacity: .55; }
+[data-world=essay] .tb-alt-row { font: 470 16px/1.5 Fraunces, serif; }
+[data-world=essay] .tb-alts-drawer { background: #f6f1eadb; }
+[data-world=essay] .tb-lens-pill { background: #f6f1ea9c; }
+[data-world=essay] :is(.tb-icon-btn:hover, .tb-alt-row:hover, .tb-card-btn:hover, .tb-lens-pill[aria-pressed=true]) { color: var(--tb-accent); background: #817cd417; }
+[data-world=essay] :is(.tb-alts-btn, .tb-micro-toast-link) { color: var(--tb-accent); }
+[data-world=essay] :is(.tb-lens-card-sub, .tb-card-btn kbd, .tb-lens-sep) { color: var(--muted); border-color: var(--line); }
+[data-world=essay] :is(.tb-micro-toast, .tb-lens-card, .dl-menu, dialog) { background: #fbf8f3f5; border-color: var(--line); box-shadow: var(--shadow); }
+
+/* Paper surrounds the film, never tinting the footage or transport. */
+[data-world=essay] .screening::before { opacity: .14; }
+[data-world=essay] .screening::after { opacity: 0; }
+[data-world=essay] .cinema { box-shadow: 0 0 0 1px #40334766, var(--shadow); }
+[data-world=essay] #video-switch button:is(:hover,[aria-pressed=true]),
+[data-world=essay] .switch button[aria-pressed=true] { color: var(--ink); background: var(--tb-popover); border-color: var(--line); box-shadow: 0 2px 5px #4d1f3512; }
+[data-world=essay] [aria-pressed=true] .film-title span { color: #784b5b; }
+[data-world=essay] .switch { background: #5a38480f; box-shadow: inset 0 0 0 1px var(--line); }
+[data-world=essay] :is(.detail p,.why-head p,.post h3,.post header svg,.post blockquote p,.footer-repo,.dl-cmd-line code) { color: var(--ink); }
+[data-world=essay] .post { color: var(--low); background: #fffcf680; border-color: var(--line); }
+[data-world=essay] .comic-mat { background: #f4e9dc; }
+[data-world=essay] :is(.post-meta a, .footer-meta, .credits, #results kbd, #close kbd) { color: var(--muted); }
+[data-world=essay] :is(.footer-meta-sep, .dl-cmd-line) { color: var(--low); }
+[data-world=essay] .footer-repo { text-decoration-color: var(--line); }
+[data-world=essay] :is(.dl-badge, #dl-copy-install.is-copied) { color: #703b4c; border-color: currentColor; }
+[data-world=essay] :is(.dl-cmd-box, #results [aria-selected=true]) { background: #5a54c411; }
+[data-world=essay] dialog::backdrop { background: #36263458; }
+[data-world=essay] :is(.switch button, .credits a, .post-meta a, .dl-dmg-row):hover { color: var(--tb-accent); }
+
+@media (max-width: 920px) {
+  [data-world=essay] .prose { font-size: clamp(20px, 2.85vw, 26px); }
+  [data-world=essay] .doc-heading { font-size: clamp(32px, 4.5vw, 42px); }
+}
+@media (max-width: 700px) {
+  [data-world=essay] .prose { font-size: clamp(16px, 4.72vw, 18.5px); line-height: 1.55; }
+  [data-world=essay] .doc-heading { font-size: clamp(25px, 7.3vw, 34px); }
+  [data-world=essay] .prose p { min-height: 5lh; }
+  .prose blockquote { margin-top: 16px; }
+}
+@media (max-width: 500px) { [data-world=essay] .prose p { min-height: 6lh; } }
+[data-world=essay] :is(.sky,.footer-sky)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('./assets/img/paper.webp');
+  mix-blend-mode: multiply;
+  opacity: .033;
+}

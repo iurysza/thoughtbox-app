@@ -19,21 +19,22 @@
   font-display: swap;
 }
 @font-face {
-  font-family: Plex;
-  src: url("./assets/fonts/plex-mono-400.woff2") format("woff2");
-  font-weight: 400;
+  font-family: "Geist Mono";
+  src: url("./assets/fonts/geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
-  font-family: Plex;
-  src: url("./assets/fonts/plex-mono-500.woff2") format("woff2");
-  font-weight: 500;
+  font-family: Fraunces;
+  src: url("./assets/fonts/fraunces.woff2") format("woff2");
+  font-weight: 100 900;
   font-display: swap;
 }
 @font-face {
-  font-family: Plex;
-  src: url("./assets/fonts/plex-mono-700.woff2") format("woff2");
-  font-weight: 700;
+  font-family: Fraunces;
+  src: url("./assets/fonts/fraunces-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
   font-display: swap;
 }
 
@@ -147,50 +148,23 @@ kbd { font: 500 .9em/1.5 Hanken, sans-serif; white-space: nowrap; }
 
 /* World-shifting atmospheric sky */
 .hero { position: relative; padding-bottom: 120px; }
-.sky {
-  position: absolute;
-  z-index: -1;
-  inset: -82px 0 auto;
-  height: clamp(980px,74vw,1180px);
-  overflow: hidden;
-  pointer-events: none;
-}
-.sky-layer {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background-position: center top;
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-}
-/* Isolate the additive dissolve so the night background never flashes through. */
-.sky, .footer-sky { isolation: isolate; }
-.sky-layer, .footer-layer {
-  mix-blend-mode: plus-lighter;
-  transform: scale(1.025);
-  transition: opacity .72s var(--ease), transform .76s var(--ease);
-}
-.sky-layer.is-active, .footer-layer.is-active { opacity: 1; transform: scale(1); }
-.sky-train { background-image: url("./assets/img/worlds/night-train.webp"); }
-.sky-sagan { background-image: url("./assets/img/worlds/demon-world.webp"); }
-.sky-lighthouse { background-image: url("./assets/img/worlds/lighthouse.webp"); }
 
 /* Hero intro & scene-shifting control */
-.intro { text-align: center; padding: clamp(78px,6vw,112px) 20px 0; }
+.intro { text-align: center; padding: clamp(52px,4.6vw,96px) 20px 0; }
 h1 {
-  font-size: clamp(66px,7.2vw,120px);
+  font-size: clamp(72px,8vw,130px);
   font-weight: 410;
   letter-spacing: -.042em;
   line-height: 1;
   color: #fff5e7;
   text-shadow: 0 3px 22px #04081b66;
 }
-.intro p { margin: 13px auto 0; font-size: clamp(18px,1.45vw,22px); color: #e0dfeb; letter-spacing: -.015em; line-height: 1.43; }
-.scene-control { margin-top: 26px; display: flex; justify-content: center; }
+.intro p { margin: 1px auto 0; font-size: clamp(18px,1.45vw,22px); color: #f9f4f4; text-shadow: 0 1px 5px #050a1c88; letter-spacing: -.015em; line-height: 1.43; }
+.scene-control { margin-top: 22px; display: flex; justify-content: center; }
 .scene-shift {
   min-height: 48px;
   padding: 0 16px 0 18px;
-  border-radius: 15px;
+  border-radius: 26px;
   border: 1px solid #ffdfc959;
   background: linear-gradient(165deg, #ffe4c51c, #ffffff03 65%), #0c1128b8;
   backdrop-filter: blur(18px) saturate(1.25);
@@ -231,7 +205,7 @@ h1 {
   position: relative;
 }
 .draft {
-  height: 556px;
+  height: 564px;
   background: var(--tb-bg);
   border-radius: 14px;
   box-shadow:
@@ -249,7 +223,7 @@ h1 {
   top: 20px;
   left: 22px;
   z-index: 8;
-  font: 400 11px/16px Plex, monospace;
+  font: 400 11px/16px "Geist Mono", monospace;
   color: var(--tb-faint);
   letter-spacing: 0;
   white-space: nowrap;
@@ -301,7 +275,7 @@ h1 {
   border: 1px solid var(--tb-edge);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  font: 500 11.5px/12px Plex, monospace;
+  font: 500 11.5px/12px "Geist Mono", monospace;
   color: var(--tb-lab-label);
   gap: 6px;
   white-space: nowrap;
@@ -418,6 +392,7 @@ h1 {
   gap: 2px;
 }
 .tb-alts-rows li { margin: 0; }
+[data-world=train] .tb-alt-row { min-height: calc(3lh + 10px); align-items: flex-start; }
 .tb-alt-row {
   position: relative;
   width: 100%;
@@ -425,7 +400,7 @@ h1 {
   text-align: left;
   padding: 5px 10px 5px 38px;
   border-radius: 6px;
-  font: 400 13px/1.55 Plex, monospace;
+  font: 400 13px/1.55 "Geist Mono", monospace;
   color: var(--tb-dim-text);
   letter-spacing: -.015em;
 }
@@ -455,26 +430,27 @@ h1 {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 94px 40px 116px;
+  padding: 70px 40px 0;
 }
 .prose-stage {
-  width: 556px;
+  width: 752px;
   max-width: 100%;
 }
 .doc-heading {
-  font: 700 28px/1.25 Plex, monospace;
+  height: 52px;
+  font: 620 34px/1.5 "Geist Mono", monospace;
   letter-spacing: -.025em;
   color: var(--tb-heading);
-  margin: 0 0 28px;
+  margin: 0 0 30px;
   text-wrap: initial;
   transition: opacity .22s var(--ease);
 }
 .prose {
-  font: 400 16.5px/1.86 Plex, monospace;
+  font: 400 20.5px/1.78 "Geist Mono", monospace;
   letter-spacing: -.014em;
   color: var(--tb-text);
 }
-/* Reserve the longest wrap of each paragraph across all three drafts. */
+/* Reserve space for the longest version of each train passage. */
 .prose p {
   min-height: 2lh;
   color: var(--tb-text);
@@ -483,14 +459,13 @@ h1 {
 }
 .prose p + p { margin-top: 24px; }
 @media (min-width: 701px) {
-  [data-world=train] .prose p:first-child { padding-right: 19ch; }
+  [data-world=train] .prose p:first-child { padding-right: 21ch; }
 }
 
 /* Authentic Build 124 subtle dimming of inactive paragraphs while Alternatives sidebar is open (0px layout shift) */
-.draft.alts-open .doc-heading { opacity: .48; }
-.draft.alts-open .prose p:not(.is-active-para) { opacity: .48; }
+.draft.alts-open :is(.doc-heading, .prose > *):not(.is-active-para) { opacity: .48; }
 
-.prose button {
+.prose-stage button {
   display: inline;
   text-align: left;
   letter-spacing: inherit;
@@ -499,7 +474,7 @@ h1 {
   vertical-align: baseline;
   transition: opacity .22s var(--ease), color .2s, background-color .16s, text-decoration-color .16s;
 }
-.prose button[data-part] {
+.prose-stage button[data-part] {
   position: relative;
   text-decoration: underline;
   text-decoration-color: rgb(129 124 212 / 72%);
@@ -507,16 +482,16 @@ h1 {
   text-underline-offset: .34em;
   border-radius: 3px;
 }
-.prose button[data-part].current {
+.prose-stage button[data-part].current {
   text-decoration-color: var(--tb-hover);
 }
 /* Last-line midpoint, 3px dots on a 5px pitch (editor_view/paint_marks.rs). */
-.prose button[data-part]::after {
+.prose-stage button[data-part]::after {
   content: "";
   position: absolute;
   pointer-events: none;
-  left: var(--dot-center, 50%);
-  transform: translateX(-50%);
+  left: 0;
+  transform: translateX(calc(var(--dot-center, 0px) - 50%));
   bottom: -4px;
   width: 15px;
   height: 5px;
@@ -525,49 +500,50 @@ h1 {
     radial-gradient(circle at var(--active-dot) 50%, #b4afff 1.5px, transparent 2px),
     radial-gradient(circle, transparent .85px, #807e9d 1px 1.5px, transparent 2px) 0 0 / 5px 5px;
 }
-.prose button[data-idx="1"]::after { --active-dot: 7.5px; }
-.prose button[data-idx="2"]::after { --active-dot: 12.5px; }
-.prose button[data-part]:is(:focus, :focus-visible, :active) {
+.prose-stage button[data-idx="1"]::after { --active-dot: 7.5px; }
+.prose-stage button[data-idx="2"]::after { --active-dot: 12.5px; }
+.prose-stage button[data-part]:is(:focus, :focus-visible, :active) {
   outline: none;
   box-shadow: none;
   text-decoration-color: #c9caff;
 }
-.prose button[data-part].faded { opacity: .24; color: #c1bbd9; }
-.prose .fresh-label { animation: swap-ink .28s var(--ease); border-radius: 3px; }
+.prose-stage button[data-part]:focus-visible { outline: 1px solid var(--tb-hover); outline-offset: 3px; }
+.prose-stage button[data-part].faded { opacity: .24; color: #c1bbd9; }
+.prose-stage .fresh-label { animation: swap-ink .28s var(--ease); border-radius: 3px; }
 @keyframes swap-ink {
   from { opacity: .45; background-color: #a6a0ff61; }
   to { opacity: 1; background-color: transparent; }
 }
 
 /* Authentic Build 124 In-place Lens Marks (v2/lens-marks.webp & v2/lens-trim.webp) */
-.prose button.lens-mark {
+.prose-stage button.lens-mark {
   pointer-events: none;
   cursor: text;
   border-radius: 3px;
   text-decoration: none;
 }
-.prose button.lens-mark.revealed {
+.prose-stage button.lens-mark.revealed {
   pointer-events: auto;
   cursor: pointer;
 }
-.prose button.lens-mark.revealed[data-kind="mark"] {
+.prose-stage button.lens-mark.revealed[data-kind="mark"] {
   color: var(--tb-text);
   text-decoration: underline;
   text-decoration-color: var(--tb-lab);
   text-decoration-thickness: 1.5px;
   text-underline-offset: .34em;
 }
-.prose button.lens-mark.revealed[data-kind="trim"] {
+.prose-stage button.lens-mark.revealed[data-kind="trim"] {
   opacity: .24;
   text-decoration: none;
 }
-.prose button.lens-mark.dismissed[data-kind="mark"] {
+.prose-stage button.lens-mark.dismissed[data-kind="mark"] {
   pointer-events: none;
   cursor: text;
   background: transparent;
   text-decoration: none;
 }
-.prose button.lens-mark.dismissed[data-kind="trim"] {
+.prose-stage button.lens-mark.dismissed[data-kind="trim"] {
   pointer-events: none;
   cursor: text;
   opacity: 1;
@@ -601,7 +577,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  font: 400 12.5px/18px Plex, monospace;
+  font: 400 12.5px/18px "Geist Mono", monospace;
   color: var(--tb-text);
 }
 .tb-lens-card.is-running {
@@ -610,6 +586,8 @@ h1 {
 .tb-lens-card-left {
   display: flex;
   flex-direction: column;
+  position: relative;
+  padding-left: 18px;
   gap: 2px;
   min-width: 0;
   flex: 1;
@@ -627,6 +605,9 @@ h1 {
   white-space: nowrap;
 }
 .tb-lens-family-dot {
+  position: absolute;
+  left: 3px;
+  top: 6px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -651,6 +632,9 @@ h1 {
   text-overflow: ellipsis;
 }
 .tb-lens-running-dot {
+  position: absolute;
+  left: 0;
+  bottom: 3px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -686,12 +670,12 @@ h1 {
   background: rgb(245 209 192 / 2.5%);
   border: 1px solid var(--tb-popover-edge);
   color: var(--tb-text);
-  font: 500 12px/1 Plex, monospace;
+  font: 500 12px/1 "Geist Mono", monospace;
   gap: 7px;
   white-space: nowrap;
 }
 .tb-card-btn kbd {
-  font: 500 10.5px/1 Plex, monospace;
+  font: 500 10.5px/1 "Geist Mono", monospace;
   padding: 3px 5.5px;
   border-radius: 4px;
   background: rgb(245 209 192 / 6%);
@@ -719,7 +703,7 @@ h1 {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgb(223 227 255 / 14%);
-  font: 400 11.5px/16px Plex, monospace;
+  font: 400 11.5px/16px "Geist Mono", monospace;
   color: var(--tb-text);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%), 0 8px 22px rgb(0 0 0 / 52%);
   cursor: pointer;
@@ -727,6 +711,10 @@ h1 {
   white-space: nowrap;
 }
 .tb-micro-toast.is-above-lens { bottom: auto; top: 18px; }
+.tb-micro-toast:has(.tb-micro-toast-link[hidden]) .tb-micro-toast-text {
+  min-width: 29ch;
+  text-align: center;
+}
 .tb-micro-toast-text {
   color: var(--tb-text);
 }
@@ -743,7 +731,7 @@ h1 {
 h3 { font-size: 18px; font-weight: 580; letter-spacing: -.02em; }
 .guide p { margin-top: 8px; font-size: 15.5px; }
 .guide kbd { color: var(--ink); }
-.guide-glyph { color: var(--tb-hover); font-family: Plex, monospace; font-size: .92em; letter-spacing: .04em; }
+.guide-glyph { color: var(--tb-hover); font-family: "Geist Mono", monospace; font-size: .92em; letter-spacing: .04em; }
 
 .switch { display: flex; padding: 4px; background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff12; border-radius: 12px; width: fit-content; }
 .switch button { border-radius: 8px; padding: 8px 15px; color: var(--muted); font-size: 15px; font-weight: 550; white-space: nowrap; }
@@ -876,16 +864,6 @@ dd small { font-size: .51em; letter-spacing: -.01em; }
 /* Dusk footer bookend synced to active world */
 footer { text-align: center; position: relative; isolation: isolate; overflow: hidden; padding-top: 110px; }
 .footer-sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
-.footer-layer {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background-position: center 66%;
-  background-size: cover;
-}
-.footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/night-train.webp"); }
-.footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/demon-world.webp"); }
-.footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1c88 75%,var(--night)), url("./assets/img/worlds/lighthouse.webp"); }
 footer h2 { margin: 23px auto 14px; }
 footer p { color: #e7e5ef; }
 .footer-cta {
@@ -951,13 +929,13 @@ footer p { color: #e7e5ef; }
 
 /* Delay display:none through the exit, not the action or focus update. */
 .tb-micro-toast, .tb-lens-card, .dl-menu, dialog {
-  transition: opacity .18s var(--ease), translate .23s var(--ease), scale .23s var(--ease),
+  transition: opacity .18s var(--ease), transform .23s var(--ease), scale .23s var(--ease),
     filter .18s var(--ease), border-color .16s, display .23s, overlay .23s;
   transition-behavior: allow-discrete;
 }
 :is(.tb-micro-toast, .tb-lens-card, .dl-menu)[hidden], dialog:not([open]) {
   opacity: 0;
-  translate: 0 var(--offset, 7px);
+  transform: translateY(var(--offset, 7px));
   scale: var(--scale, .975);
   filter: blur(2px);
   pointer-events: none;
@@ -967,7 +945,7 @@ footer p { color: #e7e5ef; }
 @starting-style {
   .tb-micro-toast, .tb-lens-card, .dl-menu, dialog[open] {
     opacity: 0;
-    translate: 0 var(--offset, 7px);
+    transform: translateY(var(--offset, 7px));
     scale: var(--scale, .975);
     filter: blur(2px);
   }
@@ -1000,7 +978,7 @@ footer p { color: #e7e5ef; }
   min-width: 0;
   overflow-wrap: anywhere;
   color: #989fba;
-  font: 400 11.8px/1.6 Plex, monospace;
+  font: 400 11.8px/1.6 "Geist Mono", monospace;
 }
 .dl-cmd-line span { user-select: none; }
 .dl-cmd-line code { color: #edeaf4; font: inherit; }
@@ -1081,10 +1059,10 @@ dialog:not([open])::backdrop { opacity: 0; }
   .tb-alts-tabs button:hover { color: var(--tb-accent); }
   .tb-alt-row:hover { background: rgb(245 209 192 / 5%); color: var(--tb-text); }
   .tb-card-btn:hover { background: rgb(245 209 192 / 9%); }
-  .prose button[data-part]:hover { text-decoration-color: #c9caff; background: rgb(129 124 212 / 14%); }
-  .prose button[data-part].faded:hover { opacity: .6; }
-  .prose button.lens-mark.revealed[data-kind="mark"]:hover { background: rgb(200 16 66 / 14%); }
-  .prose button.lens-mark.revealed[data-kind="trim"]:hover { opacity: .55; text-decoration: underline; text-decoration-color: var(--tb-lab); }
+  .prose-stage button[data-part]:hover { text-decoration-color: #c9caff; background: rgb(129 124 212 / 14%); }
+  .prose-stage button[data-part].faded:hover { opacity: .6; }
+  .prose-stage button.lens-mark.revealed[data-kind="mark"]:hover { background: rgb(200 16 66 / 14%); }
+  .prose-stage button.lens-mark.revealed[data-kind="trim"]:hover { opacity: .55; text-decoration: underline; text-decoration-color: var(--tb-lab); }
 }
 
 @media (max-width: 1150px) {
@@ -1094,8 +1072,9 @@ dialog:not([open])::backdrop { opacity: 0; }
   .speed { column-gap: 5%; }
 }
 @media (max-width: 920px) {
-  .draft-wrap { width: 92%; margin-top: 96px; }
-  .draft { height: 540px; }
+  .draft-wrap { width: 92%; margin-top: 56px; }
+  .draft { height: 564px; }
+  .prose { font-size: clamp(16px, 2.2vw, 20px); }
   .workspace { padding: 78px 34px 112px; }
   .guide { gap: 22px; }
   .split, .speed { grid-template-columns: 1fr; gap: 40px; }
@@ -1105,7 +1084,7 @@ dialog:not([open])::backdrop { opacity: 0; }
   .inspirations { grid-template-columns: 1fr; gap: 16px; }
   .comic-row { flex-direction: column; }
   .speed .source { margin-top: 0; }
-  .sky { height: 860px; }
+
 }
 @media (max-width: 700px) {
   .mast { padding-top: 13px; width: min(1184px, calc(100% - 28px)); gap: 10px; }
@@ -1113,30 +1092,27 @@ dialog:not([open])::backdrop { opacity: 0; }
   .brand img { width: 34px; height: 34px; }
   .nav-download { min-height: 36px; padding: 0 10px 0 11px; gap: 5px; font-size: 13px; border-radius: 10px; }
   .nav-download svg:first-child { width: 13px; height: 13px; }
-  .intro { padding: 62px 16px 0; }
-  h1 { font-size: clamp(48px,13.2vw,72px); line-height: .99; max-width: 8em; margin: auto; }
+  .intro { padding: 52px 16px 0; }
+  .intro h1 { font-size: clamp(48px,13.5vw,72px); line-height: .99; max-width: 8em; margin: auto; }
   .intro p { font-size: 17px; max-width: 330px; margin-top: 13px; text-wrap: balance; text-shadow: 0 1px 5px #050a1c; }
-  .intro br { display: none; }
-  .sky { height: calc(820px + 22vw); }
-  .sky-train { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/night-train-mobile.webp"); }
-  .sky-sagan { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/demon-world-mobile.webp"); }
-  .sky-lighthouse { background-image: linear-gradient(transparent 25%,#050a1c55 44%,transparent 55%), url("./assets/img/worlds/lighthouse-mobile.webp"); }
+
   .scene-control { margin-top: 22px; }
   .scene-shift { min-height: 46px; font-size: 15px; padding: 0 14px; max-width: 100%; }
   .scene-meta { font-size: 14.5px; padding-left: 11px; margin-left: 2px; }
-  .draft-wrap { width: calc(100% - 24px); margin-top: 96px; scroll-margin-top: 6vh; }
+  .draft-wrap { width: calc(100% - 24px); margin-top: 56px; scroll-margin-top: 6vh; }
   .draft { height: 520px; }
   .tb-wordcount { top: 16px; left: 16px; font-size: 10.5px; }
   .tb-shortcuts { top: 15px; right: 16px; }
   .tb-share { bottom: 16px; left: 16px; }
   .tb-bottom-center { bottom: 12px; gap: 10px; }
   .tb-bottom-right { bottom: 16px; right: 16px; gap: 8px; }
-  .workspace { padding: 58px 20px 104px; }
-  .doc-heading { font-size: 20px; margin-bottom: 16px; }
-  .prose { font-size: 13.5px; line-height: 1.78; letter-spacing: -.015em; }
-  .prose p + p { margin-top: 15px; min-height: 4lh; }
-  .prose button { text-wrap: balance; }
-  [data-world=sagan] .prose [data-part="2"] { max-width: 20.6ch; }
+  .workspace { padding: 62px 20px 0; }
+  .doc-heading { font-size: 22px; height: 38px; margin-bottom: 20px; }
+  .prose { font-size: 14.5px; line-height: 1.74; letter-spacing: -.015em; }
+  .prose p + p { margin-top: 16px; min-height: 3lh; }
+  [data-world=train] .prose button { text-wrap: balance; }
+  [data-world=train] .prose button[data-part] { text-underline-offset: .21em; }
+
   .tb-alts-drawer { width: min(240px, 78%); }
   .tb-alts-tabs { padding-top: 64px; }
   .tb-lens-card { bottom: 48px; width: calc(100% - 20px); padding: 9px 11px; gap: 10px; }
@@ -1181,18 +1157,17 @@ dialog:not([open])::backdrop { opacity: 0; }
   dt { font-size: 13px; }
   .credits { padding-top: 86px; font-size: 14px; }
   footer { padding-top: 80px; }
-  .footer-layer.sky-train { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/night-train-mobile.webp"); }
-  .footer-layer.sky-sagan { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/demon-world-mobile.webp"); }
-  .footer-layer.sky-lighthouse { background-image: linear-gradient(var(--night),#050a1caa 75%,var(--night)), url("./assets/img/worlds/lighthouse-mobile.webp"); }
+
 }
 @media (max-width: 370px) {
   .nav-download svg:first-child { display: none; }
   .nav-download { padding: 0 10px; }
-  .scene-meta { display: none; }
+  .scene-shift { font-size: 14px; gap: 6px; }
+  .scene-meta { font-size: 14px; padding-left: 8px; }
   .prose p:first-child { min-height: 3lh; }
-  .prose p:last-child { min-height: 5lh; }
+
   .prose { font-size: 13px; }
-  [data-world=sagan] .prose [data-part="2"] { max-width: 100%; }
+
   .switch button { padding-inline: 6px; }
   dd { font-size: 29px; }
   dt { font-size: 12px; }

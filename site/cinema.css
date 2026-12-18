@@ -95,7 +95,7 @@
 .timecode {
   margin: 0 6px;
   white-space: nowrap;
-  font: 400 12.5px/1 Plex, monospace;
+  font: 400 12.5px/1 "Geist Mono", monospace;
   color: #ffffffa6;
 }
 .timecode span:first-child { color: white; }
@@ -148,7 +148,7 @@
   background: #080b17ed;
   box-shadow: 0 1px 6px #0003, 0 0 0 1px #ffffff1a;
   color: #fff;
-  font: 400 12px/1.2 Plex, monospace;
+  font: 400 12px/1.2 "Geist Mono", monospace;
   pointer-events: none;
 }
 .timeline input {
@@ -214,7 +214,7 @@
   font-weight: 610;
   letter-spacing: -.025em;
 }
-.film-title span { transition: color .16s; font: 400 13px/1 Plex, monospace; color: var(--low); }
+.film-title span { transition: color .16s; font: 400 13px/1 "Geist Mono", monospace; color: var(--low); }
 [aria-pressed=true] .film-title span { color: #f0c9a9; }
 .film-note { color: var(--low); font-size: 15px; align-self: start; }
 

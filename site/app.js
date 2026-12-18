@@ -9,13 +9,12 @@ const wrap = (index, length) => (index + length) % length;
 
 for (const link of all('[data-releases-link], [data-repo-link]')) link.href = REPO_URL;
 
-// Three bespoke illustrated worlds synced with hero sky, dusk footer, live draft,
-// Alternatives sidebar, and in-place Lens pass.
-// Every alternative in a slot is authored with matched monospace width for 0px vertical jump.
+// Each scene keeps its own choices, cuts and active passage.
 const WORLDS = [
   {
     id: 'train',
-    name: 'The night train',
+    name: 'Night Train',
+    scopes: ['Word', 'Sentence', 'Paragraph'],
     file: 'The night train',
     passLabel: 'Hedges & filler',
     modelLabel: 'qwen3.5:27b',
@@ -54,82 +53,36 @@ const WORLDS = [
     ]
   },
   {
-    id: 'sagan',
-    name: 'The demon-haunted world',
-    file: 'A candle in the dark',
-    passLabel: 'Clarity & Trim',
-    modelLabel: 'qwen3.5:27b',
-    parts: [
-      ['swallows', 'eclipses', 'outlasts'],
-      [
-        'One small candle holds back a ring of clear night.',
-        'One steady flame keeps a circle of clear air open.',
-        'The light is fragile, and that is why we guard it.'
-      ],
-      [
-        'It is the wick that keeps the flame alive',
-        'It tells a real star from a harbor beacon',
-        'It is the craft of looking twice at night'
-      ]
-    ],
-    paragraphs: [
-      [
-        { t: 'text', v: 'Out beyond the ridge, the sky ' },
-        { t: 'part', i: 0 },
-        { t: 'text', v: ' ' },
-        { t: 'lens', i: 0, kind: 'trim', v: 'practically', note: 'Trim hedge: “every story” hits cleaner without it.' },
-        { t: 'text', v: ' every story we tell.' }
-      ],
-      [
-        { t: 'text', v: 'Reading Sagan at night, science feels like a flame. ' },
-        { t: 'part', i: 1 }
-      ],
-      [
-        { t: 'lens', i: 1, kind: 'mark', v: 'Perhaps', note: 'Soft opener: commit to the claim directly.' },
-        { t: 'text', v: ' doubt is not the enemy of wonder. ' },
-        { t: 'part', i: 2 },
-        { t: 'lens', i: 2, kind: 'trim', v: ', after all', note: 'Trim padding: end cleanly on the metaphor.' },
-        { t: 'text', v: '.' }
-      ]
-    ]
-  },
-  {
-    id: 'lighthouse',
-    name: 'Fogbound lighthouse',
-    file: 'The headland',
+    id: 'essay',
+    name: 'Morning Essay',
+    scopes: ['Title', 'Phrase', 'Sentence'],
     passLabel: 'Hedges & filler',
     modelLabel: 'qwen3.5:27b',
     parts: [
-      ['settled', 'wrapped', 'drifted'],
-      [
-        'The beam never lingered long enough to map the cove.',
-        'Each turn gave the gray sea its edge, then moved on.',
-        'Only the mist kept a memory of where the light went.'
-      ],
-      [
-        'a messy first draft works like that lamp',
-        'an honest outline works just like a lamp',
-        'thinking on paper works like that beacon'
-      ]
+      ['The second search', 'Who sent whom?', 'A tale of two clicks'],
+      ['both visits.', 'both clicks.', 'both trips.'],
+      ['a bookmark.', 'a shortcut.', 'a signpost.']
     ],
+    cuts: ['Same reader. Same route.', 'A subtle distinction.'],
     paragraphs: [
       [
-        { t: 'text', v: 'Before the fog ' },
-        { t: 'part', i: 0 },
-        { t: 'text', v: ' ' },
-        { t: 'lens', i: 0, kind: 'trim', v: 'completely', note: 'Trim adverb: let the verb carry the weight.' },
-        { t: 'text', v: ' over the cove, the water went flat.' }
-      ],
-      [
-        { t: 'text', v: 'Every six seconds, the lamp swept across the rocks. ' },
+        { t: 'text', v: 'On Monday I google “election results” and ' },
+        { t: 'lens', kind: 'trim', v: 'eventually', note: 'Trim: does the delay matter?' },
+        { t: 'text', v: ' land on the ' },
+        { t: 'em', v: 'Times' },
+        { t: 'text', v: '. On Tuesday I ' },
+        { t: 'lens', kind: 'mark', v: 'just', note: 'Filler: try the sentence without “just”.' },
+        { t: 'text', v: ' google “New York Times”. ' },
+        { t: 'cut', i: 0 },
+        { t: 'text', v: ' In the traffic report, Google gets credit for ' },
         { t: 'part', i: 1 }
       ],
       [
-        { t: 'lens', i: 1, kind: 'mark', v: 'In a way,', note: 'Hedge phrase: trust the comparison.' },
-        { t: 'text', v: ' ' },
-        { t: 'part', i: 2 },
-        { t: 'text', v: '. ' },
-        { t: 'lens', i: 2, kind: 'trim', v: 'Just enough to find the coast.', note: 'Trim explanation: the image already says it.' }
+        { t: 'cut', i: 1 },
+        { t: 'text', v: ' On Monday Google was a ' },
+        { t: 'strong', v: 'newsstand' },
+        { t: 'text', v: '. On Tuesday it was ' },
+        { t: 'part', i: 2 }
       ]
     ]
   }
@@ -197,6 +150,8 @@ const lensDoneBtn = $('#lens-done');
 const worldState = WORLDS.map(w => ({
   indices: w.parts.map(() => 0),
   faded: w.parts.map(() => false),
+  cuts: w.cuts?.map(() => true),
+  activeCut: w.cuts ? 0 : null,
   activePart: 0
 }));
 let worldIndex = 0;
@@ -274,17 +229,14 @@ function updateWordCount() {
   const world = currentWorld();
   const state = currentState();
   // Count active visible words & chars (matches Thoughtbox's live word/char counter; faded parts excluded).
-  let full = world.file;
+  const version = i => state.faded[i] ? '' : world.parts[i][state.indices[i]];
+  let full = world.file ?? version(0);
   for (const para of world.paragraphs) {
     full += ' ';
     for (const node of para) {
-      if (node.t === 'text') {
-        full += node.v;
-      } else if (node.t === 'part') {
-        if (!state.faded[node.i]) full += world.parts[node.i][state.indices[node.i]];
-      } else if (node.t === 'lens') {
-        full += node.v;
-      }
+      if (node.t === 'part') full += version(node.i);
+      else if (node.t === 'cut') full += state.cuts[node.i] ? '' : world.cuts[node.i];
+      else full += node.v;
     }
   }
   const clean = full.replace(/\s+/g, ' ').trim();
@@ -301,6 +253,7 @@ function renderAlternativesDrawer() {
   const activeIdx = state.indices[partIdx];
 
   altsTabs.forEach((tab, i) => {
+    if (tab.textContent !== world.scopes[i]) tab.textContent = world.scopes[i];
     tab.setAttribute('aria-selected', String(i === partIdx));
   });
 
@@ -333,8 +286,12 @@ function setAltsOpen(open) {
 function updateControls() {
   const state = currentState();
   const idx = state.activePart;
-  const paras = all('#prose p');
-  paras.forEach(p => p.classList.remove('is-active-para'));
+  for (const cut of all('#prose [data-cut]')) {
+    const faded = state.cuts[cut.dataset.cut];
+    cut.classList.toggle('faded', faded);
+    cut.setAttribute('aria-pressed', String(faded));
+  }
+  for (const p of all('.prose-stage .is-active-para')) p.classList.remove('is-active-para');
 
   parts.forEach((btn, i) => {
     const isCurrent = i === idx;
@@ -360,12 +317,13 @@ function positionDots(btn) {
 }
 const dotObserver = new ResizeObserver(() => parts.forEach(positionDots));
 dotObserver.observe(prose);
-document.fonts.ready.then(() => parts.forEach(positionDots));
 
 function selectAlternative(index) {
   const state = currentState();
   const idx = state.activePart;
+  state.activeCut = null;
   if (state.indices[idx] !== index) {
+    atmosphere.pulse();
     draftSounds.tick(parts[idx], state.indices[idx], index);
     state.indices[idx] = index;
     replaceLabel(parts[idx], currentWorld().parts[idx][index]);
@@ -382,42 +340,60 @@ function cycle(step) {
 
 function toggleFade() {
   const state = currentState();
-  const idx = state.activePart;
-  state.faded[idx] = !state.faded[idx];
+  const flags = state.activeCut == null ? state.faded : state.cuts;
+  const idx = state.activeCut ?? state.activePart;
+  flags[idx] = !flags[idx];
+  atmosphere.pulse();
   updateControls();
-  showMicroToast(state.faded[idx] ? 'Passage ghosted · ⌘/ to revive' : 'Passage revived');
+  showMicroToast(flags[idx] ? 'Passage faded · ⌘/ to revive' : 'Passage revived');
 }
 
-function renderProse(animateSwap) {
+$('#guide-fade').onclick = toggleFade;
+
+function renderProse() {
   const world = currentWorld();
   const state = currentState();
-  draftTitle.textContent = world.file;
+  function alternative(i) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.part = String(i);
+    btn.dataset.idx = String(state.indices[i]);
+    btn.textContent = world.parts[i][state.indices[i]];
+    const activate = () => {
+      state.activeCut = null;
+      state.activePart = i;
+    };
+    btn.onfocus = () => { activate(); updateControls(); };
+    btn.onclick = () => { activate(); cycle(1); };
+    return btn;
+  }
+  draftTitle.replaceChildren(world.file ?? alternative(0));
   const frag = document.createDocumentFragment();
-  for (const para of world.paragraphs) {
-    const p = document.createElement('p');
+  for (const [index, para] of world.paragraphs.entries()) {
+    const p = document.createElement(world.id === 'essay' && index === 1 ? 'blockquote' : 'p');
     for (const node of para) {
       if (node.t === 'text') {
         p.append(document.createTextNode(node.v));
+      } else if (node.t === 'em' || node.t === 'strong') {
+        const inline = document.createElement(node.t);
+        inline.textContent = node.v;
+        p.append(inline);
       } else if (node.t === 'part') {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.dataset.part = String(node.i);
-        btn.dataset.idx = String(state.indices[node.i]);
-        btn.textContent = world.parts[node.i][state.indices[node.i]];
-        btn.onfocus = () => {
-          state.activePart = node.i;
-          updateControls();
-        };
-        btn.onclick = () => {
-          state.activePart = node.i;
-          cycle(1);
-        };
-        p.append(btn);
+        p.append(alternative(node.i));
+      } else if (node.t === 'cut') {
+        const cut = document.createElement('button');
+        cut.type = 'button';
+        cut.dataset.cut = String(node.i);
+        cut.textContent = world.cuts[node.i];
+        cut.title = 'Fade or revive (⌘/)';
+        cut.onfocus = () => { state.activeCut = node.i; };
+        cut.onclick = () => { state.activeCut = node.i; toggleFade(); };
+        p.append(cut);
       } else if (node.t === 'lens') {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'lens-mark';
-        btn.dataset.lens = String(node.i);
+        btn.dataset.lens = String(index) + '-' + p.childNodes.length;
         btn.dataset.kind = node.kind;
         btn.dataset.note = node.note;
         btn.title = node.note;
@@ -432,37 +408,58 @@ function renderProse(animateSwap) {
     frag.append(p);
   }
   prose.replaceChildren(frag);
-  parts = all('#prose [data-part]');
+  parts = all('.prose-stage [data-part]');
   parts.forEach(positionDots);
+  document.fonts.ready.then(() => parts.forEach(positionDots));
   lensMarks = all('#prose .lens-mark');
   updateControls();
-  // Swap synchronously so rapid presses and Lens always see the current draft.
-  if (animateSwap && !reduced.matches) {
-    for (const animation of proseStage.getAnimations()) animation.cancel();
-    proseStage.animate([{ opacity: .25, filter: 'blur(2px)' }, {}], {
-      duration: 260, easing: getComputedStyle(proseStage).getPropertyValue('--ease')
-    });
-  }
 }
 
+// The first impression of the essay must already be in its final metrics.
+const essayFonts = Promise.allSettled([
+  document.fonts.load('455 26px Fraunces'),
+  document.fonts.load('italic 455 26px Fraunces')
+]);
+let transition;
+let requestedWorld = 0;
 function setWorld(index, animate = true) {
   stopHeroLens(true);
-  worldIndex = wrap(index, WORLDS.length);
-  const world = currentWorld();
-  document.body.dataset.world = world.id;
-  sceneLabels.forEach((label, i) => label.setAttribute('aria-hidden', i !== worldIndex));
-  shiftBtn.setAttribute('aria-label', `Shift the scene to the next world, ${worldIndex + 1} of ${WORLDS.length}`);
-
-  for (const layer of all('.sky-layer, .footer-layer')) {
-    layer.classList.toggle('is-active', layer.classList.contains('sky-' + world.id));
+  hideMicroToast();
+  const next = wrap(index, WORLDS.length);
+  requestedWorld = next;
+  const apply = () => {
+    if (next !== requestedWorld) return;
+    worldIndex = next;
+    const world = currentWorld();
+    document.body.dataset.world = world.id;
+    for (const image of all('.settings img')) {
+      image.dataset.nightSrc ??= image.getAttribute('src');
+      image.src = world.id === 'essay' ? image.dataset.paperSrc : image.dataset.nightSrc;
+    }
+    document.querySelector('meta[name=theme-color]').content = world.id === 'essay' ? '#f6f1ea' : '#050a1c';
+    sceneLabels.forEach((label, i) => label.setAttribute('aria-hidden', i !== worldIndex));
+    shiftBtn.setAttribute('aria-label', 'Shift the scene to ' + WORLDS[1 - next].name);
+    atmosphere.setScene(world.id);
+    renderProse();
+  };
+  transition?.skipTransition();
+  if (!animate || reduced.matches || !document.startViewTransition) {
+    apply();
+    return;
   }
-  renderProse(animate);
+  const origin = shiftBtn.getBoundingClientRect();
+  const y = Math.max(0, Math.min(innerHeight, origin.top + origin.height / 2));
+  const root = document.documentElement.style;
+  root.setProperty('--iris-y', y + 'px');
+  root.setProperty('--iris-r', Math.hypot(innerWidth / 2, Math.max(y, innerHeight - y)) + 'px');
+  transition = document.startViewTransition(() => next ? essayFonts.then(apply) : apply());
 }
 
-shiftBtn.onclick = () => setWorld(worldIndex + 1, true);
+shiftBtn.onclick = () => setWorld(1 - requestedWorld);
 altsToggleBtn.onclick = () => setAltsOpen(!altsOpen);
 altsTabs.forEach((tab, i) => {
   tab.onclick = () => {
+    currentState().activeCut = null;
     currentState().activePart = i;
     updateControls();
   };
@@ -478,137 +475,8 @@ overflowBtn.onclick = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Authentic Thoughtbox Build 124 Metal ScanShader Port (Liquid + Prism Optics)
-// + True Elastic-Pendulum Ping-Pong Choreography (src/lab_scan.rs)
-// ---------------------------------------------------------------------------
-const VERT_SRC = `
-attribute vec2 a_pos;
-varying vec2 v_uv;
-void main() {
-  v_uv = a_pos * 0.5 + 0.5;
-  v_uv.y = 1.0 - v_uv.y;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-`;
-
-const FRAG_SRC = `
-precision mediump float;
-varying vec2 v_uv;
-uniform sampler2D u_tex;
-uniform float u_time;
-uniform float u_beam_y;
-uniform float u_strip_half;
-uniform float u_strength;
-uniform float u_alpha;
-uniform float u_dir;
-uniform float u_vel_norm;
-uniform float u_bloom;
-uniform vec2 u_text_x;
-uniform vec2 u_scan_x;
-uniform vec2 u_texel;
-
-vec4 sampleBlur(vec2 uv, float radius) {
-  vec2 mn = u_texel * 0.5;
-  vec2 mx = vec2(1.0) - mn;
-  vec2 c = clamp(uv, mn, mx);
-  if (radius <= 0.12) return texture2D(u_tex, c);
-  vec2 o = u_texel * radius;
-  vec2 d = o * 0.7071;
-  vec4 acc = texture2D(u_tex, c) * 0.24;
-  acc += texture2D(u_tex, clamp(uv + vec2( o.x,  0.0), mn, mx)) * 0.11;
-  acc += texture2D(u_tex, clamp(uv + vec2(-o.x,  0.0), mn, mx)) * 0.11;
-  acc += texture2D(u_tex, clamp(uv + vec2( 0.0,  o.y), mn, mx)) * 0.11;
-  acc += texture2D(u_tex, clamp(uv + vec2( 0.0, -o.y), mn, mx)) * 0.11;
-  acc += texture2D(u_tex, clamp(uv + vec2( d.x,  d.y), mn, mx)) * 0.08;
-  acc += texture2D(u_tex, clamp(uv + vec2(-d.x,  d.y), mn, mx)) * 0.08;
-  acc += texture2D(u_tex, clamp(uv + vec2( d.x, -d.y), mn, mx)) * 0.08;
-  acc += texture2D(u_tex, clamp(uv + vec2(-d.x, -d.y), mn, mx)) * 0.08;
-  return acc;
-}
-
-void main() {
-  // signed_y > 0 above beam (behind downward travel), < 0 below beam
-  float signed_y = (u_beam_y - v_uv.y) / max(0.001, u_strip_half);
-  float dist = abs(signed_y);
-  if (dist >= 1.0 || u_alpha <= 0.001) {
-    gl_FragColor = vec4(0.0);
-    return;
-  }
-
-  // Exact horizontal coverage across [u_text_x.x, u_text_x.y] with outer margin feather
-  float left_span = max(0.004, u_text_x.x - u_scan_x.x);
-  float right_span = max(0.004, u_scan_x.y - u_text_x.y);
-  float left_t = clamp((v_uv.x - u_scan_x.x) / left_span, 0.0, 1.0);
-  float right_t = clamp((u_scan_x.y - v_uv.x) / right_span, 0.0, 1.0);
-  float edge_x = smoothstep(0.0, 1.0, left_t) * smoothstep(0.0, 1.0, right_t);
-  float warp_edge_x = smoothstep(0.0, 0.55, left_t) * smoothstep(0.0, 0.55, right_t);
-  if (edge_x <= 0.001) {
-    gl_FragColor = vec4(0.0);
-    return;
-  }
-
-  float vx = clamp((v_uv.x - u_scan_x.x) / max(0.01, u_scan_x.y - u_scan_x.x), 0.0, 1.0);
-  float strength = u_strength * (1.0 + clamp(u_bloom, 0.0, 1.0) * 0.35);
-
-  // Authentic Build 124 palette: LAB_DARK (#c81042) & ACCENT_DARK (#817cd4)
-  vec3 u_lab = vec3(0.784, 0.063, 0.259);
-  vec3 u_accent = vec3(0.506, 0.486, 0.831);
-  vec3 cool_fringe = mix(u_accent, vec3(0.45, 0.88, 0.98), 0.44);
-  vec3 warm_fringe = mix(u_lab, vec3(1.0, 0.48, 0.66), 0.28);
-
-  // Liquid waves + directional optical wake
-  float wA = sin(vx * 14.5 + u_time * 3.1 + signed_y * 4.2);
-  float wB = cos(vx * 23.0 - u_time * 2.35 - signed_y * 5.4);
-  float wC = sin(vx * 8.5 - u_time * 1.55 + wA * 0.85);
-  float crest = pow(max(0.0, 0.5 + 0.5 * (wA * 0.55 + wB * 0.45)), 2.2);
-
-  float behind = signed_y * (u_dir >= 0.0 ? 1.0 : -1.0);
-  float wake_len = mix(0.42, 0.92, clamp(u_vel_norm, 0.2, 1.0));
-  float wake = smoothstep(-0.04, 0.06, behind) * pow(max(0.0, 1.0 - behind / wake_len), 2.1);
-
-  // Razor-crisp optical core + tight chromatic shoulder (matches lens_s080.png & lens-running.webp)
-  float trail = pow(max(0.0, 1.0 - dist), 2.55);
-  float core = exp(-dist * 15.0);
-  float glint_pos = fract(u_time * 0.46);
-  float glint = exp(-pow((vx - glint_pos) * 7.6, 2.0));
-
-  // Cool cyan-violet upper fringe -> crimson-rose core & lower fringe
-  float side_split = smoothstep(-0.35, 0.35, -signed_y);
-  float wave_mix = clamp(0.5 + 0.5 * sin(vx * 5.2 - u_time * 1.2 + signed_y * 3.0), 0.0, 1.0);
-  vec3 glow_col = mix(warm_fringe, cool_fringe, clamp(side_split * 0.62 + wave_mix * 0.28 + wake * 0.24, 0.0, 1.0));
-  glow_col = mix(glow_col, vec3(1.0, 0.93, 0.96), clamp(core * (0.58 + 0.25 * glint) + 0.22 * crest * trail, 0.0, 0.92));
-
-  float glow_intensity = (
-    core * (0.76 + 0.30 * glint) +
-    trail * (0.34 + 0.42 * crest) +
-    wake * 0.26
-  ) * edge_x * strength;
-
-  float warp_env = pow(1.0 - smoothstep(0.12, 1.0, dist), 1.35) * warp_edge_x * u_alpha;
-  float replace_mask = (1.0 - smoothstep(0.18, 1.0, dist)) * warp_edge_x * u_alpha;
-
-  // Liquid-glass glyph refraction + RGB chromatic aberration split
-  vec2 disp = vec2(
-    wA * 3.4 + wC * 1.9,
-    wB * 2.8 - wA * 1.4 - signed_y * exp(-dist * dist * 4.5) * 3.0
-  ) * strength * warp_env * u_texel;
-  vec2 chroma = vec2(2.0 + 1.8 * glint, 0.55) * strength * warp_env * u_texel;
-  float blur_r = (1.2 + 1.15 * (0.5 + 0.5 * wA)) * strength * warp_env;
-  vec2 warped = v_uv + disp;
-
-  vec4 r = sampleBlur(warped - chroma, blur_r);
-  vec4 g = sampleBlur(warped, blur_r * 0.85);
-  vec4 b = sampleBlur(warped + chroma, blur_r);
-  vec3 refracted = vec3(r.r, g.g, b.b);
-
-  vec3 lit = clamp(refracted + glow_col * glow_intensity * 0.68, 0.0, 1.0);
-  gl_FragColor = vec4(lit, clamp(replace_mask, 0.0, 1.0));
-}
-`;
-
 let lensMode = 'idle'; // 'idle' | 'running' | 'ready'
 let lensRaf = 0;
-let glState = null;
 
 // Telemetry exposed for programmatic ping-pong verification
 window.__astraLens = {
@@ -621,139 +489,6 @@ window.__astraLens = {
   minY: 1,
   maxY: 0
 };
-
-function initWebGL(canvas) {
-  if (glState) return glState;
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
-  if (!gl) return null;
-
-  const compile = (type, src) => {
-    const sh = gl.createShader(type);
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return null;
-    return sh;
-  };
-  const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
-  if (!vs || !fs) return null;
-
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs);
-  gl.attachShader(prog, fs);
-  gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
-
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-  glState = {
-    gl,
-    prog,
-    buf,
-    tex,
-    aPos: gl.getAttribLocation(prog, 'a_pos'),
-    uTex: gl.getUniformLocation(prog, 'u_tex'),
-    uTime: gl.getUniformLocation(prog, 'u_time'),
-    uBeamY: gl.getUniformLocation(prog, 'u_beam_y'),
-    uStripHalf: gl.getUniformLocation(prog, 'u_strip_half'),
-    uStrength: gl.getUniformLocation(prog, 'u_strength'),
-    uAlpha: gl.getUniformLocation(prog, 'u_alpha'),
-    uDir: gl.getUniformLocation(prog, 'u_dir'),
-    uVelNorm: gl.getUniformLocation(prog, 'u_vel_norm'),
-    uBloom: gl.getUniformLocation(prog, 'u_bloom'),
-    uTextX: gl.getUniformLocation(prog, 'u_text_x'),
-    uScanX: gl.getUniformLocation(prog, 'u_scan_x'),
-    uTexel: gl.getUniformLocation(prog, 'u_texel')
-  };
-  return glState;
-}
-
-// Snapshot the live Thoughtbox prose stage pixel-for-pixel into a 2D canvas for WebGL refraction.
-function snapshotProse(width, height, dpr) {
-  const off = document.createElement('canvas');
-  off.width = Math.max(1, Math.round(width * dpr));
-  off.height = Math.max(1, Math.round(height * dpr));
-  const ctx = off.getContext('2d');
-  ctx.scale(dpr, dpr);
-
-  ctx.fillStyle = '#050a1c';
-  ctx.fillRect(0, 0, width, height);
-
-  const wsRect = workspace.getBoundingClientRect();
-  const walker = document.createTreeWalker(proseStage, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
-  ctx.textBaseline = 'top';
-
-  let node;
-  while ((node = walker.nextNode())) {
-    const str = node.nodeValue;
-    if (!str || !str.trim()) continue;
-    const el = node.parentElement.closest('button') || node.parentElement;
-    const style = getComputedStyle(el);
-    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    ctx.fillStyle = style.color;
-    ctx.globalAlpha = parseFloat(style.opacity) || 1;
-
-    const tokens = str.match(/\S+|\s+/g) || [];
-    let offset = 0;
-    for (const token of tokens) {
-      const end = offset + token.length;
-      if (token.trim()) {
-        range.setStart(node, offset);
-        range.setEnd(node, end);
-        const r = range.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          ctx.fillText(token, r.left - wsRect.left, r.top - wsRect.top);
-        }
-      }
-      offset = end;
-    }
-
-    if (el.matches('[data-part]')) {
-      range.selectNodeContents(el);
-      ctx.strokeStyle = el.classList.contains('current') ? '#98a8e2' : 'rgba(129, 124, 212, 0.72)';
-      ctx.lineWidth = 1.2;
-      for (const r of range.getClientRects()) {
-        const ux = r.left - wsRect.left;
-        const uy = r.bottom - wsRect.top + 3;
-        ctx.beginPath();
-        ctx.moveTo(ux, uy);
-        ctx.lineTo(ux + r.width, uy);
-        ctx.stroke();
-      }
-    }
-  }
-  ctx.globalAlpha = 1;
-  return off;
-}
-
-function drawFallbackBeam(ctx, width, height, beamY, stripHalfNorm, alpha, scanLeftNorm, scanRightNorm) {
-  ctx.clearRect(0, 0, width, height);
-  const cy = beamY * height;
-  const band = Math.max(8, stripHalfNorm * height);
-  const x0 = scanLeftNorm * width;
-  const x1 = scanRightNorm * width;
-  const w = x1 - x0;
-
-  const grad = ctx.createLinearGradient(0, cy - band, 0, cy + band);
-  grad.addColorStop(0, 'rgba(129,124,212,0)');
-  grad.addColorStop(0.28, `rgba(115,224,250,${0.26 * alpha})`);
-  grad.addColorStop(0.48, `rgba(200,16,66,${0.62 * alpha})`);
-  grad.addColorStop(0.52, `rgba(255,226,238,${0.86 * alpha})`);
-  grad.addColorStop(0.72, `rgba(200,16,66,${0.26 * alpha})`);
-  grad.addColorStop(1, 'rgba(200,16,66,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(x0, cy - band, w, band * 2);
-}
 
 function activeMarkCount() {
   return lensMarks.filter(m => m.classList.contains('revealed') && !m.classList.contains('dismissed')).length;
@@ -802,6 +537,7 @@ function clearLensMarks() {
 
 function stopHeroLens(resetMarks) {
   draftSounds.stop();
+  if (lensMode === 'running') hideMicroToast();
   if (lensRaf) {
     cancelAnimationFrame(lensRaf);
     lensRaf = 0;
@@ -854,6 +590,7 @@ function runHeroLens() {
 
   const world = currentWorld();
   lensMode = 'running';
+  atmosphere.pulse();
   draftSounds.scan();
   heroLensBtn.classList.add('is-scanning');
   lensCard.hidden = false;
@@ -890,8 +627,8 @@ function runHeroLens() {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, snap);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // The browser composites straight alpha over the live draft.
+    gl.disable(gl.BLEND);
   }
 
   // Measure real text band [bandTop, bandBottom] & horizontal column [textLeft, textRight]
@@ -984,6 +721,7 @@ function runHeroLens() {
           if (beamY <= bandTop) {
             beamY = bandTop;
             phase = 'revealing';
+            atmosphere.pulse();
             draftSounds.reveal();
             dir = 1;
             phaseElapsed = 0;
@@ -1063,6 +801,7 @@ function runHeroLens() {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1i(uTex, 0);
+      gl.uniform1i(state.uPaper, world.id === 'essay');
       gl.uniform1f(uTime, totalElapsed);
       gl.uniform1f(uBeamY, beamY);
       gl.uniform1f(uStripHalf, stripHalf);
@@ -1111,7 +850,7 @@ draft.onkeydown = event => {
       closeDownloadMenu(true);
       return;
     }
-    if (isToastOpen()) {
+    if (isToastOpen() && lensMode !== 'running') {
       event.preventDefault();
       event.stopPropagation();
       hideMicroToast();
@@ -1179,14 +918,16 @@ function positionDownloadMenu(trigger) {
   const margin = 12;
   const vw = document.documentElement.clientWidth;
   const isFooter = trigger.dataset.downloadTrigger === 'footer';
+  const place = (left, top) => {
+    downloadMenu.style.translate = Math.round(left) + 'px ' + Math.round(top) + 'px';
+  };
 
   // Use empty masthead space rather than covering the headline on wide screens.
   const beside = !isFooter && rect.left - menuW - 20 > $('.brand').getBoundingClientRect().right;
   downloadMenu.classList.toggle('is-beside', beside);
   if (beside) {
     downloadMenu.classList.remove('is-above');
-    downloadMenu.style.left = Math.round(rect.left - menuW - 12) + 'px';
-    downloadMenu.style.top = margin + 'px';
+    place(rect.left - menuW - 12, margin);
     return;
   }
 
@@ -1205,8 +946,7 @@ function positionDownloadMenu(trigger) {
     : rect.bottom + window.scrollY + 10;
 
   downloadMenu.classList.toggle('is-above', openAbove);
-  downloadMenu.style.left = Math.round(left + window.scrollX) + 'px';
-  downloadMenu.style.top = Math.round(top) + 'px';
+  place(left + window.scrollX, top);
 }
 
 function closeDownloadMenu(restoreFocus = false) {
@@ -1309,9 +1049,7 @@ function openDownload() {
 const commands = [
   ['Download for macOS', '↓', null, openDownload],
   ['Shift the scene', '', draft, () => setWorld(worldIndex + 1, true)],
-  ['Scene: The night train', '', draft, () => setWorld(0, true)],
-  ['Scene: The demon-haunted world', '', draft, () => setWorld(1, true)],
-  ['Scene: Fogbound lighthouse', '', draft, () => setWorld(2, true)],
+  ...WORLDS.map((world, i) => ['Scene: ' + world.name, '', draft, () => setWorld(i)]),
   ['Toggle Alternatives sidebar', '⌘ \\', draft, () => setAltsOpen(!altsOpen)],
   ['Next alternative', '⌥ ]', draft, () => cycle(1)],
   ['Previous alternative', '⌥ [', draft, () => cycle(-1)],
@@ -1407,7 +1145,7 @@ document.addEventListener('keydown', event => {
       closeDownloadMenu(true);
       return;
     }
-    if (isToastOpen()) {
+    if (isToastOpen() && lensMode !== 'running') {
       event.preventDefault();
       hideMicroToast();
       return;
@@ -1425,7 +1163,9 @@ document.addEventListener('keydown', event => {
   }
   if (cmd && key === 'k' && !event.altKey && !event.shiftKey) {
     event.preventDefault();
-    draft.scrollIntoView({ block: 'center' });
+    if (draft.getBoundingClientRect().bottom <= 0 || draft.getBoundingClientRect().top >= innerHeight) {
+      draft.scrollIntoView({ block: 'center' });
+    }
     runHeroLens();
     return;
   }

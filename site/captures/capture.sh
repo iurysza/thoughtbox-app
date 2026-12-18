@@ -48,4 +48,10 @@ done
 # AI settings, Local with Ollama detected. The Cloud capture is assets/img/settings-ai.webp.
 shot "$tmp/local.png" --size 780x520 --panel settings --settings-tab ai --settings-menu local-testing
 webp "$tmp/local.png" "$v2/settings-local.webp"
+for service in local cloud; do
+  extra=()
+  [ "$service" = local ] && extra=(--settings-menu local-testing)
+  shot "$tmp/$service-light.png" --size 780x520 --theme thoughtbox-light --panel settings --settings-tab ai "${extra[@]}"
+  webp "$tmp/$service-light.png" "$img/settings-$service-light.webp"
+done
 echo "captures written to $img and $vid"
