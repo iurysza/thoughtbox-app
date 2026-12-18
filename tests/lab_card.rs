@@ -3,7 +3,7 @@
 //! - Unified n/p navigation across Trim, Typos, and Marks (including directly from Proposal)
 //! - Cursor/selection following on stepped items
 //! - Mark reason display on hover, caret/Vim cursor, and stepping
-//! - Individual mark dismissal (`d`) and click-to-toggle / click-to-dismiss in the editor
+//! - Individual mark dismissal (`d`) and click-to-toggle / click-to-inspect in the editor
 
 use std::time::Duration;
 
@@ -237,7 +237,7 @@ fn vim_normal_mode_lab_proposal_and_walking_keybindings(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestAppContext) {
+fn marks_pass_navigation_selection_reasons_and_click_to_inspect(cx: &mut TestAppContext) {
     // Tone pass carries concrete non-tautological reasons per mark.
     let text = "This essay must utilize synergy and awesome stuff today.";
     let (mut vcx, handle) = open_workspace(cx, text, true);
@@ -343,7 +343,8 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
     assert_eq!(back0.lab_card_hint.as_deref(), Some(reason0.as_str()));
     assert_eq!(back0.lab_tooltip, None);
 
-    // Return to Proposal and click directly on mark 0 in the editor -> dismisses mark 0.
+    // Return to Proposal and click directly on mark 0 in the editor -> pins mark 0's reason
+    // tooltip without dismissing any marks.
     vcx.simulate_keystrokes("escape");
     draw_frames(&mut vcx, 2);
     let mark0_bounds = handle
@@ -357,18 +358,25 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
         mark0_bounds.origin.y + mark0_bounds.size.height * 0.5,
     );
     click_at(&mut vcx, mark0_center);
+    move_mouse(&mut vcx, point(px(12.0), px(120.0)));
     draw_frames(&mut vcx, 2);
-    match &snap(&mut vcx, handle).lab {
+    let after_click = snap(&mut vcx, handle);
+    match &after_click.lab {
         LabPhase::Proposal(p) => {
             assert_eq!(
                 p.items.len(),
-                items.len() - 1,
-                "clicking a mark in the editor must dismiss that individual mark"
+                items.len(),
+                "clicking a mark in the editor must not dismiss it"
             );
-            assert_eq!(p.items[0].suggestion.range, r1);
+            assert_eq!(p.items[0].suggestion.range, r0);
         }
-        other => panic!("expected Proposal with remaining marks, got {other:?}"),
+        other => panic!("expected Proposal with all marks kept, got {other:?}"),
     }
+    assert_eq!(
+        after_click.lab_tooltip.as_deref(),
+        Some(reason0.as_str()),
+        "clicking a mark in Proposal must pin its reason tooltip even after moving mouse away"
+    );
 
     // Filler: no floating tooltip on Proposal hover; pass-aware hint on walk card.
     let (mut vcx, handle) = open_workspace(
@@ -497,7 +505,7 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
     }
 
     // Typos: Proposal hover shows `<before> → <after>` directly (never "Misspelled.");
-    // Walking shows it on the bottom card only (no floating tooltip); click keeps original.
+    // Walking shows it on the bottom card only (no floating tooltip); click pins it instead of dismissing.
     let (mut vcx, handle) = open_workspace(cx, "I wrote teh wierd sentence today.", false);
     start_offline(&mut vcx, handle, LabKind::Typos);
     let typo_count = match &snap(&mut vcx, handle).lab {
@@ -538,15 +546,22 @@ fn marks_pass_navigation_selection_reasons_and_click_to_dismiss(cx: &mut TestApp
     vcx.simulate_keystrokes("escape");
     draw_frames(&mut vcx, 2);
     click_at(&mut vcx, typo0_center);
+    move_mouse(&mut vcx, point(px(12.0), px(120.0)));
     draw_frames(&mut vcx, 2);
-    match &snap(&mut vcx, handle).lab {
+    let after_typo_click = snap(&mut vcx, handle);
+    match &after_typo_click.lab {
         LabPhase::Proposal(p) => assert_eq!(
             p.items.len(),
-            typo_count - 1,
-            "clicking a Typo mark must keep the original and remove that suggestion"
+            typo_count,
+            "clicking a Typo mark must inspect it without removing that suggestion"
         ),
         other => panic!("expected Typos Proposal, got {other:?}"),
     }
+    assert_eq!(
+        after_typo_click.lab_tooltip.as_deref(),
+        Some("teh \u{2192} the"),
+        "clicking a Typo mark in Proposal must pin its tooltip even after moving mouse away"
+    );
 }
 
 fn open_workspace_with_prefs(

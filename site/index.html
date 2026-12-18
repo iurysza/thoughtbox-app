@@ -27,8 +27,8 @@
   <link rel="preload" href="./assets/fonts/newsreader-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/fonts/hanken-grotesk-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=c2146244e9e9">
-  <link rel="stylesheet" href="scenes.css?v=46edfe8d4d17">
+  <link rel="stylesheet" href="styles.css?v=a4f9e666ced8">
+  <link rel="stylesheet" href="scenes.css?v=931b1659fdbe">
   <link rel="stylesheet" href="cinema.css?v=4c6952424fa5" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="cinema.css?v=4c6952424fa5"></noscript>
   <script defer src="cinema.js?v=7219bfb03eed"></script>
@@ -37,7 +37,7 @@
   <script defer src="world-shader.js?v=c19ae2f57e29"></script>
   <script defer src="atmosphere.js?v=e7612e960623"></script>
   <script defer src="lens.js?v=a8caffecc7d4"></script>
-  <script defer src="app.js?v=7184777260ca"></script>
+  <script defer src="app.js?v=2a6f6323af1d"></script>
 </head>
 <body id="top" data-world="dusk">
   <a class="skip" href="#alternatives">Skip to draft</a>
@@ -90,6 +90,12 @@
               <div class="prose" id="prose" aria-live="polite"></div>
             </div>
             <canvas class="lens-canvas" id="lens-canvas" aria-hidden="true" hidden></canvas>
+          </div>
+
+          <!-- Lens reason tip: pinned to the clicked mark (src/ui/lab/card.rs lab_tip_view) -->
+          <div class="tb-lens-tip" id="lens-tip" role="tooltip" hidden>
+            <span class="tb-lens-tip-dot" aria-hidden="true"></span>
+            <p><strong id="lens-tip-kind"></strong> <span id="lens-tip-reason"></span></p>
           </div>
 
           <!-- Authentic Build 124 Direction D Split-State Lens Card -->

@@ -97,6 +97,9 @@ const lensSep = $('#lens-sep');
 const lensElapsed = $('#lens-elapsed');
 const lensStopBtn = $('#lens-stop');
 const lensDoneBtn = $('#lens-done');
+const lensTip = $('#lens-tip');
+const lensTipKind = $('#lens-tip-kind');
+const lensTipReason = $('#lens-tip-reason');
 
 const SCOPE_WORD = 0;
 const SCOPE_SENTENCE = 1;
@@ -302,7 +305,10 @@ function positionAllDots() {
     if (centers[i] !== null) parts[i].style.setProperty('--dot-center', centers[i] + 'px');
   }
 }
-const dotObserver = new ResizeObserver(positionAllDots);
+const dotObserver = new ResizeObserver(() => {
+  positionAllDots();
+  positionLensTip();
+});
 dotObserver.observe(prose);
 
 function selectAlternative(index) {
@@ -427,12 +433,12 @@ function renderProse() {
         btn.dataset.lens = String(index) + '-' + p.childNodes.length;
         btn.dataset.kind = node.kind;
         btn.dataset.note = node.note;
-        btn.title = node.note;
         btn.tabIndex = -1;
         btn.textContent = node.v;
-        btn.onclick = () => dismissLensMark(btn);
-        btn.onpointerenter = () => showMarkNote(btn);
-        btn.onfocus = () => showMarkNote(btn);
+        btn.setAttribute('aria-describedby', 'lens-tip');
+        // A click inspects the mark; only Esc or Done dismisses Lens.
+        btn.onclick = () => pinLensMark(btn);
+        btn.onfocus = () => pinLensMark(btn);
         p.append(btn);
       }
     }
@@ -542,10 +548,10 @@ window.__astraLens = {
 };
 
 function activeMarkCount() {
-  return lensMarks.filter(m => m.classList.contains('revealed') && !m.classList.contains('dismissed')).length;
+  return lensMarks.filter(m => m.classList.contains('revealed')).length;
 }
 
-function updateLensCardReady(customNote) {
+function updateLensCardReady() {
   const remaining = activeMarkCount();
   lensCard.hidden = false;
   lensCard.classList.remove('is-running', 'is-ready', 'is-clear');
@@ -559,7 +565,7 @@ function updateLensCardReady(customNote) {
   if (remaining > 0) {
     lensCard.classList.add('is-ready');
     replaceLabel(lensStatus, remaining + (remaining === 1 ? ' mark found' : ' marks found'));
-    replaceLabel(lensDetail, customNote || 'Click a mark to dismiss.');
+    replaceLabel(lensDetail, 'Click a mark to inspect.');
   } else {
     lensCard.classList.add('is-clear');
     replaceLabel(lensStatus, 'All clear');
@@ -567,21 +573,58 @@ function updateLensCardReady(customNote) {
   }
 }
 
-function showMarkNote(btn) {
-  if (lensMode !== 'ready' || !btn.classList.contains('revealed') || btn.classList.contains('dismissed')) return;
-  updateLensCardReady(btn.dataset.note);
+let pinnedMark = null;
+
+// Pins the reason tip to a mark. Clicking another mark moves it; clicking the
+// same mark again keeps it. Marks are never dismissed by a click.
+function pinLensMark(btn) {
+  if (lensMode !== 'ready' || !btn.classList.contains('revealed')) return;
+  if (pinnedMark !== btn) {
+    pinnedMark?.classList.remove('is-active');
+    pinnedMark = btn;
+    btn.classList.add('is-active');
+    const note = btn.dataset.note;
+    const cut = note.indexOf('. ');
+    lensTipKind.textContent = cut > 0 ? note.slice(0, cut + 1) : '';
+    lensTipReason.textContent = cut > 0 ? note.slice(cut + 2) : note;
+    lensTip.dataset.mark = btn.textContent;
+  }
+  lensTip.hidden = false;
+  positionLensTip();
 }
 
-function dismissLensMark(btn) {
-  if (!btn.classList.contains('revealed') || btn.classList.contains('dismissed')) return;
-  btn.classList.add('dismissed');
-  btn.tabIndex = -1;
-  updateLensCardReady();
+// Above the mark when it fits under the window top, else below; clamped to the
+// draft window and kept clear of the Lens card (lab_tip_view placement).
+function positionLensTip() {
+  if (!pinnedMark || lensTip.hidden) return;
+  const frame = draft.getBoundingClientRect();
+  const box = pinnedMark.getClientRects()[0] || pinnedMark.getBoundingClientRect();
+  const maxW = Math.min(340, frame.width - 24);
+  lensTip.style.maxWidth = maxW + 'px';
+  const tipW = lensTip.offsetWidth;
+  const tipH = lensTip.offsetHeight;
+  const center = box.left + box.width / 2 - frame.left;
+  const left = Math.max(12, Math.min(center - tipW / 2, frame.width - 12 - tipW));
+  const topLimit = 12;
+  const bottomLimit = (lensCard.hidden ? frame.height : lensCard.offsetTop) - 8;
+  const above = box.top - frame.top - 8 - tipH;
+  const below = box.bottom - frame.top + 8;
+  const placeAbove = above >= topLimit || below + tipH > bottomLimit;
+  lensTip.dataset.side = placeAbove ? 'above' : 'below';
+  lensTip.style.left = left + 'px';
+  lensTip.style.top = Math.max(topLimit, placeAbove ? above : below) + 'px';
+}
+
+function hideLensTip() {
+  pinnedMark?.classList.remove('is-active');
+  pinnedMark = null;
+  lensTip.hidden = true;
 }
 
 function clearLensMarks() {
+  hideLensTip();
   for (const m of lensMarks) {
-    m.classList.remove('revealed', 'dismissed');
+    m.classList.remove('revealed');
     m.tabIndex = -1;
   }
 }
@@ -1155,6 +1198,7 @@ document.addEventListener('click', event => {
 });
 
 window.addEventListener('resize', () => {
+  positionLensTip();
   if (isDownloadMenuOpen() && activeDownloadTrigger) {
     positionDownloadMenu(activeDownloadTrigger);
   }

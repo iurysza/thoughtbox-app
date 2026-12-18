@@ -143,8 +143,9 @@ body, .draft, .guide p, .guide kbd, .post, .post blockquote p,
 [data-world=morning] .tb-lens-pill { background: #f6f1eae6; }
 [data-world=morning] :is(.tb-icon-btn:hover, .tb-alt-row:hover, .tb-card-btn:hover, .tb-lens-pill[aria-pressed=true]) { color: var(--tb-accent); background: #817cd417; }
 [data-world=morning] :is(.tb-alts-btn, .tb-micro-toast-link) { color: var(--tb-accent); }
-[data-world=morning] :is(.tb-lens-card-sub, .tb-card-btn kbd, .tb-lens-sep) { color: var(--muted); border-color: var(--line); }
-[data-world=morning] :is(.tb-micro-toast, .tb-lens-card, .dl-menu, dialog) { background: #fbf8f3f5; border-color: var(--line); box-shadow: var(--shadow); }
+[data-world=morning] :is(.tb-lens-card-sub, .tb-card-btn kbd, .tb-lens-sep, .tb-lens-tip span:not(.tb-lens-tip-dot)) { color: var(--muted); border-color: var(--line); }
+[data-world=morning] :is(.tb-micro-toast, .tb-lens-card, .tb-lens-tip, .dl-menu, dialog) { background: #fbf8f3f5; border-color: var(--line); box-shadow: var(--shadow); }
+[data-world=morning] .tb-lens-tip { background: var(--tb-popover); box-shadow: 0 6px 16px #4d1f3524, 0 1px 3px #4d1f3514; }
 
 /* Paper surrounds the film, never tinting the footage or transport. */
 [data-world=morning] .screening::before { opacity: .14; }

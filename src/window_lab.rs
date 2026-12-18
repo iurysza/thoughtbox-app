@@ -377,6 +377,7 @@ impl AppWindow {
         self.clear_lab_reading_meta();
         self.lab_run = self.lab_run.wrapping_add(1);
         self.lab_hovered_mark = None;
+        self.lab_pinned_mark = None;
         self.ui.lab.escape();
         let closed = !self.ui.lab.is_open();
         self.editor.update(cx, |ed, cx| {
@@ -408,12 +409,14 @@ impl AppWindow {
         let fx = match kind {
             CardActionKind::ApplyAll => {
                 self.lab_hovered_mark = None;
+                self.lab_pinned_mark = None;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.app.effects.stop_scan_bed(&self.sound);
                 self.ui.lab.apply_all()
             }
             CardActionKind::Walk | CardActionKind::WalkLast => {
                 self.lab_hovered_mark = None;
+                self.lab_pinned_mark = None;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.app.effects.stop_scan_bed(&self.sound);
                 let fx = if kind == CardActionKind::WalkLast {
@@ -432,6 +435,7 @@ impl AppWindow {
                 self.clear_lab_reading_meta();
                 self.lab_run = self.lab_run.wrapping_add(1);
                 self.lab_hovered_mark = None;
+                self.lab_pinned_mark = None;
                 self.ui.lab = LabPhase::Closed;
                 self.editor.update(cx, |ed, _| ed.stop_lab_scan());
                 self.app.effects.stop_scan_bed(&self.sound);
@@ -440,6 +444,7 @@ impl AppWindow {
             }
             CardActionKind::Summarize => {
                 self.lab_hovered_mark = None;
+                self.lab_pinned_mark = None;
                 self.ui.lab.escape();
                 LabEffect::None
             }
@@ -572,6 +577,7 @@ impl AppWindow {
             self.clear_lab_reading_meta();
             self.lab_run = self.lab_run.wrapping_add(1);
             self.lab_hovered_mark = None;
+            self.lab_pinned_mark = None;
             self.ui.lab = LabPhase::Closed;
             self.editor.update(cx, |ed, _| ed.stop_lab_scan());
             self.app.effects.stop_scan_bed(&self.sound);
@@ -621,6 +627,7 @@ impl AppWindow {
             _ => return false,
         }
         self.lab_hovered_mark = None;
+        self.lab_pinned_mark = None;
         if !self.ui.lab.is_open() {
             self.editor.update(cx, |ed, cx| {
                 ed.stop_lab_scan();
@@ -634,7 +641,8 @@ impl AppWindow {
     }
 
     /// Click directly on a Trim/Typo/Mark passage in the editor:
-    /// Trim toggles revive, Typos keeps the original, Marks dismisses the individual mark.
+    /// Trim toggles revive; Typos and Marks pin their reason tooltip (Proposal) or jump the
+    /// walk step (Walking). Only `Esc` / Done dismisses marks.
     pub(crate) fn on_lab_passage_clicked(
         &mut self,
         offset: usize,
@@ -645,6 +653,10 @@ impl AppWindow {
             return;
         }
         self.lab_hovered_mark = None;
+        self.lab_pinned_mark = match &self.ui.lab {
+            LabPhase::Proposal(p) if p.kind.family() != LabFamily::Trim => p.item_at(offset),
+            _ => None,
+        };
         if matches!(self.ui.lab, LabPhase::Walking { .. }) {
             let fx = self.ui.lab.current_reveal();
             self.run_lab_effect(fx, cx);
@@ -694,8 +706,8 @@ impl AppWindow {
         p.item_for_selection(&sel)
     }
 
-    /// Floating Lab reason tooltip `(reason_text, anchor_bounds)` for Proposal mouse-hover ONLY.
-    /// Walking and caret-focus feedback live exclusively on the bottom `LabCardView`.
+    /// Floating Lab reason tooltip `(reason_text, anchor_bounds)` in Proposal: the hovered
+    /// mark wins, else the click-pinned one. Walking and caret-focus feedback live on the card.
     pub(crate) fn active_lab_tip(&self, cx: &App) -> Option<(String, Bounds<Pixels>)> {
         if self.ui.read || self.ui.overlay.is_open() || self.ui.lab_menu.is_some() {
             return None;
@@ -703,7 +715,7 @@ impl AppWindow {
         let LabPhase::Proposal(proposal) = &self.ui.lab else {
             return None;
         };
-        let idx = self.lab_hovered_mark?;
+        let idx = self.lab_hovered_mark.or(self.lab_pinned_mark)?;
         let item = proposal.items.get(idx)?;
         let reason = proposal.item_tooltip(idx)?;
         let anchor = self

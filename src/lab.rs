@@ -1038,8 +1038,8 @@ impl LabPhase {
         self.reveal_current()
     }
 
-    /// Click on a passage in proposal or walking mode: trim toggles revive, typos keep the
-    /// original, marks dismiss.
+    /// Click on a passage in proposal or walking mode: trim toggles revive; typos and marks
+    /// are inspected, never dismissed (walking jumps its step to the clicked item).
     pub fn click(&mut self, offset: usize) -> bool {
         let (family, idx) = match self {
             Self::Proposal(p) | Self::Walking { proposal: p, .. } => {
@@ -1060,7 +1060,11 @@ impl LabPhase {
                     };
                 }
             }
-            LabFamily::Typos | LabFamily::Marks => self.drop_item(idx, None),
+            LabFamily::Typos | LabFamily::Marks => {
+                if let Self::Walking { step, .. } = self {
+                    *step = idx;
+                }
+            }
         }
         true
     }

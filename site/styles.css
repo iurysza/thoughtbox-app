@@ -515,17 +515,46 @@ h1 {
   opacity: .24;
   text-decoration: none;
 }
-.prose-stage button.lens-mark.dismissed[data-kind="mark"] {
-  pointer-events: none;
-  cursor: text;
-  background: transparent;
-  text-decoration: none;
+.prose-stage button.lens-mark.is-active[data-kind="mark"] { background: rgb(200 16 66 / 16%); }
+.prose-stage button.lens-mark.is-active[data-kind="trim"] {
+  opacity: .62;
+  text-decoration: underline;
+  text-decoration-color: var(--tb-lab);
 }
-.prose-stage button.lens-mark.dismissed[data-kind="trim"] {
+
+/* Lens reason tip, pinned to the clicked mark (src/ui/lab/card.rs lab_tip_view) */
+.tb-lens-tip {
+  position: absolute;
+  z-index: 8;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: 340px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 11px 7px 10px;
+  border-radius: 8px;
+  background: var(--tb-popover);
+  border: 1px solid var(--tb-popover-edge);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 46%);
+  font: 400 12px/18px "Geist Mono", monospace;
+  color: var(--tb-text);
   pointer-events: none;
-  cursor: text;
-  opacity: 1;
-  text-decoration: none;
+  --offset: 4px;
+  --scale: .985;
+}
+.tb-lens-tip[data-side="below"] { --offset: -4px; }
+.tb-lens-tip p { margin: 0; text-wrap: pretty; }
+.tb-lens-tip strong { font-weight: 700; }
+.tb-lens-tip span:not(.tb-lens-tip-dot) { color: rgb(245 209 192 / 74%); }
+.tb-lens-tip-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--tb-lab);
 }
 
 /* WebGL Metal-ported ScanShader Overlay */
@@ -919,12 +948,12 @@ footer p { color: #e7e5ef; }
 .dl-menu.is-beside { transform-origin: right 34px; }
 
 /* Delay display:none through the exit, not the action or focus update. */
-.tb-micro-toast, .tb-lens-card, .dl-menu, dialog {
+.tb-micro-toast, .tb-lens-card, .tb-lens-tip, .dl-menu, dialog {
   transition: opacity .18s var(--ease), transform .23s var(--ease), scale .23s var(--ease),
     filter .18s var(--ease), border-color .16s, display .23s, overlay .23s;
   transition-behavior: allow-discrete;
 }
-:is(.tb-micro-toast, .tb-lens-card, .dl-menu)[hidden], dialog:not([open]) {
+:is(.tb-micro-toast, .tb-lens-card, .tb-lens-tip, .dl-menu)[hidden], dialog:not([open]) {
   opacity: 0;
   transform: translateY(var(--offset, 7px));
   scale: var(--scale, .975);
@@ -934,7 +963,7 @@ footer p { color: #e7e5ef; }
   transition-duration: .16s;
 }
 @starting-style {
-  .tb-micro-toast, .tb-lens-card, .dl-menu, dialog[open] {
+  .tb-micro-toast, .tb-lens-card, .tb-lens-tip, .dl-menu, dialog[open] {
     opacity: 0;
     transform: translateY(var(--offset, 7px));
     scale: var(--scale, .975);
@@ -1115,6 +1144,8 @@ dialog:not([open])::backdrop { opacity: 0; }
   .tb-micro-toast.is-above-lens { top: 42px; }
   .tb-lens-card-title-row strong { font-size: 11.5px; }
   .tb-lens-card-sub { font-size: 10.5px; }
+  .tb-lens-tip { font-size: 11px; line-height: 16px; padding: 6px 10px 6px 9px; }
+  .tb-lens-tip-dot { margin-top: 5px; }
   .tb-card-btn { height: 28px; padding: 0 7px 0 9px; font-size: 11px; }
   .guide { grid-template-columns: 1fr; gap: 24px; padding-inline: 8px; margin-top: 34px; }
   .guide p { margin-top: 5px; }

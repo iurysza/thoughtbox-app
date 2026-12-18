@@ -198,6 +198,8 @@ pub struct AppWindow {
     pub(crate) lab_reveal: Option<(std::ops::Range<usize>, u8)>,
     /// Index of the Lab mark currently under the mouse pointer (`None` when not hovering a mark).
     pub(crate) lab_hovered_mark: Option<usize>,
+    /// Lab mark whose reason tooltip a click pinned open (cleared with the pass or on `Esc`).
+    pub(crate) lab_pinned_mark: Option<usize>,
 }
 
 /// Public name for a Thoughtbox document window entity.
@@ -977,6 +979,86 @@ mod tests {
             .unwrap();
         vcx.run_until_parked();
         assert!(tok5.is_cancelled(), "AppWindow::drop must trip lab_cancel");
+    }
+
+    #[gpui::test]
+    fn lab_mark_click_pins_reason_instead_of_dismissing(cx: &mut TestAppContext) {
+        use crate::lab::{CardActionKind, LabKind, LabPhase, LabProposal, Suggestion};
+
+        let text = "I kind of think the morning run was really good.";
+        let mark = |range: std::ops::Range<usize>, reason: &str| Suggestion {
+            range,
+            replacement: String::new(),
+            reason: reason.into(),
+        };
+        let open_marks = |win: &mut super::AppWindow, cx: &mut gpui::Context<super::AppWindow>| {
+            win.ui.lab = LabPhase::Proposal(LabProposal::new(
+                LabKind::Weak,
+                None,
+                vec![
+                    mark(2..9, "Hedge softens the opening claim."),
+                    mark(35..41, "Intensifier props up a plain verdict."),
+                ],
+                text.into(),
+            ));
+            win.sync_lab_views(cx);
+        };
+        let marks_left =
+            |win: &super::AppWindow| win.ui.lab.proposal().map_or(0, |p| p.items.len());
+
+        cx.update(init);
+        let handle = cx
+            .update(|app| {
+                open_window(
+                    app,
+                    Launch {
+                        markdown: text.into(),
+                        prefs: Prefs::default(),
+                        size: size(px(900.0), px(640.0)),
+                    },
+                )
+            })
+            .unwrap();
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+
+        handle
+            .update(&mut vcx, |win, w, cx| {
+                open_marks(win, cx);
+                // First click inspects: tooltip pinned, both marks stay.
+                win.on_lab_passage_clicked(4, w, cx);
+                assert_eq!(win.lab_pinned_mark, Some(0));
+                assert_eq!(marks_left(win), 2, "click must not dismiss a mark");
+                // Clicking another mark switches the pinned reason.
+                win.on_lab_passage_clicked(36, w, cx);
+                assert_eq!(win.lab_pinned_mark, Some(1));
+                // Clicking the active mark again keeps everything open.
+                win.on_lab_passage_clicked(36, w, cx);
+                assert_eq!(win.lab_pinned_mark, Some(1));
+                assert_eq!(marks_left(win), 2);
+                assert!(win.ui.lab.is_open());
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        handle
+            .update(&mut vcx, |win, w, cx| {
+                let tip = win.active_lab_tip(cx).map(|(text, _)| text);
+                assert!(
+                    tip.as_deref().is_some_and(|t| t.contains("Intensifier")),
+                    "pinned mark must show its reason, got {tip:?}"
+                );
+                // Escape is the dismissal path.
+                win.lab_escape(w, cx);
+                assert!(!win.ui.lab.is_open());
+                assert_eq!(win.lab_pinned_mark, None);
+                // Done closes a pinned pass too.
+                open_marks(win, cx);
+                win.on_lab_passage_clicked(4, w, cx);
+                win.lab_card_action(CardActionKind::Dismiss, w, cx);
+                assert!(!win.ui.lab.is_open());
+                assert_eq!(win.lab_pinned_mark, None);
+                assert!(win.active_lab_tip(cx).is_none());
+            })
+            .unwrap();
     }
 
     #[gpui::test]

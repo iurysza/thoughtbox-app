@@ -1076,3 +1076,36 @@ mod scan_choreography_tests {
         );
     }
 }
+
+#[test]
+fn clicking_marks_inspects_without_dismissing() {
+    let mut phase = LabPhase::Proposal(LabProposal::new(
+        LabKind::Filler,
+        None,
+        vec![sug(0..3, ""), sug(4..7, "")],
+        "aaa bbb ccc".into(),
+    ));
+    assert!(phase.click(1));
+    assert!(phase.click(5));
+    assert!(phase.click(5));
+    assert_eq!(phase.proposal().unwrap().items.len(), 2);
+    assert!(!phase.click(9), "click off a mark is a no-op");
+
+    phase.walk();
+    assert!(phase.click(5));
+    assert_eq!(
+        phase.step(),
+        Some((2, 2)),
+        "walking click jumps to the mark"
+    );
+    assert_eq!(phase.proposal().unwrap().items.len(), 2);
+
+    let mut typos = LabPhase::Proposal(LabProposal::new(
+        LabKind::Typos,
+        None,
+        vec![sug(0..3, "the")],
+        "teh cat".into(),
+    ));
+    assert!(typos.click(1));
+    assert!(typos.is_open(), "typo click must not keep-and-close");
+}

@@ -971,6 +971,7 @@ pub(crate) fn build_app_window(
             status_note: crate::status_note::StatusNoteState::default(),
             lab_reveal: None,
             lab_hovered_mark: None,
+            lab_pinned_mark: None,
         };
         if initial_panel.as_deref() == Some("link") {
             let win = cx.entity().downgrade();
