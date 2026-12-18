@@ -293,8 +293,9 @@ const atmosphere = (() => {
     const height = Math.round((draftTop - skyTop) / .585);
     const w = sky.clientWidth;
     if (!w || !height) return;
-    // Cap shader backing store intelligently: 1.0x on mobile/coarse, 1.25x on desktop.
-    const maxDpr = (w <= 700 || coarse.matches) ? 1 : 1.25;
+    // Phones sit 3x Retina pixels per CSS px: 1.75x keeps arches, windows and stars crisp
+    // at ~1/3 of native fill-rate. Desktop stays at 1.25x; the governor still steps down.
+    const maxDpr = (w <= 700 || coarse.matches) ? 1.75 : 1.25;
     const density = Math.min(maxDpr, devicePixelRatio || 1, 2560 / w) * resScale;
     const cw = Math.max(1, Math.round(w * density));
     const ch = Math.max(1, Math.round(height * density));
@@ -303,9 +304,10 @@ const atmosphere = (() => {
     skyRectDirty = true;
     canvas.width = cw;
     canvas.height = ch;
-    // Footer sky sits behind a soft mask at 0.53 opacity: half backing-store is 4x cheaper.
-    footer.width = Math.max(1, Math.round(cw * .5));
-    footer.height = Math.max(1, Math.round(ch * .5));
+    // Footer sky sits behind a soft mask at 0.53 opacity: 1.25x is sharp there and cheap to mirror.
+    const echoScale = Math.min(1, 1.25 * resScale / density);
+    footer.width = Math.max(1, Math.round(cw * echoScale));
+    footer.height = Math.max(1, Math.round(ch * echoScale));
     width = w / height * 760;
     scale = ch / 760;
     progress = 1;

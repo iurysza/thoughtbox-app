@@ -1171,7 +1171,6 @@ function openPalette() {
   filter();
   input.focus();
 }
-for (const button of all('[data-open]')) button.onclick = openPalette;
 $('#close').onclick = () => palette.close();
 palette.onclick = event => {
   if (event.target === palette) palette.close();

@@ -213,6 +213,15 @@ h1 {
 }
 .tb-icon-btn:active { transform: scale(.94); }
 .tb-shortcuts {
+  /* Decorative app chrome: static, inert, never a control. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tb-dim-icon);
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
   position: absolute;
   top: 20px;
   right: 22px;

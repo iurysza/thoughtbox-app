@@ -1,9 +1,9 @@
-/* Two reels, one screen. Keep the light spill outside the video itself. */
+/* Two reels, one screen. Keep the light spill outside the video itself.
+   No content-visibility here: its implied paint containment clips the blurred
+   glow to the section box, leaving hard vertical edges beside the player. */
 .showcase {
   border-top: 1px solid var(--line);
   padding-block: clamp(74px, 8vw, 124px);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 760px;
 }
 .showcase h2 { text-align: center; }
 .screening {
