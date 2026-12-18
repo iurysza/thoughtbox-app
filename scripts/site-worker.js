@@ -1,8 +1,10 @@
 import lengths from '../.wrangler/video-lengths.json';
+import versions from '../.wrangler/asset-versions.json';
 
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     if ((pathname === '/install' || pathname === '/install.sh') &&
         (request.method === 'GET' || request.method === 'HEAD')) {
       return new Response(null, {
@@ -19,6 +21,13 @@ export default {
     if (response.status !== 200) return response;
 
     const headers = new Headers(response.headers);
+    if (/\.(js|css)$/.test(pathname)) {
+      // Only the exact stamp the page references may live forever; anything
+      // else (bare or outdated ?v=) revalidates, so no release mix can stick.
+      const current = versions[pathname] && url.searchParams.get('v') === versions[pathname];
+      headers.set('Cache-Control', current ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
+      return new Response(response.body, { status: response.status, headers });
+    }
     if (pathname.startsWith('/assets/video/') && !headers.has('Cache-Control')) {
       headers.set('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
     }

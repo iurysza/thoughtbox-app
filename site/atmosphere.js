@@ -334,7 +334,9 @@ const atmosphere = (() => {
   function ensureWorker() {
     if (worker || workerDisabled) return worker;
     try {
-      worker = new Worker('landscape.js');
+      // Same URL, version stamp included, as the page's own landscape.js: the
+      // worker can never bake a road from a different release than the car.
+      worker = new Worker(document.querySelector('script[src*="landscape.js"]').src);
       worker.onmessage = ({ data: { id, image } }) => {
         if (id === generation) commit(image);
         else image.close();

@@ -3,12 +3,12 @@
   "main": "scripts/site-worker.js",
   "compatibility_date": "2026-01-01",
   "build": {
-    "command": "node scripts/site-video-lengths.mjs",
-    "watch_dir": ["site/assets/video", "scripts"]
+    "command": "node scripts/site-video-lengths.mjs && node scripts/site-stamp.mjs --check",
+    "watch_dir": ["site", "scripts"]
   },
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
-    "run_worker_first": ["/assets/video/*", "/install", "/install.sh"]
+    "run_worker_first": ["/assets/video/*", "/install", "/install.sh", "/*.js", "/*.css"]
   }
 }

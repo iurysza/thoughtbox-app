@@ -36,10 +36,9 @@ vec3 water(vec2 p, float hour) {
   return sea + path*(.14+.91*glint)*light;
 }
 
-// Rolling hills in world units (760 high), so every aspect ratio shares the
-// same gentle grades: at most ~6.5 degrees. Mirrors landscape.road/roadSlope.
-float roadY(float x) { return 393.-7.4*sin(x*.008267+.6)-2.8*sin(x*.01904+2.1); }
-float roadSlope(float x) { return -.06118*cos(x*.008267+.6)-.05331*cos(x*.01904+2.1); }
+// Rolling hills in world units (760 high), generated from landscape.js so the
+// car rides exactly the curve the terrain map baked, on every aspect ratio.
+${landscape.roadGlsl}
 
 vec3 travel(vec3 color, vec2 p, float ride) {
   // Fast vertical band rejection skips trig, mod and sprite fetches on >80% of fragments.

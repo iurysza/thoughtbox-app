@@ -13,11 +13,14 @@
 /og-image.jpg
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+# Unversioned JS/CSS and the page always revalidate (cheap 304s), so a
+# browser can never pair a new module with a stale one. Stamped ?v= URLs
+# are marked immutable by scripts/site-worker.js.
 /*.css
-  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+  Cache-Control: public, max-age=0, must-revalidate
 
 /*.js
-  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+  Cache-Control: public, max-age=0, must-revalidate
 
 /
-  Cache-Control: public, max-age=300, stale-while-revalidate=3600
+  Cache-Control: public, max-age=0, must-revalidate

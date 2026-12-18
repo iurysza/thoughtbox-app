@@ -86,8 +86,14 @@ const landscape = (() => {
 
   // Rolling hills in world units, never stretched by aspect ratio: the
   // grade stays under ~6.5 degrees on phones and wide windows alike.
-  function road(x) { return 393 - 7.4 * Math.sin(x * .008267 + .6) - 2.8 * Math.sin(x * .01904 + 2.1); }
-  function roadSlope(x) { return -.06118 * Math.cos(x * .008267 + .6) - .05331 * Math.cos(x * .01904 + 2.1); }
+  // The one source of the road: the baked map, the Canvas fallback and the
+  // shader's car (roadGlsl) all read these numbers, so they cannot disagree.
+  const [base, a1, k1, p1, a2, k2, p2] = [393, 7.4, .008267, .6, 2.8, .01904, 2.1];
+  function road(x) { return base - a1 * Math.sin(x * k1 + p1) - a2 * Math.sin(x * k2 + p2); }
+  function roadSlope(x) { return -a1 * k1 * Math.cos(x * k1 + p1) - a2 * k2 * Math.cos(x * k2 + p2); }
+  const f = n => n.toFixed(8);
+  const roadGlsl = `float roadY(float x) { return ${f(base)}-${f(a1)}*sin(x*${f(k1)}+${f(p1)})-${f(a2)}*sin(x*${f(k2)}+${f(p2)}); }
+float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2 * k2)}*cos(x*${f(k2)}+${f(p2)}); }`;
 
   function map([time, ride, place], w, scale) {
     const c = surface(w, 760, scale);
@@ -294,7 +300,7 @@ const landscape = (() => {
     disc(215,184,1.4,'#ff5844');
     return c.canvas;
   }
-  return { map, craft, road, roadSlope, palettes };
+  return { map, craft, road, roadSlope, roadGlsl, palettes };
 })();
 
 // Transfer finished terrain, never the thousands of individual brush strokes.
