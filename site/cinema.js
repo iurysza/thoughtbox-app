@@ -2,6 +2,7 @@
 
 // Each reel keeps its own playhead. Only the selected one drives the transport.
 function setupCinema(player) {
+  const screening = player.closest('.screening');
   const reels = [...player.querySelectorAll('video')];
   const glass = player.querySelector('.play-glass');
   const play = player.querySelector('.play-toggle');
@@ -15,6 +16,33 @@ function setupCinema(player) {
   let video = reels[0];
   let idleTimer;
   let frame;
+  let warmed = false;
+
+  // Keep initial page load at zero video/poster bytes; hydrate posters & metadata near viewport.
+  function warmReel(reel) {
+    if (reel.dataset.poster && !reel.poster) reel.poster = reel.dataset.poster;
+    if (reel.preload === 'none') reel.preload = 'metadata';
+  }
+  function warmCinema() {
+    if (warmed) return;
+    warmed = true;
+    screening?.classList.add('is-ready');
+    for (const reel of reels) {
+      if (reel.dataset.poster && !reel.poster) reel.poster = reel.dataset.poster;
+    }
+    warmReel(video);
+  }
+  if ('IntersectionObserver' in window) {
+    const cinemaObserver = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        warmCinema();
+        cinemaObserver.disconnect();
+      }
+    }, { rootMargin: '400px' });
+    cinemaObserver.observe(screening || player);
+  } else {
+    warmCinema();
+  }
 
   function clock(seconds) {
     return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
@@ -83,6 +111,8 @@ function setupCinema(player) {
   }
 
   async function togglePlay() {
+    warmCinema();
+    warmReel(video);
     if (!video.paused && !video.error) {
       video.pause();
       return;
@@ -168,12 +198,16 @@ function setupCinema(player) {
     if (key === 'f') toggleFullscreen();
   };
 
-  function select(index) {
+  function select(index, initial = false) {
     const next = reels[index];
     if (next !== video) {
       video.pause();
       next.muted = video.muted;
       video = next;
+    }
+    if (!initial) {
+      warmCinema();
+      warmReel(video);
     }
     for (const reel of reels) reel.setAttribute('aria-hidden', String(reel !== video));
     status.textContent = '';
@@ -181,6 +215,6 @@ function setupCinema(player) {
     syncTrack();
     syncControls();
   }
-  select(0);
-  return select;
+  select(0, true);
+  return index => select(index, false);
 }

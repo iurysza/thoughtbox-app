@@ -7,33 +7,33 @@
 @font-face {
   font-family: Newsreader;
   src: url("./assets/fonts/newsreader-var.woff2") format("woff2");
-  font-weight: 300 700;
+  font-weight: 400 550;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: Newsreader;
   src: url("./assets/fonts/newsreader-var-italic.woff2") format("woff2");
-  font-weight: 300 700;
+  font-weight: 460;
   font-style: italic;
   font-display: swap;
 }
 @font-face {
   font-family: "Geist Mono";
   src: url("./assets/fonts/geist-mono.woff2") format("woff2");
-  font-weight: 100 900;
+  font-weight: 400 750;
   font-display: swap;
 }
 @font-face {
   font-family: Fraunces;
   src: url("./assets/fonts/fraunces.woff2") format("woff2");
-  font-weight: 100 900;
+  font-weight: 400 750;
   font-display: swap;
 }
 @font-face {
   font-family: Fraunces;
   src: url("./assets/fonts/fraunces-italic.woff2") format("woff2");
-  font-weight: 100 900;
+  font-weight: 455;
   font-style: italic;
   font-display: swap;
 }
@@ -132,7 +132,8 @@ kbd { font: 500 .9em/1.5 Hanken, sans-serif; white-space: nowrap; }
   letter-spacing: -.012em;
   white-space: nowrap;
   box-shadow: inset 0 1px #fff3de12, 0 2px 6px #03051742;
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(8px);
+  contain: paint;
 }
 [data-download-trigger] svg:first-child { color: #f3c8a9; }
 [data-download-trigger][aria-expanded=true] { border-color: #f3c8a980; background-color: #292338; }
@@ -174,6 +175,8 @@ h1 {
 }
 .draft {
   height: 564px;
+  contain: layout paint style;
+  isolation: isolate;
   background: var(--tb-bg);
   border-radius: 14px;
   box-shadow:
@@ -239,10 +242,8 @@ h1 {
   height: 26px;
   padding: 0 11px 0 8.5px;
   border-radius: 13px;
-  background: rgb(10 15 31 / 88%);
+  background: rgb(10 15 31 / 94%);
   border: 1px solid var(--tb-edge);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   font: 500 11.5px/12px "Geist Mono", monospace;
   color: var(--tb-lab-label);
   gap: 6px;
@@ -318,19 +319,22 @@ h1 {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: rgb(10 15 31 / 86%);
-  backdrop-filter: blur(0) saturate(1);
+  background: rgb(10 15 31 / 88%);
+  backdrop-filter: none;
   border-right: 1px solid var(--tb-edge);
   transform: translateX(-24px);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: transform .28s var(--ease), opacity .2s var(--ease), backdrop-filter .24s var(--ease);
+  transition: transform .28s var(--ease), opacity .2s var(--ease), visibility 0s linear .28s;
 }
 .draft.alts-open .tb-alts-drawer {
-  backdrop-filter: blur(16px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.2);
   transform: translateX(0);
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: transform .28s var(--ease), opacity .2s var(--ease), visibility 0s;
 }
 .tb-alts-tabs {
   padding: 96px 14px 0 18px;
@@ -710,6 +714,8 @@ h3 { font-size: 18px; font-weight: 580; letter-spacing: -.02em; }
   gap: 7%;
   border-top: 1px solid var(--line);
   padding-block: clamp(94px,9vw,145px);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 620px;
 }
 .copy h2 { max-width: 10em; }
 .copy > p, .speed p { margin-top: 18px; }
@@ -735,6 +741,8 @@ figure img { display: block; width: 100%; height: auto; }
 .why {
   border-top: 1px solid var(--line);
   padding-block: clamp(92px,8.5vw,138px);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1380px;
 }
 .why-head { max-width: 720px; }
 .why-head p { margin-top: 18px; font-size: 18px; line-height: 1.62; color: #cfd1e2; }
@@ -816,6 +824,8 @@ figure img { display: block; width: 100%; height: auto; }
   column-gap: 9%;
   padding-block: 96px;
   border-top: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 .speed h2 { font-size: 43px; }
 .speed p { font-size: 16px; }
@@ -1046,6 +1056,10 @@ dialog:not([open])::backdrop { opacity: 0; }
 
 }
 @media (max-width: 700px) {
+  [data-download-trigger] {
+    backdrop-filter: none;
+    background: linear-gradient(175deg, #fff4e41c, #ffffff06), #10152be8;
+  }
   .mast { padding-top: 13px; width: min(1184px, calc(100% - 28px)); gap: 10px; }
   .brand { font-size: 18px; gap: 6px; }
   .brand img { width: 34px; height: 34px; }

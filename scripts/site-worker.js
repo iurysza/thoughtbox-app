@@ -16,13 +16,18 @@ export default {
 
     // Static Assets can ignore Range, which makes the film unseekable in Chrome.
     const response = await env.ASSETS.fetch(request);
-    if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('video/mp4')) {
-      return response;
-    }
+    if (response.status !== 200) return response;
 
     const headers = new Headers(response.headers);
+    if (pathname.startsWith('/assets/video/') && !headers.has('Cache-Control')) {
+      headers.set('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
+    }
+    if (!headers.get('Content-Type')?.startsWith('video/mp4')) {
+      return new Response(response.body, { status: response.status, headers });
+    }
+
     const size = Number(headers.get('Content-Length')) || lengths[pathname];
-    if (!size) return response;
+    if (!size) return new Response(response.body, { status: response.status, headers });
     headers.set('Accept-Ranges', 'bytes');
 
     // Media elements use a single range. Ignore malformed or multipart ranges.

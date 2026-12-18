@@ -15,11 +15,12 @@
   <link rel="icon" href="./assets/img/favicon.png">
   <link rel="apple-touch-icon" href="./assets/img/apple-touch-icon.png">
   <link rel="preload" href="./assets/fonts/newsreader-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/hanken-grotesk-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="./assets/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="cinema.css">
   <link rel="stylesheet" href="scenes.css">
+  <link rel="stylesheet" href="cinema.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="cinema.css"></noscript>
   <script defer src="cinema.js"></script>
   <script defer src="sounds.js"></script>
   <script defer src="landscape.js"></script>
@@ -31,7 +32,7 @@
 <body id="top" data-world="dusk">
   <a class="skip" href="#alternatives">Skip to draft</a>
   <header class="mast wrap">
-    <a class="brand" href="#top"><img src="./assets/img/icon-256.webp" width="46" height="46" alt="">Thoughtbox</a>
+    <a class="brand" href="#top"><img src="./assets/img/icon-256.webp" width="46" height="46" decoding="async" fetchpriority="high" alt="">Thoughtbox</a>
     <button type="button" class="nav-download" id="nav-download" data-download-trigger="nav" aria-expanded="false" aria-controls="download-menu">
       <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
       <span>Download</span>
@@ -175,9 +176,9 @@
       <div class="screening">
         <div class="cinema" role="group" aria-label="Film player" tabindex="0" aria-keyshortcuts="Space M F">
           <!-- Launch Film: v24 locked master, 1080p60. -->
-          <video id="launch-video" data-seconds="70.55" playsinline preload="metadata" poster="./assets/video/launch-film-poster.webp"
+          <video id="launch-video" data-seconds="70.55" playsinline preload="none" data-poster="./assets/video/launch-film-poster.webp"
             src="./assets/video/launch-film.mp4" width="1920" height="1080" aria-label="Launch Film"></video>
-          <video id="maker-video" data-seconds="513.267" playsinline preload="metadata" poster="./assets/video/maker-demo-poster.webp"
+          <video id="maker-video" data-seconds="513.267" playsinline preload="none" data-poster="./assets/video/maker-demo-poster.webp"
             src="./assets/video/maker-demo.mp4" width="1280" height="938" aria-label="Maker Demo" aria-hidden="true"></video>
           <button type="button" class="play-glass" aria-label="Play Launch Film">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4Q6 2 8 3L22 11Q23.5 12 22 13L8 21Q6 22 6 20Z"/></svg>
@@ -210,12 +211,12 @@
         </div>
         <div id="video-switch" role="group" aria-label="Choose a film">
           <button type="button" aria-pressed="true" aria-controls="launch-video">
-            <span class="filmstrip"><img src="./assets/video/launch-film-poster.webp" alt=""></span>
+            <span class="filmstrip"><img src="./assets/video/launch-film-poster.webp" width="1920" height="1080" loading="lazy" decoding="async" alt=""></span>
             <span class="film-title">Launch Film <span>1:11</span></span>
             <span class="film-note">Editing a draft.</span>
           </button>
           <button type="button" aria-pressed="false" aria-controls="maker-video">
-            <span class="filmstrip"><img src="./assets/video/maker-demo-poster.webp" alt=""></span>
+            <span class="filmstrip"><img src="./assets/video/maker-demo-poster.webp" width="1280" height="938" loading="lazy" decoding="async" alt=""></span>
             <span class="film-title">Maker Demo <span>8:33</span></span>
             <span class="film-note">A rambling tour with Iury.</span>
           </button>
@@ -237,8 +238,8 @@
         </div>
       </div>
       <figure class="settings window">
-        <img src="./assets/img/v2/settings-local.webp" data-paper-src="./assets/img/settings-local-light.webp" width="1560" height="1040" alt="Local AI settings with one Ollama model running on this Mac.">
-        <img aria-hidden="true" src="./assets/img/settings-ai.webp" data-paper-src="./assets/img/settings-cloud-light.webp" width="1560" height="1040" alt="Cloud AI settings with Google Gemini selected and local fallback on.">
+        <img src="./assets/img/v2/settings-local.webp" data-paper-src="./assets/img/settings-local-light.webp" width="1560" height="1040" loading="lazy" decoding="async" alt="Local AI settings with one Ollama model running on this Mac.">
+        <img aria-hidden="true" src="./assets/img/settings-ai.webp" data-paper-src="./assets/img/settings-cloud-light.webp" width="1560" height="1040" loading="lazy" decoding="async" alt="Cloud AI settings with Google Gemini selected and local fallback on.">
       </figure>
     </section>
 
@@ -250,7 +251,7 @@
       <div class="inspirations" id="inspirations">
         <article class="post">
           <header>
-            <img class="avatar" src="./assets/img/avatars/jasonfried.webp" width="46" height="46" alt="">
+            <img class="avatar" src="./assets/img/avatars/jasonfried.webp" width="46" height="46" loading="lazy" decoding="async" alt="">
             <div><h3>Jason Fried</h3>@jasonfried</div>
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>
@@ -268,7 +269,7 @@
         </article>
         <article class="post">
           <header>
-            <img class="avatar" src="./assets/img/avatars/dwarkesh_sp.webp" width="46" height="46" alt="">
+            <img class="avatar" src="./assets/img/avatars/dwarkesh_sp.webp" width="46" height="46" loading="lazy" decoding="async" alt="">
             <div><h3>Dwarkesh Patel</h3>@dwarkesh_sp</div>
             <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M2 2h6l14 20h-6Z M2 22l8.4-9.5M13.6 11.5 22 2"/>
@@ -286,7 +287,7 @@
         </article>
         <article class="post comic">
           <header>
-            <img class="avatar" src="./assets/img/avatars/xkcd.svg" width="46" height="46" alt="">
+            <img class="avatar" src="./assets/img/avatars/xkcd.svg" width="46" height="46" loading="lazy" decoding="async" alt="">
             <div><h3>xkcd</h3>#3338 · Internet Friends</div>
           </header>
           <figure class="comic-mat">
@@ -335,7 +336,7 @@
 
   <footer>
     <div class="footer-sky" aria-hidden="true"></div>
-    <img src="./assets/img/icon-512.webp" width="110" height="110" alt="Thoughtbox">
+    <img src="./assets/img/icon-256.webp" width="110" height="110" loading="lazy" decoding="async" alt="Thoughtbox">
     <h2>A tool for thinking.</h2>
     <div class="footer-cta">
       <button type="button" class="footer-download" id="footer-download" data-download-trigger="footer" aria-expanded="false" aria-controls="download-menu">

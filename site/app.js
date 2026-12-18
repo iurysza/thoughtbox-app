@@ -289,14 +289,20 @@ function updateControls() {
 }
 
 // Like paint_marks.rs, center dots on the last line, not the full button.
-function positionDots(btn) {
-  const range = document.createRange();
-  range.selectNodeContents(btn.lastChild);
-  const lines = range.getClientRects();
-  const last = lines[lines.length - 1];
-  if (last) btn.style.setProperty('--dot-center', (last.left - btn.getBoundingClientRect().left + last.width / 2) + 'px');
+// Batch layout reads before style writes so positioning never thrashes layout.
+const dotRange = document.createRange();
+function positionAllDots() {
+  const centers = parts.map(btn => {
+    dotRange.selectNodeContents(btn.lastChild);
+    const lines = dotRange.getClientRects();
+    const last = lines[lines.length - 1];
+    return last ? (last.left - btn.getBoundingClientRect().left + last.width / 2) : null;
+  });
+  for (let i = 0; i < parts.length; i++) {
+    if (centers[i] !== null) parts[i].style.setProperty('--dot-center', centers[i] + 'px');
+  }
 }
-const dotObserver = new ResizeObserver(() => parts.forEach(positionDots));
+const dotObserver = new ResizeObserver(positionAllDots);
 dotObserver.observe(prose);
 
 function selectAlternative(index) {
@@ -311,7 +317,7 @@ function selectAlternative(index) {
     atmosphere.change(state.indices, origin);
     if (idx === 0) setTime(world.parts[0][index]);
     replaceLabel(button, world.parts[idx][index]);
-    parts.forEach(positionDots);
+    positionAllDots();
   }
   updateControls();
 }
@@ -335,7 +341,7 @@ function selectParagraphTake(takeIdx) {
     inkVersion++;
     atmosphere.change(state.indices, origin);
     if (timeChanged) setTime(world.parts[0][takeIdx]);
-    parts.forEach(positionDots);
+    positionAllDots();
   }
   updateControls();
 }
@@ -434,17 +440,31 @@ function renderProse() {
   }
   prose.replaceChildren(frag);
   parts = all('#prose [data-part]');
-  parts.forEach(positionDots);
-  document.fonts.ready.then(() => parts.forEach(positionDots));
+  positionAllDots();
+  document.fonts.ready.then(positionAllDots);
   lensMarks = all('#prose .lens-mark');
   updateControls();
 }
+
+let frauncesWarmed = false;
+function warmFraunces() {
+  if (frauncesWarmed) return;
+  frauncesWarmed = true;
+  Promise.allSettled([
+    document.fonts.load('455 24.5px Fraunces'),
+    document.fonts.load('730 42px Fraunces'),
+    document.fonts.load('italic 455 24.5px Fraunces')
+  ]);
+}
+draft.addEventListener('pointerdown', warmFraunces, { once: true, passive: true });
+draft.addEventListener('keydown', warmFraunces, { once: true });
 
 // Crossfade the type specimen independently of the live GPU canvas. The
 // outgoing copy is inert, so focus, Lens marks and the drawer stay live.
 let outgoing;
 function setTime(time) {
   const paper = time === 'morning';
+  if (paper) warmFraunces();
   const changeType = paper !== (document.body.dataset.world === 'morning');
   if (changeType && !reduced.matches) {
     outgoing?.remove();
@@ -471,7 +491,7 @@ function setTime(time) {
     image.src = paper ? image.dataset.paperSrc : image.dataset.nightSrc;
   }
   $('meta[name=theme-color]').content = paper ? '#efe4e0' : '#050a1c';
-  requestAnimationFrame(() => parts.forEach(positionDots));
+  requestAnimationFrame(positionAllDots);
 }
 
 function selectScope(scopeIdx) {
@@ -641,7 +661,7 @@ function runHeroLens() {
   const proseRect = prose.getBoundingClientRect();
   const width = Math.max(1, Math.round(rect.width));
   const height = Math.max(1, Math.round(rect.height));
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, width <= 500 ? 1.5 : 2);
 
   lensCanvas.width = Math.round(width * dpr);
   lensCanvas.height = Math.round(height * dpr);
@@ -919,10 +939,6 @@ draft.onkeydown = event => {
 
 $('.skip').onclick = () => draft.focus({ preventScroll: true });
 
-Promise.allSettled([
-  document.fonts.load('italic 455 26px Fraunces'),
-  document.fonts.load('455 26px Fraunces')
-]);
 renderProse();
 
 // ---------------------------------------------------------------------------

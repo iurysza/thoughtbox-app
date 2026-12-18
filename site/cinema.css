@@ -2,6 +2,8 @@
 .showcase {
   border-top: 1px solid var(--line);
   padding-block: clamp(74px, 8vw, 124px);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 760px;
 }
 .showcase h2 { text-align: center; }
 .screening {
@@ -16,13 +18,16 @@
   z-index: -1;
   inset: 0 0 auto;
   aspect-ratio: 16/9;
-  background: url("./assets/video/launch-film-poster.webp") center/cover;
   filter: blur(60px);
-  opacity: .8;
+  opacity: 0;
   transition: opacity .55s var(--ease);
 }
-.screening::after { background-image: url("./assets/video/maker-demo-poster.webp"); opacity: 0; }
-.screening:has(#maker-video[aria-hidden=false])::after { opacity: .44; }
+.screening.is-ready::before {
+  background: url("./assets/video/launch-film-poster.webp") center/cover;
+  opacity: .8;
+}
+.screening.is-ready::after { background: url("./assets/video/maker-demo-poster.webp") center/cover; opacity: 0; }
+.screening.is-ready:has(#maker-video[aria-hidden=false])::after { opacity: .44; }
 .cinema {
   position: relative;
   overflow: hidden;
@@ -60,7 +65,7 @@
   box-shadow: inset 0 1px 2px #ffffff40, 0 3px 20px #0005, 0 0 34px #ffcbb31c;
 }
 .play-glass svg { width: 36%; fill: #fff6eb; stroke: none; }
-.playing .play-glass { opacity: 0; transform: scale(.94); pointer-events: none; }
+.playing .play-glass { opacity: 0; transform: scale(.94); pointer-events: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .film-status {
   position: absolute;
   inset: auto 0 25%;

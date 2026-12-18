@@ -2,9 +2,11 @@
 
 const atmosphere = (() => {
   const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const coarse = matchMedia('(pointer: coarse)');
   const sky = document.querySelector('.sky');
   const echo = document.querySelector('.footer-sky');
   const draft = document.querySelector('.draft');
+  const cinema = document.querySelector('.cinema');
   const canvas = document.createElement('canvas');
   const footer = document.createElement('canvas');
   const mirror = footer.getContext('2d');
@@ -51,7 +53,8 @@ const atmosphere = (() => {
       return tex;
     });
     let seed = 1551;
-    const noise = Uint8Array.from({ length: 256*256*4 }, () => (seed = seed * 16807 % 2147483647) & 255);
+    const noise = new Uint8Array(256 * 256 * 4);
+    for (let i = 0; i < noise.length; i++) noise[i] = (seed = seed * 16807 % 2147483647) & 255;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
     function bind(i) {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -62,6 +65,7 @@ const atmosphere = (() => {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map);
     }
     upload(2, craft);
+    let stateDirty = true;
     return {
       resize() {
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -70,6 +74,8 @@ const atmosphere = (() => {
         // Both samplers must be complete, including on the very first frame.
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, textures[1]);
+        gl.uniform1f(u.uWidth, width);
+        stateDirty = true;
       },
       change(interrupted) {
         if (interrupted) {
@@ -83,17 +89,22 @@ const atmosphere = (() => {
           bind(0);
         }
         gl.uniform1i(u.uFrozen, interrupted);
+        stateDirty = true;
       },
-      prepare(map) { upload(1, map); map.close?.(); },
+      prepare(map) { upload(1, map); map.close?.(); stateDirty = true; },
+      markDirty() { stateDirty = true; },
       draw() {
-        gl.uniform4fv(u.fromState, from);
-        gl.uniform4fv(u.toState, to);
+        if (stateDirty) {
+          gl.uniform4fv(u.fromState, from);
+          gl.uniform4fv(u.toState, to);
+          gl.uniform2fv(u.uOrigin, origin);
+          gl.uniform2fv(u.uPulse, ripple);
+          gl.uniform1f(u.uWidth, width);
+          stateDirty = false;
+        }
         gl.uniform1f(u.uTransition, progress);
-        gl.uniform2fv(u.uOrigin, origin);
-        gl.uniform2fv(u.uPointer, pointer);
-        gl.uniform2fv(u.uPulse, ripple);
+        gl.uniform2f(u.uPointer, pointer[0], pointer[1]);
         gl.uniform1f(u.uAge, time - pulseAt);
-        gl.uniform1f(u.uWidth, width);
         gl.uniform1f(u.uTime, time);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -130,6 +141,7 @@ const atmosphere = (() => {
       resize() { output.width = canvas.width; output.height = canvas.height; current = landscape.map(to, width, scale); },
       change() { previous?.close?.(); previous = current; },
       prepare(map) { current = map; },
+      markDirty() {},
       draw() {
         ctx.setTransform(canvas.width / width, 0, 0, canvas.height / 760, 0, 0);
         if (progress < 1) draw(previous, from);
@@ -141,7 +153,7 @@ const atmosphere = (() => {
   }
 
   function renderer() {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'default' });
     if (!gl) return fallback(canvas);
     try { return gpu(gl); } catch (error) {
       console.warn('Landscape shader unavailable:', error.message);
@@ -156,102 +168,179 @@ const atmosphere = (() => {
   const lettering = [...document.querySelectorAll('.brand, .intro h1, .intro p')];
   let wash;
   function expose(rect) {
-    const backdrop = sky.getBoundingClientRect();
+    const backdrop = getSkyRect();
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
     const radius = Math.hypot(Math.max(x, backdrop.width - x),
       Math.max(y - backdrop.top, backdrop.bottom - y));
     const previous = desired[0] === 1 ? '#2e2539' : '#fff5e7';
     const now = performance.now();
-    for (const el of lettering) {
-      const box = el.getBoundingClientRect();
-      // A quick second edit starts from the partial exposure, not a flash
-      // of the previous destination colour. Skip fronts still below the ink.
+    // Batch layout reads before style writes.
+    const boxes = lettering.map(el => el.getBoundingClientRect());
+    const priors = wash ? lettering.map((el, i) => (wash.front > y - boxes[i].bottom - 74 ? getComputedStyle(el).backgroundImage : null)) : null;
+    for (let i = 0; i < lettering.length; i++) {
+      const el = lettering[i], box = boxes[i];
       if (!wash) el.style.setProperty('--prior', `linear-gradient(${previous},${previous})`);
-      else if (wash.front > y - box.bottom - 74) {
-        el.style.setProperty('--prior', getComputedStyle(el).backgroundImage);
-      }
-      el.style.setProperty('--source', (x - box.left) + 'px ' + (y - box.top) + 'px');
+      else if (priors[i]) el.style.setProperty('--prior', priors[i]);
+      el.style.setProperty('--source', Math.round(x - box.left) + 'px ' + Math.round(y - box.top) + 'px');
       el.style.setProperty('--front', '-100px');
       el.classList.add('exposing');
     }
-    wash = { radius, start: now, front: -100 };
+    wash = { radius, start: now, front: -100, lastPx: -100 };
   }
   function develop(now) {
     const t = Math.min(1, Math.max(0, (now - wash.start) / 850));
     wash.front = wash.radius * (1.46 * t*t*(3-2*t) - .23);
-    for (const el of lettering) {
-      el.style.setProperty('--front', wash.front + 'px');
-      if (t === 1 || still.matches) {
-        el.classList.remove('exposing');
-        el.style.removeProperty('--prior');
+    const px = Math.round(wash.front);
+    const done = t === 1 || still.matches;
+    if (done || px !== wash.lastPx) {
+      wash.lastPx = px;
+      for (const el of lettering) {
+        el.style.setProperty('--front', px + 'px');
+        if (done) {
+          el.classList.remove('exposing');
+          el.style.removeProperty('--prior');
+        }
       }
     }
-    if (t === 1 || still.matches) wash = null;
+    if (done) wash = null;
   }
 
-  let engine = renderer(), mirrorDirty = true;
+  let engine = renderer();
   let width, scale, frame, last, start, time = 0, pulseAt = -1, progress = 1;
   let from = [0,0,0,0], to = from;
   let origin = [.5,.8], ripple = origin;
-  let pointer = [.5,.5], target = pointer;
+  const pointer = [.5,.5], target = [.5,.5];
   const visible = new Set([sky]);
+  let cinemaPlaying = false;
+  let lastFooterDraw = 0;
+  let resScale = 1;
+  let slowFrames = 0;
+
+  // Cache sky bounds so pointermove never forces synchronous layout.
+  let skyRect = null;
+  let skyRectDirty = true;
+  function getSkyRect() {
+    if (skyRectDirty || !skyRect) {
+      skyRect = sky.getBoundingClientRect();
+      skyRectDirty = false;
+    }
+    return skyRect;
+  }
+  addEventListener('scroll', () => { skyRectDirty = true; }, { passive: true });
+
   function center(rect) {
-    const bounds = sky.getBoundingClientRect();
+    const bounds = getSkyRect();
     return [(rect.left + rect.width / 2 - bounds.left) / bounds.width,
       (rect.top + rect.height / 2 - bounds.top) / bounds.height];
+  }
+  function stopLoop() {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    last = null;
   }
   function render(now) {
     frame = null;
     if (wash) develop(now);
-    if (!visible.size || document.hidden) { last = null; return; }
+    if (!visible.size || document.hidden || cinemaPlaying) { last = null; return; }
+    const heroInView = visible.has(sky);
+    const echoInView = visible.has(echo);
+    const dtMs = last ? now - last : 16.67;
     if (!still.matches) {
-      time += last ? Math.min(.05, (now - last) / 1000) : 0;
+      // Adaptive resolution governor: step down gently only under sustained heavy load.
+      if (heroInView && progress === 1 && last) {
+        if (dtMs > 28) {
+          if (++slowFrames >= 18 && resScale > .72) {
+            slowFrames = 0;
+            resScale = Math.max(.72, +(resScale - .14).toFixed(2));
+            resize(true);
+            return;
+          }
+        } else {
+          slowFrames = 0;
+        }
+      }
+      // Footer-only echo runs smoothly at ~30fps when idle to halve GPU/readback cost.
+      if (!heroInView && echoInView && progress === 1 && lastFooterDraw && (now - lastFooterDraw) < 31) {
+        schedule();
+        return;
+      }
+      time += last ? Math.min(.05, dtMs / 1000) : 0;
       last = now;
-      pointer = pointer.map((v, i) => v + .065 * (target[i] - v));
+      pointer[0] += .065 * (target[0] - pointer[0]);
+      pointer[1] += .065 * (target[1] - pointer[1]);
       if (progress < 1) progress = Math.max(0, Math.min(1, (now - start) / 850));
     }
     engine.draw();
-    if (visible.has(echo) || (mirrorDirty && progress === 1)) {
+    if (echoInView) {
       mirror.drawImage(sky.firstChild, 0, 0, footer.width, footer.height);
-      mirrorDirty = false;
+      lastFooterDraw = now;
     }
     if (!still.matches) schedule();
   }
-  function schedule() { frame ??= requestAnimationFrame(render); }
+  function schedule() {
+    if (document.hidden || cinemaPlaying || !visible.size) {
+      if (!wash) stopLoop();
+      return;
+    }
+    frame ??= requestAnimationFrame(render);
+  }
   function resize(force = false) {
-    const height = Math.round((draft.getBoundingClientRect().top - sky.getBoundingClientRect().top) / .585);
+    skyRectDirty = true;
+    const draftTop = draft.getBoundingClientRect().top;
+    const skyTop = getSkyRect().top;
+    const height = Math.round((draftTop - skyTop) / .585);
     const w = sky.clientWidth;
     if (!w || !height) return;
-    const density = Math.min(2, devicePixelRatio, 4096 / w);
-    const cw = Math.round(w * density), ch = Math.round(height * density);
+    // Cap shader backing store intelligently: 1.0x on mobile/coarse, 1.25x on desktop.
+    const maxDpr = (w <= 700 || coarse.matches) ? 1 : 1.25;
+    const density = Math.min(maxDpr, devicePixelRatio || 1, 2560 / w) * resScale;
+    const cw = Math.max(1, Math.round(w * density));
+    const ch = Math.max(1, Math.round(height * density));
     if (!force && canvas.width === cw && canvas.height === ch) return;
     sky.style.height = height + 'px';
-    canvas.width = footer.width = cw;
-    canvas.height = footer.height = ch;
+    skyRectDirty = true;
+    canvas.width = cw;
+    canvas.height = ch;
+    // Footer sky sits behind a soft mask at 0.53 opacity: half backing-store is 4x cheaper.
+    footer.width = Math.max(1, Math.round(cw * .5));
+    footer.height = Math.max(1, Math.round(ch * .5));
     width = w / height * 760;
     scale = ch / 760;
     progress = 1;
     to = desired;
     generation++;
-    mirrorDirty = true;
+    lastFooterDraw = 0;
     engine.resize();
     schedule();
   }
   // Discard out-of-order work, including any map made at a stale size.
   let desired = to, generation = 0;
-  let worker;
-  if (window.OffscreenCanvas && window.Worker && location.protocol !== 'file:') {
-    worker = new Worker('landscape.js');
-    worker.onmessage = ({ data: { id, image } }) => {
-      if (id === generation) commit(image);
-      else image.close();
-    };
-    worker.onerror = () => {
-      worker.terminate();
-      worker = null;
-      if (to !== desired) commit(landscape.map(desired, width, scale));
-    };
+  let worker = null;
+  let workerDisabled = !(window.OffscreenCanvas && window.Worker && location.protocol !== 'file:');
+  function ensureWorker() {
+    if (worker || workerDisabled) return worker;
+    try {
+      worker = new Worker('landscape.js');
+      worker.onmessage = ({ data: { id, image } }) => {
+        if (id === generation) commit(image);
+        else image.close();
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        worker = null;
+        workerDisabled = true;
+        if (to !== desired) commit(landscape.map(desired, width, scale));
+      };
+    } catch {
+      workerDisabled = true;
+    }
+    return worker;
   }
+  // Warm worker on first editor interaction so initial page load never double-fetches landscape.js.
+  draft.addEventListener('pointerdown', ensureWorker, { once: true, passive: true });
+
   resize();
   const sizing = new ResizeObserver(() => resize());
   sizing.observe(document.querySelector('.intro'));
@@ -260,27 +349,44 @@ const atmosphere = (() => {
     for (const e of entries) {
       if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target);
     }
-    schedule();
+    if (visible.size) schedule(); else if (!wash) stopLoop();
   }, { rootMargin: '100px' });
   observer.observe(sky);
   observer.observe(echo);
+  if (cinema) {
+    cinema.addEventListener('play', () => { cinemaPlaying = true; stopLoop(); }, true);
+    const resumeCinema = () => {
+      cinemaPlaying = [...cinema.querySelectorAll('video')].some(v => !v.paused && !v.ended);
+      if (!cinemaPlaying) schedule();
+    };
+    cinema.addEventListener('pause', resumeCinema, true);
+    cinema.addEventListener('ended', resumeCinema, true);
+  }
   addEventListener('pointermove', e => {
-    if (!still.matches && visible.has(sky)) target = center({ left: e.clientX, top: e.clientY, width: 0, height: 0 });
+    if (!still.matches && visible.has(sky) && !cinemaPlaying) {
+      const bounds = getSkyRect();
+      target[0] = (e.clientX - bounds.left) / bounds.width;
+      target[1] = (e.clientY - bounds.top) / bounds.height;
+    }
   }, { passive: true });
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); cancelAnimationFrame(frame); frame = null; });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); stopLoop(); });
   canvas.addEventListener('webglcontextrestored', () => { engine = renderer(); resize(true); });
-  document.addEventListener('visibilitychange', schedule);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopLoop(); else schedule();
+  });
   still.addEventListener('change', () => {
     time = 0;
     pulseAt = -1;
-    pointer = target = [.5,.5];
+    pointer[0] = pointer[1] = target[0] = target[1] = .5;
     progress = 1;
+    engine.markDirty();
     schedule();
   });
   function pulse(rect) {
     if (still.matches) return;
     pulseAt = time;
     ripple = center(rect);
+    engine.markDirty();
   }
   let source, requestedAt;
   function commit(map) {
@@ -289,7 +395,7 @@ const atmosphere = (() => {
     to = desired;
     engine.prepare(map);
     origin = source;
-    mirrorDirty = true;
+    lastFooterDraw = 0;
     progress = still.matches ? 1 : 0;
     start = requestedAt;
     schedule();
@@ -301,7 +407,8 @@ const atmosphere = (() => {
     pulse(rect);
     desired = indices.slice();
     generation++;
-    if (worker) worker.postMessage({ id: generation, indices: desired, width, scale });
+    const w = ensureWorker();
+    if (w) w.postMessage({ id: generation, indices: desired, width, scale });
     else commit(landscape.map(desired, width, scale));
   }
   return { change, pulse };

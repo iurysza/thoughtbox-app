@@ -37,6 +37,14 @@ vec3 water(vec2 p, float hour) {
 }
 
 vec3 travel(vec3 color, vec2 p, float ride) {
+  // Fast vertical band rejection skips trig, mod and sprite fetches on >80% of fragments.
+  if (ride==0.) {
+    if (abs(p.y-386.)>42.) return color;
+  } else if (ride==1.) {
+    if (p.y<320. || p.y>466.) return color;
+  } else {
+    if (p.y<43. || p.y>139.) return color;
+  }
   float tail = ride==0. ? 300. : ride==1. ? 58. : 106.;
   float speed = ride==0. ? 36. : ride==1. ? 52. : 22.;
   float x = mod(uTime*speed + (ride==2. ? .62 : .21)*uWidth, uWidth+tail);
@@ -75,8 +83,12 @@ float particles(vec2 p, float size, float speed, float kind) {
   if (rain) v.x += v.y*.28;
   float radius = (.45+rnd.z*rnd.z*1.9)*(size/64.);
   vec2 axes = rain ? vec2(.63,9.) : vec2(radius);
+  vec2 q = v/axes;
+  float d2 = dot(q,q);
+  // Outside 3-sigma halo (0.15*exp(-54/9) < 0.0004): skip both exp() and sin().
+  if (d2>54.) return 0.;
   float light = .53+.46*sin(rnd.y*22.+uTime*1.7);
-  float mote = bell(v/axes)+.15*bell(v/(axes*3.));
+  float mote = exp(-d2)+.15*exp(-d2*.1111111);
   return mote*light*(dust ? .55 : rain ? .43 : .87);
 }
 
@@ -97,8 +109,10 @@ vec3 scene(sampler2D terrain, vec4 state, vec2 p) {
     float band = dissolve*bell(vec2(0.,(p.y-325.)/82.));
     color += light*(mist-.45)*(band*(state.z==2. ? .62 : .16)+.10*dissolve);
     if (day) {
-      float caustic = fog(vec2((p.x+.51*p.y)/13500.-uTime*.0008,.2));
-      color += vec3(1.,.82,.54)*.19*smoothstep(.44,.8,caustic)*band;
+      if (band>.003) {
+        float caustic = fog(vec2((p.x+.51*p.y)/13500.-uTime*.0008,.2));
+        color += vec3(1.,.82,.54)*.19*smoothstep(.44,.8,caustic)*band;
+      }
     } else {
       color += particles(p,63.,0.,0.)*vec3(.69,.78,1.)*.45*dissolve;
     }
@@ -109,13 +123,17 @@ vec3 scene(sampler2D terrain, vec4 state, vec2 p) {
     float dew = texture(uNoise,p/1250.).b;
     color += .075*smoothstep(.80,1.,dew)*(.7+.3*sin(uTime*2.+dew*9.));
   }
-  vec3 tint = state.w==0. ? light : vec3(.9,.95,1.);
-  float speed = state.w==1. ? 370. : state.w==2. ? 28. : -7.;
-  float field = particles(p, state.w==1. ? 41. : 56.,speed,state.w);
-  field += particles(p+123.,83.,speed*1.45,state.w);
-  if (state.w==0.) field *= smoothstep(.26,.65,loc.y);
-  if (day && state.w!=0.) tint -= smoothstep(.5,.91,color)*1.13;
-  return color + tint*field;
+  // When clear (state.w==0), dust fades to zero above loc.y<=0.26; skip both passes.
+  if (state.w!=0. || loc.y>.26) {
+    vec3 tint = state.w==0. ? light : vec3(.9,.95,1.);
+    float speed = state.w==1. ? 370. : state.w==2. ? 28. : -7.;
+    float field = particles(p, state.w==1. ? 41. : 56.,speed,state.w);
+    field += particles(p+123.,83.,speed*1.45,state.w);
+    if (state.w==0.) field *= smoothstep(.26,.65,loc.y);
+    if (day && state.w!=0.) tint -= smoothstep(.5,.91,color)*1.13;
+    color += tint*field;
+  }
+  return color;
 }
 
 void main() {
@@ -123,9 +141,11 @@ void main() {
   vec2 parallax = (clamp(uPointer,0.,1.)-.5)*vec2(12.,6.);
   vec2 p = uv*size + parallax*(.3+uv.y)*sin(uv*3.141593);
   vec2 cursor = (uv-uPointer)*size;
-  float age = min(1.,uAge);
-  float ring = (length((uv-uPulse)*size)-age*940.)/78.;
-  float glimmer = exp(-ring*ring)*(1.-age);
+  float glimmer = 0.;
+  if (uAge>=0. && uAge<1.) {
+    float ring = (length((uv-uPulse)*size)-uAge*940.)/78.;
+    if (abs(ring)<3.) glimmer = exp(-ring*ring)*(1.-uAge);
+  }
   float finishing = 1.;
   vec3 color;
   if (uTransition>=1.) {
@@ -139,14 +159,25 @@ void main() {
     float crest = mix(-.23,1.23,tide) - distance + dot(swirl,vec2(.19,.13));
     float blend = smoothstep(-.17,.17,crest);
     if (uFrozen) finishing = blend;
-    float edge = 4.*blend*(1.-blend);
-    vec2 bend = swirl*22.*edge;
-    vec3 old = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,fromState,p+bend);
-    vec3 next = scene(uTo,toState,p-bend);
-    color = mix(old,next,blend);
-    color += edge*mix(vec3(.09,.065,.115),vec3(.24,.14,.048),blend);
+    // Only evaluate both scenes inside the narrow active wipe front.
+    if (blend<=.001) {
+      color = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,fromState,p);
+    } else if (blend>=.999) {
+      color = scene(uTo,toState,p);
+    } else {
+      float edge = 4.*blend*(1.-blend);
+      vec2 bend = swirl*22.*edge;
+      vec3 old = uFrozen ? texture(uFrom,vec2(uv.x,1.-uv.y)).rgb : scene(uFrom,fromState,p+bend);
+      vec3 next = scene(uTo,toState,p-bend);
+      color = mix(old,next,blend);
+      color += edge*mix(vec3(.09,.065,.115),vec3(.24,.14,.048),blend);
+    }
   }
-  color += finishing*vec3(1.,.68,.37)*(.085*glimmer+.051*bell(cursor/114.));
+  vec2 cn = cursor/114.;
+  float cd2 = dot(cn,cn);
+  float halo = cd2<7. ? .051*exp(-cd2) : 0.;
+  float accent = .085*glimmer + halo;
+  if (accent>0.) color += finishing*vec3(1.,.68,.37)*accent;
   // Stable fine grain suppresses banding on the long twilight gradients.
   color += finishing*(texture(uNoise,gl_FragCoord.xy/256.).g-.5)*.026;
   pixel = vec4(color,1.);
