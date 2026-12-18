@@ -946,7 +946,7 @@ renderProse();
 const selectVideoTrack = choices('#video-switch', setupCinema($('.cinema')));
 
 // ---------------------------------------------------------------------------
-// Local / Cloud AI Settings Switcher (#local)
+// Cloud | Local AI Settings Switcher (#local), same order as the app's `Use` control
 // ---------------------------------------------------------------------------
 function show(selector, index) {
   all(selector).forEach((element, i) => { element.setAttribute('aria-hidden', i !== index); });
@@ -1115,8 +1115,8 @@ const commands = [
   ['Run Lens on draft', '⌘ K', draft, runHeroLens],
   ['Watch Launch Film', '', $('#film'), () => selectVideoTrack(0)],
   ['Watch Maker Demo', '', $('#film'), () => selectVideoTrack(1)],
-  ['Local AI', '', $('#local'), () => service(0)],
-  ['Cloud AI', '', $('#local'), () => service(1)],
+  ['Cloud AI', '', $('#local'), () => service(0)],
+  ['Local AI', '', $('#local'), () => service(1)],
   ['Why I built this', '', $('#why')],
   ['Native speed', '', $('#speed')]
 ];
