@@ -811,3 +811,66 @@ fn lab_walk_routes_lower_and_shifted_keys_in_all_vim_modes_and_focus_targets() {
         }
     }
 }
+
+#[test]
+fn alt_shift_f_resolves_format_markdown_in_all_vim_modes_and_blocks_overlays_and_ime() {
+    use D::*;
+    let alt_shift_f = InputKey {
+        alt: true,
+        shift: true,
+        ..plain("f")
+    };
+
+    // Resolves to Command("format.markdown") across all 6 VimInput modes in Editor focus
+    // (both outside and inside tables).
+    for mode in MODES {
+        for in_table in [false, true] {
+            assert_eq!(
+                InputRouter::editor(
+                    alt_shift_f,
+                    mode,
+                    false,
+                    false,
+                    in_table,
+                    Some("format.markdown"),
+                ),
+                Command("format.markdown"),
+                "Alt+Shift+F must trigger format.markdown in mode={mode:?} in_table={in_table}"
+            );
+            // Must NOT trigger during IME composition.
+            assert_eq!(
+                InputRouter::editor(
+                    alt_shift_f,
+                    mode,
+                    true,
+                    false,
+                    in_table,
+                    Some("format.markdown"),
+                ),
+                Pass,
+                "Alt+Shift+F must pass through during IME composition in mode={mode:?}"
+            );
+        }
+    }
+
+    // Must NOT trigger when any modal overlay is open.
+    for overlay in [
+        Overlay::Palette,
+        Overlay::ThemePicker,
+        Overlay::FontPicker,
+        Overlay::Link { existing: false },
+        Overlay::Shortcuts,
+        Overlay::Source,
+        Overlay::Share,
+        Overlay::ContextMenu,
+    ] {
+        let mut ctx = context(overlay, vim(VimMode::Off), LabInput::Idle, alt_shift_f);
+        ctx.command = Some("format.markdown");
+        let decision = InputRouter::intercept(ctx);
+        assert_ne!(
+            decision,
+            Command("format.markdown"),
+            "Alt+Shift+F must not trigger format.markdown in overlay={overlay:?}"
+        );
+    }
+}

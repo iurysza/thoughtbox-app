@@ -27,6 +27,7 @@ pub mod format;
 pub mod history;
 pub mod json;
 pub mod links;
+pub mod md_format;
 pub mod model;
 mod overflow_ops;
 pub mod paste;

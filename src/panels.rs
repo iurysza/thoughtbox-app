@@ -31,8 +31,8 @@ pub enum PanelAction {
 pub fn command_group(command: &str) -> &'static str {
     match command {
         "bold" | "italic" | "underline" | "code" | "link" | "heading.1" | "heading.2"
-        | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number" | "ghost"
-        | "undo" | "redo" | "paste.plain" => "Writing",
+        | "heading.3" | "codeblock" | "quote" | "list.bullet" | "list.number"
+        | "format.markdown" | "ghost" | "undo" | "redo" | "paste.plain" => "Writing",
         "alternatives"
         | "ai-alternatives"
         | "alternatives.next"

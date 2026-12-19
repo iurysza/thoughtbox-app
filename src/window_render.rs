@@ -482,6 +482,10 @@ impl Render for AppWindow {
                 this.run_command("list.number", w, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &menubar::FormatMarkdown, w, cx| {
+                this.run_command("format.markdown", w, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &menubar::TogglePalette, w, cx| {
                 this.run_command("palette", w, cx);
                 cx.notify();

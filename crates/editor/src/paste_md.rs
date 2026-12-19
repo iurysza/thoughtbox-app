@@ -344,6 +344,13 @@ fn find_inline_link(line: &[char], open: usize) -> Option<InlineLink> {
 /// Parses inline Markdown including `*`/`**`/`***`, CommonMark word-boundary `_`/`__`/`___`,
 /// `` `code` ``, `<u>underline</u>`, and `[label](url)`.
 pub fn read_paste_inline(text: &str) -> Vec<Run> {
+    parse_inline_runs(text, true)
+}
+
+/// Shared inline Markdown parser. When `unescape_backslashes` is `false`, backslash-escaped
+/// delimiters (`\*`, `\_`, `` \` ``, `\[`, `\]`) stay verbatim so repeated formatting passes
+/// remain strictly idempotent.
+pub(crate) fn parse_inline_runs(text: &str, unescape_backslashes: bool) -> Vec<Run> {
     if !text.contains(['*', '_', '`', '<', '[']) {
         return if text.is_empty() {
             Vec::new()
@@ -372,6 +379,9 @@ pub fn read_paste_inline(text: &str) -> Vec<Run> {
     while i < line.len() {
         let ch = line[i];
         if ch == '\\' && matches!(line.get(i + 1), Some('*' | '_' | '`' | '[' | ']')) {
+            if !unescape_backslashes {
+                buf.push('\\');
+            }
             buf.push(line[i + 1]);
             i += 2;
             continue;
@@ -381,7 +391,7 @@ pub fn read_paste_inline(text: &str) -> Vec<Run> {
         {
             flush(&mut buf, &mut nodes, underline_depth);
             let outer = current(underline_depth);
-            for inner in read_paste_inline(&link.label) {
+            for inner in parse_inline_runs(&link.label, unescape_backslashes) {
                 nodes.push(InlineNode::Text {
                     text: inner.text,
                     style: InlineStyle {

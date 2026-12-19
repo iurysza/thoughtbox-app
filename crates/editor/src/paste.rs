@@ -22,6 +22,7 @@ mod paste_html;
 mod paste_md;
 
 pub use paste_html::{blocks_to_semantic_html, parse_clipboard_html};
+pub(crate) use paste_md::parse_inline_runs;
 pub use paste_md::{parse_clipboard_markdown, read_paste_inline};
 
 use paste_html::{

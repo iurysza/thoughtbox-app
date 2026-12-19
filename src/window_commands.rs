@@ -577,6 +577,26 @@ impl AppWindow {
                     self.after_edit(cx);
                 }
             }
+            "format.markdown" => {
+                if self.ui.read {
+                    return true;
+                }
+                let changed = self.editor.update(cx, |ed, cx| {
+                    let r = ed.doc_mut().format_markdown();
+                    if r {
+                        ed.sync_list_len();
+                        cx.notify();
+                    }
+                    r
+                });
+                if changed {
+                    self.sync_alternatives_after_history(w, cx);
+                    self.after_edit(cx);
+                    self.set_brief_note("Formatted Markdown", cx);
+                } else {
+                    self.set_brief_note("Already formatted", cx);
+                }
+            }
             "stash" => self.stash_selection(w, cx),
             "overflow" => {
                 let fx = self.ui.toggle_overflow(cur_focus);
