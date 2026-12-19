@@ -578,9 +578,6 @@ impl AppWindow {
                 }
             }
             "format.markdown" => {
-                if self.ui.read {
-                    return true;
-                }
                 let changed = self.editor.update(cx, |ed, cx| {
                     let r = ed.doc_mut().format_markdown();
                     if r {

@@ -6,8 +6,8 @@
 //! - Status note updates to `"Formatted Markdown"` when changes occur and `"Already formatted"`
 //!   on a no-op second press (idempotent).
 //! - A single `Cmd+Z` undoes the entire formatting pass atomically.
-//! - Read Mode ignores `format.markdown`.
-//! - Works in Vim Normal mode without panicking or losing cursor validity.
+//! - Works identically in distraction-free mode (`ui.read == true`, default on launch) and
+//!   chrome-visible mode (`ui.read == false`), as well as Vim Normal mode.
 
 #![cfg(feature = "test-support")]
 
@@ -139,14 +139,16 @@ fn alt_shift_f_formats_messy_markdown_without_inserting_mac_diacritic_and_undoes
 }
 
 #[gpui::test]
-fn format_markdown_works_in_vim_normal_mode_and_is_ignored_in_read_mode(cx: &mut TestAppContext) {
+fn format_markdown_works_in_distraction_free_mode_and_vim_normal_mode(cx: &mut TestAppContext) {
     let vim_prefs = Prefs {
         vim_mode: true,
+        read_mode: true,
         ..Prefs::default()
     };
     let (mut vcx, handle) = open_workspace(cx, "", vim_prefs);
 
-    // Enter Insert mode, type raw Markdown, return to Normal mode.
+    // 1. In default distraction-free mode (`ui.read == true`) + Vim Normal mode,
+    // Option+Shift+F must format cleanly.
     vcx.simulate_keystrokes("i");
     type_text(&mut vcx, handle, "## Draft Heading ##");
     vcx.simulate_keystrokes("enter");
@@ -154,25 +156,33 @@ fn format_markdown_works_in_vim_normal_mode_and_is_ignored_in_read_mode(cx: &mut
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
 
-    // Enter Read Mode (`Cmd+Shift+R`): Option+Shift+F must be ignored.
-    vcx.simulate_keystrokes("cmd-shift-r");
-    vcx.run_until_parked();
-    let in_read = snap(&mut vcx, handle);
     press_option_shift_f(&mut vcx);
-    let after_read_press = snap(&mut vcx, handle);
+    let formatted_read = snap(&mut vcx, handle);
+    assert_eq!(formatted_read.markdown, "## Draft Heading\n\n*italic* line");
     assert_eq!(
-        after_read_press.markdown, in_read.markdown,
-        "Format Markdown must be ignored in Read Mode"
+        formatted_read.status_message.as_deref(),
+        Some("Formatted Markdown"),
+        "Format Markdown must work in distraction-free mode (ui.read == true)"
     );
 
-    // Exit Read Mode (`Cmd+Shift+R`) and press Option+Shift+F in Vim Normal mode.
+    // 2. Toggle to chrome-visible mode (`Cmd+Shift+R`, `ui.read == false`), append messy
+    // Markdown, and verify Option+Shift+F also formats cleanly there.
     vcx.simulate_keystrokes("cmd-shift-r");
     vcx.run_until_parked();
+    vcx.simulate_keystrokes("o");
+    type_text(&mut vcx, handle, "- bullet item");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+
     press_option_shift_f(&mut vcx);
-    let formatted = snap(&mut vcx, handle);
-    assert_eq!(formatted.markdown, "## Draft Heading\n\n*italic* line");
+    let formatted_chrome = snap(&mut vcx, handle);
     assert_eq!(
-        formatted.status_message.as_deref(),
-        Some("Formatted Markdown")
+        formatted_chrome.markdown,
+        "## Draft Heading\n\n*italic* line\n\n- bullet item"
+    );
+    assert_eq!(
+        formatted_chrome.status_message.as_deref(),
+        Some("Formatted Markdown"),
+        "Format Markdown must also work in chrome-visible mode (ui.read == false)"
     );
 }
