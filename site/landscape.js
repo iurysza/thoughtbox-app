@@ -68,19 +68,27 @@ const landscape = (() => {
     return { glow, wash, path, disc };
   }
 
-  // Bisect a hand-composed skyline. Roughness falls with scale, not depth,
-  // so a phone gets as distinct a silhouette as a wide window.
-  function relief(points, strength, random) {
+  // Bisect a hand-composed skyline in normalized u coordinates so recursion
+  // depth and PRNG counts stay invariant across viewport widths. Displacement
+  // still scales with world span so silhouettes stay crisp from phone to desktop.
+  function relief(points, strength, random, w) {
     const result = [];
-    function split(a, b) {
-      const span = b[0] - a[0];
-      if (span < 1.3) { result.push(a); return; }
-      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + strength * (random() - .5) * span ** .72];
-      split(a, m);
-      split(m, b);
+    const spanScale = w || 1440;
+    const minU = 1.3 / 1440;
+    function split(u0, y0, u1, y1) {
+      const du = u1 - u0;
+      if (du < minU) { result.push([u0 * spanScale, y0]); return; }
+      const span = du * spanScale;
+      const um = (u0 + u1) / 2;
+      const ym = (y0 + y1) / 2 + strength * (random() - .5) * span ** .72;
+      split(u0, y0, um, ym);
+      split(um, ym, u1, y1);
     }
-    for (let i = 1; i < points.length; i++) split(points[i - 1], points[i]);
-    result.push(points.at(-1));
+    for (let i = 1; i < points.length; i++) {
+      split(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1]);
+    }
+    const last = points.at(-1);
+    result.push([last[0] * spanScale, last[1]]);
     return result;
   }
 
@@ -132,15 +140,18 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
       const x = rand() * w, y = 110 + rand() * 202, len = rand() * 157;
       glow(x, y, len, 1 + rand() * 6, (i % 3 ? light : hills[0]) + (time === 2 ? '0c' : '23'));
     }
-    seed = 961;
-    function pine(x, y, h, ink) {
-      const lean = (rand() - .5) * .09;
+    function prng(initial) {
+      let s = initial;
+      return () => (s = s * 16807 % 2147483647) / 2147483647;
+    }
+    function pine(x, y, h, ink, r = rand) {
+      const lean = (r() - .5) * .09;
       const spine = [[x + h * lean, y - h]];
       for (const side of [-1, 1]) {
         for (let i = 1; i < 12; i++) {
-          const u = i / 12, spread = h * u * side * (.09 + .13 * rand());
+          const u = i / 12, spread = h * u * side * (.09 + .13 * r());
           const px = x + h * lean * (1 - u), py = y - h * (1 - u);
-          const needles = [[px + spread * .42, py - h * .08], [px + spread, py + h * rand() * .08]];
+          const needles = [[px + spread * .42, py - h * .08], [px + spread, py + h * r() * .08]];
           if (side < 0) spine.push(...needles); else spine.unshift(...needles.reverse());
         }
       }
@@ -149,29 +160,41 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
       c.fillRect(x - h * .012, y - .18 * h, h * .024, h * .22);
     }
     function ridge(points, layer, roughness, trees = 0, rock = false) {
-      const line = relief(points.map(([x, y]) => [x * w, y]), roughness, rand);
+      const ridgeRand = prng(961 + layer * 4099);
+      const line = relief(points, roughness, ridgeRand, w);
       const ink = hills[layer];
       path([...line, [line.at(-1)[0], 760], [line[0][0], 760]], ink);
       if (rock) {
+        const rockRand = prng(3119 + layer * 7919);
+        const step = w < 700 ? 2 : 1;
+        const span = 5 * step;
         c.save();
         c.clip();
         // Broken strata catch light only on the sun-facing slopes.
         for (let i = 5; i < line.length - 5; i++) {
+          const len = 12 + rockRand() * 64;
+          const jitter = rockRand() * 6;
+          if ((i - 5) % step !== 0) continue;
           const [x, y] = line[i];
-          const facing = (line[i + 5][1] - line[i - 5][1]) * Math.sign(sun - x);
-          const len = 12 + rand() * 64;
+          const lo = Math.max(0, i - span), hi = Math.min(line.length - 1, i + span);
+          const facing = (line[hi][1] - line[lo][1]) * Math.sign(sun - x);
           const dx = (Math.sin(x * .051) * .24 + Math.sign(sun - x) * .52) * len;
           const color = facing > 2 ? light : hills[4];
-          path([[x - 3, y - 3], [x + 2, y - 5], [x + dx * .44 + rand() * 6, y + len * .37], [x + dx, y + len]],
+          path([[x - 3, y - 3], [x + 2, y - 5], [x + dx * .44 + jitter, y + len * .37], [x + dx, y + len]],
             wash(y, y + len, color + (facing > 2 ? '13' : '0c'), color + '00'));
         }
         path(line, light + '52', 1.6);
         c.restore();
       }
       if (trees) {
-        for (let i = 0; i < line.length; i += Math.max(1, Math.floor(trees * .066))) {
+        const treeRand = prng(6151 + layer * 9973);
+        const step = Math.max(1, Math.floor(trees * .066));
+        const densityStep = w < 700 ? 2 : 1;
+        let k = 0;
+        for (let i = 0; i < line.length; i += step) {
           const [x, y] = line[i];
-          pine(x, y + 3, 5 + trees * (.22 + rand() ** 2), ink);
+          const h = 5 + trees * (.22 + treeRand() ** 2);
+          if (k++ % densityStep === 0) pine(x, y + 3, h, ink, prng(12007 + layer * 1009 + i * 37));
         }
       }
       const valley = Math.max(...points.map(p => p[1]));
@@ -198,15 +221,16 @@ float roadSlope(float x) { return -${f(a1 * k1)}*cos(x*${f(k1)}+${f(p1)})-${f(a2
       // tidelines opaque so the GPU can animate water right up to the rock.
       c.clearRect(0, 313, w, 447);
       for (let i = 0; i < 4; i++) {
-        const dir = i % 2 ? -1 : 1, x = dir === 1 ? 0 : w;
-        const reach = [.50, .204, .36, .12][i] * w, y = 319 + i * 17;
+        const cliffRand = prng(2027 + i * 3571);
+        const dir = i % 2 ? -1 : 1, u0 = dir === 1 ? 0 : 1, x = u0 * w;
+        const reachFrac = [.50, .204, .36, .12][i], reach = reachFrac * w, y = 319 + i * 17;
         const points = [[0,-96],[.34,-64],[.48,-55],[.52,-32],[.7,-29],[.78,-13],[.93,-10],[1,0]]
-          .map(([u, v]) => [x + u * reach * dir, y + v * (1 + i * .16)]).sort((a,b) => a[0]-b[0]);
-        const face = relief(points, .64, rand);
+          .map(([u, v]) => [u0 + u * reachFrac * dir, y + v * (1 + i * .16)]).sort((a,b) => a[0]-b[0]);
+        const face = relief(points, .64, cliffRand, w);
         path([...face, [face.at(-1)[0], y], [face[0][0], y]], wash(y - 80, y, hills[i], hills[i+1]));
         path(face, light + '66', 1.1);
         for (const [px, py] of face) {
-          if (rand() < .32) path([[px,py],[px+dir*6,y],[px+dir*rand()*19,y]], wash(py,y,haze+'13',haze+'00'));
+          if (cliffRand() < .32) path([[px,py],[px+dir*6,y],[px+dir*cliffRand()*19,y]], wash(py,y,haze+'13',haze+'00'));
         }
         glow(x + dir * reach * .55, y, reach * .65, 3, light + 'b5');
       }

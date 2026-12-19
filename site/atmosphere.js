@@ -64,25 +64,31 @@ const atmosphere = (() => {
       bind(i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map);
     }
+    let stateDirty = true;
+    let baked = false;
     // Ground behind the vehicles in one unit, foreground pines in another.
     function uploadLayers(map) {
       upload(1, map.ground);
       upload(5, map.front);
       map.ground.close?.();
       map.front.close?.();
+      baked = true;
+    }
+    function syncSamplers() {
+      gl.uniform1i(u.uFrozen, false);
+      // Both samplers must be complete, including on the very first frame.
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, textures[1]);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, textures[5]);
     }
     upload(2, craft);
-    let stateDirty = true;
     return {
-      resize() {
+      hasTerrain() { return baked; },
+      resize(syncBake = true) {
         gl.viewport(0, 0, canvas.width, canvas.height);
-        uploadLayers(landscape.map(to, width, scale));
-        gl.uniform1i(u.uFrozen, false);
-        // Both samplers must be complete, including on the very first frame.
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, textures[1]);
-        gl.activeTexture(gl.TEXTURE4);
-        gl.bindTexture(gl.TEXTURE_2D, textures[5]);
+        if (syncBake || !baked) uploadLayers(landscape.map(to, width, scale));
+        syncSamplers();
         gl.uniform1f(u.uWidth, width);
         stateDirty = true;
       },
@@ -103,6 +109,7 @@ const atmosphere = (() => {
         stateDirty = true;
       },
       prepare(map) { uploadLayers(map); stateDirty = true; },
+      replace(map) { uploadLayers(map); syncSamplers(); stateDirty = true; },
       markDirty() { stateDirty = true; },
       draw() {
         if (stateDirty) {
@@ -200,14 +207,23 @@ const atmosphere = (() => {
     }
     let outerAlpha = 1;
     return {
-      resize() { output.width = canvas.width; output.height = canvas.height; current = landscape.map(to, width, scale); },
+      hasTerrain() { return Boolean(current); },
+      resize(syncBake = true) {
+        if (output !== canvas) { output.width = canvas.width; output.height = canvas.height; }
+        if (syncBake || !current) current = landscape.map(to, width, scale);
+      },
       change() { previous?.ground.close?.(); previous?.front.close?.(); previous = current; },
       prepare(map) { current = map; },
+      replace(map) {
+        current?.ground.close?.();
+        current?.front.close?.();
+        current = map;
+      },
       markDirty() {},
       draw() {
         ctx.setTransform(canvas.width / width, 0, 0, canvas.height / 760, 0, 0);
         outerAlpha = 1;
-        if (progress < 1) draw(previous, from);
+        if (progress < 1 && previous) draw(previous, from);
         outerAlpha = ctx.globalAlpha = progress * progress * (3 - 2 * progress);
         draw(current, to);
         outerAlpha = ctx.globalAlpha = 1;
@@ -318,7 +334,6 @@ const atmosphere = (() => {
             slowFrames = 0;
             resScale = Math.max(.72, +(resScale - .14).toFixed(2));
             resize(true);
-            return;
           }
         } else {
           slowFrames = 0;
@@ -349,10 +364,49 @@ const atmosphere = (() => {
     }
     frame ??= requestAnimationFrame(render);
   }
+  // Discard out-of-order work, including any map made at a stale size.
+  let desired = to, generation = 0;
+  let pendingKind = null;
+  let rebakeTimer = 0;
+  let worker = null;
+  let workerDisabled = !(window.OffscreenCanvas && window.Worker && location.protocol !== 'file:');
+  function cancelRebake() {
+    if (rebakeTimer) {
+      clearTimeout(rebakeTimer);
+      rebakeTimer = 0;
+    }
+  }
+  function applyRebake(layers) {
+    pendingKind = null;
+    to = desired;
+    progress = 1;
+    engine.replace(layers);
+    if (visible.size && !document.hidden && !cinemaPlaying) {
+      engine.draw();
+      if (visible.has(echo)) {
+        mirror.drawImage(sky.firstChild, 0, 0, footer.width, footer.height);
+        lastFooterDraw = performance.now();
+      }
+    }
+    if (!still.matches) schedule();
+  }
+  function scheduleRebake(id) {
+    cancelRebake();
+    pendingKind = 'resize';
+    rebakeTimer = setTimeout(() => {
+      rebakeTimer = 0;
+      if (id !== generation || pendingKind !== 'resize') return;
+      const w = ensureWorker();
+      if (w) w.postMessage({ id, indices: desired, width, scale });
+      else applyRebake(landscape.map(desired, width, scale));
+    }, 90);
+  }
   function resize(force = false) {
     skyRectDirty = true;
     const draftTop = draft.getBoundingClientRect().top;
     const skyTop = getSkyRect().top;
+    const echoRect = echo.getBoundingClientRect();
+    const echoVisible = visible.has(echo) || (echoRect.bottom > -100 && echoRect.top < innerHeight + 100);
     const height = Math.round((draftTop - skyTop) / .585);
     const w = sky.clientWidth;
     if (!w || !height) return;
@@ -363,6 +417,7 @@ const atmosphere = (() => {
     const cw = Math.max(1, Math.round(w * density));
     const ch = Math.max(1, Math.round(height * density));
     if (!force && canvas.width === cw && canvas.height === ch) return;
+    const syncBake = !engine.hasTerrain();
     sky.style.height = height + 'px';
     skyRectDirty = true;
     canvas.width = cw;
@@ -374,16 +429,23 @@ const atmosphere = (() => {
     width = w / height * 760;
     scale = ch / 760;
     progress = 1;
-    to = desired;
+    if (syncBake) to = desired;
     generation++;
     lastFooterDraw = 0;
-    engine.resize();
+    engine.resize(syncBake);
+    engine.draw();
+    if (echoVisible) {
+      mirror.drawImage(sky.firstChild, 0, 0, footer.width, footer.height);
+      lastFooterDraw = performance.now();
+    }
+    if (syncBake) {
+      cancelRebake();
+      pendingKind = null;
+    } else {
+      scheduleRebake(generation);
+    }
     schedule();
   }
-  // Discard out-of-order work, including any map made at a stale size.
-  let desired = to, generation = 0;
-  let worker = null;
-  let workerDisabled = !(window.OffscreenCanvas && window.Worker && location.protocol !== 'file:');
   function ensureWorker() {
     if (worker || workerDisabled) return worker;
     try {
@@ -391,14 +453,20 @@ const atmosphere = (() => {
       // worker can never bake a road from a different release than the car.
       worker = new Worker(document.querySelector('script[src*="landscape.js"]').src);
       worker.onmessage = ({ data: { id, layers } }) => {
-        if (id === generation) commit(layers);
-        else { layers.ground.close(); layers.front.close(); }
+        if (id !== generation) {
+          layers.ground.close();
+          layers.front.close();
+          return;
+        }
+        if (pendingKind === 'resize') applyRebake(layers);
+        else commit(layers);
       };
       worker.onerror = () => {
         worker.terminate();
         worker = null;
         workerDisabled = true;
-        if (to !== desired) commit(landscape.map(desired, width, scale));
+        if (pendingKind === 'resize') applyRebake(landscape.map(desired, width, scale));
+        else if (to !== desired) commit(landscape.map(desired, width, scale));
       };
     } catch {
       workerDisabled = true;
@@ -457,6 +525,7 @@ const atmosphere = (() => {
   }
   let source, requestedAt;
   function commit(map) {
+    pendingKind = null;
     engine.change(progress < 1);
     from = to;
     to = desired;
@@ -473,6 +542,8 @@ const atmosphere = (() => {
     requestedAt = performance.now();
     pulse(rect);
     desired = indices.slice();
+    cancelRebake();
+    pendingKind = 'change';
     generation++;
     const w = ensureWorker();
     if (w) w.postMessage({ id: generation, indices: desired, width, scale });
