@@ -247,6 +247,10 @@ impl AppWindow {
             .update(cx, |p, cx| p.set_field_text(text, cx));
     }
 
+    pub(crate) fn overflow_drawer_visibility(&self) -> DrawerVisibility {
+        DrawerVisibility::from_open(self.ui.right_drawer == RightDrawer::Overflow && !self.ui.read)
+    }
+
     pub(crate) fn sync_sidebar_props(&mut self, cx: &mut App) {
         let now = cx.background_executor().now();
         let alt_want_open = self.ui.left_drawer.is_some() && !self.ui.read;
@@ -254,7 +258,10 @@ impl AppWindow {
             let p = self.alternatives_panel.read(cx);
             p.is_visible(now) || p.is_animating(now)
         };
-        let ovf_want_open = self.ui.right_drawer == RightDrawer::Overflow && !self.ui.read;
+        let ovf_vis = self.overflow_drawer_visibility();
+        let ovf_want_open = ovf_vis.is_visible();
+        self.editor
+            .update(cx, |ed, _| ed.set_overflow_drawer(ovf_vis));
         let ovf_active = ovf_want_open || {
             let p = self.overflow_panel.read(cx);
             p.is_visible(now) || p.is_animating(now)
@@ -1157,6 +1164,9 @@ impl AppWindow {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.overflow_drawer_visibility().is_visible() {
+            return;
+        }
         let used = self.editor.update(cx, |ed, cx| {
             let Some((taken, remaining)) = take_overflow_selection(ed.doc().overflow(), range)
             else {

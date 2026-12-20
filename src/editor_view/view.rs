@@ -212,6 +212,7 @@ pub struct EditorViewOptions {
     pub render_mode: RenderMode,
     pub clipboard: ClipboardMode,
     pub predictions: super::autocomplete::PredictionPolicy,
+    pub overflow_drawer: crate::ui::DrawerVisibility,
     pub overflow_landing: super::overflow_preview::OverflowLanding,
 }
 
@@ -455,6 +456,10 @@ impl EditorView {
             self.last_text_bounds.set(None);
         }
         self.opts.lab = lab;
+    }
+
+    pub fn set_overflow_drawer(&mut self, visibility: crate::ui::DrawerVisibility) {
+        self.opts.overflow_drawer = visibility;
     }
 
     pub fn scroll_y(&self) -> f32 {

@@ -628,6 +628,9 @@ impl AppWindow {
                 self.apply_effects(fx, w, cx);
             }
             "use" => {
+                if !self.overflow_drawer_visibility().is_visible() {
+                    return false;
+                }
                 let range = self.overflow_panel.read(cx).selection(cx);
                 self.use_overflow_selection(range, w, cx);
             }
@@ -827,7 +830,7 @@ impl AppWindow {
             self.editor.read(cx).doc(),
             self.cached_reviews.len(),
             &self.ui.lab,
-            self.ui.saved_focus == crate::state::FocusTarget::OverflowField,
+            self.overflow_drawer_visibility(),
             &self.palette_recent,
         )
     }

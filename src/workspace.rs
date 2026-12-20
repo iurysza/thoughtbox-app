@@ -326,6 +326,11 @@ impl Workspace {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn overflow_text_for_test(&self, cx: &gpui::App) -> String {
+        self.editor.read(cx).doc().overflow().to_string()
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn select_overflow_for_test(&mut self, range: Range<usize>, cx: &mut gpui::Context<Self>) {
         let ovf = self.overflow_panel.read(cx).editor();
         ovf.update(cx, |ed, cx| {

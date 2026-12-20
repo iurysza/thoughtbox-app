@@ -4152,3 +4152,244 @@ fn slice2_review_apply_works_across_all_vim_modes_normal_insert_visual_and_off(
         assert_eq!(done.review_open_count, 0);
     }
 }
+
+/// Guard: Use Overflow Selection (`Cmd+Return`, rebound key, direct command, and Command Palette)
+/// must NEVER insert/move items, mutate Overflow, or insert a stray newline when the Overflow
+/// pane is closed (including with active selection, Vim modes, Read Mode, or Review open).
+#[gpui::test]
+fn slice2_overflow_use_blocked_when_overflow_pane_closed_across_modes_and_palette(
+    cx: &mut TestAppContext,
+) {
+    let initial_md = "Morning sunlight hits the desk.";
+    let overflow_seed = "Spare thought one.\n\nSpare thought two.";
+    let (mut vcx, handle) = open_test_workspace(cx, initial_md);
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(overflow_seed.into(), app_cx);
+            ws.select_range(7..7, app_cx);
+        })
+        .expect("seed overflow");
+    vcx.run_until_parked();
+
+    let overflow_text = |vcx: &mut VisualTestContext| {
+        handle
+            .update(vcx, |ws, _, app_cx| ws.overflow_text_for_test(app_cx))
+            .expect("read overflow")
+    };
+    let rev_before = snap(&mut vcx, handle).doc_rev;
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+
+    // 1. Collapsed caret in Editor with Overflow closed: Cmd+Return does nothing & no newline.
+    vcx.simulate_keystrokes("cmd-enter");
+    let after_collapsed = snap(&mut vcx, handle);
+    assert_eq!(after_collapsed.markdown, initial_md);
+    assert_eq!(after_collapsed.doc_rev, rev_before);
+    assert_eq!(after_collapsed.selection, 7..7);
+    assert_eq!(after_collapsed.focus, FocusTarget::Editor);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+
+    // 2. Active selection in Editor with Overflow closed: Cmd+Return does nothing & keeps selection.
+    handle
+        .update(&mut vcx, |ws, _, app_cx| ws.select_range(0..7, app_cx))
+        .expect("select Morning");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-enter");
+    let after_selected = snap(&mut vcx, handle);
+    assert_eq!(after_selected.markdown, initial_md);
+    assert_eq!(after_selected.doc_rev, rev_before);
+    assert_eq!(after_selected.selection, 0..7);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+
+    // 3. Direct "use" command invocation with Overflow closed does nothing.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("use", w, app_cx);
+        })
+        .expect("invoke use");
+    vcx.run_until_parked();
+    let after_cmd = snap(&mut vcx, handle);
+    assert_eq!(after_cmd.markdown, initial_md);
+    assert_eq!(after_cmd.doc_rev, rev_before);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+
+    // 4. Command Palette marks "Use Overflow Selection" disabled when Overflow is closed.
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Use Overflow");
+    let pal_closed = snap(&mut vcx, handle);
+    let use_row = pal_closed
+        .palette_rows
+        .iter()
+        .find(|r| r.command == "use")
+        .expect("Use Overflow Selection row in palette");
+    assert!(
+        !use_row.enabled,
+        "Use Overflow Selection must be disabled in Palette when Overflow is closed"
+    );
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+
+    // 5. Vim modes (Normal, Visual, Insert) with Overflow closed: Cmd+Return does nothing & no newline.
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("enable vim");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("cmd-enter"); // Normal
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    vcx.simulate_keystrokes("v");
+    vcx.simulate_keystrokes("l");
+    vcx.simulate_keystrokes("cmd-enter"); // Visual
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("i");
+    vcx.simulate_keystrokes("cmd-enter"); // Insert
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("vim.toggle", w, app_cx);
+        })
+        .expect("disable vim");
+    vcx.run_until_parked();
+
+    // 6. Read Mode hides Overflow even if right_drawer was Overflow: Cmd+Return & "use" must do nothing.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-shift-r");
+    vcx.simulate_keystrokes("cmd-enter");
+    handle
+        .update(&mut vcx, |ws, w, app_cx| {
+            ws.run_command_for_test("use", w, app_cx);
+        })
+        .expect("use in read mode");
+    vcx.run_until_parked();
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+    vcx.simulate_keystrokes("cmd-shift-r");
+
+    // 7. Switching right drawer to Review closes Overflow: Cmd+Return in Editor must do nothing.
+    vcx.simulate_keystrokes("cmd-shift-c");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-enter");
+    assert_eq!(snap(&mut vcx, handle).markdown, initial_md);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before);
+    assert_eq!(overflow_text(&mut vcx), overflow_seed);
+
+    // 8. Re-opening Overflow and clicking back into Editor re-enables default Cmd+Return.
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(is_overflow_open(&snap(&mut vcx, handle)));
+    let line0 = *snap(&mut vcx, handle)
+        .visible_lines
+        .first()
+        .expect("line 0");
+    click_at(
+        &mut vcx,
+        point(
+            line0.origin.x + px(8.0),
+            line0.origin.y + line0.size.height * 0.5,
+        ),
+        1,
+        Modifiers::none(),
+    );
+    assert_eq!(snap(&mut vcx, handle).focus, FocusTarget::Editor);
+    vcx.simulate_keystrokes("cmd-enter");
+    let after_open_use = snap(&mut vcx, handle);
+    assert!(
+        after_open_use.markdown.contains("Spare thought one."),
+        "default Cmd+Return from Editor must work when Overflow pane IS open, got {:?}",
+        after_open_use.markdown
+    );
+    assert_eq!(overflow_text(&mut vcx).trim(), "Spare thought two.");
+}
+
+/// When Overflow IS open, Use Overflow Selection works via Overflow focus (`Cmd+Return`),
+/// Editor focus (`Cmd+Return`), Command Palette, and rebound shortcuts; closing Overflow
+/// immediately disables it again.
+#[gpui::test]
+fn slice2_overflow_use_works_when_open_and_respects_rebind_guard(cx: &mut TestAppContext) {
+    let mut prefs = Prefs::default();
+    prefs.keybindings.set("use", &["F8"]).unwrap();
+    let (mut vcx, handle) = open_test_workspace_with_prefs(cx, "Opening line.", prefs);
+    let overflow_seed = "First spare.\n\nSecond spare.\n\nThird spare.";
+    handle
+        .update(&mut vcx, |ws, _, app_cx| {
+            ws.set_overflow_for_test(overflow_seed.into(), app_cx);
+            ws.select_range("Opening line.".len().."Opening line.".len(), app_cx);
+        })
+        .expect("seed overflow");
+    vcx.run_until_parked();
+
+    let rev0 = snap(&mut vcx, handle).doc_rev;
+    // Closed: rebound F8 in editor must do nothing.
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(snap(&mut vcx, handle).markdown, "Opening line.");
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev0);
+
+    // Open Overflow -> Palette enables "Use Overflow Selection" and running it inserts "First spare.".
+    vcx.simulate_keystrokes("cmd-shift-d");
+    assert!(is_overflow_open(&snap(&mut vcx, handle)));
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Use Overflow");
+    let pal_open = snap(&mut vcx, handle);
+    let use_row = pal_open
+        .palette_rows
+        .iter()
+        .find(|r| r.command == "use")
+        .expect("Use Overflow Selection row when open");
+    assert!(
+        use_row.enabled,
+        "Use Overflow Selection must be enabled when Overflow pane is open"
+    );
+    vcx.simulate_keystrokes("enter");
+    let after_palette = snap(&mut vcx, handle);
+    assert_eq!(after_palette.focus, FocusTarget::Editor);
+    assert!(
+        after_palette.markdown.contains("Opening line.First spare."),
+        "Palette Use Overflow Selection must insert first paragraph, got {:?}",
+        after_palette.markdown
+    );
+
+    // Focus is now in Editor while Overflow is STILL open: Palette still enables it and F8 works.
+    assert!(is_overflow_open(&after_palette));
+    vcx.simulate_keystrokes("cmd-p");
+    vcx.simulate_input("Use Overflow");
+    let pal_from_editor = snap(&mut vcx, handle);
+    assert!(
+        pal_from_editor
+            .palette_rows
+            .iter()
+            .find(|r| r.command == "use")
+            .is_some_and(|r| r.enabled),
+        "Use Overflow Selection must stay enabled in Palette while Overflow is open even with editor focus"
+    );
+    vcx.simulate_keystrokes("escape");
+
+    vcx.simulate_keystrokes("f8");
+    let after_editor_use = snap(&mut vcx, handle);
+    assert!(
+        after_editor_use.markdown.contains("Second spare."),
+        "rebound Use Overflow Selection from Editor must work while Overflow is open, got {:?}",
+        after_editor_use.markdown
+    );
+
+    // Close Overflow -> F8 in Editor is immediately blocked again.
+    vcx.simulate_keystrokes("escape");
+    assert!(!is_overflow_open(&snap(&mut vcx, handle)));
+    let md_before_close_use = snap(&mut vcx, handle).markdown;
+    let rev_before_close_use = snap(&mut vcx, handle).doc_rev;
+    vcx.simulate_keystrokes("f8");
+    assert_eq!(snap(&mut vcx, handle).markdown, md_before_close_use);
+    assert_eq!(snap(&mut vcx, handle).doc_rev, rev_before_close_use);
+    let remaining = handle
+        .update(&mut vcx, |ws, _, app_cx| ws.overflow_text_for_test(app_cx))
+        .expect("read overflow");
+    assert_eq!(remaining.trim(), "Third spare.");
+}

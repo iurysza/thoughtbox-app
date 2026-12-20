@@ -3,6 +3,8 @@ use super::InputDecision as D;
 use super::*;
 use crate::lab::{LabMenuKey, LabScopeChoice};
 
+const CLOSED: DrawerVisibility = DrawerVisibility::Closed;
+const OPEN: DrawerVisibility = DrawerVisibility::Open;
 const ESC: InputKey<'static> = plain("escape");
 const TAB: InputKey<'static> = plain("tab");
 const SHIFT_TAB: InputKey<'static> = InputKey { shift: true, ..TAB };
@@ -287,7 +289,7 @@ fn editor_vim_lab_and_key_precedence_matrix() {
                 assert_eq!(InputRouter::intercept(ctx), before[i], "intercept: {ctx:?}");
                 if before[i] == Pass {
                     assert_eq!(
-                        InputRouter::editor(key, mode, false, false, false, ctx.command),
+                        InputRouter::editor(key, mode, false, false, false, CLOSED, ctx.command,),
                         local[i],
                         "editor: {ctx:?}"
                     );
@@ -452,7 +454,7 @@ fn escape_chain_preserves_ime_pending_and_focus_exceptions() {
     ctx.key = CTRL_BRACKET;
     assert_eq!(InputRouter::intercept(ctx), Pass);
     assert_eq!(
-        InputRouter::editor(ctx.key, ctx.vim, false, false, false, None),
+        InputRouter::editor(ctx.key, ctx.vim, false, false, false, CLOSED, None,),
         Vim
     );
     ctx.vim = vim(VimMode::Normal);
@@ -460,7 +462,7 @@ fn escape_chain_preserves_ime_pending_and_focus_exceptions() {
     ctx.composing = true;
     assert_eq!(InputRouter::intercept(ctx), Pass);
     assert_eq!(
-        InputRouter::editor(ctx.key, ctx.vim, true, false, false, None),
+        InputRouter::editor(ctx.key, ctx.vim, true, false, false, CLOSED, None,),
         Pass
     );
     ctx.composing = false;
@@ -484,46 +486,70 @@ fn inline_prediction_key_precedence_matrix() {
     // Non-Vim mode with active prediction: Tab accepts (beats internal InsertTab), Esc dismisses,
     // Option+Esc / F5 trigger/cycle, Shift+Tab retains editor focus (Consume).
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, true, false, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), false, true, false, CLOSED, None,),
         Prediction(Accept)
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), false, true, false, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), false, true, false, CLOSED, None,),
         Prediction(Dismiss)
     );
     assert_eq!(
-        InputRouter::editor(SHIFT_TAB, vim(VimMode::Off), false, true, false, None),
+        InputRouter::editor(
+            SHIFT_TAB,
+            vim(VimMode::Off),
+            false,
+            true,
+            false,
+            CLOSED,
+            None,
+        ),
         Consume
     );
     assert_eq!(
-        InputRouter::editor(opt_esc, vim(VimMode::Off), false, false, false, None),
+        InputRouter::editor(
+            opt_esc,
+            vim(VimMode::Off),
+            false,
+            false,
+            false,
+            CLOSED,
+            None,
+        ),
         Prediction(Trigger)
     );
     assert_eq!(
-        InputRouter::editor(f5, vim(VimMode::Off), false, true, false, None),
+        InputRouter::editor(f5, vim(VimMode::Off), false, true, false, CLOSED, None,),
         Prediction(Trigger)
     );
     // Without an active prediction, Tab inserts a tab internally and Esc passes.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), false, false, false, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), false, false, false, CLOSED, None,),
         InsertTab
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), false, false, false, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), false, false, false, CLOSED, None,),
         Pass
     );
 
     // Vim Insert mode: Tab accepts prediction, Option+Esc triggers, but Esc still exits to Normal!
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, false, None),
+        InputRouter::editor(TAB, vim(VimMode::Insert), false, true, false, CLOSED, None,),
         Prediction(Accept)
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Insert), false, true, false, None),
+        InputRouter::editor(ESC, vim(VimMode::Insert), false, true, false, CLOSED, None,),
         Vim
     );
     assert_eq!(
-        InputRouter::editor(opt_esc, vim(VimMode::Insert), false, false, false, None),
+        InputRouter::editor(
+            opt_esc,
+            vim(VimMode::Insert),
+            false,
+            false,
+            false,
+            CLOSED,
+            None,
+        ),
         Prediction(Trigger)
     );
 
@@ -534,26 +560,26 @@ fn inline_prediction_key_precedence_matrix() {
         vim(VimMode::VisualLine),
     ] {
         assert_eq!(
-            InputRouter::editor(TAB, mode, false, true, false, None),
+            InputRouter::editor(TAB, mode, false, true, false, CLOSED, None),
             Vim
         );
         assert_eq!(
-            InputRouter::editor(ESC, mode, false, true, false, None),
+            InputRouter::editor(ESC, mode, false, true, false, CLOSED, None),
             Vim
         );
         assert_eq!(
-            InputRouter::editor(opt_esc, mode, false, true, false, None),
+            InputRouter::editor(opt_esc, mode, false, true, false, CLOSED, None,),
             Vim
         );
     }
 
     // Active IME composition always yields to IME first.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Off), true, true, false, None),
+        InputRouter::editor(TAB, vim(VimMode::Off), true, true, false, CLOSED, None,),
         Pass
     );
     assert_eq!(
-        InputRouter::editor(ESC, vim(VimMode::Off), true, true, false, None),
+        InputRouter::editor(ESC, vim(VimMode::Off), true, true, false, CLOSED, None,),
         Pass
     );
 }
@@ -567,30 +593,38 @@ fn table_tab_routing_respects_prediction_and_vim_precedence() {
     // Inside a table in normal editing or Vim Insert: Tab / Shift+Tab navigate cells.
     for mode in [vim(VimMode::Off), vim(VimMode::Insert)] {
         assert_eq!(
-            InputRouter::editor(TAB, mode, false, false, true, None),
+            InputRouter::editor(TAB, mode, false, false, true, CLOSED, None,),
             TableTab(Next)
         );
         assert_eq!(
-            InputRouter::editor(SHIFT_TAB, mode, false, false, true, None),
+            InputRouter::editor(SHIFT_TAB, mode, false, false, true, CLOSED, None,),
             TableTab(Previous)
         );
         // Active inline prediction still takes precedence over Tab, while Shift+Tab still steps back.
         assert_eq!(
-            InputRouter::editor(TAB, mode, false, true, true, None),
+            InputRouter::editor(TAB, mode, false, true, true, CLOSED, None),
             Prediction(Accept)
         );
         assert_eq!(
-            InputRouter::editor(SHIFT_TAB, mode, false, true, true, None),
+            InputRouter::editor(SHIFT_TAB, mode, false, true, true, CLOSED, None,),
             TableTab(Previous)
         );
     }
     // Vim modal mode still owns Tab/Shift+Tab for cycling Alternatives.
     assert_eq!(
-        InputRouter::editor(TAB, vim(VimMode::Normal), false, false, true, None),
+        InputRouter::editor(TAB, vim(VimMode::Normal), false, false, true, CLOSED, None,),
         Vim
     );
     assert_eq!(
-        InputRouter::editor(SHIFT_TAB, vim(VimMode::Normal), false, false, true, None),
+        InputRouter::editor(
+            SHIFT_TAB,
+            vim(VimMode::Normal),
+            false,
+            false,
+            true,
+            CLOSED,
+            None,
+        ),
         Vim
     );
 }
@@ -832,6 +866,7 @@ fn alt_shift_f_resolves_format_markdown_in_all_vim_modes_and_blocks_overlays_and
                     false,
                     false,
                     in_table,
+                    CLOSED,
                     Some("format.markdown"),
                 ),
                 Command("format.markdown"),
@@ -845,6 +880,7 @@ fn alt_shift_f_resolves_format_markdown_in_all_vim_modes_and_blocks_overlays_and
                     true,
                     false,
                     in_table,
+                    CLOSED,
                     Some("format.markdown"),
                 ),
                 Pass,
@@ -901,12 +937,12 @@ fn checklist_and_toggle_checkbox_shortcuts_resolve_in_editor_and_block_ime_and_o
         for mode in MODES {
             for in_table in [false, true] {
                 assert_eq!(
-                    InputRouter::editor(key, mode, false, false, in_table, Some(cmd)),
+                    InputRouter::editor(key, mode, false, false, in_table, CLOSED, Some(cmd),),
                     Command(cmd),
                     "{cmd} must trigger in mode={mode:?} in_table={in_table}"
                 );
                 assert_eq!(
-                    InputRouter::editor(key, mode, true, false, in_table, Some(cmd)),
+                    InputRouter::editor(key, mode, true, false, in_table, CLOSED, Some(cmd),),
                     Pass,
                     "{cmd} must pass through during IME composition in mode={mode:?}"
                 );
@@ -930,5 +966,42 @@ fn checklist_and_toggle_checkbox_shortcuts_resolve_in_editor_and_block_ime_and_o
                 "{cmd} must not trigger in overlay={overlay:?}"
             );
         }
+    }
+}
+
+#[test]
+fn overflow_use_in_editor_requires_open_overflow_pane() {
+    use D::*;
+    let cmd_enter = InputKey {
+        cmd: true,
+        ..plain("enter")
+    };
+    let f8 = plain("f8");
+
+    for key in [cmd_enter, f8] {
+        for mode in MODES {
+            for in_table in [false, true] {
+                assert_eq!(
+                    InputRouter::editor(key, mode, false, false, in_table, CLOSED, Some("use"),),
+                    Consume,
+                    "closed Overflow must consume 'use' without running command or leaking newline (key={key:?}, mode={mode:?}, in_table={in_table})"
+                );
+                assert_eq!(
+                    InputRouter::editor(key, mode, false, false, in_table, OPEN, Some("use"),),
+                    Command("use"),
+                    "open Overflow must allow 'use' in editor (key={key:?}, mode={mode:?}, in_table={in_table})"
+                );
+                assert_eq!(
+                    InputRouter::editor(key, mode, true, false, in_table, CLOSED, Some("use"),),
+                    Pass,
+                    "IME composition must still pass through"
+                );
+            }
+        }
+        assert_eq!(
+            InputRouter::lab_card(key, None, Some("use")),
+            Consume,
+            "LabCard must never dispatch overflow 'use'"
+        );
     }
 }

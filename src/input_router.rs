@@ -9,6 +9,7 @@ use crate::lab::{
     CardActionKind, LabFamily, LabMenuKey, LabScopeChoice, MENU_PASS_COMMANDS, WalkCommand,
 };
 use crate::state::FocusTarget;
+use crate::ui::DrawerVisibility;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct InputKey<'a> {
@@ -447,6 +448,7 @@ impl InputRouter {
         composing: bool,
         has_inline_prediction: bool,
         in_table: bool,
+        overflow_drawer: DrawerVisibility,
         command: Option<&'a str>,
     ) -> InputDecision<'a> {
         use InputDecision::*;
@@ -471,6 +473,9 @@ impl InputRouter {
             && (k.ctrl_only() && matches!(k.name, "u" | "d" | "r" | "[")
                 || k.tab_direction().is_some());
         if !vim_priority && let Some(cmd) = command {
+            if cmd == "use" && !overflow_drawer.is_visible() {
+                return Consume;
+            }
             return Command(cmd);
         }
         if !vim.modal()
@@ -577,7 +582,9 @@ impl InputRouter {
         {
             InputDecision::LabAction(action)
         } else {
-            command.map_or(InputDecision::Consume, InputDecision::Command)
+            command
+                .filter(|&cmd| cmd != "use")
+                .map_or(InputDecision::Consume, InputDecision::Command)
         }
     }
 

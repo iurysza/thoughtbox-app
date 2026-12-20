@@ -13,6 +13,7 @@ use std::sync::Arc;
 use editor::Editor;
 use gpui::{prelude::*, *};
 
+use super::DrawerVisibility;
 use super::overlay::{Frame, backdrop_scrim, stop_clicks, ui_scale};
 use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
 use crate::design::keycap;
@@ -325,7 +326,7 @@ pub(crate) fn command_enabled(
     doc: &Editor,
     review_count: usize,
     lab: &LabPhase,
-    overflow_focused: bool,
+    overflow_drawer: DrawerVisibility,
 ) -> bool {
     let has_sel = !doc.selection().is_empty();
     match command {
@@ -335,7 +336,7 @@ pub(crate) fn command_enabled(
         "paste.plain" => doc.vim_mode() != editor::VimMode::Normal,
         "alternatives.next" | "alternatives.previous" => !doc.alternatives().is_empty() && has_sel,
         "review.next" | "review.previous" | "review.apply" | "review.resolve" => review_count > 0,
-        "use" => overflow_focused,
+        "use" => overflow_drawer.is_visible(),
         "lab.apply" | "lab.walk" => lab.is_open(),
         "post" => {
             let plain = editor::format::plain_text(doc.blocks(), true, false, false);
@@ -352,7 +353,7 @@ pub(crate) fn rows(
     doc: &Editor,
     review_count: usize,
     lab: &LabPhase,
-    overflow_focused: bool,
+    overflow_drawer: DrawerVisibility,
     recent: &[String],
 ) -> Vec<PaletteRow> {
     let mut items: Vec<(PaletteRow, Vec<String>)> = Vec::new();
@@ -361,7 +362,7 @@ pub(crate) fn rows(
             if EXCLUDED.contains(&def.command) || command_group(def.command) != *group {
                 continue;
             }
-            let enabled = command_enabled(def.command, doc, review_count, lab, overflow_focused);
+            let enabled = command_enabled(def.command, doc, review_count, lab, overflow_drawer);
             if def.command.starts_with("lab.") && !enabled {
                 continue;
             }
@@ -826,24 +827,54 @@ mod tests {
 
         // Sub-word selection disables 'ghost' in the Command Palette.
         doc.select(0..3);
-        assert!(!command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(!command_enabled(
+            "ghost",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
 
         // Punctuation/whitespace selection disables 'ghost'.
         doc.select(9..10);
-        assert!(!command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(!command_enabled(
+            "ghost",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
 
         // Collapsed caret inside a word enables 'ghost'.
         doc.select(4..4);
-        assert!(command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(command_enabled(
+            "ghost",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
 
         // Full-word selection enables 'ghost'.
         doc.select(0..9);
-        assert!(command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(command_enabled(
+            "ghost",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
         assert!(doc.toggle_ghost());
 
         // Sub-word selection inside an already-ghosted word still enables 'ghost' (to revive).
         doc.select(2..6);
-        assert!(command_enabled("ghost", &doc, 0, &lab, false));
+        assert!(command_enabled(
+            "ghost",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
     }
 
     #[test]
@@ -851,13 +882,83 @@ mod tests {
         let lab = LabPhase::Closed;
 
         let empty = Editor::new(String::new());
-        assert!(!command_enabled("post", &empty, 0, &lab, false));
+        assert!(!command_enabled(
+            "post",
+            &empty,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
 
         let short = Editor::new("Short calm note.".into());
-        assert!(command_enabled("post", &short, 0, &lab, false));
+        assert!(command_enabled(
+            "post",
+            &short,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
 
         let long = Editor::new("a".repeat(281));
-        assert!(!command_enabled("post", &long, 0, &lab, false));
+        assert!(!command_enabled(
+            "post",
+            &long,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
+    }
+
+    #[test]
+    fn use_overflow_selection_enabled_only_when_overflow_pane_is_open() {
+        let prefs = Prefs::default();
+        let doc = Editor::new("hello".into());
+        let lab = LabPhase::Closed;
+
+        assert!(!command_enabled(
+            "use",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
+        assert!(command_enabled(
+            "use",
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Open
+        ));
+
+        let closed_rows = rows(
+            "use overflow",
+            &prefs,
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Closed,
+            &[],
+        );
+        let closed_use = closed_rows
+            .iter()
+            .find(|r| r.command == "use")
+            .expect("Use Overflow Selection row present when closed");
+        assert!(!closed_use.enabled);
+
+        let open_rows = rows(
+            "use overflow",
+            &prefs,
+            &doc,
+            0,
+            &lab,
+            DrawerVisibility::Open,
+            &[],
+        );
+        let open_use = open_rows
+            .iter()
+            .find(|r| r.command == "use")
+            .expect("Use Overflow Selection row present when open");
+        assert!(open_use.enabled);
     }
 
     #[test]
@@ -874,7 +975,7 @@ mod tests {
             "light",
             "appearance",
         ] {
-            let found = rows(q, &prefs, &doc, 0, &lab, false, &[]);
+            let found = rows(q, &prefs, &doc, 0, &lab, DrawerVisibility::Closed, &[]);
             assert!(
                 found.iter().any(|r| r.command == "view.pickTheme"),
                 "query {q:?} must find view.pickTheme, got {:?}",
@@ -889,7 +990,7 @@ mod tests {
             "serif",
             "mono",
         ] {
-            let found = rows(q, &prefs, &doc, 0, &lab, false, &[]);
+            let found = rows(q, &prefs, &doc, 0, &lab, DrawerVisibility::Closed, &[]);
             assert!(
                 found.iter().any(|r| r.command == "view.pickFont"),
                 "query {q:?} must find view.pickFont, got {:?}",

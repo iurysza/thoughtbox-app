@@ -229,6 +229,7 @@ impl Render for AppWindow {
             } else {
                 PredictionPolicy::Enabled
             },
+            overflow_drawer: self.overflow_drawer_visibility(),
             overflow_landing,
         };
         let is_smoke = self.app.is_smoke;

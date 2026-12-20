@@ -494,13 +494,18 @@ impl EditorView {
             pending: false,
         };
         let chord = crate::keystroke_to_chord(&e.keystroke);
-        let command = crate::window_input::command_for(&self.opts.prefs, &chord);
+        let command = if self.opts.overflow_drawer.is_visible() {
+            crate::window_input::command_for_scope(&self.opts.prefs, &chord, "overflow")
+        } else {
+            crate::window_input::command_for(&self.opts.prefs, &chord)
+        };
         match crate::input_router::InputRouter::editor(
             (&e.keystroke).into(),
             vim,
             self.marked.is_some(),
             self.has_inline_prediction(),
             self.doc.in_table(),
+            self.opts.overflow_drawer,
             command,
         ) {
             crate::input_router::InputDecision::Prediction(key) => {
