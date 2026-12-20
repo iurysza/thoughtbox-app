@@ -361,7 +361,9 @@ impl ReviewPanel {
             .bg(palette.keycap_bg_hsla())
             .border_1()
             .border_color(palette.keycap_edge_hsla())
-            .font_family(crate::design::keycap::UI_FONT)
+            .font(crate::chrome::font_with_symbol_fallbacks(
+                crate::design::keycap::UI_FONT,
+            ))
             .text_size(px(9.5 * scale))
             .line_height(px(13.0 * scale))
             .child(glyph)
@@ -577,9 +579,9 @@ impl ReviewPanel {
                     .flex_wrap()
                     .items_center()
                     .gap(px(3.0))
-                    .font_family(
+                    .font(crate::chrome::font_with_symbol_fallbacks(
                         crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
-                    )
+                    ))
                     .text_size(px(12.0 * scale))
                     .line_height(px(18.0 * scale))
                     .when(!quote.is_empty(), |d| {

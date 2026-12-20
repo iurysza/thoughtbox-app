@@ -13,14 +13,44 @@ use crate::chrome_icons::{
     paint_review_icon, paint_share_icon, paint_shortcuts_icon,
 };
 use crate::state::{LabPhase, RightDrawer};
-use gpui::{Div, FontWeight, Hsla, Styled, canvas, div, prelude::*, px, relative, rgb, rgba};
+use gpui::{
+    Div, Font, FontFallbacks, FontWeight, Hsla, SharedString, Styled, canvas, div, prelude::*, px,
+    relative, rgb, rgba,
+};
 
 // ---------------------------------------------------------------------------
 // Typography & layout geometry constants (logical pixels)
 // ---------------------------------------------------------------------------
 
-pub const MONO_FONT: &str = "Geist Mono";
+pub const MONO_FONT: &str = "Paper Mono";
 pub const HAND_FONT: &str = "Caveat";
+
+/// Shared macOS symbol fallback chain for editor runs, inline code spans, and UI keycaps.
+///
+/// `Paper Mono` ships crisp native glyphs for all six macOS modifier/return symbols
+/// (`⌥`, `⇧`, `⌘`, `↵`, `↩`, `⌃`) plus editing/arrow symbols, followed by `.AppleSystemUIFont`
+/// (SF Pro), so switching the editor to Geist Mono, Geist, Newsreader, New York, or Charter
+/// never drops back to chunky Lucida Grande or Menlo symbol glyphs.
+pub fn symbol_font_fallbacks() -> FontFallbacks {
+    static FALLBACKS: std::sync::OnceLock<FontFallbacks> = std::sync::OnceLock::new();
+    FALLBACKS
+        .get_or_init(|| {
+            FontFallbacks::from_fonts(vec![
+                MONO_FONT.to_string(),
+                ".AppleSystemUIFont".to_string(),
+            ])
+        })
+        .clone()
+}
+
+/// Builds a GPUI [`Font`] for `family` carrying [`symbol_font_fallbacks`].
+pub fn font_with_symbol_fallbacks(family: impl Into<SharedString>) -> Font {
+    Font {
+        family: family.into(),
+        fallbacks: Some(symbol_font_fallbacks()),
+        ..Default::default()
+    }
+}
 
 pub const REF_WINDOW_WIDTH: f32 = 1548.0;
 pub const REF_WINDOW_HEIGHT: f32 = 976.0;

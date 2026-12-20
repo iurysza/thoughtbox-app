@@ -60,50 +60,55 @@ fn bundled_font_dir() -> Option<std::path::PathBuf> {
     dev_fonts.is_dir().then_some(dev_fonts)
 }
 
+fn bundled_ttf_paths() -> Vec<std::path::PathBuf> {
+    let Some(dir) = bundled_font_dir() else {
+        eprintln!("thoughtbox: bundled font directory not found");
+        return Vec::new();
+    };
+    // arch:allow-blocking-io: one-time startup font asset load cached in OnceLock
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            let mut paths: Vec<std::path::PathBuf> = entries
+                .filter_map(|entry| match entry {
+                    Ok(e) => {
+                        let path = e.path();
+                        let is_ttf = path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"));
+                        is_ttf.then_some(path)
+                    }
+                    Err(err) => {
+                        eprintln!("thoughtbox: failed to read font dir entry: {err}");
+                        None
+                    }
+                })
+                .collect();
+            paths.sort();
+            paths
+        }
+        Err(err) => {
+            eprintln!(
+                "thoughtbox: failed to inspect bundled font directory {}: {err}",
+                dir.display()
+            );
+            Vec::new()
+        }
+    }
+}
+
 fn read_bundled_font_files() -> Vec<Vec<u8>> {
     let mut loaded = Vec::new();
-    if let Some(dir) = bundled_font_dir() {
+    for path in bundled_ttf_paths() {
         // arch:allow-blocking-io: one-time startup font asset load cached in OnceLock
-        match std::fs::read_dir(&dir) {
-            Ok(entries) => {
-                let mut paths: Vec<std::path::PathBuf> = entries
-                    .filter_map(|entry| match entry {
-                        Ok(e) => {
-                            let path = e.path();
-                            let is_ttf = path
-                                .extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"));
-                            is_ttf.then_some(path)
-                        }
-                        Err(err) => {
-                            eprintln!("thoughtbox: failed to read font dir entry: {err}");
-                            None
-                        }
-                    })
-                    .collect();
-                paths.sort();
-                for path in paths {
-                    // arch:allow-blocking-io: one-time startup font asset load cached in OnceLock
-                    match std::fs::read(&path) {
-                        Ok(bytes) => loaded.push(bytes),
-                        Err(err) => {
-                            eprintln!(
-                                "thoughtbox: failed to read bundled font {}: {err}",
-                                path.display()
-                            );
-                        }
-                    }
-                }
-            }
+        match std::fs::read(&path) {
+            Ok(bytes) => loaded.push(bytes),
             Err(err) => {
                 eprintln!(
-                    "thoughtbox: failed to inspect bundled font directory {}: {err}",
-                    dir.display()
+                    "thoughtbox: failed to read bundled font {}: {err}",
+                    path.display()
                 );
             }
         }
-    } else {
-        eprintln!("thoughtbox: bundled font directory not found");
     }
 
     #[cfg(target_os = "macos")]
@@ -125,17 +130,92 @@ fn read_bundled_font_files() -> Vec<Vec<u8>> {
     loaded
 }
 
+/// Registers Thoughtbox's bundled `.ttf` faces with macOS CoreText at process scope so
+/// `kCTFontCascadeListAttribute` (`FontFallbacks`) resolves `"Paper Mono"` consistently in
+/// dev binaries and headless tests just as `ATSApplicationFontsPath` does inside `Thoughtbox.app`.
+#[cfg(target_os = "macos")]
+fn register_coretext_bundled_fonts() {
+    use std::ffi::c_void;
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::Once;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: *const c_void,
+            buffer: *const u8,
+            buf_len: isize,
+            is_directory: u8,
+        ) -> *const c_void;
+        fn CFErrorGetCode(err: *const c_void) -> isize;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "CoreText", kind = "framework")]
+    unsafe extern "C" {
+        fn CTFontManagerRegisterFontsForURL(
+            font_url: *const c_void,
+            scope: u32,
+            error: *mut *const c_void,
+        ) -> u8;
+    }
+
+    const CT_FONT_MANAGER_SCOPE_PROCESS: u32 = 1;
+    // `kCTFontManagerErrorAlreadyRegistered` in CoreText/CTFontManagerErrors.h.
+    const CT_FONT_MANAGER_ERROR_ALREADY_REGISTERED: isize = 105;
+    static REGISTER_ONCE: Once = Once::new();
+    REGISTER_ONCE.call_once(|| {
+        for path in bundled_ttf_paths() {
+            let bytes = path.as_os_str().as_bytes();
+            let Ok(len) = isize::try_from(bytes.len()) else {
+                continue;
+            };
+            // SAFETY: `bytes` is a valid Unix path slice of length `len`; passing `null`
+            // allocator uses `kCFAllocatorDefault`, and any returned `CFErrorRef` is released.
+            unsafe {
+                let url = CFURLCreateFromFileSystemRepresentation(
+                    std::ptr::null(),
+                    bytes.as_ptr(),
+                    len,
+                    0,
+                );
+                if !url.is_null() {
+                    let mut err: *const c_void = std::ptr::null();
+                    let ok = CTFontManagerRegisterFontsForURL(
+                        url,
+                        CT_FONT_MANAGER_SCOPE_PROCESS,
+                        &mut err,
+                    );
+                    if ok == 0 && !err.is_null() {
+                        let code = CFErrorGetCode(err);
+                        if code != CT_FONT_MANAGER_ERROR_ALREADY_REGISTERED {
+                            eprintln!(
+                                "thoughtbox: CoreText font registration failed for {} (code {code})",
+                                path.display()
+                            );
+                        }
+                        CFRelease(err);
+                    }
+                    CFRelease(url);
+                }
+            }
+        }
+    });
+}
+
 fn cached_font_bytes() -> &'static [Vec<u8>] {
     static FONT_BYTES: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
     FONT_BYTES.get_or_init(read_bundled_font_files)
 }
 
-/// Registers Thoughtbox's bundled writing/UI variable fonts (`Geist Mono`, `Paper Mono`,
+/// Registers Thoughtbox's bundled writing/UI variable fonts (`Paper Mono`, `Geist Mono`,
 /// `JetBrains Mono`, `Newsreader`, `Geist`, `Caveat`) with GPUI from `Contents/Resources/Fonts/`
 /// (when running inside `Thoughtbox.app`) or `CARGO_MANIFEST_DIR/assets/fonts/` (in dev/tests),
 /// plus macOS's dot-prefixed `New York` system face that CoreText hides from family lookup
 /// unless registered in memory.
 pub fn load_fonts(cx: &mut gpui::App) {
+    #[cfg(target_os = "macos")]
+    register_coretext_bundled_fonts();
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = cached_font_bytes()
         .iter()
         .map(|bytes| std::borrow::Cow::Borrowed(bytes.as_slice()))
@@ -254,5 +334,118 @@ mod font_loader_tests {
             }
         }
         assert_eq!(regular_ids.len(), 7);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn paper_mono_and_symbol_fallbacks_cover_all_macos_shortcut_glyphs() {
+        use super::register_coretext_bundled_fonts;
+        use crate::chrome::{MONO_FONT, symbol_font_fallbacks};
+        use crate::design::keycap::UI_FONT;
+        use gpui::{FontRun, PlatformTextSystem, px};
+
+        register_coretext_bundled_fonts();
+        let ts = gpui_apple::AppleTextSystem::new();
+        let fonts: Vec<std::borrow::Cow<'static, [u8]>> = cached_font_bytes()
+            .iter()
+            .map(|bytes| std::borrow::Cow::Borrowed(bytes.as_slice()))
+            .collect();
+        ts.add_fonts(fonts)
+            .expect("AppleTextSystem must register all bundled fonts");
+
+        let fallbacks = symbol_font_fallbacks();
+        assert_eq!(
+            fallbacks.fallback_list(),
+            &[MONO_FONT.to_string(), UI_FONT.to_string()]
+        );
+
+        let paper_id = ts
+            .font_id(&make_font(MONO_FONT, FontWeight::NORMAL, FontStyle::Normal))
+            .expect("Paper Mono must resolve");
+        let symbols = ['⌥', '⇧', '⌘', '↵', '↩', '⌃'];
+        for ch in symbols {
+            assert!(
+                ts.glyph_for_char(paper_id, ch).is_some(),
+                "Paper Mono must natively contain macOS symbol {ch:?}"
+            );
+        }
+
+        // Verify every curated writing font + UI_FONT shapes all shortcut symbols cleanly via
+        // Paper Mono / SF Pro fallbacks (never dropping to Menlo or Lucida Grande).
+        let menlo_id = ts
+            .font_id(&make_font("Menlo", FontWeight::NORMAL, FontStyle::Normal))
+            .ok();
+        let lucida_id = ts
+            .font_id(&make_font(
+                "Lucida Grande",
+                FontWeight::NORMAL,
+                FontStyle::Normal,
+            ))
+            .ok();
+        let sample = "⌥] ⌥[ ⇧⌘A ⇧⌘G ⌘↵ ⌘↩ ⌃/";
+        let mut families: Vec<&str> = FONTS.iter().map(|f| resolve_font_family(f)).collect();
+        families.push(UI_FONT);
+
+        for family in families {
+            let mut face = make_font(family, FontWeight::NORMAL, FontStyle::Normal);
+            face.fallbacks = Some(fallbacks.clone());
+            let fid = ts
+                .font_id(&face)
+                .unwrap_or_else(|e| panic!("failed to resolve {family:?} with fallbacks: {e}"));
+            let line = ts.layout_line(
+                sample,
+                px(20.0),
+                &[FontRun {
+                    len: sample.len(),
+                    font_id: fid,
+                }],
+            );
+            let total_glyphs: usize = line.runs.iter().map(|r| r.glyphs.len()).sum();
+            assert_eq!(
+                total_glyphs,
+                sample.chars().count(),
+                "{family:?} must shape every glyph in {sample:?}"
+            );
+            for run in &line.runs {
+                assert_ne!(
+                    Some(run.font_id),
+                    menlo_id,
+                    "{family:?} unexpectedly fell back to Menlo"
+                );
+                assert_ne!(
+                    Some(run.font_id),
+                    lucida_id,
+                    "{family:?} unexpectedly fell back to Lucida Grande"
+                );
+                // Any fallback run's glyphs must match Paper Mono's glyph coverage for symbols.
+                if run.font_id != fid {
+                    for g in &run.glyphs {
+                        let ch = sample[g.index..].chars().next().unwrap();
+                        let fallback_gid = ts.glyph_for_char(run.font_id, ch);
+                        let paper_gid = ts.glyph_for_char(paper_id, ch);
+                        assert_eq!(
+                            fallback_gid, paper_gid,
+                            "{family:?} fallback for {ch:?} should resolve to Paper Mono"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inline_code_pill_bleed_tightens_against_adjacent_punctuation() {
+        use super::paint_marks::code_pill_pad_x;
+        let open = code_pill_pad_x(20.0, false);
+        let tight = code_pill_pad_x(20.0, true);
+        assert!(
+            (2.0..=3.5).contains(&open),
+            "open pad_x {open} should stay crisp inside proportional spaces"
+        );
+        assert!(
+            (0.5..=1.0).contains(&tight),
+            "tight pad_x {tight} must not swallow adjacent parentheses"
+        );
+        assert!(tight < open);
     }
 }

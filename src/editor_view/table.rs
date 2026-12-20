@@ -705,7 +705,7 @@ impl EditorView {
         let active_cell_bg = hsla_hex_alpha(palette.accent, if palette.dark { 0.08 } else { 0.06 });
 
         let font_family = crate::prefs::resolve_font_family(&self.opts.prefs.font).to_string();
-        let base_font = font(font_family.clone());
+        let base_font = crate::chrome::font_with_symbol_fallbacks(font_family.clone());
         let body_decor_scale = geom.font_size / 20.0;
         let panel_t = self.opts.panel_dim_t;
         let cell_cache: LayoutCache = Rc::new(RefCell::new(HashMap::new()));

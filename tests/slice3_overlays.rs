@@ -2204,7 +2204,7 @@ fn pick_font_filters_applies_without_closing_syncs_siblings_and_supports_custom_
     let prefs_before = handle
         .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
-    assert_eq!(prefs_before.font, "Geist Mono");
+    assert_eq!(prefs_before.font, "Paper Mono");
 
     // Filtering by category ("serif") narrows to serif fonts; Down + Down + Enter applies Charter.
     vcx.simulate_input("serif");

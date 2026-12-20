@@ -418,6 +418,20 @@ impl TextSpec {
             code_edge: hsla_hex_alpha(palette.text, metrics::CODE_EDGE_ALPHA),
         }
     }
+
+    pub(super) fn base_font(&self) -> Font {
+        Font {
+            family: self.font_family.clone(),
+            fallbacks: Some(crate::chrome::symbol_font_fallbacks()),
+            weight: self.weight,
+            style: if self.italic {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            ..Default::default()
+        }
+    }
 }
 
 /// Whether a block-local Lab mark slice stays within one block or continues across blocks.
@@ -493,16 +507,7 @@ impl RichTextElement {
         cache: LayoutCache,
     ) -> Self {
         let text: SharedString = text.into();
-        let font = Font {
-            family: spec.font_family.clone(),
-            weight: spec.weight,
-            style: if spec.italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            },
-            ..Default::default()
-        };
+        let font = spec.base_font();
         let runs = if text.is_empty() {
             Vec::new()
         } else {
@@ -579,16 +584,7 @@ fn shape_block(
         };
         let run = TextRun {
             len: content.len(),
-            font: Font {
-                family: spec.font_family.clone(),
-                weight: spec.weight,
-                style: if spec.italic {
-                    FontStyle::Italic
-                } else {
-                    FontStyle::Normal
-                },
-                ..Default::default()
-            },
+            font: spec.base_font(),
             color,
             background_color: None,
             underline: None,
@@ -637,16 +633,7 @@ fn shape_block(
                 SharedString::from(" "),
                 vec![TextRun {
                     len: 1,
-                    font: Font {
-                        family: spec.font_family.clone(),
-                        weight: spec.weight,
-                        style: if spec.italic {
-                            FontStyle::Italic
-                        } else {
-                            FontStyle::Normal
-                        },
-                        ..Default::default()
-                    },
+                    font: spec.base_font(),
                     color: spec.color,
                     background_color: None,
                     underline: None,
@@ -996,11 +983,23 @@ impl Element for RichTextElement {
             // 1b. UNDERLAY: Inline code chips (`web/styles/editor.css:347-356`).
             for cr in &self.code_ranges {
                 let rects = layout.rects_for(cr.clone());
+                let left_tight = self
+                    .text
+                    .get(..cr.start)
+                    .and_then(|s| s.chars().next_back())
+                    .is_some_and(|c| !c.is_whitespace());
+                let right_tight = self
+                    .text
+                    .get(cr.end..)
+                    .and_then(|s| s.chars().next())
+                    .is_some_and(|c| !c.is_whitespace());
                 paint_code_pills(
                     window,
                     &rects,
                     lh,
                     self.spec.size,
+                    left_tight,
+                    right_tight,
                     self.spec.code_bg,
                     self.spec.code_edge,
                 );

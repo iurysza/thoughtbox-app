@@ -5,7 +5,9 @@ mod tests {
     #[test]
     fn defaults_match_the_user_guide() {
         let p = Prefs::default();
-        assert_eq!(p.font, "Geist Mono");
+        assert_eq!(DEFAULT_FONT, "Paper Mono");
+        assert_eq!(crate::chrome::MONO_FONT, "Paper Mono");
+        assert_eq!(p.font, "Paper Mono");
         assert_eq!(p.font_size, 20.0);
         assert_eq!(p.width, 780.0);
         assert_eq!(p.ui_scale, 1.0);
@@ -100,8 +102,8 @@ mod tests {
         assert_eq!(
             FONTS,
             &[
-                "Geist Mono",
                 "Paper Mono",
+                "Geist Mono",
                 "JetBrains Mono",
                 "Newsreader",
                 "Geist",
@@ -111,15 +113,15 @@ mod tests {
         );
         let mut p = Prefs::default();
         p.next_font();
-        assert_eq!(p.font, "Paper Mono");
+        assert_eq!(p.font, "Geist Mono");
         for _ in 0..6 {
             p.next_font();
         }
-        assert_eq!(p.font, "Geist Mono");
+        assert_eq!(p.font, "Paper Mono");
         p.set_font("Comic Sans");
         assert_eq!(p.font, "Comic Sans");
         p.next_font();
-        assert_eq!(p.font, "Geist Mono");
+        assert_eq!(p.font, "Paper Mono");
         p.set_font("  ");
         assert_eq!(p.font, DEFAULT_FONT);
         p.set_font("bad\u{7}name");
@@ -139,9 +141,10 @@ mod tests {
             let json = format!(r#"{{"font":"{legacy}"}}"#);
             let loaded = Prefs::from_json(&json).unwrap();
             assert_eq!(
-                loaded.font, DEFAULT_FONT,
-                "legacy font {legacy:?} must migrate to {DEFAULT_FONT}"
+                loaded.font, "Paper Mono",
+                "legacy font {legacy:?} must migrate to Paper Mono"
             );
+            assert_eq!(loaded.font, DEFAULT_FONT);
         }
         // Retained and custom system fonts survive prefs load untouched.
         let charter = Prefs::from_json(r#"{"font":"Charter"}"#).unwrap();

@@ -121,7 +121,7 @@ enum FontKind {
 
 fn font_meta(name: &str) -> (FontKind, bool) {
     match name {
-        "Geist Mono" | "Paper Mono" | "JetBrains Mono" => (FontKind::Mono, true),
+        "Paper Mono" | "Geist Mono" | "JetBrains Mono" => (FontKind::Mono, true),
         "Newsreader" | "Geist" | "New York" | "Charter" => (FontKind::Editorial, true),
         _ => (FontKind::Editorial, false),
     }

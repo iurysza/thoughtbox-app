@@ -1,11 +1,11 @@
 //! Typography and editor geometry choices shared by Prefs and the Settings controls.
 
-pub const DEFAULT_FONT: &str = "Geist Mono";
+pub const DEFAULT_FONT: &str = "Paper Mono";
 /// The curated 7-font roster under Settings > Appearance > Font and Pick Font:
 /// 3 bundled mono faces + 2 bundled editorial/prose faces + 2 macOS built-ins.
 pub const FONTS: &[&str] = &[
-    "Geist Mono",
     "Paper Mono",
+    "Geist Mono",
     "JetBrains Mono",
     "Newsreader",
     "Geist",

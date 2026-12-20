@@ -34,7 +34,7 @@ pub(crate) fn placeholder(kind: PickerKind) -> &'static str {
 /// Curated typography category tag matching `ui/settings/appearance.rs`.
 pub(crate) fn font_category(name: &str) -> &'static str {
     match name {
-        "Geist Mono" | "Paper Mono" | "JetBrains Mono" => "Mono",
+        "Paper Mono" | "Geist Mono" | "JetBrains Mono" => "Mono",
         "Newsreader" | "New York" | "Charter" => "Serif",
         "Geist" => "Sans",
         _ => "Custom",
@@ -964,7 +964,7 @@ mod tests {
         let mono_names: Vec<&str> = monos.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(
             mono_names,
-            vec!["Geist Mono", "Paper Mono", "JetBrains Mono"]
+            vec!["Paper Mono", "Geist Mono", "JetBrains Mono"]
         );
 
         // Custom font set via Settings > Other… appears and is pre-selected.

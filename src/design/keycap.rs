@@ -277,7 +277,7 @@ impl PillStyle {
     }
 }
 
-/// Renders one chord's ordered tokens in `UI_FONT` with crisp inter-token spacing.
+/// Renders one chord's ordered tokens in `UI_FONT` with crisp symbol fallbacks and spacing.
 fn render_chord_tokens(tokens: &[String], font_size: f32, token_gap: f32, fg: Hsla) -> Div {
     let mut row = div()
         .flex_none()
@@ -285,8 +285,12 @@ fn render_chord_tokens(tokens: &[String], font_size: f32, token_gap: f32, fg: Hs
         .items_center()
         .justify_center()
         .gap(px(token_gap))
-        .font_family(UI_FONT)
-        .font_weight(FontWeight::MEDIUM)
+        .font(Font {
+            family: UI_FONT.into(),
+            weight: FontWeight::MEDIUM,
+            fallbacks: Some(crate::chrome::symbol_font_fallbacks()),
+            ..Default::default()
+        })
         .text_size(px(font_size))
         .line_height(px((font_size * 1.15).ceil()))
         .text_color(fg)

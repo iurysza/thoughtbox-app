@@ -855,9 +855,9 @@ impl Render for AlternativesPanel {
                     .w_full()
                     .min_h(px(22.0 * scale))
                     .cursor_text()
-                    .font_family(
+                    .font(crate::chrome::font_with_symbol_fallbacks(
                         crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
-                    )
+                    ))
                     .text_size(px(15.0 * scale))
                     .line_height(px(22.0 * scale))
                     .text_color(if is_active {
@@ -973,7 +973,9 @@ impl Render for AlternativesPanel {
                 .w_full()
                 .min_h(px(22.0 * scale))
                 .cursor_text()
-                .font_family(crate::prefs::resolve_font_family(&self.props.prefs.font).to_string())
+                .font(crate::chrome::font_with_symbol_fallbacks(
+                    crate::prefs::resolve_font_family(&self.props.prefs.font).to_string(),
+                ))
                 .text_size(px(15.0 * scale))
                 .line_height(px(22.0 * scale))
                 .text_color(palette.dim_text_hsla())

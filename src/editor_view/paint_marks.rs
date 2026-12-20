@@ -640,24 +640,53 @@ pub(super) fn paint_hover_tint(
     }
 }
 
+/// Horizontal bleed for one side of an inline code chip.
+///
+/// Adjacent whitespace or line boundaries get calm breathing room (`~0.16em`, clamped to
+/// `2.0..=3.5px` so chips stay clear of neighboring words even in tight proportional fonts),
+/// while edges flush against non-whitespace punctuation like `(` or `)` tighten to `~0.03em`
+/// (`0.5..=1.0px`) so parentheses never sit inside the pill border.
+pub(super) fn code_pill_pad_x(font_size: f32, tight: bool) -> f32 {
+    if tight {
+        (font_size * 0.03).clamp(0.5, 1.0)
+    } else {
+        (font_size * 0.16).clamp(2.0, 3.5)
+    }
+}
+
 /// Paints rounded bordered inline code chips (`web/styles/editor.css:347-356`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_code_pills(
     w: &mut Window,
     rects: &[Bounds<Pixels>],
     lh: Pixels,
     font_size: f32,
+    left_tight: bool,
+    right_tight: bool,
     bg: Hsla,
     edge: Hsla,
 ) {
-    let pad_x = (font_size * 0.30).max(4.0);
+    let pad_open = code_pill_pad_x(font_size, false);
+    let pad_tight = code_pill_pad_x(font_size, true);
     let glyph_h = (font_size * 1.18).min(f32::from(lh));
     let pad_y = (font_size * 0.14).max(2.0);
-    for r in rects {
+    let last_idx = rects.len().saturating_sub(1);
+    for (idx, r) in rects.iter().enumerate() {
+        let pad_l = if idx == 0 && left_tight {
+            pad_tight
+        } else {
+            pad_open
+        };
+        let pad_r = if idx == last_idx && right_tight {
+            pad_tight
+        } else {
+            pad_open
+        };
         let g_top = f32::from(r.origin.y) + (f32::from(lh) - glyph_h) * 0.5;
         let pill = Bounds::new(
-            point(px(f32::from(r.origin.x) - pad_x), px(g_top - pad_y)),
+            point(px(f32::from(r.origin.x) - pad_l), px(g_top - pad_y)),
             size(
-                px(f32::from(r.size.width) + pad_x * 2.0),
+                px(f32::from(r.size.width) + pad_l + pad_r),
                 px(glyph_h + pad_y * 2.0),
             ),
         );

@@ -101,7 +101,7 @@ impl EditorView {
         };
 
         let font_family = crate::prefs::resolve_font_family(&self.opts.prefs.font).to_string();
-        let base_font = font(font_family.clone());
+        let base_font = chrome::font_with_symbol_fallbacks(font_family.clone());
         let text_hsla = palette.text_hsla();
         let heading_hsla = palette.heading_hsla();
         let quote_text_hsla = hsla_hex_alpha(palette.text, metrics::QUOTE_TEXT_ALPHA);

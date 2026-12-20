@@ -8,9 +8,7 @@
 
 use std::ops::Range;
 
-use gpui::{
-    Font, FontStyle, LineLayout, Pixels, Result, SharedString, TextRun, Window, WrappedLine, px,
-};
+use gpui::{LineLayout, Pixels, Result, SharedString, TextRun, Window, WrappedLine, px};
 
 use super::bidi;
 use super::text::{StyledRun, TextSpec};
@@ -59,16 +57,7 @@ pub(super) fn build_hard_line_runs(
     if out.is_empty() {
         out.push(TextRun {
             len: (hard_end - hard_start).max(1),
-            font: Font {
-                family: spec.font_family.clone(),
-                weight: spec.weight,
-                style: if spec.italic {
-                    FontStyle::Italic
-                } else {
-                    FontStyle::Normal
-                },
-                ..Default::default()
-            },
+            font: spec.base_font(),
             color: spec.color,
             background_color: None,
             underline: None,
