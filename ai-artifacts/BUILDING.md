@@ -16,9 +16,6 @@ Install these tools before running `./setup` or building:
 - Rust `1.100.1` via `rustup`, pinned in [`rust-toolchain.toml`](../rust-toolchain.toml), with the `rustfmt` and `clippy` components
 - Python 3 for `./setup` and `./pilot` verification scripts
 - Git and the GitHub CLI (`gh`) for `./setup` to clone the pinned GPUI base
-- `oxlint` `1.95.0` for `./pilot doctor` and `./pilot check` (install it on `PATH` or warm the offline Bun cache once with `bunx oxlint@1.95.0 --version`)
-
-Building and installing the app do not require `oxlint`.
 
 ## Clone and set up vendored GPUI
 
@@ -35,7 +32,7 @@ env -u RUSTUP_TOOLCHAIN ./pilot doctor
 
 Always prefix `./pilot`, `./scripts/install-app.sh` and `cargo` commands with `env -u RUSTUP_TOOLCHAIN` so an inherited shell variable does not override `rust-toolchain.toml`. `./pilot` defaults to Rust `1.100.1` and accepts `PILOT_TOOLCHAIN` if you need to override the toolchain name.
 
-`./pilot doctor` checks the pinned `rustup` toolchain (`rustfmt` and `clippy` included), `python3`, `perl` (pre-installed on macOS), `oxlint` `1.95.0` and `refs/quiet-md` patch integrity. It also checks workspace manifests, debug binary freshness and running `thoughtbox-host` processes. It exits with code `2` when a required check fails.
+`./pilot doctor` checks the pinned `rustup` toolchain (`rustfmt` and `clippy` included), `python3`, `perl` (pre-installed on macOS) and `refs/quiet-md` patch integrity. It also checks workspace manifests, debug binary freshness and running `thoughtbox-host` processes. It exits with code `2` when a required check fails.
 
 ## Install the macOS app bundle and CLI
 

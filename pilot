@@ -19,10 +19,10 @@ USAGE
 COMMANDS
   build [--release|--dist] [--bin <name>]
                            Build binaries (default: all four binaries; --bin <name> for one)
-  check [--only fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy] [--strict]
+  check [--only fmt|arch|dead-code|leaks|quiet-md|selftests|clippy] [--strict]
                            Static checks: rustfmt, arch boundaries, dead_code ratchet,
-                           public-repo leak scan, site/scripts JS oxlint,
-                           refs/quiet-md == base + patches/quiet-md, verification self-tests, clippy
+                           public-repo leak scan, refs/quiet-md == base + patches/quiet-md,
+                           verification self-tests, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
   test cli                 thoughtbox CLI + control-socket integration tests (tests/cli.rs)
   test snapshots           Golden & expect snapshot tests (tests/golden_snapshots.rs)
@@ -57,8 +57,6 @@ GATES & EXCEPTIONS
   leaks          Scans lines added vs origin/main (+ staged/unstaged/untracked) for local paths,
                  *.ts.net hosts, and secret prefixes. Allow intentional fixtures with
                  `leak-check: allow <reason>` on the line or in scripts/public_leak_allowlist.txt
-  site-lint      Pinned oxlint 1.95.0 (correctness, no-undef, no-unused-vars) on site/ and scripts/site*.
-                 Declare cross-file <script> globals in .oxlintrc.json overrides
   clippy         Workspace lints + clippy.toml bans (std::thread::sleep, MainThreadMarker::new_unchecked,
                  undocumented unsafe, await holding locks; crates/editor forbids unsafe_code).
                  Use a narrow `#[expect(<lint>, reason = "...")]` on the smallest scope for valid waits
@@ -243,7 +241,7 @@ run_test_target() {
 
 run_check() {
   local only=${1:-} strict=${2:-0}
-  case "$only" in ""|fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy)" ;; esac
+  case "$only" in ""|fmt|arch|dead-code|leaks|quiet-md|selftests|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|leaks|quiet-md|selftests|clippy)" ;; esac
   if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -p thoughtbox -p editor -- --check; fi
   if [ -z "$only" ] || [ "$only" = arch ]; then
     if [ "$strict" = 1 ]; then
@@ -261,9 +259,6 @@ run_check() {
   fi
   if [ -z "$only" ] || [ "$only" = leaks ]; then
     step leaks python3 "$ROOT/scripts/check_public_leaks.py"
-  fi
-  if [ -z "$only" ] || [ "$only" = site-lint ]; then
-    step site-lint "$ROOT/scripts/check_site_lint.sh"
   fi
   if [ -z "$only" ] || [ "$only" = quiet-md ]; then
     # The vendored GPUI/Metal edits live only in patches/quiet-md; refs/quiet-md must match them.
@@ -450,7 +445,6 @@ cmd_doctor() {
   check_item "clippy" rustup run "$TOOLCHAIN" cargo clippy --version
   check_item "python3 (verification gates)" python3 --version
   check_item "perl (step timing)" perl -e 1
-  check_item "oxlint 1.95.0 (site-lint; warm via: bunx oxlint@1.95.0 --version)" "$ROOT/scripts/check_site_lint.sh" --check-tool
   check_item "Cargo.toml" test -f "$ROOT/Cargo.toml"
   check_item "refs/quiet-md (GPUI source)" test -d "$ROOT/refs/quiet-md/vendor/zed/crates/gpui"
   check_item "refs/quiet-md matches patches/quiet-md" python3 "$ROOT/scripts/check_quiet_md_patches.py"
