@@ -29,43 +29,6 @@ curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
 
 You can also download the latest Apple Silicon `.dmg` directly from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest).
 
-### Build from source
-
-Building from source works on Apple Silicon and Intel Macs and requires Xcode Command Line Tools (full Xcode is not needed because Metal shaders compile at runtime), Rust `1.100.1` via `rustup` (from `rust-toolchain.toml`), Python 3 and the GitHub CLI (`gh`).
-
-Clone [iurysza/thoughtbox-app](https://github.com/iurysza/thoughtbox-app), fetch the pinned vendored GPUI base, apply the Metal shader patches and install the app bundle:
-
-```sh
-./setup
-env -u RUSTUP_TOOLCHAIN ./pilot doctor
-env -u RUSTUP_TOOLCHAIN ./scripts/install-app.sh
-```
-
-The installer builds `thoughtbox-app` and `thoughtbox` with Cargo's `dist` profile, packages `~/Applications/Thoughtbox.app` and links `~/.local/bin/thoughtbox`. Pass `--fast` for a quicker thin-LTO build, or launch a debug build directly:
-
-```sh
-env -u RUSTUP_TOOLCHAIN ./pilot build
-env -u RUSTUP_TOOLCHAIN cargo +1.100.1 run --bin thoughtbox-app
-```
-
-## Work with a draft
-
-Launch Thoughtbox from `~/Applications/Thoughtbox.app` or open a Markdown file directly:
-
-```sh
-open -a ~/Applications/Thoughtbox.app draft.md
-```
-
-Use the keyboard to explore phrasing without losing earlier takes:
-
-- Press `Cmd+Shift+A` on a word, phrase, sentence or paragraph to open Alternatives, then press `Option+]` and `Option+[` to cycle versions in place. Press `Cmd+Shift+G` to generate AI alternatives.
-- Press `Cmd+/` to fade a sentence or paragraph out while keeping it on the page, or press `Cmd+Shift+X` to stash a passage in Overflow (`Cmd+Shift+D`).
-- Press `Cmd+K` to open Lens, pick a pass and press `Esc` at any time to stop a running scan. Every typo fix waits for your approval.
-- Press `Cmd+P` to open the Command Palette, or press `Cmd+,` to configure Appearance, Shortcuts and local or cloud AI.
-- Press `Cmd+Shift+E` to export clean Markdown, rich text or plain text containing only your active choices and no faded lines.
-
-When a document holds stashed notes, alternative groups or review items, Thoughtbox appends an optional `<!-- overflow -->` section and a trailing `<!-- thoughtbox {...} -->` record while keeping the main prose plain Markdown.
-
 ## How a draft flows
 
 For a single Markdown file:
