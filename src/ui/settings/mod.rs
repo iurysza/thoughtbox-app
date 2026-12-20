@@ -2,6 +2,7 @@
 
 mod ai;
 mod ai_key;
+mod ai_openrouter;
 mod ai_views;
 mod appearance;
 mod font_chooser;
@@ -690,6 +691,16 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(crate) fn seed_openrouter_connected(
+        &mut self,
+        balance: Option<f64>,
+        models: Vec<String>,
+        selected: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        ai_openrouter::seed_connected(self, balance, models, selected, cx);
+    }
+
     pub(crate) fn snapshot(&self, w: &Window, cx: &App) -> SettingsSnapshot {
         let shortcuts = self.shortcuts.read(cx);
         SettingsSnapshot {
@@ -734,6 +745,23 @@ pub fn apply_fetched_settings_ai_models(
             .downcast::<SettingsWindow>()?
             .update(cx, |view, _, cx| {
                 view.apply_fetched_ai_models(models, cx);
+            }),
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub fn seed_settings_openrouter_connected(
+    handle: AnyWindowHandle,
+    balance: Option<f64>,
+    models: Vec<String>,
+    selected: Option<String>,
+    cx: &mut App,
+) -> Option<gpui::Result<()>> {
+    Some(
+        handle
+            .downcast::<SettingsWindow>()?
+            .update(cx, |view, _, cx| {
+                view.seed_openrouter_connected(balance, models, selected, cx);
             }),
     )
 }

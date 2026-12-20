@@ -14,6 +14,7 @@ use super::ai_key::{
     KeyEvent, KeyInput, KeyReport, can_persist_real_keychain, cancel_key_edit, handle_key_blur,
     report_key, save_key, start_key_edit, store_key_blocking,
 };
+use super::ai_openrouter::{self, OpenRouterState};
 use super::ai_views::{
     active_engine_subtitle, local_testing_status, plural_model, render_cloud_rows,
     render_connection_banner, render_local_rows, resolve_local_model,
@@ -22,9 +23,10 @@ use super::general::closed;
 use super::widgets::{ButtonVariant, Look, action_button, card, segmented_control, setting_row};
 use crate::ai_client::{
     self, AiConfig, AiMode, CloudPreset, ConnectionDiagnostic, DEFAULT_GEMINI_MODEL,
-    DetectedLocalServer, DiagnosticTone, KEYCHAIN_SERVICE, LocalDetection, LocalServerKind,
-    NoKeychain, Provider, SystemKeychain, Wire, is_known_default_model, is_on_this_mac,
-    model_in_list, pick_best_model,
+    DEFAULT_KEYCHAIN_ACCOUNT, DetectedLocalServer, DiagnosticTone, KEYCHAIN_SERVICE,
+    LocalDetection, LocalServerKind, NoKeychain, Provider, SystemKeychain, Wire,
+    is_known_default_model, is_on_this_mac, model_in_list, order_openrouter_models,
+    pick_best_model,
 };
 use crate::chrome::palette_from_theme;
 use crate::prefs::Prefs;
@@ -111,6 +113,7 @@ pub(super) struct AiPage {
     pub(super) key_error: Option<String>,
     /// In-memory saved key flag used only when Keychain is disabled (hermetic tests/smoke).
     pub(super) hermetic_key_saved: bool,
+    pub(super) openrouter: OpenRouterState,
     pub(super) endpoint_expanded: bool,
     last_cloud_preset: CloudPreset,
     last_cloud_endpoint: String,
@@ -209,6 +212,7 @@ impl AiPage {
             key_editing: false,
             key_error: None,
             hermetic_key_saved: false,
+            openrouter: OpenRouterState::new(w, cx),
             endpoint_expanded: false,
             last_cloud_preset: preset,
             last_cloud_endpoint: if mode == AiMode::Local {
@@ -251,6 +255,7 @@ impl AiPage {
         look: Look,
         cx: &mut Context<SettingsWindow>,
     ) {
+        self.openrouter.sync_theme(prefs, look, cx);
         let theme = prefs.current_theme();
         if self.theme_id == theme.id {
             return;
@@ -288,6 +293,7 @@ impl AiPage {
     pub(super) fn dismiss_transient(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
         if self.menu != Menu::Closed {
             self.menu = Menu::Closed;
+            self.openrouter.clear_search(cx);
             return true;
         }
         if self.key_editing {
@@ -303,11 +309,7 @@ impl AiPage {
 }
 
 fn snapshot(view: &SettingsWindow) -> Prefs {
-    view.shared
-        .prefs
-        .lock()
-        .map(|p| p.clone())
-        .unwrap_or_default()
+    view.prefs_snapshot()
 }
 
 /// Configures deterministic visual QA states for `--settings-menu <name>`.
@@ -317,6 +319,10 @@ pub(super) fn open_smoke_menu(
     w: &mut Window,
     cx: &mut Context<SettingsWindow>,
 ) {
+    if let Some(menu) = ai_openrouter::apply_smoke_state(view, name, w, cx) {
+        view.ai.menu = menu;
+        return;
+    }
     let seed_models = |page: &mut AiPage, cx: &mut Context<SettingsWindow>| {
         if page.models.is_empty() {
             page.models = [
@@ -466,6 +472,11 @@ pub(super) fn refresh(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow
         AiMode::Cloud => {
             show_key(view, cx);
             show_models(view, cx);
+            if CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint)
+                == CloudPreset::OpenRouter
+            {
+                ai_openrouter::refresh_balance(view, cx);
+            }
             scan_local(view, cx);
         }
         AiMode::Local => {
@@ -481,7 +492,11 @@ pub(super) fn show_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
     let cfg = config(&prefs);
     let live = view.shared.is_live();
-    let hermetic_saved = view.ai.hermetic_key_saved;
+    let hermetic_saved = if preset == CloudPreset::OpenRouter {
+        view.ai.openrouter.hermetic_key_saved
+    } else {
+        view.ai.hermetic_key_saved
+    };
     cx.spawn(async move |this, cx| {
         let mut report = cx
             .background_executor()
@@ -557,15 +572,19 @@ pub(super) fn apply_fetched_models(
     names: Vec<String>,
     cx: &mut Context<SettingsWindow>,
 ) {
+    let prefs = snapshot(view);
+    let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
     view.ai.models_loading = false;
-    view.ai.models = names;
+    view.ai.models = if preset == CloudPreset::OpenRouter {
+        order_openrouter_models(&names)
+    } else {
+        names
+    };
     if view.ai.models.is_empty() {
         view.ai.model_auto_note = None;
         cx.notify();
         return;
     }
-    let prefs = snapshot(view);
-    let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
     let current = prefs.ai_model.trim();
     if current.is_empty() || !model_in_list(current, &view.ai.models) {
         if let Some(best) = pick_best_model(Some(preset), &view.ai.models) {
@@ -685,6 +704,9 @@ fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsW
     view.ai.menu = Menu::Closed;
     view.ai.connection = Connection::Idle;
     view.ai.key_editing = false;
+    view.ai.openrouter.cancel_flow();
+    view.ai.openrouter.paste_mode = false;
+    view.ai.openrouter.error = None;
     match mode {
         AiMode::Local => {
             let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
@@ -753,7 +775,12 @@ fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsW
                 f.set_text_to_end(restored_model.clone(), cx);
             });
             view.ai.report = KeyReport::pending(preset);
-            if view.ai.hermetic_key_saved {
+            let hermetic_saved = if preset == CloudPreset::OpenRouter {
+                view.ai.openrouter.hermetic_key_saved
+            } else {
+                view.ai.hermetic_key_saved
+            };
+            if hermetic_saved {
                 view.ai.report.saved_here = true;
                 view.ai.report.note.clear();
             }
@@ -765,6 +792,9 @@ fn pick_mode(view: &mut SettingsWindow, mode: AiMode, cx: &mut Context<SettingsW
             });
             show_key(view, cx);
             show_models(view, cx);
+            if preset == CloudPreset::OpenRouter {
+                ai_openrouter::refresh_balance(view, cx);
+            }
         }
     }
 }
@@ -781,6 +811,18 @@ pub(super) fn pick_cloud_preset(
     view.ai.connection = Connection::Idle;
     view.ai.models.clear();
     view.ai.model_auto_note = None;
+    view.ai.openrouter.cancel_flow();
+    view.ai.openrouter.paste_mode = false;
+    view.ai.openrouter.error = None;
+    view.ai.report = KeyReport::pending(preset);
+    let hermetic_saved = if preset == CloudPreset::OpenRouter {
+        view.ai.openrouter.hermetic_key_saved
+    } else {
+        view.ai.hermetic_key_saved
+    };
+    if hermetic_saved {
+        view.ai.report.saved_here = true;
+    }
     if preset != CloudPreset::Custom {
         view.ai.endpoint_expanded = false;
     }
@@ -830,6 +872,9 @@ pub(super) fn pick_cloud_preset(
     });
     show_key(view, cx);
     show_models(view, cx);
+    if preset == CloudPreset::OpenRouter {
+        ai_openrouter::refresh_balance(view, cx);
+    }
 }
 
 fn save_address(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
@@ -980,6 +1025,7 @@ fn test_connection(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
     let effects = view.shared.effects.clone();
     let persist_keychain = can_persist_real_keychain(&view.shared);
     let live = view.shared.is_live();
+    let keychain_account = preset.map_or(DEFAULT_KEYCHAIN_ACCOUNT, CloudPreset::keychain_account);
 
     cx.spawn(async move |this, cx| {
         let (key_save_err, diag) = cx
@@ -987,7 +1033,7 @@ fn test_connection(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
             .spawn(async move {
                 if let Some(typed) = pending_key
                     && persist_keychain
-                    && let Err(why) = store_key_blocking(live, Some(&typed))
+                    && let Err(why) = store_key_blocking(live, keychain_account, Some(&typed))
                 {
                     return (
                         Some(format!("Could not save key to Keychain: {why}")),

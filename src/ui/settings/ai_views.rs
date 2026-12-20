@@ -6,6 +6,7 @@ use gpui::{prelude::*, *};
 use super::SettingsWindow;
 use super::ai::{Connection, Menu, pick_cloud_preset, pick_model, save_format};
 use super::ai_key::{KeyReport, forget_key, render_api_key_row, start_key_edit};
+use super::ai_openrouter;
 use super::widgets::{
     ButtonVariant, FIELD_WIDTH, Look, RADIUS_CONTROL, SelectItem, action_button, chevron_down_icon,
     chevron_right_icon, segmented_control, select, select_menu, setting_row, text_input_shell,
@@ -56,6 +57,24 @@ pub(super) fn active_engine_subtitle(
             let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
             let label = preset.label();
             let has_key = report.saved_here || report.from_env;
+            if preset == CloudPreset::OpenRouter {
+                if !has_key {
+                    return "Using OpenRouter. Connect to get started.".to_string();
+                }
+                let raw_model = prefs.ai_model.trim();
+                let model =
+                    if raw_model.is_empty() || raw_model.eq_ignore_ascii_case("offline-studio") {
+                        preset.default_model().unwrap_or(report.model.as_str())
+                    } else {
+                        raw_model
+                    };
+                let shown = strip_models_prefix(model);
+                return if shown.is_empty() {
+                    "Using OpenRouter".to_string()
+                } else {
+                    format!("Using OpenRouter ({shown})")
+                };
+            }
             if !has_key {
                 return format!("Using {label} \u{00b7} add an API key");
             }
@@ -351,10 +370,10 @@ pub(super) fn render_cloud_rows(
             )
         })
         .collect();
-    let provider_note = if preset == CloudPreset::Custom {
-        "Any OpenAI- or Anthropic-compatible endpoint."
-    } else {
-        "Choose your AI provider."
+    let provider_note = match preset {
+        CloudPreset::OpenRouter => "One login for Claude, GPT, Gemini, and more.",
+        CloudPreset::Custom => "Any OpenAI- or Anthropic-compatible endpoint.",
+        _ => "Choose your AI provider.",
     };
     rows.push(setting_row(
         look,
@@ -373,91 +392,96 @@ pub(super) fn render_cloud_rows(
         ),
     ));
 
-    rows.push(render_api_key_row(
-        look,
-        page.key.clone(),
-        &page.report,
-        page.key_editing,
-        page.connection.key_rejected(),
-        page.key_error.as_deref(),
-        w,
-        cx,
-        start_key_edit,
-        forget_key,
-    ));
-
-    let typed_model = page.model.read(cx).text().to_string();
-    let model_mismatch = !page.models.is_empty()
-        && !typed_model.trim().is_empty()
-        && !model_in_list(&typed_model, &page.models);
-    let (model_note, model_note_color) = if let Some(auto) = page.model_auto_note.as_deref() {
-        (auto.to_string(), Some(look.success))
-    } else if page.models_loading {
-        ("Fetching models\u{2026}".to_string(), None)
-    } else if model_mismatch {
-        let count = page.models.len();
-        (
-            format!("Not found in {count} {}.", plural_model(count)),
-            Some(look.warning),
-        )
-    } else if !page.models.is_empty() {
-        let count = page.models.len();
-        (format!("{count} {} available.", plural_model(count)), None)
+    if preset == CloudPreset::OpenRouter {
+        rows.push(ai_openrouter::render_account_row(view, look, w, cx));
+        rows.push(ai_openrouter::render_model_row(view, prefs, look, w, cx));
     } else {
-        ("Loads after adding a key.".to_string(), None)
-    };
-    let model_row = if let Some(tint) = model_note_color {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .px(px(14.0))
-            .py(px(11.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_h(px(28.0))
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(px(16.0))
-                                    .text_color(look.text)
-                                    .child("Model"),
-                            )
-                            .child(
-                                div()
-                                    .id("ai-model-note")
-                                    .debug_selector(|| "ai-model-note".to_string())
-                                    .line_height(px(14.0))
-                                    .text_size(px(11.0))
-                                    .text_color(tint)
-                                    .child(model_note),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(model_combo(view, look, w, cx, pick_model)),
-                    ),
-            )
-    } else {
-        setting_row(
+        rows.push(render_api_key_row(
             look,
-            "Model",
-            model_note,
-            model_combo(view, look, w, cx, pick_model),
-        )
-    };
-    rows.push(model_row);
+            page.key.clone(),
+            &page.report,
+            page.key_editing,
+            page.connection.key_rejected(),
+            page.key_error.as_deref(),
+            w,
+            cx,
+            start_key_edit,
+            forget_key,
+        ));
+
+        let typed_model = page.model.read(cx).text().to_string();
+        let model_mismatch = !page.models.is_empty()
+            && !typed_model.trim().is_empty()
+            && !model_in_list(&typed_model, &page.models);
+        let (model_note, model_note_color) = if let Some(auto) = page.model_auto_note.as_deref() {
+            (auto.to_string(), Some(look.success))
+        } else if page.models_loading {
+            ("Fetching models\u{2026}".to_string(), None)
+        } else if model_mismatch {
+            let count = page.models.len();
+            (
+                format!("Not found in {count} {}.", plural_model(count)),
+                Some(look.warning),
+            )
+        } else if !page.models.is_empty() {
+            let count = page.models.len();
+            (format!("{count} {} available.", plural_model(count)), None)
+        } else {
+            ("Loads after adding a key.".to_string(), None)
+        };
+        let model_row = if let Some(tint) = model_note_color {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .px(px(14.0))
+                .py(px(11.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(28.0))
+                        .gap(px(16.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .line_height(px(16.0))
+                                        .text_color(look.text)
+                                        .child("Model"),
+                                )
+                                .child(
+                                    div()
+                                        .id("ai-model-note")
+                                        .debug_selector(|| "ai-model-note".to_string())
+                                        .line_height(px(14.0))
+                                        .text_size(px(11.0))
+                                        .text_color(tint)
+                                        .child(model_note),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .child(model_combo(view, look, w, cx, pick_model)),
+                        ),
+                )
+        } else {
+            setting_row(
+                look,
+                "Model",
+                model_note,
+                model_combo(view, look, w, cx, pick_model),
+            )
+        };
+        rows.push(model_row);
+    }
 
     rows.push(setting_row(
         look,
@@ -475,8 +499,9 @@ pub(super) fn render_cloud_rows(
         .debug_selector(|| "ai-local-fallback".to_string()),
     ));
 
-    let show_endpoint_fields = preset == CloudPreset::Custom || page.endpoint_expanded;
-    if preset != CloudPreset::Custom {
+    let show_endpoint_fields = preset == CloudPreset::Custom
+        || (preset != CloudPreset::OpenRouter && page.endpoint_expanded);
+    if !matches!(preset, CloudPreset::Custom | CloudPreset::OpenRouter) {
         let effective_url = if prefs.ai_endpoint.trim().is_empty() {
             preset.default_address().unwrap_or("")
         } else {
@@ -1030,5 +1055,27 @@ mod tests {
 
         assert_eq!(plural_model(1), "model");
         assert_eq!(plural_model(2), "models");
+
+        // OpenRouter Use subtitle for disconnected and connected states.
+        let mut or_prefs = Prefs {
+            ai_provider: "openrouter".to_string(),
+            ai_model: String::new(),
+            ..Prefs::default()
+        };
+        let mut or_report = KeyReport::pending(CloudPreset::OpenRouter);
+        assert_eq!(
+            active_engine_subtitle(&or_prefs, &or_report, &LocalDetection::default(), false),
+            "Using OpenRouter. Connect to get started."
+        );
+        or_report.saved_here = true;
+        assert_eq!(
+            active_engine_subtitle(&or_prefs, &or_report, &LocalDetection::default(), false),
+            "Using OpenRouter (anthropic/claude-sonnet-4)"
+        );
+        or_prefs.ai_model = "google/gemini-2.5-flash".to_string();
+        assert_eq!(
+            active_engine_subtitle(&or_prefs, &or_report, &LocalDetection::default(), false),
+            "Using OpenRouter (google/gemini-2.5-flash)"
+        );
     }
 }

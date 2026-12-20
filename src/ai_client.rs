@@ -37,6 +37,8 @@ mod ai_diagnostics;
 mod ai_keychain;
 #[path = "ai_local.rs"]
 mod ai_local;
+#[path = "ai_openrouter.rs"]
+pub mod ai_openrouter;
 #[path = "ai_providers.rs"]
 mod ai_providers;
 #[path = "ai_transport.rs"]
@@ -48,17 +50,24 @@ pub use ai_keychain::MemoryKeychain;
 use ai_keychain::find_key_with_migration;
 pub use ai_keychain::{
     DEFAULT_KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, Keychain, LEGACY_KEYCHAIN_SERVICE, NoKeychain,
-    SystemKeychain,
+    OPENROUTER_KEYCHAIN_ACCOUNT, SystemKeychain,
 };
 pub use ai_local::{
     DetectedLocalServer, LocalDetection, LocalServerKind, detect_local_cached, detect_local_fresh,
     resolve_with_local_fallback,
 };
+#[cfg(test)]
+use ai_openrouter::{OPENROUTER_REFERER, OPENROUTER_TITLE};
+pub use ai_openrouter::{
+    PkceCancel, PkceError, PkceSession,
+    append_attribution_headers as append_openrouter_attribution_headers,
+};
 pub use ai_providers::{
     ANTHROPIC_ADDRESS, AiMode, CloudPreset, DEFAULT_ANTHROPIC_MODEL, DEFAULT_GATEWAY,
-    DEFAULT_GATEWAY_MODEL, DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL, GEMINI_ADDRESS,
-    OPENAI_ADDRESS, host_summary, is_known_default_model, model_in_list, pick_best_model,
-    strip_models_prefix,
+    DEFAULT_GATEWAY_MODEL, DEFAULT_GEMINI_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL,
+    GEMINI_ADDRESS, OPENAI_ADDRESS, OPENROUTER_ADDRESS, OPENROUTER_CURATED_MODELS, host_summary,
+    is_known_default_model, model_in_list, openrouter_curated_count, order_openrouter_models,
+    pick_best_model, strip_models_prefix,
 };
 pub use ai_transport::{CancelToken, RequestTimeouts};
 use ai_transport::{RequestWatch, exchange, exchange_plain, io_error};
@@ -81,6 +90,7 @@ pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);
 
 const LUNAROUTE_KEY: &str = "LUNAROUTE_API_KEY";
 const LUNAROUTE_ADDRESS: &str = "LUNAROUTE_BASE_URL";
+pub const OPENROUTER_KEY_ENV: &str = "OPENROUTER_API_KEY";
 
 // ---------------------------------------------------------------------------------------
 // Configuration and credentials
@@ -88,6 +98,7 @@ const LUNAROUTE_ADDRESS: &str = "LUNAROUTE_BASE_URL";
 /// Who answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
+    OpenRouter,
     Gemini,
     Anthropic,
     OpenAi,
@@ -105,6 +116,7 @@ impl Provider {
     #[cfg(test)]
     pub fn parse(name: &str) -> Option<Provider> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "openrouter" | "open-router" => Some(Provider::OpenRouter),
             "gemini" | "google" | "google-gemini" => Some(Provider::Gemini),
             "anthropic" => Some(Provider::Anthropic),
             "openai" | "open-ai" => Some(Provider::OpenAi),
@@ -118,6 +130,7 @@ impl Provider {
 
     pub fn default_address(self) -> Option<&'static str> {
         match self {
+            Provider::OpenRouter => Some(OPENROUTER_ADDRESS),
             Provider::Gemini => Some(GEMINI_ADDRESS),
             Provider::Anthropic => Some(ANTHROPIC_ADDRESS),
             Provider::OpenAi => Some(OPENAI_ADDRESS),
@@ -128,6 +141,7 @@ impl Provider {
 
     pub fn default_model(self) -> Option<&'static str> {
         match self {
+            Provider::OpenRouter => Some(DEFAULT_OPENROUTER_MODEL),
             Provider::Gemini => Some(DEFAULT_GEMINI_MODEL),
             Provider::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),
             Provider::OpenAi => Some(DEFAULT_OPENAI_MODEL),
@@ -136,9 +150,24 @@ impl Provider {
         }
     }
 
+    /// Login keychain account for this provider (isolated for OpenRouter).
+    pub const fn keychain_account(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => OPENROUTER_KEYCHAIN_ACCOUNT,
+            Provider::Gemini
+            | Provider::Anthropic
+            | Provider::OpenAi
+            | Provider::Gateway
+            | Provider::Custom
+            | Provider::Local
+            | Provider::Offline => DEFAULT_KEYCHAIN_ACCOUNT,
+        }
+    }
+
     /// Environment variables that may hold the key, in the order they are read.
     pub fn default_key_env(self) -> Vec<String> {
         let names: &[&str] = match self {
+            Provider::OpenRouter => &[OPENROUTER_KEY_ENV],
             Provider::Gemini => &[
                 "THOUGHTBOX_API_KEY",
                 "WRITEON_API_KEY",
@@ -185,7 +214,7 @@ impl AiConfig {
             endpoint: None,
             api_key_env: provider.default_key_env(),
             keychain_service: None,
-            keychain_account: DEFAULT_KEYCHAIN_ACCOUNT.to_string(),
+            keychain_account: provider.keychain_account().to_string(),
             format: None,
             local_fallback: true,
         }
@@ -411,9 +440,14 @@ fn is_lunaroute(endpoint: &Web, said: Option<&str>) -> bool {
         .is_some_and(|theirs| theirs.host == endpoint.host && theirs.port == endpoint.port)
 }
 
+fn is_openrouter_host(endpoint: &Web) -> bool {
+    endpoint.host == "openrouter.ai" || endpoint.host.ends_with(".openrouter.ai")
+}
+
 /// Services that always want a key: going there without one would only be refused.
 fn is_usual(endpoint: &Web) -> bool {
     [
+        OPENROUTER_ADDRESS,
         GEMINI_ADDRESS,
         DEFAULT_GATEWAY,
         ANTHROPIC_ADDRESS,
@@ -1032,6 +1066,8 @@ pub struct Live {
     pub luna_routes: bool,
     /// True for local Ollama / LM Studio routes (loopback or `Provider::Local`).
     pub is_local: bool,
+    /// True when targeting OpenRouter (adds standard attribution headers).
+    pub is_openrouter: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1044,6 +1080,23 @@ pub enum Route {
 /// loopback servers).
 pub fn resolve(config: &AiConfig, env: &HashMap<String, String>, keychain: &dyn Keychain) -> Route {
     resolve_direct(config, env, keychain)
+}
+
+/// Resolves OpenRouter's key off the UI thread and fetches remaining credit balance without
+/// exposing the secret key to callers.
+pub fn fetch_openrouter_balance(
+    config: &AiConfig,
+    env: &HashMap<String, String>,
+    keychain: &dyn Keychain,
+) -> Option<f64> {
+    let Route::Live(live) = resolve(config, env, keychain) else {
+        return None;
+    };
+    if !live.is_openrouter {
+        return None;
+    }
+    let key = live.key?;
+    ai_openrouter::fetch_balance(&key.value)
 }
 
 pub(crate) fn resolve_direct(
@@ -1068,7 +1121,7 @@ pub(crate) fn resolve_direct(
     let explicit_wire = config.format.as_deref().and_then(Wire::named);
     let wire = match config.provider {
         Provider::Anthropic => explicit_wire.unwrap_or(Wire::Anthropic),
-        Provider::OpenAi | Provider::Gemini | Provider::Local => {
+        Provider::OpenRouter | Provider::OpenAi | Provider::Gemini | Provider::Local => {
             explicit_wire.unwrap_or(Wire::OpenAi)
         }
         Provider::Gateway | Provider::Custom | Provider::Offline => {
@@ -1083,6 +1136,7 @@ pub(crate) fn resolve_direct(
         return Route::Offline(OfflineReason::InTheClear);
     }
     let luna_routes = is_lunaroute(&web, env.get(LUNAROUTE_ADDRESS).map(String::as_str));
+    let openrouter_route = config.provider == Provider::OpenRouter || is_openrouter_host(&web);
     let key = if config.provider == Provider::Local {
         None
     } else {
@@ -1099,6 +1153,8 @@ pub(crate) fn resolve_direct(
                 .iter()
                 // A key under LunaRoute's name goes to LunaRoute only.
                 .filter(|name| luna_routes || name.as_str() != LUNAROUTE_KEY)
+                // A key under OpenRouter's name goes to OpenRouter only.
+                .filter(|name| openrouter_route || name.as_str() != OPENROUTER_KEY_ENV)
                 .find_map(|name| present(env.get(name).map(String::as_str)))
                 .map(|v| Key::new(v, KeySource::Environment))
         })
@@ -1121,6 +1177,7 @@ pub(crate) fn resolve_direct(
         key,
         luna_routes,
         is_local,
+        is_openrouter: openrouter_route,
     })
 }
 
@@ -1703,7 +1760,10 @@ impl AiClient {
         on_text: &mut dyn FnMut(&str),
     ) -> Result<(), AiError> {
         let key = live.key.as_ref().map(|k| k.value.as_str());
-        let headers = live.wire.headers(key);
+        let mut headers = live.wire.headers(key);
+        if live.is_openrouter {
+            append_openrouter_attribution_headers(&mut headers);
+        }
         let bytes = serde_json::to_vec(body).map_err(|e| AiError::Other(e.to_string()))?;
         let mut response = exchange("POST", &live.endpoint, &headers, Some(&bytes), watch)?;
         if !(200..300).contains(&response.status) {
@@ -2107,6 +2167,78 @@ mod tests {
         };
         assert!(live.luna_routes);
         assert_eq!(live.key.unwrap().value, "luna");
+    }
+
+    #[test]
+    fn openrouter_key_is_isolated_and_sends_attribution_headers() {
+        // OpenRouter never reads LunaRoute / generic env keys or the default keychain item.
+        let other_keys = env(&[
+            (LUNAROUTE_KEY, "luna"),
+            ("THOUGHTBOX_API_KEY", "generic"),
+            ("GEMINI_API_KEY", "gem"),
+        ]);
+        let other_kc = MemoryKeychain::with(KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_ACCOUNT, "kc-other");
+        let mut or_cfg = AiConfig::for_provider(Provider::OpenRouter);
+        or_cfg.keychain_service = Some(KEYCHAIN_SERVICE.into());
+        assert_eq!(
+            resolve(&or_cfg, &other_keys, &other_kc),
+            Route::Offline(OfflineReason::NoKey)
+        );
+
+        // OPENROUTER_API_KEY works for OpenRouter (keychain or env) and never leaks elsewhere.
+        let or_kc =
+            MemoryKeychain::with(KEYCHAIN_SERVICE, OPENROUTER_KEYCHAIN_ACCOUNT, "sk-or-v1-kc");
+        let Route::Live(live) = resolve(&or_cfg, &HashMap::new(), &or_kc) else {
+            panic!("expected live OpenRouter route from isolated keychain account");
+        };
+        assert!(live.is_openrouter);
+        assert_eq!(live.wire, Wire::OpenAi);
+        assert_eq!(
+            live.endpoint,
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        assert_eq!(live.key, Some(Key::new("sk-or-v1-kc", KeySource::Keychain)));
+
+        let or_env = env(&[(OPENROUTER_KEY_ENV, "sk-or-v1-env")]);
+        let Route::Live(live_env) = resolve(&or_cfg, &or_env, &NoKeychain) else {
+            panic!("expected live OpenRouter route from OPENROUTER_API_KEY");
+        };
+        assert_eq!(
+            live_env.key,
+            Some(Key::new("sk-or-v1-env", KeySource::Environment))
+        );
+
+        for other_provider in [
+            Provider::Gemini,
+            Provider::OpenAi,
+            Provider::Anthropic,
+            Provider::Gateway,
+        ] {
+            let mut cfg = AiConfig::for_provider(other_provider);
+            cfg.keychain_service = Some(KEYCHAIN_SERVICE.into());
+            assert_eq!(
+                resolve(&cfg, &or_env, &or_kc),
+                Route::Offline(OfflineReason::NoKey),
+                "OPENROUTER_API_KEY must never leak to {other_provider:?}"
+            );
+        }
+
+        // OpenRouter inference requests include HTTP-Referer and X-Title headers.
+        let (base, rx) = serve(vec![sse(&[
+            &openai_delta("hello"),
+            &openai_stop("stop"),
+            "data: [DONE]",
+        ])]);
+        let client = client(
+            Provider::OpenRouter,
+            &base,
+            &[(OPENROUTER_KEY_ENV, "sk-or-v1-live")],
+        );
+        assert_eq!(client.complete(&asked()).unwrap(), "hello");
+        let seen = rx.recv().unwrap();
+        assert_eq!(seen.header("authorization"), Some("Bearer sk-or-v1-live"));
+        assert_eq!(seen.header("http-referer"), Some(OPENROUTER_REFERER));
+        assert_eq!(seen.header("x-title"), Some(OPENROUTER_TITLE));
     }
 
     #[test]

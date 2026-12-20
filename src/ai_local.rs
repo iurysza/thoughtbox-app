@@ -252,6 +252,7 @@ fn route_for_local_server(
         key: None,
         luna_routes: false,
         is_local: true,
+        is_openrouter: false,
     }))
 }
 
@@ -374,6 +375,7 @@ pub fn resolve_with_local_fallback(
                 key: None,
                 luna_routes: false,
                 is_local: true,
+                is_openrouter: false,
             });
         }
         let detected = probe_local();

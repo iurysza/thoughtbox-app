@@ -94,7 +94,10 @@ pub(super) fn fetch_models(client: &AiClient) -> Result<Vec<String>, AiError> {
         .models_beside(&live.endpoint)
         .ok_or(AiError::Offline(OfflineReason::NotAnAddress))?;
     let key = live.key.as_ref().map(|k| k.value.as_str());
-    let headers = live.wire.listing_headers(key);
+    let mut headers = live.wire.listing_headers(key);
+    if live.is_openrouter {
+        super::append_openrouter_attribution_headers(&mut headers);
+    }
     let mut response = exchange(
         "GET",
         &url,

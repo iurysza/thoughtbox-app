@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 
 use super::SettingsWindow;
 use super::ai::{Connection, show_key, show_models};
+use super::ai_openrouter;
 use super::general::{closed, finish};
 use super::widgets::{
     ButtonVariant, CONTROL_HEIGHT, FIELD_WIDTH, Look, RADIUS_CONTROL, action_button, check_icon,
@@ -197,15 +198,20 @@ impl Render for KeyInput {
 }
 
 /// Saves (`Some`) or removes (`None`) the key in the login keychain, under Thoughtbox's
-/// service. Removing also clears the legacy keychain item so it does not resurface via fallback.
-/// The key goes through stdin, never the command line. Call off the UI thread.
-pub(super) fn store_key_blocking(live: bool, key: Option<&str>) -> Result<(), String> {
+/// service and the preset's keychain account. Removing the default account also clears the legacy
+/// keychain item so it does not resurface via fallback. The key goes through stdin, never the
+/// command line. Call off the UI thread.
+pub(super) fn store_key_blocking(
+    live: bool,
+    account: &str,
+    key: Option<&str>,
+) -> Result<(), String> {
     if !live || !SystemKeychain::enabled() {
         return Err("the keychain is off in this window".into());
     }
-    let account = DEFAULT_KEYCHAIN_ACCOUNT;
     let res = run_security_keychain(KEYCHAIN_SERVICE, account, key);
     if key.is_none()
+        && account == DEFAULT_KEYCHAIN_ACCOUNT
         && res.is_ok()
         && let Err(err) = run_security_keychain(LEGACY_KEYCHAIN_SERVICE, account, None)
     {
@@ -330,6 +336,7 @@ pub(super) fn report_key(
     if matches!(asked.provider, Provider::Offline | Provider::Local) {
         asked.provider = preset.provider();
         asked.api_key_env = asked.provider.default_key_env();
+        asked.keychain_account = preset.keychain_account().to_string();
     }
     let source = match ai_client::resolve(&asked, env, keychain) {
         Route::Live(live) => live.key.map(|k| k.source),
@@ -337,11 +344,15 @@ pub(super) fn report_key(
     };
     let note = match source {
         Some(KeySource::Keychain | KeySource::Environment) => String::new(),
-        None if preset != CloudPreset::LunaRoute && first(&KEY_NAMES[1..]).is_some() => format!(
-            "The key in {} is LunaRoute\u{2019}s and is not sent to {}.",
-            KEY_NAMES[1],
-            preset.label()
-        ),
+        None if !matches!(preset, CloudPreset::LunaRoute | CloudPreset::OpenRouter)
+            && first(&KEY_NAMES[1..]).is_some() =>
+        {
+            format!(
+                "The key in {} is LunaRoute\u{2019}s and is not sent to {}.",
+                KEY_NAMES[1],
+                preset.label()
+            )
+        }
         None => String::new(),
     };
     KeyReport {
@@ -522,11 +533,22 @@ pub(super) fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     }) else {
         return false;
     };
+    let prefs = view.prefs_snapshot();
+    let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
+    let account = preset.keychain_account();
     view.ai.key_error = None;
     view.ai.key_editing = false;
     view.ai.connection = Connection::Idle;
+    if preset == CloudPreset::OpenRouter {
+        view.ai.openrouter.paste_mode = false;
+        view.ai.openrouter.error = None;
+    }
     if !can_persist_real_keychain(&view.shared) {
-        view.ai.hermetic_key_saved = true;
+        if preset == CloudPreset::OpenRouter {
+            view.ai.openrouter.hermetic_key_saved = true;
+        } else {
+            view.ai.hermetic_key_saved = true;
+        }
         view.ai.report.saved_here = true;
         view.ai.report.note.clear();
         cx.notify();
@@ -536,7 +558,7 @@ pub(super) fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     cx.spawn(async move |this, cx| {
         let res = cx
             .background_executor()
-            .spawn(async move { store_key_blocking(live, Some(&typed)) })
+            .spawn(async move { store_key_blocking(live, account, Some(&typed)) })
             .await;
         let updated = this.update(cx, |view, cx| match res {
             Ok(()) => {
@@ -545,6 +567,9 @@ pub(super) fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindo
                 view.ai.report.note.clear();
                 show_key(view, cx);
                 show_models(view, cx);
+                if preset == CloudPreset::OpenRouter {
+                    ai_openrouter::refresh_balance(view, cx);
+                }
                 cx.notify();
             }
             Err(why) => {
@@ -605,6 +630,9 @@ pub(super) fn cancel_key_edit(
 }
 
 pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let prefs = view.prefs_snapshot();
+    let preset = CloudPreset::from_prefs(&prefs.ai_provider, &prefs.ai_endpoint);
+    let account = preset.keychain_account();
     view.ai.key_error = None;
     view.ai.key_editing = false;
     view.ai.connection = Connection::Idle;
@@ -615,7 +643,12 @@ pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
         k.set_placeholder("Paste API key", cx);
     });
     if !can_persist_real_keychain(&view.shared) {
-        view.ai.hermetic_key_saved = false;
+        if preset == CloudPreset::OpenRouter {
+            view.ai.openrouter.hermetic_key_saved = false;
+            view.ai.openrouter.balance = None;
+        } else {
+            view.ai.hermetic_key_saved = false;
+        }
         view.ai.report.saved_here = false;
         view.ai.report.note.clear();
         cx.notify();
@@ -625,11 +658,14 @@ pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
     cx.spawn(async move |this, cx| {
         let res = cx
             .background_executor()
-            .spawn(async move { store_key_blocking(live, None) })
+            .spawn(async move { store_key_blocking(live, account, None) })
             .await;
         let updated = this.update(cx, |view, cx| match res {
             Ok(()) => {
                 view.ai.report.saved_here = false;
+                if preset == CloudPreset::OpenRouter {
+                    view.ai.openrouter.balance = None;
+                }
                 show_key(view, cx);
                 cx.notify();
             }
@@ -785,5 +821,50 @@ mod tests {
             .address,
             DEFAULT_GATEWAY
         );
+
+        // OpenRouter uses isolated OPENROUTER_API_KEY in Keychain and env.
+        let openrouter = Prefs {
+            ai_provider: "openrouter".into(),
+            ..Prefs::default()
+        };
+        let default_kc =
+            MemoryKeychain::with(KEYCHAIN_SERVICE, DEFAULT_KEYCHAIN_ACCOUNT, "sk-gemini");
+        let rep = report_key(
+            &config(&openrouter),
+            CloudPreset::OpenRouter,
+            &env(&[
+                ("LUNAROUTE_API_KEY", "sk-luna"),
+                ("THOUGHTBOX_API_KEY", "sk-tb"),
+            ]),
+            &default_kc,
+        );
+        assert!(!rep.saved_here);
+        assert!(!rep.from_env);
+
+        let or_kc = MemoryKeychain::with(
+            KEYCHAIN_SERVICE,
+            crate::ai_client::OPENROUTER_KEYCHAIN_ACCOUNT,
+            "sk-or-v1-saved",
+        );
+        let rep = report_key(
+            &config(&openrouter),
+            CloudPreset::OpenRouter,
+            &HashMap::new(),
+            &or_kc,
+        );
+        assert!(rep.saved_here);
+        assert!(!rep.from_env);
+        assert_eq!(rep.automatic, Wire::OpenAi);
+
+        // OpenRouter's keychain item never shows up as saved under Gemini.
+        let gemini = Prefs::default();
+        let rep_gem = report_key(
+            &config(&gemini),
+            CloudPreset::Gemini,
+            &env(&[("OPENROUTER_API_KEY", "sk-or-v1-env")]),
+            &or_kc,
+        );
+        assert!(!rep_gem.saved_here);
+        assert!(!rep_gem.from_env);
     }
 }

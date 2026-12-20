@@ -1410,6 +1410,7 @@ fn normalize_ai_prefs(prefs: &mut Prefs) {
         prefs.ai_model.clear();
     }
     let normalized = match prefs.ai_provider.trim().to_ascii_lowercase().as_str() {
+        "openrouter" | "open-router" => "openrouter",
         "gemini" | "google" | "google-gemini" => "gemini",
         "openai" | "open-ai" => "openai",
         "anthropic" => "anthropic",
@@ -1425,6 +1426,8 @@ fn normalize_ai_prefs(prefs: &mut Prefs) {
                 || endpoint.contains("[::1]")
             {
                 "local"
+            } else if endpoint.contains("openrouter.ai") {
+                "openrouter"
             } else if endpoint.contains("generativelanguage.googleapis.com") {
                 "gemini"
             } else if endpoint.contains("api.openai.com") {

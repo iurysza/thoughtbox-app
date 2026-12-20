@@ -919,9 +919,10 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
     click_control(&mut ui, "ai-customize-endpoint");
     assert!(ui.debug_bounds("ai-format").is_none());
 
-    // Switch through Cloud presets: OpenAI, Anthropic, LunaRoute, Custom, back to Gemini.
+    // Switch through Cloud presets: OpenRouter (0), Gemini (1), OpenAI (2), Anthropic (3),
+    // LunaRoute (4), Custom (5), then back to Gemini (1).
     click_control(&mut ui, "ai-provider");
-    click_control(&mut ui, "ai-provider-item-1");
+    click_control(&mut ui, "ai-provider-item-2");
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
@@ -929,7 +930,7 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
     assert_eq!(p.ai_model, "gpt-4o-mini");
 
     click_control(&mut ui, "ai-provider");
-    click_control(&mut ui, "ai-provider-item-2");
+    click_control(&mut ui, "ai-provider-item-3");
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
@@ -937,7 +938,7 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
     assert_eq!(p.ai_model, "claude-sonnet-4-5");
 
     click_control(&mut ui, "ai-provider");
-    click_control(&mut ui, "ai-provider-item-3");
+    click_control(&mut ui, "ai-provider-item-4");
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
@@ -946,7 +947,7 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
 
     // Custom reveals Address & Format directly with no disclosure row.
     click_control(&mut ui, "ai-provider");
-    click_control(&mut ui, "ai-provider-item-4");
+    click_control(&mut ui, "ai-provider-item-5");
     assert!(ui.debug_bounds("ai-customize-endpoint").is_none());
     assert!(ui.debug_bounds("ai-format").is_some());
     let p = editor
@@ -956,7 +957,7 @@ fn ai_settings_provider_presets_and_cloud_local_switch(cx: &mut TestAppContext) 
 
     // Back to Google Gemini -> gemini-4-hydrogen default, endpoint collapsed again.
     click_control(&mut ui, "ai-provider");
-    click_control(&mut ui, "ai-provider-item-0");
+    click_control(&mut ui, "ai-provider-item-1");
     assert!(ui.debug_bounds("ai-customize-endpoint").is_some());
     assert!(ui.debug_bounds("ai-format").is_none());
     let p = editor
@@ -1199,4 +1200,148 @@ fn ai_models_fetch_auto_selects_gemini_4_hydrogen_over_stale_model(cx: &mut Test
         ui.debug_bounds("ai-model-note").is_some(),
         "auto-selection note should appear when a stale model is replaced"
     );
+}
+
+#[gpui::test]
+fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppContext) {
+    let editor = document(cx);
+    let settings = open_settings(editor, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes(settings, "down down");
+    assert_eq!(snapshot(cx, settings).section, "AI");
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    ui.update(|w, _| w.activate_window());
+    ui.run_until_parked();
+
+    // Save a Gemini key first to verify OpenRouter key isolation later.
+    click_control(&mut ui, "ai-key-input");
+    ui.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("AIza-gemini-only".into()));
+    });
+    ui.simulate_keystrokes("cmd-v");
+    ui.run_until_parked();
+    assert!(ui.debug_bounds("ai-key-saved-display").is_some());
+
+    // Select OpenRouter (item 0, at top of Provider dropdown).
+    click_control(&mut ui, "ai-provider");
+    click_control(&mut ui, "ai-provider-item-0");
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_provider, "openrouter");
+    assert_eq!(p.ai_model, "anthropic/claude-sonnet-4");
+
+    // State 1 (Disconnected): Gemini key did NOT leak; Address/Format/Customize endpoint are hidden.
+    assert!(ui.debug_bounds("ai-openrouter-connect").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-paste-toggle").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model-locked").is_some());
+    assert!(ui.debug_bounds("ai-customize-endpoint").is_none());
+    assert!(ui.debug_bounds("ai-format").is_none());
+    assert!(ui.debug_bounds("ai-openrouter-disconnect").is_none());
+
+    // Toggle inline paste-API-key fallback and back to browser sign-in.
+    click_control(&mut ui, "ai-openrouter-paste-toggle");
+    assert!(ui.debug_bounds("ai-key-input").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-browser-toggle").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-connect").is_none());
+    click_control(&mut ui, "ai-openrouter-browser-toggle");
+    assert!(ui.debug_bounds("ai-openrouter-connect").is_some());
+
+    // State 2 (Waiting for browser): clicking Connect opens openrouter.ai/auth PKCE URL hermetically.
+    click_control(&mut ui, "ai-openrouter-connect");
+    assert!(ui.debug_bounds("ai-openrouter-waiting").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-cancel").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model-locked").is_some());
+    let effects = editor
+        .update(&mut ui, |ws, _, cx| test_support::recorded_effects(ws, cx))
+        .unwrap();
+    let opened_auth = effects.iter().any(|ef| {
+        matches!(
+            ef,
+            test_support::OutsideEffect::OpenUrl(url)
+                if url.starts_with("https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A")
+                    && url.contains("&code_challenge=")
+                    && url.ends_with("&code_challenge_method=S256")
+        )
+    });
+    assert!(
+        opened_auth,
+        "Connect OpenRouter must launch official PKCE auth URL via EffectsPort::open_url"
+    );
+
+    // Clicking Cancel cleanly returns to State 1.
+    click_control(&mut ui, "ai-openrouter-cancel");
+    assert!(ui.debug_bounds("ai-openrouter-connect").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-waiting").is_none());
+
+    // Pasting an API key in paste-key fallback transitions directly to State 3 (Connected).
+    click_control(&mut ui, "ai-openrouter-paste-toggle");
+    ui.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("sk-or-v1-test-key".into()));
+    });
+    ui.simulate_keystrokes("cmd-v");
+    ui.run_until_parked();
+    assert!(ui.debug_bounds("ai-openrouter-status").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-disconnect").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model-locked").is_none());
+
+    // Seed State 3 with credit balance ($4.82) and catalog models, then search and pick a model.
+    drop(ui);
+    cx.update(|cx| {
+        test_support::seed_settings_openrouter_connected(
+            settings,
+            Some(4.82),
+            vec![
+                "deepseek/deepseek-r1".to_string(),
+                "google/gemini-2.5-flash".to_string(),
+                "anthropic/claude-sonnet-4".to_string(),
+                "openai/gpt-4.1-mini".to_string(),
+            ],
+            Some("anthropic/claude-sonnet-4".to_string()),
+            cx,
+        )
+        .unwrap()
+        .unwrap();
+    });
+    cx.run_until_parked();
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    assert!(ui.debug_bounds("ai-openrouter-zero-balance").is_none());
+
+    click_control(&mut ui, "ai-openrouter-model");
+    assert!(ui.debug_bounds("ai-openrouter-model-popover").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model-search").is_some());
+    // Type "deepseek" into search field and press Enter to select deepseek/deepseek-r1.
+    ui.simulate_input("deepseek");
+    ui.run_until_parked();
+    ui.simulate_keystrokes("enter");
+    ui.run_until_parked();
+    let p = editor
+        .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
+        .unwrap();
+    assert_eq!(p.ai_model, "deepseek/deepseek-r1");
+    assert!(ui.debug_bounds("ai-openrouter-model-popover").is_none());
+
+    // Seeding $0.00 balance displays clean zero-balance warning.
+    drop(ui);
+    cx.update(|cx| {
+        test_support::seed_settings_openrouter_connected(
+            settings,
+            Some(0.0),
+            vec!["anthropic/claude-sonnet-4".to_string()],
+            Some("anthropic/claude-sonnet-4".to_string()),
+            cx,
+        )
+        .unwrap()
+        .unwrap();
+    });
+    cx.run_until_parked();
+    let mut ui = VisualTestContext::from_window(settings, cx);
+    assert!(ui.debug_bounds("ai-openrouter-zero-balance").is_some());
+
+    // Clicking Disconnect deletes OpenRouter key and returns cleanly to State 1.
+    click_control(&mut ui, "ai-openrouter-disconnect");
+    assert!(ui.debug_bounds("ai-openrouter-connect").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-model-locked").is_some());
+    assert!(ui.debug_bounds("ai-openrouter-disconnect").is_none());
 }

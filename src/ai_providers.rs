@@ -1,7 +1,16 @@
 //! Built-in AI provider presets, model matching, and automatic model selection.
 
-use super::{Provider, Web, Wire};
+use super::{DEFAULT_KEYCHAIN_ACCOUNT, OPENROUTER_KEYCHAIN_ACCOUNT, Provider, Web, Wire};
 
+pub const OPENROUTER_ADDRESS: &str = "https://openrouter.ai/api/v1";
+pub const DEFAULT_OPENROUTER_MODEL: &str = "anthropic/claude-sonnet-4";
+pub const OPENROUTER_CURATED_MODELS: [&str; 5] = [
+    "anthropic/claude-sonnet-4",
+    "google/gemini-2.5-flash",
+    "openai/gpt-4.1-mini",
+    "anthropic/claude-haiku-4.5",
+    "google/gemini-2.5-pro",
+];
 pub const GEMINI_ADDRESS: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
 pub const OPENAI_ADDRESS: &str = "https://api.openai.com/v1";
@@ -30,6 +39,7 @@ impl AiMode {
 /// Cloud provider presets surfaced in Settings -> AI (Direction B: Provider-First Setup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CloudPreset {
+    OpenRouter,
     Gemini,
     OpenAi,
     Anthropic,
@@ -38,7 +48,8 @@ pub enum CloudPreset {
 }
 
 impl CloudPreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::OpenRouter,
         Self::Gemini,
         Self::OpenAi,
         Self::Anthropic,
@@ -48,6 +59,7 @@ impl CloudPreset {
 
     pub const fn id(self) -> &'static str {
         match self {
+            Self::OpenRouter => "openrouter",
             Self::Gemini => "gemini",
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
@@ -58,6 +70,7 @@ impl CloudPreset {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::OpenRouter => "OpenRouter",
             Self::Gemini => "Google Gemini",
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Anthropic",
@@ -68,6 +81,7 @@ impl CloudPreset {
 
     pub const fn default_address(self) -> Option<&'static str> {
         match self {
+            Self::OpenRouter => Some(OPENROUTER_ADDRESS),
             Self::Gemini => Some(GEMINI_ADDRESS),
             Self::OpenAi => Some(OPENAI_ADDRESS),
             Self::Anthropic => Some(ANTHROPIC_ADDRESS),
@@ -78,6 +92,7 @@ impl CloudPreset {
 
     pub const fn default_model(self) -> Option<&'static str> {
         match self {
+            Self::OpenRouter => Some(DEFAULT_OPENROUTER_MODEL),
             Self::Gemini => Some(DEFAULT_GEMINI_MODEL),
             Self::OpenAi => Some(DEFAULT_OPENAI_MODEL),
             Self::Anthropic => Some(DEFAULT_ANTHROPIC_MODEL),
@@ -88,7 +103,7 @@ impl CloudPreset {
 
     pub const fn default_wire(self) -> Option<Wire> {
         match self {
-            Self::Gemini | Self::OpenAi => Some(Wire::OpenAi),
+            Self::OpenRouter | Self::Gemini | Self::OpenAi => Some(Wire::OpenAi),
             Self::Anthropic => Some(Wire::Anthropic),
             Self::LunaRoute | Self::Custom => None,
         }
@@ -96,6 +111,7 @@ impl CloudPreset {
 
     pub const fn provider(self) -> Provider {
         match self {
+            Self::OpenRouter => Provider::OpenRouter,
             Self::Gemini => Provider::Gemini,
             Self::OpenAi => Provider::OpenAi,
             Self::Anthropic => Provider::Anthropic,
@@ -104,11 +120,23 @@ impl CloudPreset {
         }
     }
 
+    /// Login keychain account used for this preset (isolated for OpenRouter).
+    pub const fn keychain_account(self) -> &'static str {
+        match self {
+            Self::OpenRouter => OPENROUTER_KEYCHAIN_ACCOUNT,
+            Self::Gemini | Self::OpenAi | Self::Anthropic | Self::LunaRoute | Self::Custom => {
+                DEFAULT_KEYCHAIN_ACCOUNT
+            }
+        }
+    }
+
     /// Infers a well-known preset from a configured endpoint URL.
     pub fn from_endpoint(endpoint: &str) -> Option<Self> {
         let web = Web::parse(endpoint)?;
         let host = web.host.as_str();
-        if host == "generativelanguage.googleapis.com" {
+        if host == "openrouter.ai" || host.ends_with(".openrouter.ai") {
+            Some(Self::OpenRouter)
+        } else if host == "generativelanguage.googleapis.com" {
             Some(Self::Gemini)
         } else if host == "api.openai.com" {
             Some(Self::OpenAi)
@@ -125,6 +153,7 @@ impl CloudPreset {
     pub fn from_prefs(ai_provider: &str, ai_endpoint: &str) -> Self {
         let endpoint = ai_endpoint.trim();
         match ai_provider.trim().to_ascii_lowercase().as_str() {
+            "openrouter" | "open-router" => Self::OpenRouter,
             "gemini" | "google" | "google-gemini" => Self::Gemini,
             "openai" | "open-ai" => Self::OpenAi,
             "anthropic" => Self::Anthropic,
@@ -153,6 +182,7 @@ pub fn is_known_default_model(model: &str) -> bool {
     let clean = strip_models_prefix(model.trim());
     clean.is_empty()
         || clean.eq_ignore_ascii_case("offline-studio")
+        || clean.eq_ignore_ascii_case(DEFAULT_OPENROUTER_MODEL)
         || clean.eq_ignore_ascii_case(DEFAULT_GEMINI_MODEL)
         || clean.eq_ignore_ascii_case(DEFAULT_OPENAI_MODEL)
         || clean.eq_ignore_ascii_case("gpt-4.1-mini")
@@ -226,12 +256,58 @@ fn find_chat_matching(models: &[String], pred: impl Fn(&str) -> bool) -> Option<
         .cloned()
 }
 
+/// Pins curated writing models present in an OpenRouter `/models` catalog at the top, followed by
+/// the remaining catalog in its existing order.
+pub fn order_openrouter_models(models: &[String]) -> Vec<String> {
+    let mut pinned = Vec::new();
+    for curated in OPENROUTER_CURATED_MODELS {
+        if let Some(found) = models
+            .iter()
+            .find(|m| m.eq_ignore_ascii_case(curated))
+            .filter(|found| {
+                !pinned
+                    .iter()
+                    .any(|p: &String| p.eq_ignore_ascii_case(found))
+            })
+        {
+            pinned.push(found.clone());
+        }
+    }
+    let mut rest: Vec<String> = models
+        .iter()
+        .filter(|m| !pinned.iter().any(|p| p.eq_ignore_ascii_case(m)))
+        .cloned()
+        .collect();
+    pinned.append(&mut rest);
+    pinned
+}
+
+/// Counts how many leading items in an ordered OpenRouter list belong to [`OPENROUTER_CURATED_MODELS`].
+pub fn openrouter_curated_count(ordered_models: &[String]) -> usize {
+    ordered_models
+        .iter()
+        .take_while(|id| {
+            OPENROUTER_CURATED_MODELS
+                .iter()
+                .any(|curated| id.eq_ignore_ascii_case(curated))
+        })
+        .count()
+}
+
 /// Picks the best available model from a freshly fetched `/models` list for the active preset.
 pub fn pick_best_model(preset: Option<CloudPreset>, models: &[String]) -> Option<String> {
     if models.is_empty() {
         return None;
     }
     match preset {
+        Some(CloudPreset::OpenRouter) => OPENROUTER_CURATED_MODELS
+            .iter()
+            .find_map(|curated| find_exact_or_stripped(models, curated))
+            .or_else(|| find_chat_matching(models, |m| m.contains("claude-sonnet")))
+            .or_else(|| find_chat_matching(models, |m| m.contains("gemini-2.5")))
+            .or_else(|| find_chat_matching(models, |m| m.contains("gpt-4")))
+            .or_else(|| find_chat_matching(models, |_| true))
+            .or_else(|| models.first().cloned()),
         Some(CloudPreset::Gemini) => find_exact_or_stripped(models, DEFAULT_GEMINI_MODEL)
             .or_else(|| find_chat_matching(models, |m| m.starts_with("gemini-4")))
             .or_else(|| find_chat_matching(models, |m| m.contains("gemini-2.5-flash")))
@@ -388,6 +464,73 @@ mod tests {
         assert_eq!(
             pick_best_model(Some(CloudPreset::Anthropic), &anthropic_models).as_deref(),
             Some("claude-sonnet-4-5-20250929")
+        );
+    }
+
+    #[test]
+    fn openrouter_preset_ordering_and_best_model_pin_curated_writing_models() {
+        assert_eq!(CloudPreset::ALL[0], CloudPreset::OpenRouter);
+        assert_eq!(CloudPreset::OpenRouter.id(), "openrouter");
+        assert_eq!(CloudPreset::OpenRouter.label(), "OpenRouter");
+        assert_eq!(
+            CloudPreset::OpenRouter.default_address(),
+            Some(OPENROUTER_ADDRESS)
+        );
+        assert_eq!(
+            CloudPreset::OpenRouter.default_model(),
+            Some(DEFAULT_OPENROUTER_MODEL)
+        );
+        assert_eq!(CloudPreset::OpenRouter.default_wire(), Some(Wire::OpenAi));
+        assert_eq!(
+            CloudPreset::OpenRouter.keychain_account(),
+            OPENROUTER_KEYCHAIN_ACCOUNT
+        );
+        assert_eq!(
+            CloudPreset::from_prefs("openrouter", ""),
+            CloudPreset::OpenRouter
+        );
+        assert_eq!(
+            CloudPreset::from_prefs("gateway", OPENROUTER_ADDRESS),
+            CloudPreset::OpenRouter
+        );
+
+        let catalog: Vec<String> = [
+            "deepseek/deepseek-r1",
+            "google/gemini-2.5-pro",
+            "meta-llama/llama-4-maverick",
+            "openai/gpt-4.1-mini",
+            "anthropic/claude-sonnet-4",
+            "mistralai/mistral-large",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+
+        let ordered = order_openrouter_models(&catalog);
+        assert_eq!(
+            ordered,
+            vec![
+                "anthropic/claude-sonnet-4",
+                "openai/gpt-4.1-mini",
+                "google/gemini-2.5-pro",
+                "deepseek/deepseek-r1",
+                "meta-llama/llama-4-maverick",
+                "mistralai/mistral-large",
+            ]
+        );
+        assert_eq!(openrouter_curated_count(&ordered), 3);
+        assert_eq!(
+            pick_best_model(Some(CloudPreset::OpenRouter), &catalog).as_deref(),
+            Some("anthropic/claude-sonnet-4")
+        );
+
+        let subset: Vec<String> = ["deepseek/deepseek-r1", "google/gemini-2.5-flash"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            pick_best_model(Some(CloudPreset::OpenRouter), &subset).as_deref(),
+            Some("google/gemini-2.5-flash")
         );
     }
 }

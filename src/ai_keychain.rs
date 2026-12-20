@@ -13,6 +13,8 @@ pub const KEYCHAIN_SERVICE: &str = "dev.iurysouza.thoughtbox";
 /// Legacy keychain service consulted on read for seamless migration.
 pub const LEGACY_KEYCHAIN_SERVICE: &str = "dev.iurysouza.writeon";
 pub const DEFAULT_KEYCHAIN_ACCOUNT: &str = "LunaRoute API key";
+/// Isolated login keychain account for OpenRouter keys (OAuth PKCE or pasted API key).
+pub const OPENROUTER_KEYCHAIN_ACCOUNT: &str = "OPENROUTER_API_KEY";
 
 /// A place keys are saved.
 pub trait Keychain: Send + Sync {
@@ -131,6 +133,7 @@ pub(super) fn find_key_with_migration(
         return Some(found);
     }
     if service == KEYCHAIN_SERVICE
+        && account == DEFAULT_KEYCHAIN_ACCOUNT
         && let Some(legacy) = present(keychain.find(LEGACY_KEYCHAIN_SERVICE, account).as_deref())
     {
         keychain.copy_to(KEYCHAIN_SERVICE, account, &legacy);

@@ -122,7 +122,7 @@ pub mod test_support {
     use crate::prefs::Prefs;
     pub use crate::ui::settings::{
         SettingsSnapshot, apply_fetched_settings_ai_models, seed_settings_ai_local_ollama,
-        seed_settings_ai_models,
+        seed_settings_ai_models, seed_settings_openrouter_connected,
     };
     use gpui::{AnyWindowHandle, App, EntityInputHandler, Pixels, Size, Window, WindowHandle};
 
