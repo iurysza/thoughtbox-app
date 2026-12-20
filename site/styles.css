@@ -874,6 +874,13 @@ footer p { color: #e7e5ef; }
   font-size: 14.5px;
   color: #c8cbe0;
 }
+.footer-privacy {
+  display: block;
+  margin-top: -7px;
+  font-size: 13px;
+  opacity: .78;
+  text-wrap: balance;
+}
 .footer-meta-sep { color: rgb(223 227 255 / 38%); }
 .footer-repo {
   color: #e4e6f5;
