@@ -207,7 +207,7 @@ pub fn menu_bar() -> Vec<Menu> {
             name: "Help".into(),
             items: vec![
                 MenuItem::action("Keyboard Shortcuts", ShowShortcuts),
-                MenuItem::action("Welcome Document", ShowWelcome),
+                MenuItem::action("Tutorial", ShowWelcome),
             ],
             disabled: false,
         },
@@ -468,6 +468,16 @@ mod tests {
                 "Help"
             ]
         );
+        let help = menus.iter().find(|m| m.name.as_ref() == "Help").unwrap();
+        let help_labels: Vec<&str> = help
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { name, .. } => Some(name.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(help_labels, vec!["Keyboard Shortcuts", "Tutorial"]);
     }
 
     #[test]

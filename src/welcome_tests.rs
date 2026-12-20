@@ -33,10 +33,28 @@ mod tests {
         assert_eq!(
             title.variants,
             vec![
-                "Write it more than one way",
-                "Say it more than one way",
-                "Keep every version",
+                "A workbench for your ideas",
+                "A space to build your ideas",
+                "Where your ideas take form",
             ]
+        );
+        assert!(
+            !alts.iter().any(|a| {
+                let g = group_of(&a.id);
+                g.scope == Scope::Word && g.variants.iter().any(|v| v == "workbench")
+            }),
+            "welcome.md must not carry a word-level group on workbench"
+        );
+        assert!(
+            doc.text()
+                .contains("Click the tiny word count in the top-left corner"),
+            "paragraph 2 must say 'Click the tiny word count'"
+        );
+        assert!(
+            WELCOME.contains(
+                "Easily export your writing considering the final version of the text with the export feature (`⇧⌘E` to export or share)."
+            ),
+            "closing line must match Iury's updated copy verbatim"
         );
 
         let experiment = group_of("exp3r01");
@@ -143,6 +161,46 @@ mod tests {
             WELCOME,
             "welcome.md must round-trip byte-for-byte through Editor::decode -> Editor::encode"
         );
+    }
+
+    #[test]
+    fn welcome_tour_title_cycles_through_all_three_variants_and_round_trips() {
+        let mut doc = Editor::decode(WELCOME);
+
+        let title_span = doc
+            .spans()
+            .into_iter()
+            .find(|s| s.group.as_deref() == Some("t1tle01"))
+            .expect("expected t1tle01 span in welcome.md");
+        assert_eq!(
+            &doc.text()[title_span.range.clone()],
+            "A workbench for your ideas"
+        );
+        doc.select(title_span.range);
+
+        assert!(doc.cycle(1));
+        assert_eq!(doc.groups().get("t1tle01").map(|g| g.active), Some(1));
+        assert!(doc.text().contains("A space to build your ideas"));
+        assert!(!doc.text().contains("A workbench for your ideas"));
+        assert!(doc.encode().contains("# A space to build your ideas"));
+
+        assert!(doc.cycle(1));
+        assert_eq!(doc.groups().get("t1tle01").map(|g| g.active), Some(2));
+        assert!(doc.text().contains("Where your ideas take form"));
+        assert!(!doc.text().contains("A space to build your ideas"));
+        assert!(doc.encode().contains("# Where your ideas take form"));
+
+        assert!(doc.cycle(1));
+        assert_eq!(doc.groups().get("t1tle01").map(|g| g.active), Some(0));
+        assert!(doc.text().contains("A workbench for your ideas"));
+        assert!(!doc.text().contains("Where your ideas take form"));
+        assert!(doc.encode().contains("# A workbench for your ideas"));
+
+        // Lossless decode/encode round-trip back to the canonical welcome.md payload.
+        let encoded = doc.encode();
+        assert_eq!(encoded, WELCOME);
+        let redecoded = Editor::decode(&encoded);
+        assert_eq!(redecoded.encode(), WELCOME);
     }
 
     #[test]
