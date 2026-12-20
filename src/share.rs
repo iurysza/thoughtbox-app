@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-use serde_json::Value;
+use editor::{Block, format as editor_format};
 
 // ---------------------------------------------------------------------------------------
 // Compose links (`share.ts`)
@@ -278,38 +278,76 @@ fn encoded_uri_component_len(text: &str) -> usize {
 // ---------------------------------------------------------------------------------------
 // Obsidian notes (`obsidian.ts`)
 
-pub const MAX_OBSIDIAN_TAGS: usize = 3;
 pub const DEFAULT_SUBFOLDER: &str = "thoughtbox";
+pub const DEFAULT_OBSIDIAN_NOTE_TITLE: &str = "Thoughtbox Note";
 
-/// A calendar date in the person's time zone.
+/// Maximum UTF-8 byte length of an exported note's base file name (without `.md`),
+/// leaving headroom for `.md` and the atomic `.{name}.md.{pid}.tmp` sibling within
+/// the 255-byte filesystem component limit.
+pub const MAX_EXPORT_NAME_BYTES: usize = 180;
+
+/// A calendar date and local wall-clock time (second precision, no zone suffix) in the
+/// person's time zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LocalDate {
+pub struct LocalDateTime {
     pub year: i32,
     pub month: u32,
     pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
 }
 
-impl LocalDate {
-    pub fn new(year: i32, month: u32, day: u32) -> LocalDate {
-        LocalDate { year, month, day }
+impl LocalDateTime {
+    #[cfg(test)]
+    pub fn new(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+    ) -> LocalDateTime {
+        LocalDateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        }
     }
 
-    /// `2026-12-13`.
+    /// `2026-12-20T16:28:06`.
     pub fn iso(self) -> String {
-        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
     }
 
-    /// Today where this Mac is (UTC where the local zone cannot be read).
-    pub fn today() -> LocalDate {
-        let now = std::time::SystemTime::now()
+    /// Now where this Mac is (UTC where the local zone cannot be read).
+    pub fn now() -> LocalDateTime {
+        let unix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
-        LocalDate::from_unix(now + local_offset_seconds(now))
+        LocalDateTime::from_unix_with_offset(unix, local_offset_seconds(unix))
     }
 
-    /// The civil date of a count of seconds since 1970 (Howard Hinnant's algorithm).
-    pub fn from_unix(seconds: i64) -> LocalDate {
+    /// Converts a Unix timestamp (seconds since 1970-01-01T00:00:00Z) and a local UTC
+    /// offset in seconds into a `LocalDateTime`.
+    pub fn from_unix_with_offset(unix_seconds: i64, offset_seconds: i64) -> LocalDateTime {
+        LocalDateTime::from_unix(unix_seconds + offset_seconds)
+    }
+
+    /// The civil date and time of a count of seconds since 1970 (Howard Hinnant's algorithm).
+    pub fn from_unix(seconds: i64) -> LocalDateTime {
         let days = seconds.div_euclid(86_400);
+        let secs_of_day = seconds.rem_euclid(86_400) as u32;
+        let hour = secs_of_day / 3_600;
+        let minute = (secs_of_day % 3_600) / 60;
+        let second = secs_of_day % 60;
+
         let z = days + 719_468;
         let era = z.div_euclid(146_097);
         let doe = z - era * 146_097;
@@ -319,7 +357,14 @@ impl LocalDate {
         let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
         let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
         let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
-        LocalDate { year, month, day }
+        LocalDateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        }
     }
 }
 
@@ -375,159 +420,82 @@ fn local_offset_seconds(_now: i64) -> i64 {
     0
 }
 
-/// Whether the markdown opens with a `---` frontmatter block.
-pub fn has_frontmatter(markdown: &str) -> bool {
-    let Some(rest) = markdown
+/// The frontmatter body between opening `---` and closing `---`, if present.
+fn frontmatter_block(markdown: &str) -> Option<&str> {
+    let rest = markdown
         .strip_prefix("---\n")
-        .or_else(|| markdown.strip_prefix("---\r\n"))
-    else {
-        return false;
-    };
-    rest.match_indices("\n---").any(|(at, _)| {
+        .or_else(|| markdown.strip_prefix("---\r\n"))?;
+    rest.match_indices("\n---").find_map(|(at, _)| {
         let after = &rest[at + 4..];
-        after.is_empty() || after.starts_with('\n') || after.starts_with("\r\n")
+        (after.is_empty() || after.starts_with('\n') || after.starts_with("\r\n"))
+            .then_some(&rest[..at])
     })
 }
 
-fn yaml_quoted(value: &str) -> String {
-    let joined: String = value
-        .split(['\r', '\n'])
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let clean = match joined.trim() {
-        "" => "Untitled",
-        clean => clean,
-    };
-    format!("\"{}\"", clean.replace('\\', "\\\\").replace('"', "\\\""))
+/// Whether the markdown opens with a `---` frontmatter block.
+pub fn has_frontmatter(markdown: &str) -> bool {
+    frontmatter_block(markdown).is_some()
 }
 
-/// Tags as Obsidian takes them: lower case, no `#`, spaces and underscores as hyphens,
-/// only letters, digits, `-` and `/`, no repeats, at most `max`.
-pub fn sanitize_obsidian_tags<S: AsRef<str>>(raw: &[S], max: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for item in raw {
-        let lowered = item.as_ref().trim().trim_start_matches('#').to_lowercase();
-        let mut cleaned = String::new();
-        let mut in_space = false;
-        for c in lowered.chars() {
-            if c.is_whitespace() || c == '_' {
-                if !in_space {
-                    cleaned.push('-');
-                }
-                in_space = true;
-                continue;
+/// Extracts the `date created` value from a note's YAML frontmatter, if present and non-empty.
+pub fn frontmatter_date_created(markdown: &str) -> Option<&str> {
+    let block = frontmatter_block(markdown)?;
+    for line in block.lines() {
+        if let Some(value) = line.strip_prefix("date created:") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
             }
-            in_space = false;
-            if c.is_alphabetic() || c.is_numeric() || c == '-' || c == '/' {
-                cleaned.push(c);
-            }
-        }
-        let mut collapsed = String::new();
-        for c in cleaned.chars() {
-            if !(c == '-' && collapsed.ends_with('-')) {
-                collapsed.push(c);
-            }
-        }
-        let tag = collapsed.trim_matches(['-', '/']).to_string();
-        if tag.is_empty() || out.contains(&tag) {
-            continue;
-        }
-        out.push(tag);
-        if out.len() >= max {
-            break;
         }
     }
-    out
+    None
 }
 
-/// Tags from a model's answer: a JSON object with `tags`, a JSON array, or one per line
-/// or comma, with list markers and code fences taken off.
-pub fn parse_obsidian_tags(raw_text: &str, max: usize) -> Vec<String> {
-    let trimmed = raw_text.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    let mut unwrapped = trimmed;
-    if let Some(fenced) = unwrapped.strip_prefix("```") {
-        unwrapped = match fenced.get(..4) {
-            Some(word) if word.eq_ignore_ascii_case("json") => &fenced[4..],
-            _ => fenced,
-        }
-        .trim_start();
-    }
-    if let Some(inner) = unwrapped.strip_suffix("```") {
-        unwrapped = inner.trim_end();
-    }
-    let unwrapped = unwrapped.trim();
-    let strings = |items: &Vec<Value>| -> Vec<String> {
-        items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect()
-    };
-    match serde_json::from_str::<Value>(unwrapped) {
-        Ok(Value::Object(object)) => {
-            if let Some(Value::Array(tags)) = object.get("tags") {
-                return sanitize_obsidian_tags(&strings(tags), max);
-            }
-        }
-        Ok(Value::Array(items)) => return sanitize_obsidian_tags(&strings(&items), max),
-        _ => {}
-    }
-    let lines: Vec<String> = unwrapped
-        .split(['\r', '\n', ','])
-        .map(strip_list_marker)
-        .filter(|l| !l.is_empty())
-        .collect();
-    sanitize_obsidian_tags(&lines, max)
-}
-
-fn strip_list_marker(part: &str) -> String {
-    let part = part.trim_start();
-    let rest = if let Some(rest) = part.strip_prefix(['-', '*', '+']) {
-        rest
-    } else {
-        let digits = part.chars().take_while(char::is_ascii_digit).count();
-        match part[digits..].strip_prefix(['.', ')']) {
-            Some(rest) if digits > 0 => rest,
-            _ => part,
-        }
-    };
-    rest.trim().to_string()
-}
-
-/// The note as it goes into the vault: frontmatter with the title, the date and the tags,
-/// then the markdown. Markdown that has frontmatter already is left as it is.
-pub fn format_obsidian_note<S: AsRef<str>>(
-    markdown: &str,
-    title: &str,
-    date: LocalDate,
-    tags: &[S],
-) -> String {
+fn format_obsidian_note_raw(markdown: &str, created: &str, modified: LocalDateTime) -> String {
     if has_frontmatter(markdown) {
         return markdown.to_string();
     }
-    let tags = sanitize_obsidian_tags(tags, MAX_OBSIDIAN_TAGS);
-    let mut lines = vec![
-        "---".to_string(),
-        format!("title: {}", yaml_quoted(title)),
-        format!("created: {}", date.iso()),
-    ];
-    if tags.is_empty() {
-        lines.push("tags: []".to_string());
-    } else {
-        lines.push("tags:".to_string());
-        lines.extend(tags.iter().map(|t| format!("  - {t}")));
-    }
-    lines.push("---".to_string());
-    let frontmatter = lines.join("\n");
+    let frontmatter = format!(
+        "---\ndate created: {created}\ndate modified: {}\n---",
+        modified.iso()
+    );
     if markdown.is_empty() {
         format!("{frontmatter}\n")
     } else {
         format!("{frontmatter}\n\n{markdown}")
     }
+}
+
+/// The note as it goes into the vault: frontmatter with `date created` and `date modified`,
+/// then the markdown. Markdown that has frontmatter already is left as it is.
+pub fn format_obsidian_note(
+    markdown: &str,
+    created: LocalDateTime,
+    modified: LocalDateTime,
+) -> String {
+    format_obsidian_note_raw(markdown, &created.iso(), modified)
+}
+
+/// Resolves the safe file-name base for an Obsidian export:
+/// 1. First non-empty heading of any level (active variant text, inline Markdown and
+///    alternative/ghost markup stripped, ghosted text excluded),
+/// 2. The saved file's stem,
+/// 3. `"Thoughtbox Note"`.
+pub fn obsidian_note_title(blocks: &[Block], saved_path: Option<&Path>) -> String {
+    if let Some(heading) = editor_format::first_heading(blocks)
+        .map(|h| clean_export_name(&h))
+        .filter(|h| !h.is_empty())
+    {
+        return heading;
+    }
+    if let Some(stem) = saved_path
+        .and_then(Path::file_stem)
+        .map(|s| clean_export_name(&s.to_string_lossy()))
+        .filter(|s| !s.is_empty())
+    {
+        return stem;
+    }
+    DEFAULT_OBSIDIAN_NOTE_TITLE.to_string()
 }
 
 /// Turns links to other notes (`[text](Other note.md)`, relative, no scheme) into
@@ -726,22 +694,54 @@ pub fn export_path(vault: &Path, subfolder: &str) -> PathBuf {
     path
 }
 
-/// The note's file name without `.md`: the requested name, else the fallback, with
-/// `/`, `:` and `\` as spaces, no leading dots and no `.md` of its own.
-pub fn safe_export_base_name(requested: Option<&str>, fallback: &str) -> String {
-    fn clean(value: &str) -> String {
-        let stripped = value.replace(['/', ':', '\\'], " ");
-        let mut trimmed = stripped.trim().trim_start_matches('.').trim().to_string();
-        if trimmed.to_lowercase().ends_with(".md") {
-            trimmed.truncate(trimmed.len() - 3);
-            trimmed = trimmed.trim().to_string();
+fn clean_export_name(value: &str) -> String {
+    let mut collapsed = String::with_capacity(value.len().min(MAX_EXPORT_NAME_BYTES));
+    let mut prev_space = true;
+    for ch in value.chars() {
+        let forbidden = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || ch.is_control()
+            || ch.is_whitespace();
+        if forbidden {
+            if !prev_space {
+                collapsed.push(' ');
+                prev_space = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_space = false;
         }
-        trimmed
     }
-    if let Some(candidate) = requested.map(clean).filter(|c| !c.is_empty()) {
+    let mut trimmed = collapsed
+        .trim_end()
+        .trim_start_matches(['.', ' '])
+        .to_string();
+    while trimmed.len() >= 3 && trimmed.as_bytes()[trimmed.len() - 3..].eq_ignore_ascii_case(b".md")
+    {
+        trimmed.truncate(trimmed.len() - 3);
+        trimmed = trimmed
+            .trim_end()
+            .trim_start_matches(['.', ' '])
+            .to_string();
+    }
+    if trimmed.len() > MAX_EXPORT_NAME_BYTES {
+        let mut cut = MAX_EXPORT_NAME_BYTES;
+        while cut > 0 && !trimmed.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        trimmed.truncate(cut);
+        trimmed = trimmed.trim_end().to_string();
+    }
+    trimmed
+}
+
+/// The note's file name without `.md`: the requested name, else the fallback, with
+/// `/ \ : * ? " < > |` and control characters replaced by collapsed spaces, no leading dots,
+/// no trailing `.md`, and capped at [`MAX_EXPORT_NAME_BYTES`] UTF-8 bytes.
+pub fn safe_export_base_name(requested: Option<&str>, fallback: &str) -> String {
+    if let Some(candidate) = requested.map(clean_export_name).filter(|c| !c.is_empty()) {
         return candidate;
     }
-    match clean(fallback) {
+    match clean_export_name(fallback) {
         fb if fb.is_empty() => "Untitled".to_string(),
         fb => fb,
     }
@@ -773,6 +773,42 @@ pub fn export_note(
         let _ = fs::remove_file(&temp);
     }
     written.map(|()| file)
+}
+
+/// Formats and exports `markdown` into `<folder>/<name>.md` atomically.
+/// When a note with the same file name already exists and has a `date created` frontmatter
+/// field, that `date created` value is preserved while `date modified` is bumped to `now`.
+/// Markdown that already has frontmatter is written untouched.
+pub fn export_obsidian_note(
+    folder: &Path,
+    requested: Option<&str>,
+    fallback: &str,
+    markdown: &str,
+    now: LocalDateTime,
+) -> io::Result<PathBuf> {
+    let folder = standardize(folder);
+    let file = folder.join(format!("{}.md", safe_export_base_name(requested, fallback)));
+    let existing = if has_frontmatter(markdown) {
+        None
+    } else {
+        match fs::read_to_string(&file) {
+            Ok(content) => Some(content),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                None
+            }
+            Err(err) => return Err(err),
+        }
+    };
+    let note = match existing.as_deref().and_then(frontmatter_date_created) {
+        Some(created) => format_obsidian_note_raw(markdown, created, now),
+        None => format_obsidian_note(markdown, now, now),
+    };
+    export_note(&folder, requested, fallback, &note)
 }
 
 /// `obsidian://open?vault=<name>&file=<path in vault>`, opening a note by vault name.

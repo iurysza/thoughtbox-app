@@ -1423,6 +1423,25 @@ pub fn parse(file_text: &str) -> ParsedFile {
     }
 }
 
+/// Plain text of the first non-empty heading block of any level, with ghost text
+/// excluded and inline/alternative markup stripped.
+pub fn first_heading(blocks: &[Block]) -> Option<String> {
+    for block in blocks {
+        if !matches!(block.kind, BlockKind::H(_)) {
+            continue;
+        }
+        let text: String = block_pieces(block, true)
+            .iter()
+            .map(|run| run.text.as_str())
+            .collect();
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
 /// The piece as text: headings with their marker unless `heading_marker` is false, ghost text
 /// out when `without_ghost`, Markdown marks when `markdown`.
 pub fn plain_text(

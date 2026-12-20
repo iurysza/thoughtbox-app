@@ -104,24 +104,28 @@ impl AppWindow {
                 let fx = self.ui.close_overlay();
                 self.apply_effects(fx, w, cx);
                 if target.eq_ignore_ascii_case("obsidian") {
-                    let md = self.editor.read(cx).doc().markdown();
-                    let title = self
-                        .storage
-                        .as_ref()
-                        .and_then(crate::storage::Storage::path)
-                        .and_then(Path::file_stem)
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Thoughtbox Note".to_string());
-                    let note = share::format_obsidian_note::<&str>(
-                        &md,
-                        &title,
-                        share::LocalDate::today(),
-                        &[],
-                    );
+                    let (md, title) = {
+                        let doc = self.editor.read(cx).doc();
+                        let saved_path = self
+                            .storage
+                            .as_ref()
+                            .and_then(crate::storage::Storage::path);
+                        (
+                            doc.markdown(),
+                            share::obsidian_note_title(doc.blocks(), saved_path),
+                        )
+                    };
+                    let now = share::LocalDateTime::now();
                     if self.app.is_live()
                         && let Some(folder) = &self.prefs.obsidian_folder
                     {
-                        match share::export_note(folder, Some(&title), "Thoughtbox Note", &note) {
+                        match share::export_obsidian_note(
+                            folder,
+                            Some(&title),
+                            share::DEFAULT_OBSIDIAN_NOTE_TITLE,
+                            &md,
+                            now,
+                        ) {
                             Ok(path) => {
                                 self.app
                                     .effects
@@ -136,6 +140,7 @@ impl AppWindow {
                             }
                         }
                     } else {
+                        let note = share::format_obsidian_note(&md, now, now);
                         self.write_clipboard(note, None, cx);
                         self.set_brief_note("Copied Obsidian note with frontmatter", cx);
                     }
