@@ -482,3 +482,32 @@ impl MetalPrewarm {
         startup_trace::mark("metal_prewarm_ready");
     }
 }
+
+pub(super) fn seed_sample_reviews(ws: &mut crate::control::workspace::Workspace) {
+    if let Some(params) = serde_json::json!({
+        "quote": "workbench",
+        "occurrence": 1,
+        "body": "Strong metaphor; keep this concrete.",
+        "author": "Reviewer",
+    })
+    .as_object()
+        && let Err(err) = ws.handle("review.comment", params)
+    {
+        eprintln!("thoughtbox: sample review comment failed: {}", err.message);
+    }
+    if let Some(sug) = serde_json::json!({
+        "quote": "keeps",
+        "occurrence": 1,
+        "replace": "holds onto",
+        "body": "Tighter verb choice.",
+        "author": "Reviewer",
+    })
+    .as_object()
+        && let Err(err) = ws.handle("review.suggest", sug)
+    {
+        eprintln!(
+            "thoughtbox: sample review suggestion failed: {}",
+            err.message
+        );
+    }
+}

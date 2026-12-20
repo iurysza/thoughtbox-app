@@ -1036,11 +1036,12 @@ pub(crate) fn build_app_window(
         if app.is_smoke {
             match initial_panel.as_deref() {
                 Some("overflow-select") => {
-                    // Select "every sentence is a choice" inside the second Overflow paragraph.
+                    // Select "Every sentence is a choice" inside the second Overflow paragraph.
                     let ovf = win.overflow_panel.read(cx).input_text(cx);
                     let sel = ovf
-                        .find("every sentence is a choice")
-                        .map(|s| s..(s + "every sentence is a choice".len()))
+                        .find("Every sentence is a choice")
+                        .or_else(|| ovf.find("every sentence is a choice"))
+                        .map(|s| s..(s + "Every sentence is a choice".len()))
                         .or_else(|| (!ovf.is_empty()).then_some(0..ovf.len().min(22)));
                     win.overflow_panel.update(cx, |p, cx| {
                         p.set_smoke_focus(true, sel, false, cx);
@@ -1048,7 +1049,10 @@ pub(crate) fn build_app_window(
                 }
                 Some("overflow-vim") => {
                     let ovf = win.overflow_panel.read(cx).input_text(cx);
-                    let pos = ovf.find("An opening").unwrap_or(0);
+                    let pos = ovf
+                        .find("Every sentence")
+                        .or_else(|| ovf.find("An opening"))
+                        .unwrap_or(0);
                     win.overflow_panel.update(cx, |p, cx| {
                         p.set_smoke_focus(true, Some(pos..pos), false, cx);
                     });

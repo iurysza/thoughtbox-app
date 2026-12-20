@@ -831,20 +831,7 @@ pub fn run_cli() {
         Ok(mut ws) => {
             let id = ws.open(opts.file.clone(), doc.clone_without_history());
             if opts.sample_reviews {
-                let mut params = serde_json::Map::new();
-                params.insert("quote".into(), serde_json::json!("workbench"));
-                params.insert(
-                    "body".into(),
-                    serde_json::json!("Strong metaphor; keep this concrete."),
-                );
-                params.insert("author".into(), serde_json::json!("Reviewer"));
-                let _ = ws.handle("review.comment", &params);
-                let mut sug = serde_json::Map::new();
-                sug.insert("quote".into(), serde_json::json!("keeps"));
-                sug.insert("replace".into(), serde_json::json!("holds onto"));
-                sug.insert("body".into(), serde_json::json!("Tighter verb choice."));
-                sug.insert("author".into(), serde_json::json!("Reviewer"));
-                let _ = ws.handle("review.suggest", &sug);
+                startup::seed_sample_reviews(&mut ws);
             }
             id
         }

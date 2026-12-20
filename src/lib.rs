@@ -48,6 +48,9 @@ mod window_review;
 mod window_services;
 mod workspace;
 
+#[cfg(test)]
+mod welcome_tests;
+
 #[cfg(feature = "test-support")]
 pub use alt_ai::AltGenerationToken;
 pub use state::ChromeSnapshot;
