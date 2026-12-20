@@ -9,6 +9,12 @@
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
-    "run_worker_first": ["/assets/video/*", "/install", "/install.sh", "/*.js", "/*.css"]
-  }
+    "run_worker_first": ["/e", "/assets/video/*", "/install", "/install.sh", "/*.js", "/*.css"]
+  },
+  "analytics_engine_datasets": [
+    {
+      "binding": "ANALYTICS",
+      "dataset": "thoughtbox_site_events"
+    }
+  ]
 }

@@ -1072,6 +1072,7 @@ for (const trigger of downloadTriggers) {
 }
 
 copyButton.onclick = async () => {
+  trackEvent('install_copy', { t: 'panel' });
   const copied = await copyText(installCommand);
   if (!isDownloadMenuOpen()) return;
   copyButton.classList.toggle('is-copied', copied);
@@ -1082,6 +1083,69 @@ copyButton.onclick = async () => {
     replaceLabel(copyButton, 'Copy');
   }, 1800);
 };
+
+// ---------------------------------------------------------------------------
+// Cookie-free first-party analytics (same-origin POST /e via sendBeacon)
+// ---------------------------------------------------------------------------
+function analyticsOptOut() {
+  return (
+    navigator.doNotTrack === '1' ||
+    navigator.doNotTrack === 'yes' ||
+    window.doNotTrack === '1' ||
+    navigator.globalPrivacyControl === true
+  );
+}
+
+function deviceClass() {
+  if (window.innerWidth <= 640) return 'mobile';
+  if (window.innerWidth <= 1024 && matchMedia('(pointer: coarse)').matches) return 'tablet';
+  return 'desktop';
+}
+
+function referrerHost() {
+  if (!document.referrer) return '';
+  try {
+    const host = new URL(document.referrer).hostname.toLowerCase();
+    if (!host || host === location.hostname.toLowerCase() || host === 'localhost' || /^\d+(?:\.\d+){3}$/.test(host)) {
+      return '';
+    }
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+function trackEvent(event, fields) {
+  if (analyticsOptOut()) return;
+  const payload = fields ? { e: event, ...fields } : { e: event };
+  const body = JSON.stringify(payload);
+  try {
+    if (navigator.sendBeacon && navigator.sendBeacon('/e', body)) return;
+  } catch {
+    // Fall through to keepalive fetch if sendBeacon is unavailable.
+  }
+  try {
+    fetch('/e', { method: 'POST', body, keepalive: true, credentials: 'omit' }).catch(() => {});
+  } catch {
+    // Analytics must never break the page.
+  }
+}
+
+for (const link of all('[data-download-link]')) {
+  const target = link.id === 'tb-toast-link' ? 'toast' : 'panel';
+  link.addEventListener('click', () => trackEvent('download_click', { t: target }));
+}
+
+for (const link of all('[data-repo-link]')) {
+  link.addEventListener('click', () => trackEvent('github_click', { t: 'footer' }));
+}
+
+for (const reel of all('.cinema video')) {
+  const target = reel.id === 'maker-video' ? 'maker' : 'launch';
+  reel.addEventListener('play', () => trackEvent('film_play', { t: target }), { once: true });
+}
+
+trackEvent('pageview', { d: deviceClass(), r: referrerHost() });
 
 document.addEventListener('click', event => {
   if (!isDownloadMenuOpen()) return;
