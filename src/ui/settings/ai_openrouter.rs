@@ -450,12 +450,12 @@ pub(super) fn apply_smoke_state(
     let sample_models = || {
         order_openrouter_models(
             &[
-                "anthropic/claude-sonnet-4",
-                "google/gemini-2.5-flash",
-                "openai/gpt-4.1-mini",
-                "anthropic/claude-haiku-4.5",
-                "google/gemini-2.5-pro",
-                "deepseek/deepseek-r1",
+                "z-ai/glm-5.3:free",
+                "deepseek/deepseek-v4.1-flash",
+                "qwen/qwen4-max",
+                "google/gemini-helium",
+                "google/gemma-4-31b-it:free",
+                "moonshotai/kimi-k3",
                 "meta-llama/llama-4-maverick",
                 "mistralai/mistral-large",
             ]
@@ -1116,11 +1116,11 @@ mod tests {
     #[test]
     fn model_picker_rows_pin_curated_writing_models_and_filter_catalog() {
         let catalog: Vec<String> = [
-            "deepseek/deepseek-r1",
-            "google/gemini-2.5-flash",
+            "moonshotai/kimi-k3",
+            "deepseek/deepseek-v4.1-flash",
             "meta-llama/llama-4-maverick",
-            "anthropic/claude-sonnet-4",
-            "openai/gpt-4.1-mini",
+            "z-ai/glm-5.3:free",
+            "qwen/qwen4-max",
         ]
         .into_iter()
         .map(str::to_string)
@@ -1132,20 +1132,20 @@ mod tests {
             vec![
                 ModelPickerRow::Section("Recommended for writing"),
                 ModelPickerRow::Model {
-                    id: "anthropic/claude-sonnet-4".into(),
+                    id: "z-ai/glm-5.3:free".into(),
                     curated: true
                 },
                 ModelPickerRow::Model {
-                    id: "google/gemini-2.5-flash".into(),
+                    id: "deepseek/deepseek-v4.1-flash".into(),
                     curated: true
                 },
                 ModelPickerRow::Model {
-                    id: "openai/gpt-4.1-mini".into(),
+                    id: "qwen/qwen4-max".into(),
                     curated: true
                 },
                 ModelPickerRow::Section("All models"),
                 ModelPickerRow::Model {
-                    id: "deepseek/deepseek-r1".into(),
+                    id: "moonshotai/kimi-k3".into(),
                     curated: false
                 },
                 ModelPickerRow::Model {
@@ -1155,11 +1155,11 @@ mod tests {
             ]
         );
 
-        let filtered = build_model_picker_rows(&catalog, "deepseek");
+        let filtered = build_model_picker_rows(&catalog, "kimi");
         assert_eq!(
             filtered,
             vec![ModelPickerRow::Model {
-                id: "deepseek/deepseek-r1".into(),
+                id: "moonshotai/kimi-k3".into(),
                 curated: false
             }]
         );

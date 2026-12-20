@@ -1229,7 +1229,7 @@ fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppC
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
     assert_eq!(p.ai_provider, "openrouter");
-    assert_eq!(p.ai_model, "anthropic/claude-sonnet-4");
+    assert_eq!(p.ai_model, "z-ai/glm-5.3:free");
 
     // State 1 (Disconnected): Gemini key did NOT leak; Address/Format/Customize endpoint are hidden.
     assert!(ui.debug_bounds("ai-openrouter-connect").is_some());
@@ -1293,12 +1293,12 @@ fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppC
             settings,
             Some(4.82),
             vec![
-                "deepseek/deepseek-r1".to_string(),
-                "google/gemini-2.5-flash".to_string(),
-                "anthropic/claude-sonnet-4".to_string(),
-                "openai/gpt-4.1-mini".to_string(),
+                "deepseek/deepseek-v4.1-flash".to_string(),
+                "google/gemini-helium".to_string(),
+                "z-ai/glm-5.3:free".to_string(),
+                "qwen/qwen4-max".to_string(),
             ],
-            Some("anthropic/claude-sonnet-4".to_string()),
+            Some("z-ai/glm-5.3:free".to_string()),
             cx,
         )
         .unwrap()
@@ -1311,7 +1311,7 @@ fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppC
     click_control(&mut ui, "ai-openrouter-model");
     assert!(ui.debug_bounds("ai-openrouter-model-popover").is_some());
     assert!(ui.debug_bounds("ai-openrouter-model-search").is_some());
-    // Type "deepseek" into search field and press Enter to select deepseek/deepseek-r1.
+    // Type "deepseek" into search field and press Enter to select deepseek/deepseek-v4.1-flash.
     ui.simulate_input("deepseek");
     ui.run_until_parked();
     ui.simulate_keystrokes("enter");
@@ -1319,7 +1319,7 @@ fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppC
     let p = editor
         .update(&mut ui, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
-    assert_eq!(p.ai_model, "deepseek/deepseek-r1");
+    assert_eq!(p.ai_model, "deepseek/deepseek-v4.1-flash");
     assert!(ui.debug_bounds("ai-openrouter-model-popover").is_none());
 
     // Seeding $0.00 balance displays clean zero-balance warning.
@@ -1328,8 +1328,8 @@ fn openrouter_pkce_states_paste_fallback_and_searchable_models(cx: &mut TestAppC
         test_support::seed_settings_openrouter_connected(
             settings,
             Some(0.0),
-            vec!["anthropic/claude-sonnet-4".to_string()],
-            Some("anthropic/claude-sonnet-4".to_string()),
+            vec!["z-ai/glm-5.3:free".to_string()],
+            Some("z-ai/glm-5.3:free".to_string()),
             cx,
         )
         .unwrap()

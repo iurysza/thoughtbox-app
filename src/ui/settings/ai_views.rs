@@ -1070,12 +1070,12 @@ mod tests {
         or_report.saved_here = true;
         assert_eq!(
             active_engine_subtitle(&or_prefs, &or_report, &LocalDetection::default(), false),
-            "Using OpenRouter (anthropic/claude-sonnet-4)"
+            "Using OpenRouter (z-ai/glm-5.3:free)"
         );
-        or_prefs.ai_model = "google/gemini-2.5-flash".to_string();
+        or_prefs.ai_model = "google/gemini-helium".to_string();
         assert_eq!(
             active_engine_subtitle(&or_prefs, &or_report, &LocalDetection::default(), false),
-            "Using OpenRouter (google/gemini-2.5-flash)"
+            "Using OpenRouter (google/gemini-helium)"
         );
     }
 }

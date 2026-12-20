@@ -3,13 +3,13 @@
 use super::{DEFAULT_KEYCHAIN_ACCOUNT, OPENROUTER_KEYCHAIN_ACCOUNT, Provider, Web, Wire};
 
 pub const OPENROUTER_ADDRESS: &str = "https://openrouter.ai/api/v1";
-pub const DEFAULT_OPENROUTER_MODEL: &str = "anthropic/claude-sonnet-4";
+pub const DEFAULT_OPENROUTER_MODEL: &str = "z-ai/glm-5.3:free";
 pub const OPENROUTER_CURATED_MODELS: [&str; 5] = [
-    "anthropic/claude-sonnet-4",
-    "google/gemini-2.5-flash",
-    "openai/gpt-4.1-mini",
-    "anthropic/claude-haiku-4.5",
-    "google/gemini-2.5-pro",
+    "z-ai/glm-5.3:free",
+    "deepseek/deepseek-v4.1-flash",
+    "qwen/qwen4-max",
+    "google/gemini-helium",
+    "google/gemma-4-31b-it:free",
 ];
 pub const GEMINI_ADDRESS: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
@@ -183,6 +183,7 @@ pub fn is_known_default_model(model: &str) -> bool {
     clean.is_empty()
         || clean.eq_ignore_ascii_case("offline-studio")
         || clean.eq_ignore_ascii_case(DEFAULT_OPENROUTER_MODEL)
+        || clean.eq_ignore_ascii_case("anthropic/claude-sonnet-4")
         || clean.eq_ignore_ascii_case(DEFAULT_GEMINI_MODEL)
         || clean.eq_ignore_ascii_case(DEFAULT_OPENAI_MODEL)
         || clean.eq_ignore_ascii_case("gpt-4.1-mini")
@@ -303,9 +304,13 @@ pub fn pick_best_model(preset: Option<CloudPreset>, models: &[String]) -> Option
         Some(CloudPreset::OpenRouter) => OPENROUTER_CURATED_MODELS
             .iter()
             .find_map(|curated| find_exact_or_stripped(models, curated))
-            .or_else(|| find_chat_matching(models, |m| m.contains("claude-sonnet")))
-            .or_else(|| find_chat_matching(models, |m| m.contains("gemini-2.5")))
-            .or_else(|| find_chat_matching(models, |m| m.contains("gpt-4")))
+            .or_else(|| {
+                find_chat_matching(models, |m| {
+                    m.ends_with(":free") && (m.contains("glm") || m.contains("deepseek"))
+                })
+            })
+            .or_else(|| find_chat_matching(models, |m| m.contains("deepseek")))
+            .or_else(|| find_chat_matching(models, |m| m.contains("gemini-")))
             .or_else(|| find_chat_matching(models, |_| true))
             .or_else(|| models.first().cloned()),
         Some(CloudPreset::Gemini) => find_exact_or_stripped(models, DEFAULT_GEMINI_MODEL)
@@ -496,10 +501,10 @@ mod tests {
 
         let catalog: Vec<String> = [
             "deepseek/deepseek-r1",
-            "google/gemini-2.5-pro",
+            "google/gemini-helium",
             "meta-llama/llama-4-maverick",
-            "openai/gpt-4.1-mini",
-            "anthropic/claude-sonnet-4",
+            "qwen/qwen4-max",
+            "z-ai/glm-5.3:free",
             "mistralai/mistral-large",
         ]
         .into_iter()
@@ -510,9 +515,9 @@ mod tests {
         assert_eq!(
             ordered,
             vec![
-                "anthropic/claude-sonnet-4",
-                "openai/gpt-4.1-mini",
-                "google/gemini-2.5-pro",
+                "z-ai/glm-5.3:free",
+                "qwen/qwen4-max",
+                "google/gemini-helium",
                 "deepseek/deepseek-r1",
                 "meta-llama/llama-4-maverick",
                 "mistralai/mistral-large",
@@ -521,16 +526,19 @@ mod tests {
         assert_eq!(openrouter_curated_count(&ordered), 3);
         assert_eq!(
             pick_best_model(Some(CloudPreset::OpenRouter), &catalog).as_deref(),
-            Some("anthropic/claude-sonnet-4")
+            Some("z-ai/glm-5.3:free")
         );
 
-        let subset: Vec<String> = ["deepseek/deepseek-r1", "google/gemini-2.5-flash"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let subset: Vec<String> = [
+            "meta-llama/llama-4-maverick",
+            "deepseek/deepseek-v4.1-flash",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
         assert_eq!(
             pick_best_model(Some(CloudPreset::OpenRouter), &subset).as_deref(),
-            Some("google/gemini-2.5-flash")
+            Some("deepseek/deepseek-v4.1-flash")
         );
     }
 }
