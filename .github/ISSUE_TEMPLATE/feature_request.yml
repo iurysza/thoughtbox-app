@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a capability or workflow improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      placeholder: What writing or editing friction are you running into?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      placeholder: Describe how you expect Thoughtbox to behave.
+    validations:
+      required: true

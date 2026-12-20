@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-and-test:
+    name: Check and test (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure origin/main ref exists
+        run: |
+          git rev-parse --verify --quiet origin/main >/dev/null || \
+            git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+
+      - name: Install Rust toolchain
+        run: |
+          TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml | head -n 1)"
+          test -n "${TOOLCHAIN}"
+          rustup toolchain install "${TOOLCHAIN}" --profile minimal --component rustfmt --component clippy
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default "${TOOLCHAIN}"
+          rustup run "${TOOLCHAIN}" rustc --version
+          rustup run stable rustc --version
+
+      - name: Cache vendored GPUI (refs/quiet-md)
+        uses: actions/cache@v4
+        with:
+          path: refs/quiet-md
+          key: ${{ runner.os }}-${{ runner.arch }}-quiet-md-${{ hashFiles('setup', 'patches/quiet-md/**') }}
+
+      - name: Cache Cargo registry, index, and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'setup', 'patches/quiet-md/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
+
+      - name: Set up vendored GPUI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./setup
+
+      - name: Run static checks (./pilot check)
+        run: env -u RUSTUP_TOOLCHAIN PILOT_TOOLCHAIN=stable ./pilot check
+
+      - name: Run headless Rust tests
+        run: |
+          env -u RUSTUP_TOOLCHAIN cargo +stable test -p editor --quiet
+          env -u RUSTUP_TOOLCHAIN cargo +stable test --lib --quiet

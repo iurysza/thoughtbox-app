@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Thoughtbox
+labels: ["bug"]
+body:
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version
+      placeholder: "macOS 15.3 (Apple Silicon M3)"
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Thoughtbox version and build
+      description: Found in Thoughtbox > About Thoughtbox or via `thoughtbox --version`
+      placeholder: "0.2.1 (build 183)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a Markdown file
+        2. Press ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: What you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      placeholder: What happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Screenshots or logs (optional)
+      description: Paste screenshots, screen recordings, or crash logs if helpful.
+    validations:
+      required: false

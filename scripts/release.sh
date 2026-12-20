@@ -13,6 +13,7 @@
 #   ./scripts/release.sh --publish
 set -euo pipefail
 
+ORIG_PWD="$PWD"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -26,17 +27,20 @@ NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 PUBLISH=0
 SKIP_BUILD=0
 VERSION_OVERRIDE=""
+NOTES_FILE=""
 
 usage() {
   cat <<EOF
-Usage: $0 [--publish] [--skip-build] [--version X.Y.Z]
+Usage: $0 [--publish] [--skip-build] [--version X.Y.Z] [--notes-file PATH]
 
 Options:
-  --publish        Upload packaged assets to GitHub Releases (${RELEASE_REPO}).
-                   Off by default.
-  --skip-build     Reuse existing target/dist/thoughtbox-app and target/dist/thoughtbox.
-  --version X.Y.Z  Override version read from Cargo.toml.
-  -h, --help       Show this help text.
+  --publish          Upload packaged assets to GitHub Releases (${RELEASE_REPO}).
+                     Off by default.
+  --skip-build       Reuse existing target/dist/thoughtbox-app and target/dist/thoughtbox.
+  --version X.Y.Z    Override version read from Cargo.toml.
+  --notes-file PATH  Markdown file to pass to gh release create with --publish.
+                     Falls back to the default generated body when omitted.
+  -h, --help         Show this help text.
 
 Environment:
   SIGN_ID          Developer ID Application signing identity. When unset, uses
@@ -71,6 +75,22 @@ while [ $# -gt 0 ]; do
       fi
       shift
       ;;
+    --notes-file)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "error: --notes-file requires a path" >&2
+        exit 2
+      fi
+      NOTES_FILE="$2"
+      shift 2
+      ;;
+    --notes-file=*)
+      NOTES_FILE="${1#--notes-file=}"
+      if [ -z "$NOTES_FILE" ]; then
+        echo "error: --notes-file requires a path" >&2
+        exit 2
+      fi
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -88,10 +108,75 @@ if [ -n "$NOTARY_PROFILE" ] && [ -z "$SIGN_ID" ]; then
   exit 2
 fi
 
+if [ -n "$NOTES_FILE" ]; then
+  case "$NOTES_FILE" in
+    /*) ;;
+    *)
+      if [ -f "$ORIG_PWD/$NOTES_FILE" ]; then
+        NOTES_FILE="$ORIG_PWD/$NOTES_FILE"
+      elif [ -f "$ROOT/$NOTES_FILE" ]; then
+        NOTES_FILE="$ROOT/$NOTES_FILE"
+      fi
+      ;;
+  esac
+  if [ ! -f "$NOTES_FILE" ] || [ ! -r "$NOTES_FILE" ]; then
+    echo "error: release notes file not found or not readable: $NOTES_FILE" >&2
+    exit 2
+  fi
+  if [ ! -s "$NOTES_FILE" ]; then
+    echo "error: release notes file is empty: $NOTES_FILE" >&2
+    exit 2
+  fi
+fi
+
 VERSION="${VERSION_OVERRIDE:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)}"
 VERSION="${VERSION:-0.2.1}"
+TAG="v${VERSION}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+
+if [ "$PUBLISH" -eq 1 ]; then
+  echo "==> Running publish preflight checks for ${TAG}..."
+  if ! command -v gh >/dev/null 2>&1; then
+    echo "error: gh CLI not found on PATH; install GitHub CLI to use --publish" >&2
+    exit 1
+  fi
+  if ! gh auth status >/dev/null 2>&1; then
+    echo "error: gh CLI is not authenticated; run 'gh auth login' before publishing" >&2
+    exit 1
+  fi
+
+  DIRTY_TRACKED="$(git status --porcelain --untracked-files=no)"
+  if [ -n "$DIRTY_TRACKED" ]; then
+    echo "error: working tree has uncommitted changes to tracked files:" >&2
+    printf '%s\n' "$DIRTY_TRACKED" >&2
+    echo "Commit, stash, or revert tracked changes before running --publish." >&2
+    exit 1
+  fi
+
+  HEAD_SHA="$(git rev-parse HEAD)"
+  TAG_SHA="$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" || true)"
+  if [ -z "$TAG_SHA" ]; then
+    cat >&2 <<EOF
+error: git tag '${TAG}' does not exist locally.
+Create and push the tag at HEAD before publishing:
+  git tag -a ${TAG} -m "Thoughtbox ${VERSION}"
+  git push origin ${TAG}
+EOF
+    exit 1
+  fi
+  if [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+    cat >&2 <<EOF
+error: git tag '${TAG}' points to ${TAG_SHA:0:7}, not HEAD (${HEAD_SHA:0:7}).
+Check out ${TAG} or re-tag HEAD and push before publishing:
+  git checkout --detach ${TAG}
+  # or move the tag to HEAD:
+  git tag -f -a ${TAG} -m "Thoughtbox ${VERSION}" && git push origin ${TAG}
+EOF
+    exit 1
+  fi
+  echo "==> Preflight passed (gh auth ok, tracked tree clean, ${TAG} -> ${HEAD_SHA:0:7})"
+fi
 
 APP_BIN="$ROOT/target/dist/thoughtbox-app"
 CLI_BIN="$ROOT/target/dist/thoughtbox"
@@ -383,14 +468,15 @@ echo "SHA-256:"
 cat "$SUMS_PATH"
 
 if [ "$PUBLISH" -eq 1 ]; then
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "error: gh CLI not found on PATH; install GitHub CLI to use --publish" >&2
-    exit 1
-  fi
-  TAG="v${VERSION}"
   echo ""
   echo "==> Publishing ${TAG} to ${RELEASE_REPO}..."
-  NOTES="$(cat <<EOF
+  if [ -n "$NOTES_FILE" ]; then
+    gh release create "$TAG" "$ZIP_PATH" "$DMG_PATH" "$SUMS_PATH" \
+      --repo "$RELEASE_REPO" \
+      --title "Thoughtbox ${VERSION}" \
+      --notes-file "$NOTES_FILE"
+  else
+    NOTES="$(cat <<EOF
 ## What changed
 
 - Thoughtbox ${VERSION} (build ${BUILD_NUM}, commit ${COMMIT}) for Apple Silicon (macOS 13+).
@@ -411,13 +497,15 @@ $(cat "$SUMS_PATH")
 \`\`\`
 EOF
 )"
-  gh release create "$TAG" "$ZIP_PATH" "$DMG_PATH" "$SUMS_PATH" \
-    --repo "$RELEASE_REPO" \
-    --title "Thoughtbox ${VERSION}" \
-    --notes "$NOTES"
+    gh release create "$TAG" "$ZIP_PATH" "$DMG_PATH" "$SUMS_PATH" \
+      --repo "$RELEASE_REPO" \
+      --title "Thoughtbox ${VERSION}" \
+      --notes "$NOTES"
+  fi
 
   echo ""
   echo "==> Published ${TAG} to https://github.com/${RELEASE_REPO}/releases/tag/${TAG}"
+  echo "==> Next: update the website in thoughtbox-app-site: ./pilot bump ${VERSION} && ./pilot deploy site"
 else
   echo ""
   echo "==> Local dry-build complete (not published). Pass --publish to upload to ${RELEASE_REPO}."
