@@ -24,10 +24,14 @@ mod x;
 pub use x::{X_POST_LIMIT, x_weighted_len};
 
 /// Maximum safe encoded URL length for `https://x.com/intent/post?text=...`.
-/// X's HTTP/2 endpoint accepts up to ~18 KB of total request headers (~11.8 KB URL with
-/// logged-in cookies, returning HTTP 431 above that); 10,000 bytes stays safely under the
-/// limit while pre-filling up to ~7,000 characters of English prose directly into `?text=`.
-pub const X_INTENT_MAX_URL_BYTES: usize = 10_000;
+/// X's edge enforces an ~18 KB total request header limit across `:path`, cookies, Chrome
+/// headers, and same-origin `Referer` headers sent on subsequent `x.com/i/api/graphql/...`
+/// calls (whose own `:path` can be 3-4 KB), plus redirect chains double-encode `%` to `%25`.
+/// Real Chromium verification with 4-10 KB logged-in cookies hits HTTP 431 / "Something went
+/// wrong" / "This page is down" at 9,000 B on navigation and 3,500-5,500 B on GraphQL+Referer;
+/// 2,000 bytes keeps short/medium posts (~1,400 English chars) prefilled reliably while
+/// longer drafts (up to 25,000 chars) hand off cleanly via clipboard + `x.com/compose/post`.
+pub const X_INTENT_MAX_URL_BYTES: usize = 2_000;
 
 /// Formats a count with en-US thousands separators (`1420` -> `"1,420"`).
 pub fn format_grouped(n: usize) -> String {

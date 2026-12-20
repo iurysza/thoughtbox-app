@@ -86,11 +86,11 @@ mod tests {
 
     #[test]
     fn twitter_respects_25000_limit_and_encoded_url_byte_guard() {
-        assert_eq!(X_INTENT_MAX_URL_BYTES, 10_000);
+        assert_eq!(X_INTENT_MAX_URL_BYTES, 2_000);
 
-        // Short, medium, and long English posts (500, 1,500, 3,000, 6,000 chars) all emit a
-        // full prefilled intent URL directly under the 10,000-byte guard.
-        for len in [280, 500, 1_500, 3_000, 6_000] {
+        // Short and medium English posts (280, 500, 1,200 chars) all emit a full prefilled
+        // intent URL directly under the verified 2,000-byte real-browser guard.
+        for len in [280, 500, 1_200] {
             let prose = english_prose(len);
             let res = build_share_url(SharePlatform::Twitter, &prose);
             assert!(
@@ -106,26 +106,30 @@ mod tests {
             );
         }
 
-        // Draft within 25,000 weighted chars whose encoded URL exceeds 10,000 bytes falls back
-        // to `https://x.com/compose/post` (so post_action copies to clipboard and opens composer).
-        let long_prose = english_prose(9_000);
-        assert!(x_weighted_len(&long_prose) <= X_POST_LIMIT);
-        let res_long_ok = build_share_url(SharePlatform::Twitter, &long_prose);
-        assert_eq!(
-            res_long_ok,
-            ShareUrl {
-                url: "https://x.com/compose/post".into(),
-                fits: false,
-            }
-        );
+        // Longer drafts within 25,000 weighted chars whose encoded URL exceeds 2,000 bytes
+        // (including 3,000, 6,883, and 7,000 chars) fall back to `https://x.com/compose/post`
+        // so post_action copies to clipboard and opens the bare composer without hitting HTTP 431.
+        for len in [3_000, 6_883, 7_000] {
+            let long_prose = english_prose(len);
+            assert!(x_weighted_len(&long_prose) <= X_POST_LIMIT);
+            let res_long_ok = build_share_url(SharePlatform::Twitter, &long_prose);
+            assert_eq!(
+                res_long_ok,
+                ShareUrl {
+                    url: "https://x.com/compose/post".into(),
+                    fits: false,
+                },
+                "{len}-char draft must fall back to bare compose/post instead of an oversized URL"
+            );
+        }
 
-        // 140 CJK chars = 280 weighted chars, encoded length = 31 + 140*9 = 1291 <= 10,000 -> fits!
+        // 140 CJK chars = 280 weighted chars, encoded length = 31 + 140*9 = 1291 <= 2,000 -> fits!
         let cjk_exact = "\u{65E5}".repeat(140);
         assert!(build_share_url(SharePlatform::Twitter, &cjk_exact).fits);
 
-        // Weighted length <= 25,000, but URL-encoded bytes exceed X_INTENT_MAX_URL_BYTES (10,000):
-        // 200 ZWJ family emojis: 400 weighted chars, each encodes to 54 bytes -> 10,800+ URL bytes.
-        let emoji_heavy = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(200);
+        // Weighted length <= 25,000, but URL-encoded bytes exceed X_INTENT_MAX_URL_BYTES (2,000):
+        // 50 ZWJ family emojis: 100 weighted chars, each encodes to 54 bytes -> 2,700+ URL bytes.
+        let emoji_heavy = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(50);
         assert!(x_weighted_len(&emoji_heavy) <= X_POST_LIMIT);
         let emoji_res = build_share_url(SharePlatform::Twitter, &emoji_heavy);
         assert!(
@@ -135,9 +139,9 @@ mod tests {
         assert_eq!(emoji_res.url, "https://x.com/compose/post");
         assert!(emoji_res.url.len() <= X_INTENT_MAX_URL_BYTES);
 
-        // Very long URLs: 50 URLs = 1,199 weighted chars, but encoded length > 10,000 bytes.
+        // Very long URLs: 12 URLs = 287 weighted chars, but encoded length > 2,000 bytes.
         let huge_url = format!("https://example.com/{}", "x".repeat(200));
-        let many_urls = [huge_url.as_str(); 50].join(" ");
+        let many_urls = [huge_url.as_str(); 12].join(" ");
         assert!(x_weighted_len(&many_urls) <= X_POST_LIMIT);
         let urls_res = build_share_url(SharePlatform::Twitter, &many_urls);
         assert!(!urls_res.fits);
@@ -163,9 +167,9 @@ mod tests {
             assert!(build_share_url(platform, &exactly).fits);
         }
 
-        // Posts of 500, 1,500, 3,000, and 6,000 English chars all return ShareAction::Open
+        // Posts of 300, 500, and 1,200 English chars all return ShareAction::Open
         // with full prefilled `?text=` on `https://x.com/intent/post?text=...`.
-        for len in [500, 1_500, 3_000, 6_000] {
+        for len in [300, 500, 1_200] {
             let prose = english_prose(len);
             match post_action(SharePlatform::Twitter, &prose) {
                 ShareAction::Open { url } => {
@@ -186,20 +190,27 @@ mod tests {
             }
         }
 
-        // Draft > 10,000 encoded URL bytes (and <= 25,000 weighted chars): copies to clipboard
-        // and opens `https://x.com/compose/post` with calm, non-error copy.
-        let long_prose = english_prose(9_000);
-        assert!(x_weighted_len(&long_prose) <= X_POST_LIMIT);
-        match post_action(SharePlatform::Twitter, &long_prose) {
-            ShareAction::CopyThenOpen { text, url, notice } => {
-                assert_eq!(text, long_prose);
-                assert_eq!(url, "https://x.com/compose/post");
-                assert_eq!(notice, "Copied to clipboard. Press ⌘V to paste.");
-                assert!(!notice.to_lowercase().contains("too long"));
-                assert!(!notice.to_lowercase().contains("premium"));
-                assert!(!notice.contains('\u{2014}'));
+        // Draft > 2,000 encoded URL bytes (and <= 25,000 weighted chars), including 6,883-char
+        // and 7,000-char drafts: copies to clipboard and opens `https://x.com/compose/post`
+        // with calm, non-error copy.
+        for len in [3_000, 6_883, 7_000] {
+            let long_prose = english_prose(len);
+            assert!(x_weighted_len(&long_prose) <= X_POST_LIMIT);
+            match post_action(SharePlatform::Twitter, &long_prose) {
+                ShareAction::CopyThenOpen { text, url, notice } => {
+                    assert_eq!(text, long_prose);
+                    assert_eq!(url, "https://x.com/compose/post");
+                    assert_eq!(notice, "Copied to clipboard. Press ⌘V to paste.");
+                    assert!(!notice.to_lowercase().contains("too long"));
+                    assert!(!notice.to_lowercase().contains("premium"));
+                    assert!(!notice.contains('\u{2014}'));
+                }
+                other => {
+                    panic!(
+                        "expected CopyThenOpen for {len}-char draft (> 2,000 URL bytes), got {other:?}"
+                    )
+                }
             }
-            other => panic!("expected CopyThenOpen for > 10,000 encoded bytes, got {other:?}"),
         }
 
         // Exact 25,000-char draft also uses CopyThenOpen to `https://x.com/compose/post`.
@@ -214,7 +225,7 @@ mod tests {
         );
 
         // Oversized URL under 25,000 weighted chars uses CopyThenOpen cleanly.
-        let emoji_heavy = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(200);
+        let emoji_heavy = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(50);
         assert_eq!(
             post_action(SharePlatform::Twitter, &emoji_heavy),
             ShareAction::CopyThenOpen {

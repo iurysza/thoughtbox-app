@@ -1199,15 +1199,15 @@ fn slice3_share_keyboard_nav_up_down_home_end_wrap_enter_space_and_esc(cx: &mut 
     );
 }
 
-/// 16. Drafts exceeding 10,000 encoded URL bytes (and <= 25,000 weighted chars) keep Twitter
-/// enabled with zero passive detail; clicking Twitter copies the text, opens
+/// 16. Drafts exceeding 2,000 encoded URL bytes (and <= 25,000 weighted chars, e.g. 7,000 chars)
+/// keep Twitter enabled with zero passive detail; clicking Twitter copies the text, opens
 /// `https://x.com/compose/post`, and shows a calm brief info note (NOT a 10 s error note).
 #[gpui::test]
 fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestAppContext) {
-    // 2,000 words (~9,999 chars, ~14,000 encoded URL bytes) exceeds 10,000 URL bytes while
-    // staying well within X's 25,000-char limit.
-    let body = vec!["calm"; 2_000].join(" ");
-    assert!(body.chars().count() > 9_000 && body.chars().count() <= 25_000);
+    // 1,400 words (~6,999 chars, ~9,800 encoded URL bytes) exceeds the verified 2,000-byte
+    // URL cap while staying well within X's 25,000-char limit.
+    let body = vec!["calm"; 1_400].join(" ");
+    assert!(body.chars().count() > 6_800 && body.chars().count() <= 25_000);
     let mut prefs = quiet_prefs();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let (mut vcx, handle) = open_window(cx, &body, prefs);
@@ -1243,7 +1243,7 @@ fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestA
             assert_eq!(url, "https://x.com/compose/post");
         }
         other => panic!(
-            "expected WriteClipboard + OpenUrl(https://x.com/compose/post) over 10,000 encoded bytes, got {other:?}"
+            "expected WriteClipboard + OpenUrl(https://x.com/compose/post) over 2,000 encoded bytes, got {other:?}"
         ),
     }
 
@@ -1270,10 +1270,10 @@ fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestA
     );
 }
 
-/// 16b. Posts of 500, 1,500, 3,000, and 6,000 English chars all open a full prefilled
-/// `https://x.com/intent/post?text=...` URL directly (no clipboard fallback, no empty dialog).
+/// 16b. Short and medium English posts (300, 500, and 1,200 chars) open a full prefilled
+/// `https://x.com/intent/post?text=...` URL directly under the verified 2,000-byte guard.
 #[gpui::test]
-fn slice3_share_prefills_english_posts_up_to_6000_chars_in_intent_url(cx: &mut TestAppContext) {
+fn slice3_share_prefills_english_posts_within_safe_intent_url_cap(cx: &mut TestAppContext) {
     let make_prose = |len: usize| -> String {
         let sentence = "Calm notes from a morning run by the river, thinking clearly. ";
         let mut out = String::with_capacity(len);
@@ -1289,7 +1289,7 @@ fn slice3_share_prefills_english_posts_up_to_6000_chars_in_intent_url(cx: &mut T
     };
 
     cx.update(app::init);
-    for len in [500, 1_500, 3_000, 6_000] {
+    for len in [300, 500, 1_200] {
         let body = make_prose(len);
         let (mut vcx, handle) = open_window(cx, &body, quiet_prefs());
         open_share(&mut vcx, handle);
@@ -1309,8 +1309,8 @@ fn slice3_share_prefills_english_posts_up_to_6000_chars_in_intent_url(cx: &mut T
                     "{len}-char English post must open prefilled X intent URL, got {url:?}"
                 );
                 assert!(
-                    url.len() <= 10_000,
-                    "{len}-char post URL must stay within 10,000-byte guard, got {}",
+                    url.len() <= 2_000,
+                    "{len}-char post URL must stay within 2,000-byte guard, got {}",
                     url.len()
                 );
                 assert!(
