@@ -60,6 +60,7 @@ Review notes appear in the Review sidebar (`Cmd+Shift+C`), follow edits and re-a
 Architecture and domain documentation lives under [ai-artifacts/](./ai-artifacts/README.md):
 
 - [Knowledge base index](./ai-artifacts/README.md): routes across all project documentation.
+- [Building from source](./ai-artifacts/BUILDING.md): prerequisites, `./setup`, `./pilot doctor`, packaging `Thoughtbox.app` with `./scripts/install-app.sh` and debug builds.
 - [Domain context glossary](./ai-artifacts/CONTEXT.md): canonical terms including Alternative Group, Ghosted Text, Overflow, Lens Pass and Review Anchor.
 - [System architecture](./ai-artifacts/ARCHITECTURE.md): crate boundaries, invariants and runtime flows with Mermaid sequence diagrams.
 - [Type breakdown](./ai-artifacts/TYPE-BREAKDOWN.md): core domain types, state machines, execution pipelines, side-effect boundaries and error recovery.
