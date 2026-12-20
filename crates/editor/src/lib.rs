@@ -34,6 +34,7 @@ pub mod paste;
 mod range_edit;
 pub mod review;
 pub mod table;
+pub mod tasks;
 pub mod text;
 pub mod vim;
 pub mod vim_ops;

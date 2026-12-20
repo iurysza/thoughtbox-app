@@ -274,6 +274,7 @@ pub(super) fn apply_trim_reveal_to_runs(
             && last.font == sr.font
             && last.color == color
             && last.underline == sr.underline
+            && last.strikethrough == sr.strikethrough
         {
             last.len += b - a;
         } else {
@@ -282,6 +283,7 @@ pub(super) fn apply_trim_reveal_to_runs(
                 font: sr.font.clone(),
                 color,
                 underline: sr.underline,
+                strikethrough: sr.strikethrough,
             });
         }
     }

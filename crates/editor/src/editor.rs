@@ -39,6 +39,8 @@ pub enum LineKind {
     Bullet,
     /// A numbered list item and the number it shows.
     Numbered(u32),
+    /// A GFM task-list checkbox item (`true` when checked).
+    Task(bool),
     TableHeader,
     TableRow,
     Blank,
@@ -173,6 +175,7 @@ pub struct Editor {
     goal_x: Option<f32>,
     half_page: usize,
     autoformat: bool,
+    auto_lists: bool,
     note: Option<String>,
     pub(crate) composition: Option<crate::composition::Composition>,
     doc_rev: u64,
@@ -267,6 +270,7 @@ impl Editor {
             // `web/src/editor/editor.ts:317-335, 500-516`: typed text stays literal by default
             // so mid-word `**bold**` does not autoformat or split the `type` undo burst.
             autoformat: false,
+            auto_lists: true,
             note,
             composition: None,
             doc_rev: 0,
@@ -557,6 +561,7 @@ impl Editor {
                     BlockKind::Quote => LineKind::Quote,
                     BlockKind::Ul => LineKind::Bullet,
                     BlockKind::Ol => LineKind::Numbered(number),
+                    BlockKind::Task(checked) => LineKind::Task(checked),
                     BlockKind::TableHeader => LineKind::TableHeader,
                     BlockKind::TableRow => LineKind::TableRow,
                     BlockKind::Blank => LineKind::Blank,
@@ -680,13 +685,22 @@ impl Editor {
         self.rng = Rng::new(seed);
     }
 
-    /// Whether typed Markdown turns into formatting (on by default): see `autoformat`.
+    /// Whether typed Markdown turns into formatting (off by default): see `autoformat`.
     pub fn set_autoformat(&mut self, on: bool) {
         self.autoformat = on;
     }
 
     pub fn autoformat_enabled(&self) -> bool {
         self.autoformat
+    }
+
+    /// Whether typing `- `, `1. `, `[ ] `, etc. at line start converts to a list or task item.
+    pub fn set_auto_lists(&mut self, on: bool) {
+        self.auto_lists = on;
+    }
+
+    pub fn auto_lists_enabled(&self) -> bool {
+        self.auto_lists
     }
 
     /// Lines `Ctrl+D` and `Ctrl+U` move when `key` is used without a layout.
@@ -964,7 +978,11 @@ impl Editor {
         let typing = !text.contains(['\n', '\r']);
         let key = typing.then_some("type");
         let changed = self.replace(text, key);
-        if changed && typing && text.ends_with(crate::autoformat::is_trigger) {
+        if changed
+            && typing
+            && ((self.autoformat && text.ends_with(crate::autoformat::is_trigger))
+                || (self.auto_lists && text.ends_with(' ')))
+        {
             self.apply_autoformat();
         }
         changed
@@ -974,10 +992,16 @@ impl Editor {
     /// so one undo brings the typed markers back.
     fn apply_autoformat(&mut self) -> bool {
         let (start, end) = self.ordered();
-        if !self.autoformat || start != end {
+        if start != end || self.composition.is_some() {
             return false;
         }
-        let edit = crate::autoformat::typed(&self.blocks, start);
+        let edit = if self.autoformat {
+            crate::autoformat::typed(&self.blocks, start)
+        } else if self.auto_lists {
+            crate::autoformat::typed_list(&self.blocks, start)
+        } else {
+            None
+        };
         self.step(None, edit)
     }
 
@@ -1502,6 +1526,29 @@ impl Editor {
     }
     pub fn toggle_numbered_list(&mut self) -> bool {
         self.toggle_kind(BlockKind::Ol)
+    }
+    pub fn toggle_task_list(&mut self) -> bool {
+        self.toggle_kind(BlockKind::Task(false))
+    }
+    /// Toggles the checked state of a single task block as an atomic undo step, preserving caret/selection.
+    pub fn toggle_task_checked(&mut self, block_idx: usize) -> bool {
+        let Some(next) = crate::tasks::toggle_task_checked(&self.blocks, block_idx) else {
+            return false;
+        };
+        let (anchor, head) = (self.anchor, self.head);
+        self.change(None, true, |d| {
+            d.blocks = next;
+            d.selection = Some((anchor, head));
+        })
+    }
+    /// Flips checked state on selected task blocks; if no tasks are selected, converts the selection to unchecked tasks.
+    pub fn toggle_task_checked_at_selection(&mut self) -> bool {
+        let (from, to) = self.selected_lines();
+        let (anchor, head) = (self.anchor, self.head);
+        self.change(None, true, |d| {
+            d.blocks = crate::tasks::toggle_task_checked_range(&d.blocks, from, to);
+            d.selection = Some((anchor, head));
+        })
     }
 
     fn move_caret(&mut self, k: Keys, name: &str) -> bool {

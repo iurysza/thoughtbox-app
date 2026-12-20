@@ -29,6 +29,39 @@ use paste_html::{
     THOUGHTBOX_CLIP_MARK, clean_runs_to_html, is_bare_pre_code_html, is_code_editor_or_mono_html,
 };
 
+pub(crate) fn trim_block_runs(runs: &mut Vec<Run>, preserve_ws: bool) {
+    if preserve_ws {
+        return;
+    }
+    while let Some(first) = runs.first_mut() {
+        let trimmed = first.text.trim_start_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            runs.remove(0);
+        } else {
+            if trimmed.len() != first.text.len() {
+                first.text = trimmed.to_string();
+            }
+            break;
+        }
+    }
+    while let Some(last) = runs.last_mut() {
+        let trimmed = last.text.trim_end_matches([' ', '\t']);
+        if trimmed.is_empty() {
+            runs.pop();
+        } else {
+            if trimmed.len() != last.text.len() {
+                last.text = trimmed.to_string();
+            }
+            break;
+        }
+    }
+    for run in runs.iter_mut() {
+        if run.text.contains('\u{a0}') {
+            run.text = run.text.replace('\u{a0}', " ");
+        }
+    }
+}
+
 /// Clipboard flavors read at the platform boundary (or seeded hermetically in tests).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClipboardPayload {

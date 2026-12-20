@@ -692,6 +692,67 @@ pub fn write_emphasis(runs: &[Run]) -> String {
     out
 }
 
+/// The level of a `#{1,6} ` marker at the start of `text`.
+pub(crate) fn heading_marker(text: &str) -> Option<u8> {
+    let hashes = text.bytes().take_while(|b| *b == b'#').count();
+    ((1..=6).contains(&hashes) && text.as_bytes().get(hashes) == Some(&b' '))
+        .then_some(hashes as u8)
+}
+
+pub(crate) fn digits_then(text: &str, then: &str) -> Option<usize> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    (digits > 0 && text[digits..].starts_with(then)).then_some(digits)
+}
+
+/// Escapes block-level Markdown prefixes on plain paragraphs so they stay plain on reopen.
+pub(crate) fn escape_block_start(text: &str) -> String {
+    if heading_marker(text).is_some()
+        || text.starts_with("> ")
+        || text == ">"
+        || text.starts_with(['-', '*', '+']) && text[1..].starts_with(' ')
+        || text.starts_with("```")
+    {
+        return format!("\\{text}");
+    }
+    if let Some(d) = digits_then(text, ". ") {
+        return format!("{}\\{}", &text[..d], &text[d..]);
+    }
+    text.to_string()
+}
+
+/// Reverses block-start escapes (leaving `\*` and `` \` `` for `read_emphasis`).
+pub(crate) fn unescape_block_start(line: &str) -> String {
+    if let Some(rest) = line.strip_prefix('\\')
+        && (heading_marker(rest).is_some()
+            || rest.starts_with("> ")
+            || rest == ">"
+            || rest.starts_with("- ")
+            || rest.starts_with("+ "))
+    {
+        return rest.to_string();
+    }
+    if let Some(d) = digits_then(line, "\\. ") {
+        return format!("{}{}", &line[..d], &line[d + 1..]);
+    }
+    line.to_string()
+}
+
+pub(crate) fn code_fence_for(lines: &[String]) -> String {
+    let mut longest = 2;
+    for line in lines {
+        let mut run = 0;
+        for c in line.chars() {
+            if c == '`' {
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+    }
+    "`".repeat(longest + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

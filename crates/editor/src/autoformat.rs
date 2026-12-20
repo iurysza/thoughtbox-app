@@ -110,17 +110,25 @@ pub fn typed_inline(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
     None
 }
 
-/// The block kind a line-start marker stands for, when `before` is exactly that marker.
-pub fn line_marker(before: &str) -> Option<BlockKind> {
-    if before == "```" {
-        return Some(BlockKind::Code);
+/// The task-list kind a checkbox marker stands for on `BlockKind::Ul` (two-step `- ` + `[ ] `).
+pub fn ul_task_marker(before: &str) -> Option<BlockKind> {
+    match before.strip_suffix(' ')? {
+        "[]" | "[ ]" => Some(BlockKind::Task(false)),
+        "[x]" | "[X]" => Some(BlockKind::Task(true)),
+        _ => None,
     }
+}
+
+/// The list or task-list kind a line-start marker stands for on `BlockKind::P`.
+pub fn list_marker(before: &str) -> Option<BlockKind> {
     let head = before.strip_suffix(' ')?;
     match head {
-        ">" => Some(BlockKind::Quote),
         "-" | "*" | "+" => Some(BlockKind::Ul),
-        _ if (1..=6).contains(&head.len()) && head.bytes().all(|b| b == b'#') => {
-            Some(BlockKind::H(head.len() as u8))
+        "[]" | "[ ]" | "- []" | "- [ ]" | "* []" | "* [ ]" | "+ []" | "+ [ ]" => {
+            Some(BlockKind::Task(false))
+        }
+        "[x]" | "[X]" | "- [x]" | "- [X]" | "* [x]" | "* [X]" | "+ [x]" | "+ [X]" => {
+            Some(BlockKind::Task(true))
         }
         _ => {
             let digits = head.strip_suffix('.')?;
@@ -130,14 +138,26 @@ pub fn line_marker(before: &str) -> Option<BlockKind> {
     }
 }
 
-/// The edit for a line-start marker just typed before the caret at `pos` in a paragraph.
-pub fn typed_block(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
-    let block = blocks.get(pos.block)?;
-    if block.kind != BlockKind::P {
-        return None;
+/// The block kind a line-start marker stands for, when `before` is exactly that marker.
+pub fn line_marker(before: &str) -> Option<BlockKind> {
+    if before == "```" {
+        return Some(BlockKind::Code);
     }
-    let text = block.text();
-    let kind = line_marker(text.get(..pos.offset)?)?;
+    if let Some(kind) = list_marker(before) {
+        return Some(kind);
+    }
+    let head = before.strip_suffix(' ')?;
+    match head {
+        ">" => Some(BlockKind::Quote),
+        _ if (1..=6).contains(&head.len()) && head.bytes().all(|b| b == b'#') => {
+            Some(BlockKind::H(head.len() as u8))
+        }
+        _ => None,
+    }
+}
+
+fn promote_prefix(blocks: &[Block], pos: Pos, kind: BlockKind) -> Option<BlockEdit> {
+    let block = blocks.get(pos.block)?;
     if in_code(block, 0, pos.offset) {
         return None;
     }
@@ -149,6 +169,32 @@ pub fn typed_block(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
         blocks: out,
         caret: Pos::new(pos.block, 0),
     })
+}
+
+/// The edit for a list/task prefix just typed before `pos` (only `BlockKind::P` and `BlockKind::Ul`).
+pub fn typed_list(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
+    let block = blocks.get(pos.block)?;
+    let text = block.text();
+    let before = text.get(..pos.offset)?;
+    let kind = match block.kind {
+        BlockKind::P => list_marker(before)?,
+        BlockKind::Ul => ul_task_marker(before)?,
+        _ => return None,
+    };
+    promote_prefix(blocks, pos, kind)
+}
+
+/// The edit for a line-start marker just typed before the caret at `pos` in a paragraph or bullet.
+pub fn typed_block(blocks: &[Block], pos: Pos) -> Option<BlockEdit> {
+    let block = blocks.get(pos.block)?;
+    let text = block.text();
+    let before = text.get(..pos.offset)?;
+    let kind = match block.kind {
+        BlockKind::P => line_marker(before)?,
+        BlockKind::Ul => ul_task_marker(before)?,
+        _ => return None,
+    };
+    promote_prefix(blocks, pos, kind)
 }
 
 /// The typed-Markdown edit for the caret at `pos`, if what is before it completes one.

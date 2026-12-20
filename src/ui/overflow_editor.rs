@@ -174,6 +174,7 @@ impl OverflowEditor {
             1.0
         };
         let mut doc = Editor::new(initial_text);
+        doc.set_auto_lists(false);
         doc.set_vim(prefs.vim_mode);
         doc.restore_cursor_pos(editor::Pos::new(0, 0), true);
         let mut spec = TextSpec::from_palette(
@@ -303,6 +304,7 @@ impl OverflowEditor {
         let was_vim = self.doc.vim_mode() != VimMode::Off;
         let target = self.remembered_cursor.unwrap_or(editor::Pos::new(0, 0));
         let mut doc = Editor::new(next);
+        doc.set_auto_lists(false);
         if was_vim {
             doc.set_vim(true);
         }

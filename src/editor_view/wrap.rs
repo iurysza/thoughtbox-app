@@ -15,6 +15,19 @@ use gpui::{
 use super::bidi;
 use super::text::{StyledRun, TextSpec};
 
+/// Single-line horizontal scroll keeping the caret 8pt inside the visible box (`quiet-md`).
+pub fn hscroll(text_w: Pixels, caret_x: Pixels, view_w: Pixels, prev: Pixels) -> Pixels {
+    let pad = px(8.0);
+    let max = (text_w + pad - view_w).max(px(0.0));
+    let mut s = prev.min(max);
+    if caret_x - s > view_w - pad {
+        s = caret_x - (view_w - pad);
+    } else if caret_x - s < pad {
+        s = caret_x - pad;
+    }
+    s.max(px(0.0)).min(max)
+}
+
 pub(super) fn build_hard_line_runs(
     runs: &[StyledRun],
     spec: &TextSpec,
@@ -39,7 +52,7 @@ pub(super) fn build_hard_line_runs(
                 color: sr.color,
                 background_color: None,
                 underline: sr.underline,
-                strikethrough: None,
+                strikethrough: sr.strikethrough,
             });
         }
     }

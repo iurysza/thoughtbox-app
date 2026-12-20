@@ -401,6 +401,72 @@ fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Fl
                     });
                 }
             }
+            BlockKind::Task(_) => {
+                let mut items: Vec<(bool, Vec<Run>)> = Vec::new();
+                while i < blocks.len() {
+                    let BlockKind::Task(checked) = blocks[i].kind else {
+                        break;
+                    };
+                    let pieces = editor::format::block_pieces(&blocks[i], true);
+                    i += 1;
+                    if has_text(&pieces) {
+                        items.push((checked, pieces));
+                    }
+                }
+                if !items.is_empty() {
+                    let box_sz = (13.0 * scale).round();
+                    let mut list = div().flex().flex_col().gap(px(0.35 * em));
+                    for (checked, item) in &items {
+                        let glyph = if *checked {
+                            div()
+                                .size(px(box_sz))
+                                .rounded(px(3.0))
+                                .bg(palette.accent_hsla())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(box_sz * 0.72))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(palette.bg_hsla())
+                                .child("✓")
+                        } else {
+                            div()
+                                .size(px(box_sz))
+                                .rounded(px(3.0))
+                                .border_1()
+                                .border_color(crate::chrome::hsla_hex_alpha(palette.text, 0.36))
+                        };
+                        let body = div()
+                            .flex_1()
+                            .min_w_0()
+                            .when(*checked, |d| {
+                                d.text_color(crate::chrome::hsla_hex_alpha(palette.text, 0.48))
+                                    .line_through()
+                            })
+                            .child(styled_runs(item, palette));
+                        list = list.child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(1.5 * em))
+                                        .pt(px((em * LINE - box_sz) * 0.5))
+                                        .flex()
+                                        .justify_center()
+                                        .child(glyph),
+                                )
+                                .child(body),
+                        );
+                    }
+                    out.push(Flow {
+                        el: list,
+                        top: 0.9 * em,
+                        bottom: 0.9 * em,
+                    });
+                }
+            }
             BlockKind::H(level) => {
                 let pieces = editor::format::block_pieces(&blocks[i], true);
                 i += 1;

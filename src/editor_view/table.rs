@@ -781,6 +781,7 @@ impl EditorView {
                 level: if is_header { 3 } else { 0 },
                 is_quote: false,
                 is_code: false,
+                is_task_checked: false,
                 base_font: &base_font,
                 palette,
                 spans: ctx.spans,

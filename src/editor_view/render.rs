@@ -91,8 +91,13 @@ impl EditorView {
             LineKind::Quote => metrics::QUOTE_INDENT_PX,
             LineKind::Bullet => self.opts.prefs.font_size * metrics::UL_INDENT_EM,
             LineKind::Numbered(_) => self.opts.prefs.font_size * metrics::OL_INDENT_EM,
+            LineKind::Task(_) => self.opts.prefs.font_size * metrics::TASK_INDENT_EM,
             LineKind::Code => metrics::CODE_INDENT_PX,
             _ => 0.0,
+        };
+        let task_checked = match block.kind {
+            LineKind::Task(c) => Some(c),
+            _ => None,
         };
 
         let font_family = crate::prefs::resolve_font_family(&self.opts.prefs.font).to_string();
@@ -131,6 +136,7 @@ impl EditorView {
             level,
             is_quote,
             is_code,
+            is_task_checked: task_checked == Some(true),
             base_font: &base_font,
             palette,
             spans: ctx.spans,
@@ -172,6 +178,15 @@ impl EditorView {
         el.heading_level = level;
         el.decor_scale = body_decor_scale;
         el.review_bars_out = Some(self.review_bars.clone());
+        if let Some(checked) = task_checked {
+            el.task_checkbox = Some(super::checkbox::TaskCheckbox::from_palette(
+                checked,
+                self.hovered_checkbox == Some(block_idx),
+                indent,
+                palette,
+            ));
+            el.checkboxes_out = Some(self.checkboxes.clone());
+        }
         el.shaped_cache = Some(self.shaped_cache.clone());
         #[cfg(feature = "test-support")]
         {
@@ -476,9 +491,11 @@ impl Render for EditorView {
             (cached_doc.lines, cached_doc.spans, cached_doc.groups);
         if self.is_scroll_stale() {
             self.hovered_link = None;
+            self.hovered_checkbox = None;
         }
         self.cache.borrow_mut().clear();
         self.review_bars.borrow_mut().clear();
+        self.checkboxes.borrow_mut().clear();
         #[cfg(test)]
         {
             self.render_count += 1;
@@ -706,14 +723,12 @@ impl Render for EditorView {
             .key_context(key_ctx)
             .on_hover(cx.listener(|this, &hovered: &bool, _, cx| {
                 if !hovered {
-                    this.clear_hovered_link(cx);
-                    this.clear_hovered_review_bar(cx);
+                    this.clear_pointer_hovers(cx);
                 }
             }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.cancel_smooth_scroll();
-                this.clear_hovered_link(cx);
-                this.clear_hovered_review_bar(cx);
+                this.clear_pointer_hovers(cx);
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
             // Focus-scoped GPUI actions (ONLY fire when EditorView has focus!).
@@ -919,14 +934,16 @@ impl Render for EditorView {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     this.caret_lead = CaretLead::PointerOrTyping;
+                    if this.handle_checkbox_mouse_down(e, w, cx) {
+                        return;
+                    }
                     if this.handle_review_bar_mouse_down(e, w, cx) {
                         return;
                     }
                     // macOS Control+Click is a secondary click: open the context menu.
                     if e.modifiers.control && !e.modifiers.platform {
                         this.cancel_smooth_scroll();
-                        this.clear_hovered_link(cx);
-                        this.clear_hovered_review_bar(cx);
+                        this.clear_pointer_hovers(cx);
                         if this.prepare_context_menu_at(e.position, w, cx) {
                             cx.emit(EditorViewEvent::ContextMenu {
                                 position: e.position,
@@ -1012,8 +1029,7 @@ impl Render for EditorView {
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     this.caret_lead = CaretLead::PointerOrTyping;
                     this.cancel_smooth_scroll();
-                    this.clear_hovered_link(cx);
-                    this.clear_hovered_review_bar(cx);
+                    this.clear_pointer_hovers(cx);
                     if this.prepare_context_menu_at(e.position, w, cx) {
                         cx.emit(EditorViewEvent::ContextMenu {
                             position: e.position,
@@ -1026,8 +1042,7 @@ impl Render for EditorView {
                 if e.dragging() {
                     this.drag_moved = true;
                     this.cancel_smooth_scroll();
-                    this.clear_hovered_link(cx);
-                    this.clear_hovered_review_bar(cx);
+                    this.clear_pointer_hovers(cx);
                     this.selection_morph
                         .settle_for_drag(cx.background_executor().now());
                     this.update_drag_autoscroll(e.position, w, cx);
@@ -1040,12 +1055,13 @@ impl Render for EditorView {
                     let alt_changed = prev_alt != next_alt;
                     let link_changed = this.hovered_link != hit_link;
                     let bar_changed = this.sync_review_bar_hover(e.position, cx);
+                    let cb_changed = this.sync_checkbox_hover(e.position);
                     this.hover = Some(i);
                     if link_changed {
                         this.hovered_link = hit_link;
                         cx.emit(EditorViewEvent::HoveredLinkChanged);
                     }
-                    if alt_changed || link_changed || bar_changed {
+                    if alt_changed || link_changed || bar_changed || cb_changed {
                         cx.notify();
                     }
                 }

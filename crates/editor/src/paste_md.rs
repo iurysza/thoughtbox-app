@@ -166,6 +166,13 @@ fn parse_markdown_lines(lines: &[&str]) -> Vec<Block> {
             blocks.push(Block::new(BlockKind::Quote, read_paste_inline(body)));
             continue;
         }
+        if let Some((checked, body)) = crate::tasks::parse_gfm_task_prefix_indented(line) {
+            blocks.push(Block::new(
+                BlockKind::Task(checked),
+                read_paste_inline(body),
+            ));
+            continue;
+        }
         if let Some(body) = parse_ul_prefix(line) {
             blocks.push(Block::new(BlockKind::Ul, read_paste_inline(body)));
             continue;

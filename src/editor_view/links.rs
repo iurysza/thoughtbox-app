@@ -3,7 +3,10 @@
 use std::ops::Range;
 
 use editor::Span;
-use gpui::{Bounds, Context, Font, FontStyle, FontWeight, Hsla, Pixels, Point, UnderlineStyle, px};
+use gpui::{
+    Bounds, Context, Font, FontStyle, FontWeight, Hsla, Pixels, Point, StrikethroughStyle,
+    UnderlineStyle, px,
+};
 
 use super::metrics;
 use super::text::StyledRun;
@@ -95,6 +98,7 @@ pub(super) struct BlockRunsInput<'a> {
     pub(super) level: u8,
     pub(super) is_quote: bool,
     pub(super) is_code: bool,
+    pub(super) is_task_checked: bool,
     pub(super) base_font: &'a Font,
     pub(super) palette: &'a ThemePalette,
     pub(super) spans: &'a [Span],
@@ -124,11 +128,17 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
     let base_color = if input.level > 0 {
         base_face.weight = FontWeight::BOLD;
         input.palette.heading_hsla()
+    } else if input.is_task_checked {
+        hsla_hex_alpha(input.palette.text, metrics::TASK_CHECKED_TEXT_ALPHA)
     } else if input.is_quote {
         hsla_hex_alpha(input.palette.text, metrics::QUOTE_TEXT_ALPHA)
     } else {
         input.palette.text_hsla()
     };
+    let base_strikethrough = input.is_task_checked.then_some(StrikethroughStyle {
+        thickness: px(1.0),
+        color: Some(base_color),
+    });
     if input.is_code {
         base_face.family = chrome::MONO_FONT.into();
     }
@@ -187,11 +197,20 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
         } else {
             base_color
         };
+        let strikethrough = base_strikethrough.map(|mut st| {
+            if panel_uniform_dim < 0.999
+                && let Some(c) = &mut st.color
+            {
+                *c = c.opacity(panel_uniform_dim);
+            }
+            st
+        });
         return vec![StyledRun {
             len: text_len,
             font: base_face,
             color,
             underline: None,
+            strikethrough,
         }];
     }
 
@@ -229,6 +248,7 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
         let mut face = base_face.clone();
         let mut color = base_color;
         let mut underline: Option<UnderlineStyle> = None;
+        let mut strikethrough: Option<StrikethroughStyle> = base_strikethrough;
 
         if let Some(s) = block_spans.get(si).filter(|s| s.range.contains(&at)) {
             if s.bold {
@@ -256,6 +276,11 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
                 {
                     *c = c.opacity(metrics::GHOST_OPACITY);
                 }
+                if let Some(st) = &mut strikethrough
+                    && let Some(c) = &mut st.color
+                {
+                    *c = c.opacity(metrics::GHOST_OPACITY);
+                }
             }
             if s.underline && underline.is_none() {
                 underline = Some(UnderlineStyle {
@@ -270,6 +295,11 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
             color = color.opacity(metrics::LAB_TRIM_OPACITY);
             if let Some(ul) = &mut underline
                 && let Some(c) = &mut ul.color
+            {
+                *c = c.opacity(metrics::LAB_TRIM_OPACITY);
+            }
+            if let Some(st) = &mut strikethrough
+                && let Some(c) = &mut st.color
             {
                 *c = c.opacity(metrics::LAB_TRIM_OPACITY);
             }
@@ -291,6 +321,11 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
             {
                 *c = c.opacity(dim);
             }
+            if let Some(st) = &mut strikethrough
+                && let Some(c) = &mut st.color
+            {
+                *c = c.opacity(dim);
+            }
         }
 
         let len = hi - lo;
@@ -298,6 +333,7 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
             && last.font == face
             && last.color == color
             && last.underline == underline
+            && last.strikethrough == strikethrough
         {
             last.len += len;
         } else {
@@ -306,6 +342,7 @@ pub(super) fn build_block_runs(input: BlockRunsInput<'_>) -> Vec<StyledRun> {
                 font: face,
                 color,
                 underline,
+                strikethrough,
             });
         }
     }
@@ -496,6 +533,7 @@ mod tests {
                 level: 0,
                 is_quote: false,
                 is_code: false,
+                is_task_checked: false,
                 base_font: &base_font,
                 palette: &palette,
                 spans: &spans,
@@ -544,6 +582,7 @@ mod tests {
             level: 2,
             is_quote: false,
             is_code: false,
+            is_task_checked: false,
             base_font: &base_font,
             palette: &palette,
             spans: &spans,
@@ -566,6 +605,7 @@ mod tests {
             level: 0,
             is_quote: true,
             is_code: false,
+            is_task_checked: false,
             base_font: &base_font,
             palette: &palette,
             spans: &spans,
@@ -732,6 +772,7 @@ mod tests {
             level: 0,
             is_quote: false,
             is_code: false,
+            is_task_checked: false,
             base_font: &base_font,
             palette: &palette,
             spans: &spans,
@@ -807,6 +848,7 @@ mod tests {
             level: 1,
             is_quote: false,
             is_code: false,
+            is_task_checked: false,
             base_font: &base_font,
             palette: &palette,
             spans: &spans,

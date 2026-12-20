@@ -4,6 +4,7 @@
 mod alt_geom;
 pub mod autocomplete;
 pub mod bidi;
+mod checkbox;
 mod clipboard_ops;
 mod current_line;
 mod inline_pill;

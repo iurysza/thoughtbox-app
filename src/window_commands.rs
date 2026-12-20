@@ -577,6 +577,34 @@ impl AppWindow {
                     self.after_edit(cx);
                 }
             }
+            "list.task" => {
+                let changed = self.editor.update(cx, |ed, cx| {
+                    let r = ed.doc_mut().toggle_task_list();
+                    if r {
+                        ed.sync_list_len();
+                        cx.notify();
+                    }
+                    r
+                });
+                if changed {
+                    self.sync_alternatives_after_history(w, cx);
+                    self.after_edit(cx);
+                }
+            }
+            "task.toggle" => {
+                let changed = self.editor.update(cx, |ed, cx| {
+                    let r = ed.doc_mut().toggle_task_checked_at_selection();
+                    if r {
+                        ed.sync_list_len();
+                        cx.notify();
+                    }
+                    r
+                });
+                if changed {
+                    self.sync_alternatives_after_history(w, cx);
+                    self.after_edit(cx);
+                }
+            }
             "format.markdown" => {
                 let changed = self.editor.update(cx, |ed, cx| {
                     let r = ed.doc_mut().format_markdown();

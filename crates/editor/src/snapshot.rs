@@ -33,6 +33,7 @@ impl Editor {
             goal_x: self.goal_x,
             half_page: self.half_page,
             autoformat: self.autoformat,
+            auto_lists: self.auto_lists,
             note: self.note.clone(),
             composition: self.composition.clone(),
             doc_rev: self.doc_rev,

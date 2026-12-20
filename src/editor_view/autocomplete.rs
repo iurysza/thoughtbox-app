@@ -396,6 +396,7 @@ pub(super) fn attach_block_ghost(el: &mut RichTextElement, ghost: GhostText) {
         font: active_font,
         color: ghost.color,
         underline: None,
+        strikethrough: None,
     };
     let mut next_runs = Vec::with_capacity(el.runs.len() + 2);
     let mut pos = 0usize;

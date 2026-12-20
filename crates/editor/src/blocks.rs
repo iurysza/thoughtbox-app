@@ -108,6 +108,7 @@ pub fn with_runs(kind: BlockKind, vid: Option<&String>, runs: Vec<Run>) -> Block
         | BlockKind::Quote
         | BlockKind::Ul
         | BlockKind::Ol
+        | BlockKind::Task(_)
         | BlockKind::TableHeader
         | BlockKind::TableRow => kind,
         _ if merged.is_empty() => BlockKind::Blank,
@@ -211,13 +212,12 @@ pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
                 caret: Pos::new(pos.block, 0),
             };
         }
+        let next_kind = match block.kind {
+            BlockKind::Task(_) => BlockKind::Task(false),
+            other => other,
+        };
         if pos.offset == 0 {
-            let empty = Block {
-                kind: block.kind,
-                vid: None,
-                runs: Vec::new(),
-                table_aligns: Vec::new(),
-            };
+            let empty = Block::new(next_kind, Vec::new());
             return BlockEdit {
                 blocks: replace(blocks, pos.block, 0, vec![empty]),
                 caret: Pos::new(pos.block + 1, 0),
@@ -229,7 +229,7 @@ pub fn split_block(blocks: &[Block], pos: Pos) -> BlockEdit {
                 blocks,
                 pos.block,
                 1,
-                vec![like(block, left), with_runs(block.kind, None, right)],
+                vec![like(block, left), with_runs(next_kind, None, right)],
             ),
             caret: Pos::new(pos.block + 1, 0),
         };
@@ -578,40 +578,14 @@ pub fn mark_plan(blocks: &[Block], start: Pos, end: Pos, mark: Mark) -> Option<(
     Some((start, end, !all))
 }
 
-fn toggle_kind(blocks: &[Block], from: usize, to: usize, kind: BlockKind) -> Vec<Block> {
-    let from = from.min(blocks.len() - 1);
-    let to = to.min(blocks.len() - 1);
-    let slice = &blocks[from..=to];
-    let non_blank: Vec<&Block> = slice
-        .iter()
-        .filter(|b| b.kind != BlockKind::Blank)
-        .collect();
-    let targets: Vec<&Block> = if from == to || non_blank.is_empty() {
-        slice.iter().collect()
-    } else {
-        non_blank.clone()
-    };
-    let already = targets.iter().all(|b| b.kind == kind);
-    let mut out = blocks.to_vec();
-    for i in from..=to {
-        let block = &blocks[i];
-        if from < to && !non_blank.is_empty() && block.kind == BlockKind::Blank {
-            continue;
-        }
-        let next = if already { BlockKind::P } else { kind };
-        out[i] = with_runs(next, block.vid.as_ref(), block.runs.clone());
-    }
-    out
-}
-
 /// Heading `level` on the selected blocks, or back to paragraphs when they all have it.
 pub fn toggle_heading(blocks: &[Block], from: usize, to: usize, level: u8) -> Vec<Block> {
-    toggle_kind(blocks, from, to, BlockKind::H(level.clamp(1, 6)))
+    crate::tasks::toggle_kind(blocks, from, to, BlockKind::H(level.clamp(1, 6)))
 }
 
 /// Code, quote or list on the selected blocks, or back to paragraphs when they all have it.
 pub fn toggle_block_kind(blocks: &[Block], from: usize, to: usize, kind: BlockKind) -> Vec<Block> {
-    toggle_kind(blocks, from, to, kind)
+    crate::tasks::toggle_kind(blocks, from, to, kind)
 }
 
 // --- groups ----------------------------------------------------------------------------------

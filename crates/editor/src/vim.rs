@@ -851,32 +851,11 @@ pub fn put_register(
 }
 
 pub fn open_line_below(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
-    let from = clamp_normal(blocks, pos);
-    let inserted = if blocks[from.block].kind.is_table() {
-        let ncols = crate::table::cell_count(&blocks[from.block].text());
-        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
-    } else {
-        Block::blank()
-    };
-    let next = [
-        &blocks[..=from.block],
-        &[inserted],
-        &blocks[from.block + 1..],
-    ]
-    .concat();
-    (next, Pos::new(from.block + 1, 0))
+    crate::vim_ops::open_line_below(blocks, pos)
 }
 
 pub fn open_line_above(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
-    let from = clamp_normal(blocks, pos);
-    let inserted = if blocks[from.block].kind == crate::model::BlockKind::TableRow {
-        let ncols = crate::table::cell_count(&blocks[from.block].text());
-        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
-    } else {
-        Block::blank()
-    };
-    let next = [&blocks[..from.block], &[inserted], &blocks[from.block..]].concat();
-    (next, Pos::new(from.block, 0))
+    crate::vim_ops::open_line_above(blocks, pos)
 }
 
 // --- wrapped lines ----------------------------------------------------------------------------

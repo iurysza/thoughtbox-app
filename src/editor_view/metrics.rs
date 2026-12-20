@@ -33,6 +33,7 @@ pub const QUOTE_RIGHT_PAD_PX: f32 = 14.0; // editor.css:395
 pub const QUOTE_RAIL_WIDTH_PX: f32 = 2.5; // editor.css:397 `border-left: 2.5px`
 pub const UL_INDENT_EM: f32 = 1.55; // editor.css:413
 pub const OL_INDENT_EM: f32 = 1.95; // editor.css:427
+pub const TASK_INDENT_EM: f32 = 1.65;
 pub const CODE_INDENT_PX: f32 = 18.0; // editor.css:364 `padding: 2px 18px`
 pub const CODE_BLOCK_FONT_SCALE: f32 = 0.88; // editor.css:361 `font-size: 0.88em`
 pub const CODE_BLOCK_LINE_HEIGHT: f32 = 1.65; // editor.css:362 `line-height: 1.65`
@@ -48,6 +49,8 @@ pub const QUOTE_RAIL_ALPHA: f32 = 0.52;
 pub const QUOTE_BG_ALPHA: f32 = 0.035;
 pub const QUOTE_TEXT_ALPHA: f32 = 0.80;
 pub const LIST_MARKER_ALPHA: f32 = 0.72;
+pub const TASK_CHECKED_TEXT_ALPHA: f32 = 0.48;
+pub const TASK_UNCHECKED_BORDER_ALPHA: f32 = 0.36;
 
 /// `web/styles/editor.css:444-445` — `#editor [data-ghost] { opacity: 0.11; }`.
 pub const GHOST_OPACITY: f32 = 0.11;

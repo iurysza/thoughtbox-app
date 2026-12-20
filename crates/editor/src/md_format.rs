@@ -525,7 +525,12 @@ fn match_block_prefix(full_text: &str, unmarked_len: usize) -> Option<(BlockKind
         return Some((BlockKind::Quote, ws_len + 2));
     }
 
-    // 3. Unordered list: `- `, `* `, `+ ` (skipping thematic breaks like `* * *` / `- - -`).
+    // 3. Task list: `- [ ] `, `- [x] `, `- [X] ` (before unordered list!).
+    if let Some((checked, consumed)) = crate::tasks::match_raw_task_prefix(rest) {
+        return Some((BlockKind::Task(checked), ws_len + consumed));
+    }
+
+    // 4. Unordered list: `- `, `* `, `+ ` (skipping thematic breaks like `* * *` / `- - -`).
     if matches!(rest.as_bytes().first(), Some(b'-' | b'*' | b'+'))
         && matches!(rest.as_bytes().get(1), Some(b' ' | b'\t'))
         && !is_thematic_break(full_text.trim_matches([' ', '\t']))
@@ -782,7 +787,7 @@ fn cleanup_whitespace_and_headings(tb: &mut TrackedBlock) {
                 tb.block = Block::blank();
             }
         }
-        BlockKind::Quote | BlockKind::Ul | BlockKind::Ol => {
+        BlockKind::Quote | BlockKind::Ul | BlockKind::Ol | BlockKind::Task(_) => {
             let keep_non_empty = tb.block.vid.is_some();
             let lead = trim_runs_horizontal(&mut tb.block.runs, keep_non_empty);
             if lead > 0 {
@@ -803,6 +808,7 @@ fn needs_blank_between(prev: BlockKind, next: BlockKind) -> bool {
             | (BlockKind::Code, BlockKind::Code)
             | (BlockKind::Ul, BlockKind::Ul)
             | (BlockKind::Ol, BlockKind::Ol)
+            | (BlockKind::Task(_), BlockKind::Task(_))
             | (BlockKind::Quote, BlockKind::Quote)
             | (
                 BlockKind::TableHeader | BlockKind::TableRow,

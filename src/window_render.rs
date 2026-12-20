@@ -466,26 +466,13 @@ impl Render for AppWindow {
                 this.run_command("heading.3", w, cx);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &menubar::ToggleCodeBlock, w, cx| {
-                this.run_command("codeblock", w, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &menubar::ToggleQuote, w, cx| {
-                this.run_command("quote", w, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &menubar::ToggleBulletList, w, cx| {
-                this.run_command("list.bullet", w, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &menubar::ToggleNumberedList, w, cx| {
-                this.run_command("list.number", w, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &menubar::FormatMarkdown, w, cx| {
-                this.run_command("format.markdown", w, cx);
-                cx.notify();
-            }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleCodeBlock, w, cx| { this.run_command("codeblock", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleQuote, w, cx| { this.run_command("quote", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleBulletList, w, cx| { this.run_command("list.bullet", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleNumberedList, w, cx| { this.run_command("list.number", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleTaskList, w, cx| { this.run_command("list.task", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::ToggleTaskChecked, w, cx| { this.run_command("task.toggle", w, cx); cx.notify(); }))
+            .on_action(cx.listener(|this, _: &menubar::FormatMarkdown, w, cx| { this.run_command("format.markdown", w, cx); cx.notify(); }))
             .on_action(cx.listener(|this, _: &menubar::TogglePalette, w, cx| {
                 this.run_command("palette", w, cx);
                 cx.notify();

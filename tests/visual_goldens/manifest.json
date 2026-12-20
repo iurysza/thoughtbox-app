@@ -105,8 +105,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 245023,
-      "sha256": "ed8d548e346be48ca55d72c1bef46658cb05f830db8d850075f4120e0c74092b"
+      "bytes": 246538,
+      "sha256": "c40de0f7585197f03a3d771b7cd675f4f8001f77d5ebc86dac087e647b0e51be"
     },
     "12-pick-theme": {
       "file": "12-pick-theme.png",
@@ -132,8 +132,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 241593,
-      "sha256": "5fb1b8a3cc616eb3c49e04a825740e13f67f42e0c531d328a6fedbdfe17e414e"
+      "bytes": 240120,
+      "sha256": "019fa6479cc5efebb0c2481d2fed7c7a4e9b14e81a0d4fc9be2cc9561510f6da"
     },
     "15-link-popover": {
       "file": "15-link-popover.png",

@@ -874,6 +874,8 @@ pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     cmd("quote", &["Cmd+Shift+9"], "Blockquote"),
     cmd("list.bullet", &["Cmd+Shift+8"], "Bulleted List"),
     cmd("list.number", &["Cmd+Shift+7"], "Numbered List"),
+    cmd("list.task", &["Cmd+Shift+6"], "Checklist"),
+    cmd("task.toggle", &["Cmd+Shift+L"], "Toggle Checkbox"),
     cmd("format.markdown", &["Alt+Shift+F"], "Format Markdown"),
     cmd("stash", &["Cmd+Shift+X"], "Stash in Overflow"),
     cmd("overflow", &["Cmd+Shift+D"], "Overflow"),

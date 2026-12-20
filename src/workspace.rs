@@ -367,6 +367,12 @@ impl Workspace {
     }
 
     /// Captures a read-only, plain-data snapshot of the current UI state and layout.
+    /// Window-space painted checkbox box bounds for block `block` (headless GPUI E2E tests).
+    #[cfg(feature = "test-support")]
+    pub fn checkbox_bounds(&self, block: usize, cx: &gpui::App) -> Option<Bounds<Pixels>> {
+        self.editor.read(cx).checkbox_bounds(block)
+    }
+
     pub fn snapshot(&self, window: &Window, cx: &gpui::App) -> UiSnapshot {
         let ed = self.editor.read(cx);
         let overlay_scroll_y = match &self.ui.overlay {

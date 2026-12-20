@@ -874,3 +874,61 @@ fn alt_shift_f_resolves_format_markdown_in_all_vim_modes_and_blocks_overlays_and
         );
     }
 }
+
+#[test]
+fn checklist_and_toggle_checkbox_shortcuts_resolve_in_editor_and_block_ime_and_overlays() {
+    use D::*;
+    let cases = [
+        (
+            InputKey {
+                cmd: true,
+                shift: true,
+                ..plain("6")
+            },
+            "list.task",
+        ),
+        (
+            InputKey {
+                cmd: true,
+                shift: true,
+                ..plain("l")
+            },
+            "task.toggle",
+        ),
+    ];
+
+    for (key, cmd) in cases {
+        for mode in MODES {
+            for in_table in [false, true] {
+                assert_eq!(
+                    InputRouter::editor(key, mode, false, false, in_table, Some(cmd)),
+                    Command(cmd),
+                    "{cmd} must trigger in mode={mode:?} in_table={in_table}"
+                );
+                assert_eq!(
+                    InputRouter::editor(key, mode, true, false, in_table, Some(cmd)),
+                    Pass,
+                    "{cmd} must pass through during IME composition in mode={mode:?}"
+                );
+            }
+        }
+        for overlay in [
+            Overlay::Palette,
+            Overlay::ThemePicker,
+            Overlay::FontPicker,
+            Overlay::Link { existing: false },
+            Overlay::Shortcuts,
+            Overlay::Source,
+            Overlay::Share,
+            Overlay::ContextMenu,
+        ] {
+            let mut ctx = context(overlay, vim(VimMode::Off), LabInput::Idle, key);
+            ctx.command = Some(cmd);
+            assert_ne!(
+                InputRouter::intercept(ctx),
+                Command(cmd),
+                "{cmd} must not trigger in overlay={overlay:?}"
+            );
+        }
+    }
+}

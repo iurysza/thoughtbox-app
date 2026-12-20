@@ -78,6 +78,7 @@ pub enum BlockKind {
     Quote,
     Ul,
     Ol,
+    Task(bool),
     TableHeader,
     TableRow,
     Blank,
@@ -87,7 +88,7 @@ impl BlockKind {
     pub fn is_rich(self) -> bool {
         matches!(
             self,
-            BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol
+            BlockKind::Code | BlockKind::Quote | BlockKind::Ul | BlockKind::Ol | BlockKind::Task(_)
         )
     }
     pub fn is_table(self) -> bool {

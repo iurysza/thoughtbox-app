@@ -24,6 +24,7 @@ pub fn tag(kind: BlockKind) -> &'static str {
         BlockKind::Quote => "quote",
         BlockKind::Ul => "ul",
         BlockKind::Ol => "ol",
+        BlockKind::Task(_) => "task",
         BlockKind::TableHeader => "table-header",
         BlockKind::TableRow => "table-row",
         BlockKind::Blank => "blank",
@@ -102,6 +103,9 @@ pub fn block_json(index: usize, block: &Block) -> Value {
     entry.insert("length".into(), json!(utf16_len(&block.text)));
     if let BlockKind::H(level) = block.kind {
         entry.insert("level".into(), json!(level));
+    }
+    if let BlockKind::Task(checked) = block.kind {
+        entry.insert("checked".into(), json!(checked));
     }
     Value::Object(entry)
 }

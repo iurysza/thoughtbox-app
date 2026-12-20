@@ -851,3 +851,47 @@ pub(crate) fn materialize_block(
     }
     copy
 }
+
+fn open_list_or_blank(block: &Block) -> Block {
+    if block.runs.is_empty() {
+        return Block::blank();
+    }
+    match block.kind {
+        crate::model::BlockKind::Ul | crate::model::BlockKind::Ol => {
+            Block::new(block.kind, Vec::new())
+        }
+        crate::model::BlockKind::Task(_) => {
+            Block::new(crate::model::BlockKind::Task(false), Vec::new())
+        }
+        _ => Block::blank(),
+    }
+}
+
+pub(crate) fn open_line_below(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
+    let from = crate::vim::clamp_normal(blocks, pos);
+    let inserted = if blocks[from.block].kind.is_table() {
+        let ncols = crate::table::cell_count(&blocks[from.block].text());
+        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
+    } else {
+        open_list_or_blank(&blocks[from.block])
+    };
+    let next = [
+        &blocks[..=from.block],
+        &[inserted],
+        &blocks[from.block + 1..],
+    ]
+    .concat();
+    (next, Pos::new(from.block + 1, 0))
+}
+
+pub(crate) fn open_line_above(blocks: &[Block], pos: Pos) -> (Vec<Block>, Pos) {
+    let from = crate::vim::clamp_normal(blocks, pos);
+    let inserted = if blocks[from.block].kind == crate::model::BlockKind::TableRow {
+        let ncols = crate::table::cell_count(&blocks[from.block].text());
+        crate::table::empty_row(crate::model::BlockKind::TableRow, ncols, Vec::new())
+    } else {
+        open_list_or_blank(&blocks[from.block])
+    };
+    let next = [&blocks[..from.block], &[inserted], &blocks[from.block..]].concat();
+    (next, Pos::new(from.block, 0))
+}

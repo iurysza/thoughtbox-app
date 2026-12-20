@@ -59,6 +59,18 @@ pub fn blocks_to_semantic_html(blocks: &[Block]) -> String {
                 }
                 out.push_str(&format!("</{tag}>"));
             }
+            BlockKind::Task(_) => {
+                let start = i;
+                while i < blocks.len() && matches!(blocks[i].kind, BlockKind::Task(_)) {
+                    i += 1;
+                }
+                out.push_str(&crate::tasks::serialize_task_semantic_html(
+                    blocks,
+                    start,
+                    i,
+                    clean_runs_to_html,
+                ));
+            }
             BlockKind::Code => {
                 out.push_str("<pre><code>");
                 let mut first = true;
@@ -520,38 +532,7 @@ fn decode_html_entities_extended(text: &str) -> String {
     out
 }
 
-fn trim_block_runs(runs: &mut Vec<Run>, preserve_ws: bool) {
-    if preserve_ws {
-        return;
-    }
-    while let Some(first) = runs.first_mut() {
-        let trimmed = first.text.trim_start_matches([' ', '\t']);
-        if trimmed.is_empty() {
-            runs.remove(0);
-        } else {
-            if trimmed.len() != first.text.len() {
-                first.text = trimmed.to_string();
-            }
-            break;
-        }
-    }
-    while let Some(last) = runs.last_mut() {
-        let trimmed = last.text.trim_end_matches([' ', '\t']);
-        if trimmed.is_empty() {
-            runs.pop();
-        } else {
-            if trimmed.len() != last.text.len() {
-                last.text = trimmed.to_string();
-            }
-            break;
-        }
-    }
-    for run in runs.iter_mut() {
-        if run.text.contains('\u{a0}') {
-            run.text = run.text.replace('\u{a0}', " ");
-        }
-    }
-}
+use super::trim_block_runs;
 
 struct HtmlParser {
     is_thoughtbox: bool,
@@ -687,6 +668,13 @@ impl HtmlParser {
                 self.blocks.push((
                     Block::new(BlockKind::Code, Vec::new()),
                     BlockOrigin::CodeLine,
+                ));
+            } else if let Some(BlockKind::Task(c)) = self.current_kind
+                && !allow_empty_br
+            {
+                self.blocks.push((
+                    Block::new(BlockKind::Task(c), Vec::new()),
+                    BlockOrigin::ListItem,
                 ));
             }
             self.current_kind = None;
@@ -981,11 +969,23 @@ impl HtmlParser {
                 } else {
                     self.flush_current(true);
                     self.in_li = true;
-                    let kind = self.list_stack.last().copied().unwrap_or(BlockKind::Ul);
+                    let attrs = parse_html_attrs(raw_attrs);
+                    let kind = crate::tasks::html_li_task_checked(&attrs)
+                        .map(BlockKind::Task)
+                        .unwrap_or_else(|| {
+                            self.list_stack.last().copied().unwrap_or(BlockKind::Ul)
+                        });
                     self.current_kind = Some(kind);
                     self.current_origin = BlockOrigin::ListItem;
-                    let attrs = parse_html_attrs(raw_attrs);
                     self.push_style_frame(tag, &attrs);
+                }
+            }
+            "input" => {
+                if !closing && self.in_li && self.current_runs.is_empty() {
+                    let attrs = parse_html_attrs(raw_attrs);
+                    if let Some(checked) = crate::tasks::html_input_checkbox_checked(&attrs) {
+                        self.current_kind = Some(BlockKind::Task(checked));
+                    }
                 }
             }
             "blockquote" => {
@@ -1024,7 +1024,9 @@ impl HtmlParser {
                         self.flush_current(true);
                     }
                     let (kind, origin) = self.inherited_block_kind();
-                    self.current_kind = Some(kind);
+                    if !matches!(self.current_kind, Some(BlockKind::Task(_))) {
+                        self.current_kind = Some(kind);
+                    }
                     self.current_origin = origin;
                     let attrs = parse_html_attrs(raw_attrs);
                     self.push_style_frame(tag, &attrs);

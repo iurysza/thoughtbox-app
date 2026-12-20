@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use editor::Line;
-use gpui::{Font, Hsla, Pixels, SharedString, UnderlineStyle, WrappedLine};
+use gpui::{Font, Hsla, Pixels, SharedString, StrikethroughStyle, UnderlineStyle, WrappedLine};
 
 use super::text::{Row, StyledRun, TextSpec};
 
@@ -44,12 +44,28 @@ impl UnderlineKey {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct StrikethroughKey {
+    thickness_bits: u32,
+    color_bits: Option<[u32; 4]>,
+}
+
+impl StrikethroughKey {
+    fn from_style(s: StrikethroughStyle) -> Self {
+        Self {
+            thickness_bits: f32::from(s.thickness).to_bits(),
+            color_bits: s.color.map(hsla_bits),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunKey {
     len: usize,
     font: Font,
     color_bits: [u32; 4],
     underline: Option<UnderlineKey>,
+    strikethrough: Option<StrikethroughKey>,
 }
 
 impl RunKey {
@@ -59,6 +75,7 @@ impl RunKey {
             font: sr.font.clone(),
             color_bits: hsla_bits(sr.color),
             underline: sr.underline.map(UnderlineKey::from_style),
+            strikethrough: sr.strikethrough.map(StrikethroughKey::from_style),
         }
     }
 
@@ -66,6 +83,7 @@ impl RunKey {
         self.len == sr.len
             && self.color_bits == hsla_bits(sr.color)
             && self.underline == sr.underline.map(UnderlineKey::from_style)
+            && self.strikethrough == sr.strikethrough.map(StrikethroughKey::from_style)
             && self.font == sr.font
     }
 }
@@ -98,6 +116,9 @@ impl ShapedLookup<'_> {
             sr.font.hash(&mut h);
             hsla_bits(sr.color).hash(&mut h);
             sr.underline.map(UnderlineKey::from_style).hash(&mut h);
+            sr.strikethrough
+                .map(StrikethroughKey::from_style)
+                .hash(&mut h);
         }
         self.spec.font_family.as_ref().hash(&mut h);
         self.spec.weight.0.to_bits().hash(&mut h);
@@ -342,6 +363,7 @@ mod tests {
             font: font(spec.font_family.clone()),
             color: spec.color,
             underline: None,
+            strikethrough: None,
         }
     }
 
@@ -408,6 +430,18 @@ mod tests {
             ..q
         };
         assert!(lru.get(&q_lh).is_none());
+
+        // 5b. Strikethrough style change misses.
+        let mut struck_runs = runs.clone();
+        struck_runs[0].strikethrough = Some(StrikethroughStyle {
+            thickness: px(1.0),
+            color: Some(spec.color),
+        });
+        let q_strike = ShapedLookup {
+            runs: &struck_runs,
+            ..q
+        };
+        assert!(lru.get(&q_strike).is_none());
 
         // 6. Theme / color change misses.
         let light_theme = crate::prefs::THEMES

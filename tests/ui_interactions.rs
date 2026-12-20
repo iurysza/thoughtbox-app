@@ -2203,6 +2203,8 @@ fn finding6_palette_excludes_tab_commands_and_matches_original_order(cx: &mut Te
         .map(|r| r.label.as_str())
         .collect();
     let expected_top = [
+        "Checklist",
+        "Toggle Checkbox",
         "Format Markdown",
         "Undo",
         "Redo",

@@ -222,6 +222,7 @@ fn finish_block(
             | BlockKind::Quote
             | BlockKind::Ul
             | BlockKind::Ol
+            | BlockKind::Task(_)
             | BlockKind::H(_)
             | BlockKind::TableHeader
             | BlockKind::TableRow),
@@ -257,12 +258,9 @@ fn finish_block(
     block
 }
 
-/// The level of a `#{1,6} ` marker at the start of `text`.
-fn heading_marker(text: &str) -> Option<u8> {
-    let hashes = text.bytes().take_while(|b| *b == b'#').count();
-    ((1..=6).contains(&hashes) && text.as_bytes().get(hashes) == Some(&b' '))
-        .then_some(hashes as u8)
-}
+use crate::emphasis::{
+    code_fence_for, digits_then, escape_block_start, heading_marker, unescape_block_start,
+};
 
 struct OpenSpan {
     vid: Option<String>,
@@ -362,6 +360,10 @@ pub fn html_to_blocks(html: &str, mut unread: Option<&mut Vec<String>>) -> Vec<B
                                 Parsed::Kind(BlockKind::Ul)
                             } else if list == Some("ol") {
                                 Parsed::Kind(BlockKind::Ol)
+                            } else if list == Some("task") {
+                                Parsed::Kind(BlockKind::Task(
+                                    attr(&attrs, "data-checked") == Some("true"),
+                                ))
                             } else if (1.0..=6.0).contains(&h_attr) && h_attr.fract() == 0.0 {
                                 Parsed::Kind(BlockKind::H(h_attr as u8))
                             } else if heading_tag {
@@ -496,6 +498,12 @@ fn block_to_html(block: &Block) -> String {
         BlockKind::Quote => format!("<p data-quote{attr}>{}</p>", inner()),
         BlockKind::Ul => format!("<p data-list=\"ul\"{attr}>{}</p>", inner()),
         BlockKind::Ol => format!("<p data-list=\"ol\"{attr}>{}</p>", inner()),
+        BlockKind::Task(c) => {
+            format!(
+                "<p data-list=\"task\" data-checked=\"{c}\"{attr}>{}</p>",
+                inner()
+            )
+        }
         BlockKind::TableHeader => {
             let align = crate::table::encode_aligns(&block.table_aligns);
             format!(
@@ -638,60 +646,6 @@ fn block_text(block: &Block, without_ghost: bool) -> String {
         .collect()
 }
 
-fn digits_then(text: &str, then: &str) -> Option<usize> {
-    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-    (digits > 0 && text[digits..].starts_with(then)).then_some(digits)
-}
-
-/// Escapes block-level Markdown prefixes on plain paragraphs so they stay plain on reopen.
-fn escape_block_start(text: &str) -> String {
-    if heading_marker(text).is_some()
-        || text.starts_with("> ")
-        || text == ">"
-        || text.starts_with(['-', '*', '+']) && text[1..].starts_with(' ')
-        || text.starts_with("```")
-    {
-        return format!("\\{text}");
-    }
-    if let Some(d) = digits_then(text, ". ") {
-        return format!("{}\\{}", &text[..d], &text[d..]);
-    }
-    text.to_string()
-}
-
-/// Reverses block-start escapes (leaving `\*` and `` \` `` for `read_emphasis`).
-fn unescape_block_start(line: &str) -> String {
-    if let Some(rest) = line.strip_prefix('\\')
-        && (heading_marker(rest).is_some()
-            || rest.starts_with("> ")
-            || rest == ">"
-            || rest.starts_with("- ")
-            || rest.starts_with("+ "))
-    {
-        return rest.to_string();
-    }
-    if let Some(d) = digits_then(line, "\\. ") {
-        return format!("{}{}", &line[..d], &line[d + 1..]);
-    }
-    line.to_string()
-}
-
-fn code_fence_for(lines: &[String]) -> String {
-    let mut longest = 2;
-    for line in lines {
-        let mut run = 0;
-        for c in line.chars() {
-            if c == '`' {
-                run += 1;
-                longest = longest.max(run);
-            } else {
-                run = 0;
-            }
-        }
-    }
-    "`".repeat(longest + 1)
-}
-
 #[derive(Clone, Copy, Default)]
 struct LineOptions {
     without_ghost: bool,
@@ -786,6 +740,7 @@ fn serialize_blocks(blocks: &[Block], o: LineOptions) -> Vec<String> {
             }),
             BlockKind::Quote => lines.push(md("> ") + &text),
             BlockKind::Ul => lines.push(md("- ") + &text),
+            BlockKind::Task(c) => lines.push(md(if c { "- [x] " } else { "- [ ] " }) + &text),
             BlockKind::Ol => {
                 ol += 1;
                 lines.push(md(&format!("{ol}. ")) + &text);
@@ -883,6 +838,12 @@ pub fn markdown_to_blocks(markdown: &str) -> Vec<Block> {
                 continue;
             }
         }
+        if let Some((c, body)) = crate::tasks::parse_gfm_task_prefix(line)
+            && single_line(body)
+        {
+            blocks.push(Block::new(BlockKind::Task(c), to_runs(body)));
+            continue;
+        }
         if line.starts_with(['-', '*', '+'])
             && line[1..].starts_with(' ')
             && single_line(&line[2..])
@@ -915,6 +876,7 @@ fn kind_tag(block: &Block) -> String {
         BlockKind::Quote => "quote".into(),
         BlockKind::Ul => "ul".into(),
         BlockKind::Ol => "ol".into(),
+        BlockKind::Task(c) => if c { "task:1" } else { "task:0" }.into(),
         BlockKind::TableHeader => {
             format!("th:{}", crate::table::encode_aligns(&block.table_aligns))
         }

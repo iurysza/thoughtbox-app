@@ -16,6 +16,8 @@ use std::rc::Rc;
 use gpui::*;
 
 use super::bidi;
+pub use super::checkbox::{PaintedCheckbox, TaskCheckbox};
+use super::checkbox::{paint_checkbox, prepaint_checkbox};
 use super::metrics;
 pub use super::paint_marks::{AltMark, HoverTint, ParagraphAltMark};
 use super::paint_marks::{
@@ -25,6 +27,7 @@ pub use super::review_fx::{PaintedReviewBar, ParagraphReviewMark, ReviewFlashMar
 use super::review_fx::{paint_review_underlays, prepaint_review_bars};
 use super::shaped_cache::{ShapedBlock, ShapedBlockCache, ShapedLookup};
 pub use super::table::BlockLayout;
+pub use super::wrap::hscroll;
 use super::wrap::{build_hard_line_runs, row_starts, shape_css_wrapped_segments};
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
 use crate::prefs;
@@ -336,19 +339,6 @@ impl TextLayout {
     }
 }
 
-/// Single-line horizontal scroll keeping the caret 8pt inside the visible box (`quiet-md`).
-pub fn hscroll(text_w: Pixels, caret_x: Pixels, view_w: Pixels, prev: Pixels) -> Pixels {
-    let pad = px(8.0);
-    let max = (text_w + pad - view_w).max(px(0.0));
-    let mut s = prev.min(max);
-    if caret_x - s > view_w - pad {
-        s = caret_x - (view_w - pad);
-    } else if caret_x - s < pad {
-        s = caret_x - pad;
-    }
-    s.max(px(0.0)).min(max)
-}
-
 pub type LayoutCache = Rc<RefCell<HashMap<usize, BlockLayout>>>;
 
 /// Maps a window-space point to `(block_id, local_byte_offset, at_row_end)` across visible blocks.
@@ -453,6 +443,7 @@ pub struct StyledRun {
     pub font: Font,
     pub color: Hsla,
     pub underline: Option<UnderlineStyle>,
+    pub strikethrough: Option<StrikethroughStyle>,
 }
 
 pub struct RichTextElement {
@@ -480,6 +471,8 @@ pub struct RichTextElement {
     pub paragraph_reviews: Vec<ParagraphReviewMark>,
     pub review_flashes: Vec<ReviewFlashMark>,
     pub review_bars_out: Option<Rc<RefCell<Vec<PaintedReviewBar>>>>,
+    pub task_checkbox: Option<TaskCheckbox>,
+    pub checkboxes_out: Option<Rc<RefCell<Vec<PaintedCheckbox>>>>,
     pub lab_marks: Vec<LabMark>,
     pub lab_trim_ranges: Vec<Range<usize>>,
     pub lab_reveal: crate::lab_scan::LabRevealState,
@@ -518,6 +511,7 @@ impl RichTextElement {
                 font,
                 color: spec.color,
                 underline: None,
+                strikethrough: None,
             }]
         };
         Self {
@@ -545,6 +539,8 @@ impl RichTextElement {
             paragraph_reviews: Vec::new(),
             review_flashes: Vec::new(),
             review_bars_out: None,
+            task_checkbox: None,
+            checkboxes_out: None,
             lab_marks: Vec::new(),
             lab_trim_ranges: Vec::new(),
             lab_reveal: crate::lab_scan::LabRevealState::Settled,
@@ -950,6 +946,15 @@ impl Element for RichTextElement {
             &mut pointer_hitboxes,
             window,
         );
+        prepaint_checkbox(
+            self.id,
+            bounds,
+            &layout,
+            self.task_checkbox.as_ref(),
+            self.checkboxes_out.as_ref(),
+            &mut pointer_hitboxes,
+            window,
+        );
         self.cache
             .borrow_mut()
             .insert(self.id, BlockLayout::Text(layout));
@@ -980,6 +985,9 @@ impl Element for RichTextElement {
         }
 
         let paint_inner = |window: &mut Window, cx: &mut App| {
+            if let Some(cb) = &self.task_checkbox {
+                paint_checkbox(window, bounds, layout, cb);
+            }
             // 1. UNDERLAY: Hover/caret tint behind hovered or careted alternative span.
             if let Some(tint) = &self.hover_tint {
                 paint_hover_tint(window, layout, bounds, tint);
@@ -1074,7 +1082,10 @@ impl Element for RichTextElement {
                     && !self.text.is_empty()
                     && line.wrap_boundaries().is_empty()
                     && !bidi::has_rtl(&line.text)
-                    && !self.runs.iter().any(|r| r.underline.is_some())
+                    && !self
+                        .runs
+                        .iter()
+                        .any(|r| r.underline.is_some() || r.strikethrough.is_some())
                     && let Some(&row_y) = tops.first()
                 {
                     let orig = point(text_origin.x, text_origin.y + row_y);
