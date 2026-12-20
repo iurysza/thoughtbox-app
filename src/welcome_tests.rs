@@ -39,22 +39,31 @@ mod tests {
             ]
         );
 
-        let keeps = group_of("k33ps01");
-        assert_eq!(keeps.scope, Scope::Word);
-        assert_eq!(keeps.variants, vec!["keeps", "remembers", "holds on to"]);
+        let experiment = group_of("exp3r01");
+        assert_eq!(experiment.scope, Scope::Word);
+        assert_eq!(experiment.variants, vec!["experiment", "play", "tinker"]);
 
-        let workbench = group_of("wb3nch1");
-        assert_eq!(workbench.scope, Scope::Word);
-        assert_eq!(workbench.variants, vec!["workbench", "easel", "sketchpad"]);
-        assert!(!workbench.is_ai(0));
-        assert!(workbench.is_ai(1), "easel must be marked AI-generated");
-        assert!(!workbench.is_ai(2));
+        let swap = group_of("sw4p001");
+        assert_eq!(swap.scope, Scope::Word);
+        assert_eq!(swap.variants, vec!["swap", "switch", "flip"]);
+        assert!(!swap.is_ai(0));
+        assert!(swap.is_ai(1), "switch must be marked AI-generated");
+        assert!(!swap.is_ai(2));
 
         let ghost_para = group_of("gh0stpa");
         assert_eq!(ghost_para.scope, Scope::Paragraph);
         assert_eq!(ghost_para.variants.len(), 3);
         assert!(ghost_para.variants[0].starts_with("Not sure a line belongs?"));
-        assert!(ghost_para.variants[0].ends_with("You decide what actually goes."));
+        for (i, variant) in ghost_para.variants.iter().enumerate() {
+            assert!(
+                variant.ends_with("This sentence is ghosted."),
+                "gh0stpa variant {i} should end with the ghosted demo sentence"
+            );
+            assert!(
+                !variant.contains("You decide what actually goes."),
+                "gh0stpa variant {i} must not retain the removed sentence"
+            );
+        }
 
         let voice = group_of("n3v3rrw");
         assert_eq!(voice.scope, Scope::Sentence);
@@ -67,7 +76,7 @@ mod tests {
             ]
         );
 
-        // 3. Exactly 1 ghosted span ("You decide what actually goes.") inside paragraph 3.
+        // 3. Exactly 1 ghosted span ("This sentence is ghosted.") inside paragraph 3.
         let ghost_runs: Vec<(usize, String)> = doc
             .blocks()
             .iter()
@@ -80,18 +89,22 @@ mod tests {
             })
             .collect();
         assert_eq!(ghost_runs.len(), 1, "expected exactly 1 ghosted span");
-        assert_eq!(ghost_runs[0].1, "You decide what actually goes.");
+        assert_eq!(ghost_runs[0].1, "This sentence is ghosted.");
         assert_eq!(
             doc.blocks()[ghost_runs[0].0].vid.as_deref(),
             Some("gh0stpa"),
             "ghosted span must live inside the gh0stpa paragraph"
         );
+        assert!(
+            !WELCOME.contains("You decide what actually goes."),
+            "welcome.md must not retain the removed sentence"
+        );
 
         // Export drops the ghosted sentence automatically.
         let exported = format::plain_text(doc.blocks(), true, true, true);
-        assert!(!exported.contains("You decide what actually goes."));
+        assert!(!exported.contains("This sentence is ghosted."));
 
-        // 4. Exactly 6 unchecked native checkboxes under `## Try it right here`.
+        // 4. Exactly 7 unchecked native checkboxes under `## Try it right here`.
         let tasks: Vec<bool> = doc
             .blocks()
             .iter()
@@ -100,7 +113,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(tasks, vec![false; 6], "expected 6 unchecked Task blocks");
+        assert_eq!(tasks, vec![false; 7], "expected 7 unchecked Task blocks");
 
         // 5. Non-empty Overflow drawer with the pull-in spare line.
         assert!(!doc.overflow().trim().is_empty());
@@ -110,10 +123,14 @@ mod tests {
                 .contains("Every sentence is a choice you made once and can make again.")
         );
 
-        // 6. Zero "Lab" mentions and zero em dashes anywhere in prose or metadata.
+        // 6. Zero "Lab" or "Premium" mentions and zero em dashes anywhere in prose or metadata.
         assert!(
             !WELCOME.contains("Lab"),
             "welcome.md must use Lens, not Lab"
+        );
+        assert!(
+            !WELCOME.contains("Premium"),
+            "welcome.md must not contain the word Premium"
         );
         assert!(
             !WELCOME.contains('—'),
@@ -125,6 +142,69 @@ mod tests {
             doc.encode(),
             WELCOME,
             "welcome.md must round-trip byte-for-byte through Editor::decode -> Editor::encode"
+        );
+    }
+
+    #[test]
+    fn welcome_tour_word_cycling_and_ghost_revive_work_cleanly() {
+        let mut doc = Editor::decode(WELCOME);
+
+        // Cycle alternatives on both new word groups in paragraph 1 using selection + cycle().
+        let exp_span = doc
+            .spans()
+            .into_iter()
+            .find(|s| s.group.as_deref() == Some("exp3r01"))
+            .expect("expected exp3r01 span in welcome.md");
+        doc.select(exp_span.range);
+        assert!(doc.cycle(1));
+        assert!(
+            doc.text()
+                .contains("Thoughtbox lets you play with multiple")
+        );
+        assert!(doc.cycle(1));
+        assert!(
+            doc.text()
+                .contains("Thoughtbox lets you tinker with multiple")
+        );
+        assert!(doc.cycle(1));
+        assert!(
+            doc.text()
+                .contains("Thoughtbox lets you experiment with multiple")
+        );
+
+        let swap_span = doc
+            .spans()
+            .into_iter()
+            .find(|s| s.group.as_deref() == Some("sw4p001"))
+            .expect("expected sw4p001 span in welcome.md");
+        doc.select(swap_span.range);
+        assert!(doc.cycle(1));
+        assert!(doc.text().contains("switch between them"));
+        assert!(doc.cycle(1));
+        assert!(doc.text().contains("flip between them"));
+        assert!(doc.cycle(1));
+        assert!(doc.text().contains("swap between them"));
+
+        // Select the ghosted sentence in paragraph 3 and revive it (Cmd+/).
+        let ghost_span = doc
+            .spans()
+            .into_iter()
+            .find(|s| s.ghost)
+            .expect("expected a ghosted span in welcome.md");
+        assert_eq!(
+            &doc.text()[ghost_span.range.clone()],
+            "This sentence is ghosted."
+        );
+        doc.select(ghost_span.range);
+        assert!(doc.toggle_ghost());
+        assert!(
+            !doc.spans().iter().any(|s| s.ghost),
+            "reviving the ghosted sentence should clear its ghost state"
+        );
+        let exported = format::plain_text(doc.blocks(), true, true, true);
+        assert!(
+            exported.contains("This sentence is ghosted."),
+            "revived sentence should appear in exported text"
         );
     }
 
@@ -152,7 +232,7 @@ mod tests {
             .blocks()
             .iter()
             .flat_map(|b| b.runs.iter())
-            .any(|r| r.ghost && r.text == "You decide what actually goes.");
+            .any(|r| r.ghost && r.text == "This sentence is ghosted.");
         assert!(
             has_ghost,
             "undoing switch away from gh0stpa variant 0 should restore the ghosted sentence"

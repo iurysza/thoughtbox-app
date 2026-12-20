@@ -485,9 +485,9 @@ impl MetalPrewarm {
 
 pub(super) fn seed_sample_reviews(ws: &mut crate::control::workspace::Workspace) {
     if let Some(params) = serde_json::json!({
-        "quote": "workbench",
+        "quote": "experiment",
         "occurrence": 1,
-        "body": "Strong metaphor; keep this concrete.",
+        "body": "Strong verb; keep this concrete.",
         "author": "Reviewer",
     })
     .as_object()
@@ -496,9 +496,9 @@ pub(super) fn seed_sample_reviews(ws: &mut crate::control::workspace::Workspace)
         eprintln!("thoughtbox: sample review comment failed: {}", err.message);
     }
     if let Some(sug) = serde_json::json!({
-        "quote": "keeps",
+        "quote": "swap",
         "occurrence": 1,
-        "replace": "holds onto",
+        "replace": "switch",
         "body": "Tighter verb choice.",
         "author": "Reviewer",
     })

@@ -696,7 +696,7 @@ pub(crate) fn build_app_window(
         };
         match initial_panel.as_deref() {
             Some("alternatives") => {
-                // Target the first word-scope alternative group (`"keeps"` in `welcome.md`)
+                // Target the first word-scope alternative group (`"experiment"` in `welcome.md`)
                 // so smoke captures open a populated multi-variant Alternatives sidebar.
                 let alts = editor.read(cx).doc().alternatives();
                 let vid = alts
