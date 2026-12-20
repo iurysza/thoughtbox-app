@@ -60,6 +60,7 @@ gpui = { path = "refs/quiet-md/vendor/zed/crates/gpui", default-features = false
 dead_code = "warn"
 unused_imports = "warn"
 unused_variables = "warn"
+unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
@@ -67,6 +68,13 @@ todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
 fallible_impl_from = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_must_use = "warn"
+undocumented_unsafe_blocks = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
 
 [lints]
 workspace = true

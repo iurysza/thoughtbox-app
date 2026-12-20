@@ -108,7 +108,7 @@ Architecture and domain documentation lives under [ai-artifacts/](./ai-artifacts
 Use `./pilot` to run static gates, unit suites, headless GPUI end-to-end tests and offscreen visual golden comparisons (always strip any inherited `RUSTUP_TOOLCHAIN`):
 
 ```sh
-# Static checks: rustfmt, architecture boundaries, dead-code budget, GPUI patches, self-tests and clippy
+# Static checks: rustfmt, architecture boundaries, dead-code budget, public-repo leak scan, site JS lint, GPUI patches, self-tests and clippy
 env -u RUSTUP_TOOLCHAIN ./pilot check
 
 # Unit tests for the editor crate and main package (or list all integration targets)
@@ -121,6 +121,17 @@ env -u RUSTUP_TOOLCHAIN ./pilot visual
 # Full verification pipeline with logs and diffs written to build/results/verify/
 env -u RUSTUP_TOOLCHAIN ./pilot verify
 ```
+
+### Static quality gates and exceptions
+
+Each `./pilot check` gate can also run alone with `--only <gate>`:
+
+- **`fmt`**: enforces `rustfmt` across `thoughtbox` and `editor`. Fix with `cargo fmt`.
+- **`arch` & `dead-code`**: enforces Functional Core boundaries, `MainThreadProof` macOS FFI rules, and downward-only ceilings in `scripts/arch_baseline.json`.
+- **`leaks`**: scans lines added relative to `origin/main` (plus staged, unstaged, and untracked files) for local macOS home or private temp paths (`/Users/<name>/`), `*.ts.net` hostnames, and common API/key prefixes (`sk-`, `ghp_`, `xoxb-`, `AKIA`, private key headers). For an intentional test fixture, add `leak-check: allow <reason>` on the line or register `<path>:<rule>:<substring> # <reason>` in `scripts/public_leak_allowlist.txt`.
+- **`site-lint`**: runs pinned `oxlint 1.95.0` (`.oxlintrc.json`, `correctness`, `no-undef`, `no-unused-vars`) over `site/*.js`, `scripts/site-worker.js`, `scripts/site-*.mjs`, and `scripts/test-site-*.mjs`. Warm the offline cache once with `bunx oxlint@1.95.0 --version` (checked by `./pilot doctor`). Declare cross-file `<script>` globals in `.oxlintrc.json` overrides instead of disabling rules, and re-run `node scripts/site-stamp.mjs` after editing `site/`.
+- **`quiet-md` & `selftests`**: verifies `refs/quiet-md` matches `patches/quiet-md` and runs self-tests for the arch, leak, test-floor, and visual-golden gates.
+- **`clippy`**: enforces `[workspace.lints]` and `clippy.toml` on both default and `test-support` builds (`#![forbid(unsafe_code)]` in `crates/editor`, `unused_must_use`, `await_holding_lock`, `await_holding_refcell_ref`, `undocumented_unsafe_blocks`, and disallowed `std::thread::sleep` / `MainThreadMarker::new_unchecked`). For legitimate worker or test waits, add a narrow `#[expect(clippy::disallowed_methods, reason = "...")]` on the smallest scope rather than a module-wide `allow`.
 
 To regenerate visual baselines after an intentional UI change, rebuild and pass `--update`:
 

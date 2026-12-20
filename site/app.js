@@ -1042,7 +1042,7 @@ async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch (_) {
+    } catch {
       // Fall through to execCommand fallback.
     }
   }
@@ -1057,7 +1057,7 @@ async function copyText(text) {
   let ok = false;
   try {
     ok = document.execCommand('copy');
-  } catch (_) {
+  } catch {
     ok = false;
   }
   ta.remove();
@@ -1192,7 +1192,10 @@ document.addEventListener('keydown', event => {
   const cmd = event.metaKey || event.ctrlKey;
   if (cmd && key === 'p' && !event.altKey && !event.shiftKey) {
     event.preventDefault();
-    if (!event.repeat) palette.open ? palette.close() : openPalette();
+    if (!event.repeat) {
+      if (palette.open) palette.close();
+      else openPalette();
+    }
     return;
   }
   if (palette.open) return;

@@ -6,3 +6,9 @@ allow-dbg-in-tests = true
 allow-print-in-tests = true
 too-many-lines-threshold = 120
 cognitive-complexity-threshold = 25
+
+disallowed-methods = [
+    { path = "objc2::MainThreadMarker::new_unchecked", reason = "Prove main-queue execution via `crate::macos_main_thread::MainThreadProof::current()` instead of forging a MainThreadMarker." },
+    { path = "objc2_foundation::MainThreadMarker::new_unchecked", reason = "Prove main-queue execution via `crate::macos_main_thread::MainThreadProof::current()` instead of forging a MainThreadMarker." },
+    { path = "std::thread::sleep", reason = "Never block threads with `std::thread::sleep` in production UI/runtime paths; use async timers, condvars, or poll(). Annotate legitimate worker/test waits with `#[expect(clippy::disallowed_methods, reason = \"...\")]`." },
+]

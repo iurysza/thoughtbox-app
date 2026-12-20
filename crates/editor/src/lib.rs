@@ -17,6 +17,8 @@
 //! assert_eq!(editor::Editor::decode(&file).text(), "It is a test.");
 //! ```
 
+#![forbid(unsafe_code)]
+
 pub mod autoformat;
 pub mod blocks;
 pub mod chars;

@@ -180,6 +180,10 @@ fn main() -> ExitCode {
     let slow = options.slow.clone();
     let handler: Handler = Arc::new(move |method, params| {
         if let Some((_, ms)) = slow.iter().find(|(m, _)| m == method) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "thoughtbox-host CLI harness simulates --slow latency on client worker thread"
+            )]
             thread::sleep(Duration::from_millis(*ms));
         }
         inner(method, params)
@@ -188,6 +192,10 @@ fn main() -> ExitCode {
     if let Some(secs) = options.timeout {
         let quit = quit.clone();
         thread::spawn(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "thoughtbox-host CLI harness --timeout watchdog thread waits before quitting"
+            )]
             thread::sleep(Duration::from_secs_f64(secs));
             quit.quit();
         });

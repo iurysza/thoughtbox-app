@@ -360,6 +360,10 @@ impl Server {
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                     Err(err) => {
                         eprintln!("[control] accept failed: {err}");
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "control-socket server thread backoff after accept error to prevent busy-spin"
+                        )]
                         thread::sleep(Duration::from_millis(50));
                         break;
                     }
@@ -377,6 +381,10 @@ impl Server {
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => {
                     eprintln!("[control] poll failed: {err}");
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "control-socket server thread backoff after poll error to prevent busy-spin"
+                    )]
                     thread::sleep(Duration::from_millis(50));
                 }
             }
@@ -705,6 +713,10 @@ mod tests {
         let handle = thread::spawn(move || server.run(handler));
 
         // Allow accept loop to park in blocking poll(2).
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test lets server thread park in blocking poll(2) before sending quit"
+        )]
         thread::sleep(Duration::from_millis(20));
 
         let started = Instant::now();

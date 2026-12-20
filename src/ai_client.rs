@@ -271,7 +271,13 @@ fn wait_with_deadline(mut child: Child, deadline: Duration) -> Option<Vec<u8>> {
                 let _ = child.wait();
                 return None;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "worker-thread polling of Child::try_wait with deadline; std::process::Child lacks wait_timeout"
+                )]
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 }
@@ -2705,6 +2711,10 @@ mod tests {
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
         let hold = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test server holds socket open past client idle timeout to verify AiError::Timeout"
+            )]
             thread::sleep(Duration::from_millis(800));
             drop(stream);
         });

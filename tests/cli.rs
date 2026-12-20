@@ -139,6 +139,10 @@ impl Host {
                 started.elapsed() < limit,
                 "host did not exit within {limit:?}"
             );
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test polls child host exit status with timeout"
+            )]
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -751,6 +755,10 @@ fn in_flight_request_drains_before_quit_and_new_requests_are_refused() {
             None,
         )
     });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test waits for in-flight slow CLI request to reach host before sending quit"
+    )]
     thread::sleep(Duration::from_millis(400));
     assert_eq!(host.send("quit"), "quitting");
 

@@ -159,7 +159,8 @@ const atmosphere = (() => {
       }
       // Foreground pines pass in front of the train and car.
       ctx.drawImage(map.front, 0, 0, width, 760);
-      weather ? precipitation(weather, hour) : motes();
+      if (weather) precipitation(weather, hour);
+      else motes();
     }
     // Fixed random drops in a few depth planes: each has its own place,
     // speed, length and strength, so nothing lines up in rows or columns.

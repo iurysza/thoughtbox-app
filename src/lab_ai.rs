@@ -554,6 +554,10 @@ mod tests {
         let cancel = CancelToken::new();
         let cancel_bg = cancel.clone();
         let trigger = std::thread::spawn(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test waits for lab request to enter flight before cancelling"
+            )]
             std::thread::sleep(Duration::from_millis(80));
             cancel_bg.cancel();
         });

@@ -127,6 +127,10 @@ pub(super) fn finish(
                 return Ok((status, out));
             }
             Ok(None) if began.elapsed() <= deadline => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "background helper polling Child::try_wait with deadline; std::process::Child lacks wait_timeout"
+                )]
                 std::thread::sleep(Duration::from_millis(20));
             }
             Ok(None) => {

@@ -19,8 +19,9 @@ USAGE
 COMMANDS
   build [--release|--dist] [--bin <name>]
                            Build binaries (default: all four binaries; --bin <name> for one)
-  check [--only fmt|arch|dead-code|quiet-md|selftests|clippy] [--strict]
+  check [--only fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy] [--strict]
                            Static checks: rustfmt, arch boundaries, dead_code ratchet,
+                           public-repo leak scan, site/scripts JS oxlint,
                            refs/quiet-md == base + patches/quiet-md, verification self-tests, clippy
   test [filter]            Static checks + unit tests (--no-check to skip checks)
   test cli                 thoughtbox CLI + control-socket integration tests (tests/cli.rs)
@@ -48,6 +49,19 @@ GLOBAL FLAGS
   --json         Machine-readable JSON result on stdout
   --dry-run      Print the planned commands without running them
   --no-color     Disable colour (also respects NO_COLOR)
+
+GATES & EXCEPTIONS
+  fmt            rustfmt check for thoughtbox + editor (run cargo fmt)
+  arch           Functional Core boundaries, MainThreadProof FFI, module ratchets (scripts/arch_baseline.json)
+  dead-code      Downward-only rustc dead_code ratchet (scripts/arch_baseline.json)
+  leaks          Scans lines added vs origin/main (+ staged/unstaged/untracked) for local paths,
+                 *.ts.net hosts, and secret prefixes. Allow intentional fixtures with
+                 `leak-check: allow <reason>` on the line or in scripts/public_leak_allowlist.txt
+  site-lint      Pinned oxlint 1.95.0 (correctness, no-undef, no-unused-vars) on site/ and scripts/site*.
+                 Declare cross-file <script> globals in .oxlintrc.json overrides
+  clippy         Workspace lints + clippy.toml bans (std::thread::sleep, MainThreadMarker::new_unchecked,
+                 undocumented unsafe, await holding locks; crates/editor forbids unsafe_code).
+                 Use a narrow `#[expect(<lint>, reason = "...")]` on the smallest scope for valid waits
 
 EXIT CODES
   0 pass   1 check/test/build/gate failed   2 usage or missing prerequisite   130 interrupted
@@ -229,7 +243,7 @@ run_test_target() {
 
 run_check() {
   local only=${1:-} strict=${2:-0}
-  case "$only" in ""|fmt|arch|dead-code|quiet-md|selftests|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|quiet-md|selftests|clippy)" ;; esac
+  case "$only" in ""|fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy) ;; *) usage_error "unknown --only '$only' (fmt|arch|dead-code|leaks|site-lint|quiet-md|selftests|clippy)" ;; esac
   if [ -z "$only" ] || [ "$only" = fmt ]; then step fmt "${CARGO[@]}" fmt -p thoughtbox -p editor -- --check; fi
   if [ -z "$only" ] || [ "$only" = arch ]; then
     if [ "$strict" = 1 ]; then
@@ -245,6 +259,12 @@ run_check() {
       step dead-code python3 "$ROOT/scripts/check_arch.py" --dead-code-only
     fi
   fi
+  if [ -z "$only" ] || [ "$only" = leaks ]; then
+    step leaks python3 "$ROOT/scripts/check_public_leaks.py"
+  fi
+  if [ -z "$only" ] || [ "$only" = site-lint ]; then
+    step site-lint "$ROOT/scripts/check_site_lint.sh"
+  fi
   if [ -z "$only" ] || [ "$only" = quiet-md ]; then
     # The vendored GPUI/Metal edits live only in patches/quiet-md; refs/quiet-md must match them.
     step quiet-md-patches python3 "$ROOT/scripts/check_quiet_md_patches.py"
@@ -252,14 +272,17 @@ run_check() {
   fi
   if [ -z "$only" ] || [ "$only" = selftests ]; then
     step arch-selftest python3 "$ROOT/scripts/test_check_arch.py"
+    step leaks-selftest python3 "$ROOT/scripts/check_public_leaks.py" --self-test
     step test-floor-selftest python3 "$ROOT/scripts/test_check_test_floor.py"
     step visual-selftest python3 "$ROOT/scripts/test_check_visual_goldens.py"
   fi
   if [ -z "$only" ] || [ "$only" = clippy ]; then
     # Lint both the default build and the test-support build, so feature-gated code and
     # the test-support-only test targets (ui, slice*, lab_card) are also held to -D warnings.
-    step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings -A dead_code
-    step clippy-test-support "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets --features thoughtbox/test-support -- -D warnings -A dead_code
+    # Cargo.toml leaves clippy::let_underscore_must_use at warn (91 legacy sites); allow it
+    # under -D warnings here (just like dead_code) so real clippy errors aren't buried.
+    step clippy "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets -- -D warnings -A dead_code -A clippy::let_underscore_must_use
+    step clippy-test-support "${CARGO[@]}" clippy --no-deps -p thoughtbox -p editor --all-targets --features thoughtbox/test-support -- -D warnings -A dead_code -A clippy::let_underscore_must_use
   fi
 }
 
@@ -427,6 +450,7 @@ cmd_doctor() {
   check_item "clippy" rustup run "$TOOLCHAIN" cargo clippy --version
   check_item "python3 (verification gates)" python3 --version
   check_item "perl (step timing)" perl -e 1
+  check_item "oxlint 1.95.0 (site-lint; warm via: bunx oxlint@1.95.0 --version)" "$ROOT/scripts/check_site_lint.sh" --check-tool
   check_item "Cargo.toml" test -f "$ROOT/Cargo.toml"
   check_item "refs/quiet-md (GPUI source)" test -d "$ROOT/refs/quiet-md/vendor/zed/crates/gpui"
   check_item "refs/quiet-md matches patches/quiet-md" python3 "$ROOT/scripts/check_quiet_md_patches.py"

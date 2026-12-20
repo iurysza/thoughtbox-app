@@ -168,6 +168,10 @@ mod tests {
                         disconnected = true;
                         break;
                     }
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "test SSE server paces chunks to exceed client total timeout"
+                    )]
                     thread::sleep(Duration::from_millis(35));
                 }
                 let _ = done_tx.send(disconnected);
@@ -236,6 +240,10 @@ mod tests {
                 if stream.write_all(chunk.as_bytes()).is_err() {
                     break;
                 }
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "test SSE server paces chunks past max_bytes/total timeout"
+                )]
                 thread::sleep(Duration::from_millis(40));
             }
         });
@@ -292,6 +300,10 @@ mod tests {
         let cancel_bg = cancel.clone();
         let (cancelled_at_tx, cancelled_at_rx) = mpsc::channel();
         let trigger = thread::spawn(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test waits for streaming request to establish before cancelling"
+            )]
             thread::sleep(Duration::from_millis(80));
             let at = Instant::now();
             cancel_bg.cancel();
@@ -355,6 +367,10 @@ mod tests {
         let cancel = CancelToken::new();
         let cancel_bg = cancel.clone();
         let trigger = thread::spawn(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test waits for non-streaming request to park on socket before cancelling"
+            )]
             thread::sleep(Duration::from_millis(100));
             cancel_bg.cancel();
         });

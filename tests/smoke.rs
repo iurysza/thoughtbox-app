@@ -34,6 +34,10 @@ fn smoke_renders_a_real_window_to_png() {
             let _ = child.wait();
             panic!("thoughtbox --smoke did not exit within 120 s");
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "smoke test polls thoughtbox --smoke child process exit with timeout"
+        )]
         thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "thoughtbox --smoke exited with {status}");
@@ -483,6 +487,10 @@ fn smoke_live_macos_autocomplete_runs_on_main_queue_without_sigtrap() {
             let _ = child.wait();
             panic!("thoughtbox --smoke-live-autocomplete timed out after 30 s");
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "smoke test polls --smoke-live-autocomplete child process exit with timeout"
+        )]
         thread::sleep(Duration::from_millis(50));
     };
     assert!(
