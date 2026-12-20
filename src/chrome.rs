@@ -19,7 +19,7 @@ use gpui::{Div, FontWeight, Hsla, Styled, canvas, div, prelude::*, px, relative,
 // Typography & layout geometry constants (logical pixels)
 // ---------------------------------------------------------------------------
 
-pub const MONO_FONT: &str = "IBM Plex Mono";
+pub const MONO_FONT: &str = "Geist Mono";
 pub const HAND_FONT: &str = "Caveat";
 
 pub const REF_WINDOW_WIDTH: f32 = 1548.0;

@@ -1199,15 +1199,12 @@ fn slice3_share_keyboard_nav_up_down_home_end_wrap_enter_space_and_esc(cx: &mut 
     );
 }
 
-/// 16. Long posts (>280 weighted X chars) keep the exact 2-row Share popover with Twitter
-/// cleanly disabled + inline `"Too long"` detail, never opening an empty X tab or mutating
-/// the clipboard.
+/// 16. Long posts between 281 and 25,000 chars keep Twitter enabled with zero passive
+/// `"Too long"` text; clicking Twitter copies the text and opens X's compose page reliably.
 #[gpui::test]
-fn slice3_share_long_post_disables_twitter_with_too_long_detail_without_side_effects(
-    cx: &mut TestAppContext,
-) {
+fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestAppContext) {
     let body = vec!["calm"; 900].join(" ");
-    assert!(body.chars().count() > 4000);
+    assert!(body.chars().count() > 4000 && body.chars().count() <= 25_000);
     let mut prefs = quiet_prefs();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let (mut vcx, handle) = open_window(cx, &body, prefs);
@@ -1218,37 +1215,33 @@ fn slice3_share_long_post_disables_twitter_with_too_long_detail_without_side_eff
         ["twitter", "export"]
     );
     assert_eq!(s.share_items[0].label, "Twitter");
-    assert!(!s.share_items[0].enabled, "Twitter must be disabled");
-    assert_eq!(s.share_items[0].detail.as_deref(), Some("Too long"));
+    assert!(
+        s.share_items[0].enabled,
+        "Twitter must stay clickable regardless of document length"
+    );
+    assert_eq!(
+        s.share_items[0].detail, None,
+        "Share popover must never show passive Too long text before pressing"
+    );
     assert_eq!(s.share_items[1].label, "Export…");
     assert!(s.share_items[1].enabled, "Export… must stay enabled");
-    assert_eq!(
-        share_selected(&s),
-        1,
-        "first enabled row (Export…) selected"
-    );
+    assert_eq!(share_selected(&s), 0, "Twitter row selected by default");
 
-    // Clicking disabled Twitter row does not open X or mutate clipboard.
+    // Clicking Twitter on a 4,500-char post copies to clipboard and opens bare X compose URL.
     click_control(&mut vcx, handle, "share.row.twitter");
-    assert!(
-        effects(&mut vcx, handle).is_empty(),
-        "clicking disabled Twitter row must not open URL or touch clipboard"
-    );
-    assert!(
-        matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Share { .. }),
-        "clicking disabled Twitter row leaves Share popover open"
-    );
-
-    // Pressing Enter invokes the selected Export… row instead of X.
-    vcx.simulate_keystrokes("enter");
-    assert!(
-        matches!(snap(&mut vcx, handle).overlay, ActiveOverlay::Source(_)),
-        "Enter on long-doc Share must open Export…, not X"
-    );
-    assert!(
-        effects(&mut vcx, handle).is_empty(),
-        "no X URL or clipboard mutation when opening Export…"
-    );
+    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+    match effects(&mut vcx, handle).as_slice() {
+        [
+            OutsideEffect::WriteClipboard(copied),
+            OutsideEffect::OpenUrl(url),
+        ] => {
+            assert_eq!(copied, &body);
+            assert_eq!(url, "https://x.com/intent/post");
+        }
+        other => panic!(
+            "expected WriteClipboard + OpenUrl for long post within 25,000 chars, got {other:?}"
+        ),
+    }
 }
 
 /// 16b. Short doc click on Twitter opens prefilled intent URL cleanly with no detail note.
@@ -1278,24 +1271,15 @@ fn slice3_share_short_doc_click_opens_prefilled_intent_url(cx: &mut TestAppConte
     }
 }
 
-/// 16c. Medium-long doc (~560 chars) keeps exact 2-row Share popover (Twitter disabled +
-/// `"Too long"`), marks `Post to Twitter` unavailable in Command Palette, and shows a calm
-/// status note on `Ctrl+Shift+P` without opening X or touching the clipboard.
+/// 16c. Posts over 25,000 chars STILL keep Twitter clickable with no passive `"Too long"` label
+/// in the Share popover or Command Palette; length is checked only on press and shows a calm
+/// `"Too long to share on X"` message without mentioning Premium or triggering side effects.
 #[gpui::test]
-fn slice3_share_medium_long_doc_disables_twitter_in_popover_and_palette(cx: &mut TestAppContext) {
-    let body = [
-        "Most writing tools keep only the last sentence you typed, so every edit feels like a small gamble.",
-        "Thoughtbox keeps your other phrasings nearby in place. You can cycle through words, sentences, or whole paragraphs until the rhythm lands cleanly.",
-        "When a draft grows longer than a single X post, a direct intent link silently drops the text and opens an empty box.",
-        "Instead, Share keeps the popover calm and tells you it is too long without hijacking your clipboard.",
-        "Every short note still opens X in one click.",
-    ]
-    .join("\n\n");
-    assert!(
-        body.chars().count() > 280 && body.chars().count() < 4000,
-        "test body must sit in the medium-long range: {} chars",
-        body.chars().count()
-    );
+fn slice3_share_over_25000_chars_checks_only_on_press_without_premium_copy(
+    cx: &mut TestAppContext,
+) {
+    let body = "Calm ".repeat(5_100);
+    assert!(body.chars().count() > 25_000);
 
     let mut prefs = quiet_prefs();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
@@ -1307,11 +1291,17 @@ fn slice3_share_medium_long_doc_disables_twitter_in_popover_and_palette(cx: &mut
         ["twitter", "export"]
     );
     assert_eq!(s.share_items[0].label, "Twitter");
-    assert!(!s.share_items[0].enabled);
-    assert_eq!(s.share_items[0].detail.as_deref(), Some("Too long"));
-    vcx.simulate_keystrokes("escape");
+    assert!(
+        s.share_items[0].enabled,
+        "Twitter must remain clickable even above 25,000 chars"
+    );
+    assert_eq!(
+        s.share_items[0].detail, None,
+        "must not show passive Too long label before pressing"
+    );
 
-    // Command Palette marks `Post to Twitter` unavailable.
+    // Command Palette also keeps `Post to Twitter` clickable.
+    vcx.simulate_keystrokes("escape");
     vcx.simulate_keystrokes("cmd-p");
     vcx.simulate_input("Post to Twitter");
     let pal = snap(&mut vcx, handle);
@@ -1321,25 +1311,30 @@ fn slice3_share_medium_long_doc_disables_twitter_in_popover_and_palette(cx: &mut
         .find(|r| r.command == "post")
         .expect("Post to Twitter row must exist in palette");
     assert!(
-        !post_row.enabled,
-        "Post to Twitter must be disabled in Command Palette when too long"
+        post_row.enabled,
+        "Post to Twitter must stay enabled in Command Palette"
     );
     vcx.simulate_keystrokes("escape");
 
-    // Keyboard shortcut (`Ctrl+Shift+P`) refuses cleanly with status note and zero effects.
-    vcx.simulate_keystrokes("ctrl-shift-p");
+    // Clicking Twitter in the Share popover checks the 25,000-char limit and shows Too long.
+    open_share(&mut vcx, handle);
+    click_control(&mut vcx, handle, "share.row.twitter");
     assert!(
         effects(&mut vcx, handle).is_empty(),
-        "Ctrl+Shift+P on over-limit doc must not open X or mutate clipboard"
+        "pressing Twitter above 25,000 chars must not open X or mutate clipboard"
     );
     let after = snap(&mut vcx, handle);
+    let msg = after
+        .status_message
+        .as_deref()
+        .expect("expected Too long status message after pressing Twitter");
     assert!(
-        after
-            .status_message
-            .as_deref()
-            .is_some_and(|m| m.starts_with("Too long for X (")),
-        "expected calm Too long for X message, got {:?}",
-        after.status_message
+        msg.starts_with("Too long to share on X ("),
+        "expected Too long to share on X message, got {msg:?}"
+    );
+    assert!(
+        !msg.to_lowercase().contains("premium"),
+        "status message must never mention Premium: {msg:?}"
     );
 }
 
@@ -2154,21 +2149,21 @@ fn pick_font_filters_applies_without_closing_syncs_siblings_and_supports_custom_
     let prefs_before = handle
         .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();
-    assert_eq!(prefs_before.font, "IBM Plex Mono");
+    assert_eq!(prefs_before.font, "Geist Mono");
 
-    // Filtering by category ("serif") narrows to serif fonts; Down + Enter applies Charter.
+    // Filtering by category ("serif") narrows to serif fonts; Down + Down + Enter applies Charter.
     vcx.simulate_input("serif");
     let filtered = snap(&mut vcx, handle);
     let font_names: Vec<&str> = filtered.picker_rows.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(font_names, vec!["New York", "Charter", "Iowan Old Style"]);
+    assert_eq!(font_names, vec!["Newsreader", "New York", "Charter"]);
 
-    vcx.simulate_keystrokes("down enter");
+    vcx.simulate_keystrokes("down down enter");
     let applied = snap(&mut vcx, handle);
     assert!(
         matches!(&applied.overlay, ActiveOverlay::QuickPicker(st) if st.kind == PickerKind::Font),
         "Enter must keep Pick Font open"
     );
-    assert!(applied.picker_rows[1].active);
+    assert!(applied.picker_rows[2].active);
     let main_prefs = handle
         .update(&mut vcx, |ws, _, _| test_support::workspace_prefs(ws))
         .unwrap();

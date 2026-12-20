@@ -110,43 +110,7 @@ pub struct ShareUrl {
     pub fits: bool,
 }
 
-/// Live X-sharing fit check for a piece, used by the Share popover, Command Palette,
-/// and `post` command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct XShareCheck {
-    /// Weighted character count under X's counting rules (URLs = 23, CJK/emoji = 2).
-    pub weighted_chars: usize,
-    /// True when non-empty and within both X's 280 weighted-char post limit and safe URL length.
-    pub fits: bool,
-}
-
-impl XShareCheck {
-    pub fn has_text(&self) -> bool {
-        self.weighted_chars > 0
-    }
-
-    pub fn is_too_long(&self) -> bool {
-        self.has_text() && !self.fits
-    }
-}
-
-/// Checks whether `text` fits in a direct X web-intent post.
-pub fn x_share_check(text: &str) -> XShareCheck {
-    if text.trim().is_empty() {
-        return XShareCheck {
-            weighted_chars: 0,
-            fits: false,
-        };
-    }
-    let weighted_chars = x_weighted_len(text);
-    let fits = build_share_url(SharePlatform::Twitter, text).fits;
-    XShareCheck {
-        weighted_chars,
-        fits,
-    }
-}
-
-/// The compose link for `text`, or the bare compose page when the text is too long.
+/// The compose link for `text`, or the bare compose page when the text is too long for a URL.
 pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
     let filled = format!(
         "{}{}text={}",
@@ -178,44 +142,44 @@ pub enum ShareAction {
     /// Open the link; the text is in it.
     Open { url: String },
     /// Put the text on the clipboard, open the bare compose page and say so
-    /// (Threads, LinkedIn).
+    /// when the text exceeds safe URL length limits.
     CopyThenOpen {
         text: String,
         url: String,
         notice: &'static str,
     },
-    /// Refuse to open a broken empty composer or touch the clipboard (X over limit).
+    /// Refuse to open or touch the clipboard when the post exceeds X's character limit.
     TooLong { notice: String },
 }
 
 /// Decides how to post `text` to `platform`.
 ///
-/// X refuses over-limit posts cleanly with a calm status note instead of opening a
-/// broken empty composer or hijacking the clipboard.
+/// Checked only when the user invokes Share. For X, posts up to [`X_POST_LIMIT`] (25,000)
+/// weighted characters open a prefilled intent link when the encoded URL fits safely, or
+/// copy the text to the clipboard and open X's compose page when the URL would be too long.
+/// Posts exceeding [`X_POST_LIMIT`] return [`ShareAction::TooLong`] without opening a browser
+/// or mutating the clipboard.
 pub fn post_action(platform: SharePlatform, text: &str) -> ShareAction {
+    if platform == SharePlatform::Twitter {
+        let weighted = x_weighted_len(text);
+        if weighted > X_POST_LIMIT {
+            return ShareAction::TooLong {
+                notice: format!(
+                    "Too long to share on X ({} / {} chars)",
+                    format_grouped(weighted),
+                    format_grouped(X_POST_LIMIT),
+                ),
+            };
+        }
+    }
     let ShareUrl { url, fits } = build_share_url(platform, text);
     if fits {
         ShareAction::Open { url }
     } else {
-        match platform {
-            SharePlatform::Twitter => {
-                let weighted = x_weighted_len(text);
-                let notice = if weighted > X_POST_LIMIT {
-                    format!(
-                        "Too long for X ({} / {} chars)",
-                        format_grouped(weighted),
-                        X_POST_LIMIT
-                    )
-                } else {
-                    "Too long for X".to_string()
-                };
-                ShareAction::TooLong { notice }
-            }
-            SharePlatform::Threads | SharePlatform::LinkedIn => ShareAction::CopyThenOpen {
-                text: text.to_string(),
-                url,
-                notice: TOO_LONG,
-            },
+        ShareAction::CopyThenOpen {
+            text: text.to_string(),
+            url,
+            notice: TOO_LONG,
         }
     }
 }

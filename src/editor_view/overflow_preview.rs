@@ -229,7 +229,7 @@ mod tests {
 
     fn sample_el(text: &str) -> RichTextElement {
         let palette = palette_from_theme(theme_by_id("thoughtbox"));
-        let spec = TextSpec::from_palette(&palette, "IBM Plex Mono", 20.0, 32.0);
+        let spec = TextSpec::from_palette(&palette, crate::chrome::MONO_FONT, 20.0, 32.0);
         RichTextElement::plain(
             0,
             text.to_string(),

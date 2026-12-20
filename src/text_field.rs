@@ -300,7 +300,7 @@ impl EventEmitter<TextFieldEvent> for TextField {}
 
 impl TextField {
     pub fn new(palette: &ThemePalette, cx: &mut Context<Self>) -> Self {
-        let mut spec = TextSpec::from_palette(palette, "IBM Plex Mono", 14.0, 22.0);
+        let mut spec = TextSpec::from_palette(palette, crate::chrome::MONO_FONT, 14.0, 22.0);
         spec.caret_color = palette.accent_hsla();
         Self {
             focus: cx.focus_handle().tab_stop(true),

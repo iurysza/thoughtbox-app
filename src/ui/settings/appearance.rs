@@ -116,17 +116,14 @@ impl AppearancePage {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FontKind {
     Mono,
-    Serif,
-    Sans,
+    Editorial,
 }
 
 fn font_meta(name: &str) -> (FontKind, bool) {
     match name {
-        "IBM Plex Mono" | "SF Mono" => (FontKind::Mono, true),
-        "New York" => (FontKind::Serif, true),
-        "Charter" | "Iowan Old Style" => (FontKind::Serif, false),
-        "SF Pro" => (FontKind::Sans, true),
-        _ => (FontKind::Sans, false),
+        "Geist Mono" | "Paper Mono" | "JetBrains Mono" => (FontKind::Mono, true),
+        "Newsreader" | "Geist" | "New York" | "Charter" => (FontKind::Editorial, true),
+        _ => (FontKind::Editorial, false),
     }
 }
 

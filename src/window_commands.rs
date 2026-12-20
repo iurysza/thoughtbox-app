@@ -864,13 +864,9 @@ impl AppWindow {
         editor::format::plain_text(doc.blocks(), true, false, false)
     }
 
-    pub(crate) fn share_check(&self, cx: &App) -> share::XShareCheck {
-        share::x_share_check(&self.share_plain_text(cx))
-    }
-
     pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
-        let check = self.share_check(cx);
-        share_menu::rows(&self.prefs, &check)
+        let has_text = !self.share_plain_text(cx).trim().is_empty();
+        share_menu::rows(&self.prefs, has_text)
     }
 
     pub(crate) fn copy_review_skill(&mut self, cx: &mut Context<Self>) {

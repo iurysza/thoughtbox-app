@@ -389,7 +389,11 @@ pub(super) fn apply_cli_prefs(
         loaded_prefs.sidebar_width = sw;
         loaded_prefs.sanitize();
     }
-    if opts.translucent {
+    if is_smoke && !matches!(opts.panel.as_deref(), Some("settings-window" | "settings")) {
+        // Offscreen editor smoke captures render opaque unless `--translucent` is passed,
+        // keeping visual golden PNGs solid-alpha while Settings smoke shows the true default.
+        loaded_prefs.translucent = opts.translucent;
+    } else if opts.translucent {
         loaded_prefs.translucent = true;
     }
     if opts.highlight_current_line {

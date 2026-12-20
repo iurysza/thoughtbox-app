@@ -93,7 +93,7 @@ cleanup() {
 trap cleanup EXIT
 
 APP="$STAGE/Thoughtbox.app"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/SharedSupport/bin"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/SharedSupport/bin"
 cp "$APP_BIN" "$APP/Contents/MacOS/Thoughtbox"
 chmod +x "$APP/Contents/MacOS/Thoughtbox"
 cp "$CLI_BIN" "$APP/Contents/SharedSupport/bin/thoughtbox"
@@ -105,11 +105,23 @@ if [ ! -f "$ROOT/assets/AppIcon.icns" ]; then
 fi
 cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
+FONT_FILES=("$ROOT/assets/fonts/"*.ttf)
+if [ ! -e "${FONT_FILES[0]}" ]; then
+  echo "error: bundled font TTFs missing under $ROOT/assets/fonts/" >&2
+  exit 1
+fi
+cp "${FONT_FILES[@]}" "$APP/Contents/Resources/Fonts/"
+if [ -f "$ROOT/assets/fonts/LICENSES.txt" ]; then
+  cp "$ROOT/assets/fonts/LICENSES.txt" "$APP/Contents/Resources/Fonts/LICENSES.txt"
+fi
+
 cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

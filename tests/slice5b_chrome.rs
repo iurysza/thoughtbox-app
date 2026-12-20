@@ -353,9 +353,9 @@ fn slice5_vim_mode_badge_visibility_and_read_mode_suppression(cx: &mut TestAppCo
 fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mode(
     cx: &mut TestAppContext,
 ) {
-    // >4000-char document so a bound `post` shortcut triggers the genuine
-    // "too long" status note (`share.ts:37`, `CopyThenOpen`) without calling internal methods.
-    let long_doc = "word ".repeat(900);
+    // >25,000-char document so a bound `post` shortcut triggers the genuine
+    // "too long" status note without calling internal methods.
+    let long_doc = "word ".repeat(5_100);
     let mut prefs = Prefs::default();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let (mut vcx, handle) = open_workspace(cx, &long_doc, prefs);
@@ -436,7 +436,7 @@ fn slice5_tooltips_show_on_hover_instant_sweep_within_200ms_and_hide_in_read_mod
     // Trigger real Share "too long" status note via Ctrl+Shift+P: survives Read Mode & Share menu.
     vcx.simulate_keystrokes("ctrl-shift-p");
     vcx.run_until_parked();
-    let expected_note = "Too long for X (4,499 / 280 chars)";
+    let expected_note = "Too long to share on X (25,499 / 25,000 chars)";
     assert_eq!(
         snap(&mut vcx, handle).chrome.tooltip_text.as_deref(),
         Some(expected_note)

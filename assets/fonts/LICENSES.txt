@@ -1,8 +1,33 @@
-Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+Bundled Fonts & SIL Open Font License (OFL) 1.1 Attributions
+============================================================
+
+All bundled font files in `assets/fonts/` are distributed under the SIL Open
+Font License, Version 1.1 (full text below).
+
+1. Geist Mono (`GeistMono-Variable.ttf`, `GeistMono-Italic-Variable.ttf`)
+   Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+2. Paper Mono (`PaperMono-Variable.ttf`)
+   Copyright 2025 The Paper Mono Project Authors (https://github.com/paper-design/paper-mono)
+
+3. JetBrains Mono (`JetBrainsMono-Variable.ttf`, `JetBrainsMono-Italic-Variable.ttf`)
+   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+4. Newsreader (`Newsreader-Variable.ttf`, `Newsreader-Italic-Variable.ttf`)
+   Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)
+
+5. Geist (`Geist-Variable.ttf`, `Geist-Italic-Variable.ttf`)
+   Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+6. Caveat (`Caveat-Variable.ttf` — annotation accent font)
+   Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+
+Note: New York and Charter are macOS built-in system typefaces and are not
+bundled in `assets/fonts/`.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
-
-This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
 
 
 -----------------------------------------------------------
@@ -18,7 +43,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
+fonts, including any derivative works, can be bundled, embedded,
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The

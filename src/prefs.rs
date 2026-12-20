@@ -481,7 +481,7 @@ impl Default for Prefs {
             read_mode: true,
             vim_mode: false,
             vim_wrapped_lines: false,
-            translucent: false,
+            translucent: true,
             translucent_strength: DEFAULT_TRANSLUCENCY,
             highlight_current_line: false,
             blink_caret: false,

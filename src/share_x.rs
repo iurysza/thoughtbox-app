@@ -1,7 +1,7 @@
 //! X (Twitter) weighted character length (`twitter-text` v3).
 
-/// Standard X (Twitter) single-post weighted character limit (`twitter-text` v3).
-pub const X_POST_LIMIT: usize = 280;
+/// Maximum weighted character limit accepted when sharing a post to X (Twitter).
+pub const X_POST_LIMIT: usize = 25_000;
 /// Weight X assigns to any `http://` or `https://` URL regardless of actual length.
 pub const X_URL_WEIGHT: usize = 23;
 

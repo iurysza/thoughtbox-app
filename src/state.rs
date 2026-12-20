@@ -348,7 +348,7 @@ pub struct PaletteRow {
 /// One rendered row in the searchable Quick Picker (`Pick Theme` / `Pick Font`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerRow {
-    /// Theme id (`"thoughtbox"`) or font family name (`"IBM Plex Mono"`).
+    /// Theme id (`"thoughtbox"`) or font family name (`"Geist Mono"`).
     pub id: String,
     /// Human-readable display name.
     pub label: String,

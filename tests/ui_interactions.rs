@@ -1766,11 +1766,11 @@ fn share_post_shortcut_on_long_doc_shows_too_long_note_without_side_effects(
         ..Prefs::default()
     };
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
-    let body = ["Calm notes from a long morning run across Berlin."; 14].join(" ");
-    assert!(body.chars().count() > 280);
+    let body = "Calm ".repeat(5_100);
+    assert!(body.chars().count() > 25_000);
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &body, prefs);
 
-    // Direct `Ctrl+Shift+P` on a long doc must NEVER open X or mutate the clipboard.
+    // Direct `Ctrl+Shift+P` above 25,000 chars must NEVER open X or mutate the clipboard.
     vcx.simulate_keystrokes("ctrl-shift-p");
 
     let effects = recorded_effects(&mut vcx, handle);
@@ -1779,12 +1779,10 @@ fn share_post_shortcut_on_long_doc_shows_too_long_note_without_side_effects(
         "over-limit X post must not open a URL or touch the clipboard, got {effects:?}"
     );
     let after = snap(&mut vcx, handle);
-    let expected = format!("Too long for X ({} / 280 chars)", body.chars().count());
-    assert_eq!(after.status_message.as_deref(), Some(expected.as_str()));
-    assert_eq!(
-        after.chrome.tooltip_text.as_deref(),
-        Some(expected.as_str())
-    );
+    let expected = "Too long to share on X (25,499 / 25,000 chars)";
+    assert_eq!(after.status_message.as_deref(), Some(expected));
+    assert_eq!(after.chrome.tooltip_text.as_deref(), Some(expected));
+    assert!(!expected.to_lowercase().contains("premium"));
 }
 
 // ============================================================================
@@ -2527,7 +2525,7 @@ fn status_message_auto_clears_and_avoids_bottom_chrome(cx: &mut TestAppContext) 
 fn error_status_note_stays_ten_seconds_pauses_on_hover_and_dismisses_on_click(
     cx: &mut TestAppContext,
 ) {
-    let long_doc = "word ".repeat(80);
+    let long_doc = "word ".repeat(5_100);
     let mut prefs = Prefs::default();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let (mut vcx, handle) = open_test_workspace_with_prefs(cx, &long_doc, prefs);
@@ -2670,8 +2668,8 @@ fn error_status_note_stays_ten_seconds_pauses_on_hover_and_dismisses_on_click(
         too_long
             .status_message
             .as_deref()
-            .is_some_and(|m| m.starts_with("Too long for X (")),
-        "expected Too long for X status message, got {:?}",
+            .is_some_and(|m| m.starts_with("Too long to share on X (")),
+        "expected Too long to share on X status message, got {:?}",
         too_long.status_message
     );
     assert_eq!(too_long.chrome.tooltip_text, too_long.status_message);

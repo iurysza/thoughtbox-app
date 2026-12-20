@@ -138,7 +138,7 @@ APP="$BUNDLE_STAGE/Thoughtbox.app"
 echo "==> Staging Thoughtbox.app (v${VERSION}, build ${BUILD_NUM}, commit ${COMMIT})..."
 mkdir -p \
   "$APP/Contents/MacOS" \
-  "$APP/Contents/Resources" \
+  "$APP/Contents/Resources/Fonts" \
   "$APP/Contents/SharedSupport/bin"
 
 cp "$APP_BIN" "$APP/Contents/MacOS/Thoughtbox"
@@ -148,6 +148,15 @@ cp "$CLI_BIN" "$APP/Contents/SharedSupport/bin/thoughtbox"
 chmod +x "$APP/Contents/SharedSupport/bin/thoughtbox"
 
 cp "$ICON_SRC" "$APP/Contents/Resources/AppIcon.icns"
+FONT_FILES=("$ROOT/assets/fonts/"*.ttf)
+if [ ! -e "${FONT_FILES[0]}" ]; then
+  echo "error: bundled font TTFs missing under $ROOT/assets/fonts/" >&2
+  exit 1
+fi
+cp "${FONT_FILES[@]}" "$APP/Contents/Resources/Fonts/"
+if [ -f "$ROOT/assets/fonts/LICENSES.txt" ]; then
+  cp "$ROOT/assets/fonts/LICENSES.txt" "$APP/Contents/Resources/Fonts/LICENSES.txt"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 cat >"$APP/Contents/Info.plist" <<EOF
@@ -155,6 +164,8 @@ cat >"$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ATSApplicationFontsPath</key>
+	<string>Fonts</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

@@ -13,7 +13,7 @@ use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
 use crate::design::keycap;
 use crate::panels::{PanelAction, PanelCallback};
 use crate::prefs::Prefs;
-use crate::share::{ShareMenuItem, SharePlatform, XShareCheck, menu_items};
+use crate::share::{ShareMenuItem, menu_items};
 use crate::state::ShareRow;
 
 #[cfg(feature = "test-support")]
@@ -53,11 +53,9 @@ fn command_and_label(item: ShareMenuItem) -> (&'static str, &'static str) {
     }
 }
 
-/// The rows the popover shows, in order. Twitter is disabled with a calm inline
-/// `"Too long"` reason when the piece exceeds X's post/URL limit, keeping the exact
-/// original row layout without adding extra rows or banners.
-pub(crate) fn rows(prefs: &Prefs, x_check: &XShareCheck) -> Vec<ShareRow> {
-    let has_text = x_check.has_text();
+/// The rows the popover shows, in order. Twitter stays clickable whenever the piece has
+/// text and never displays a passive length warning; length is checked only on press.
+pub(crate) fn rows(prefs: &Prefs, has_text: bool) -> Vec<ShareRow> {
     menu_items(
         prefs.share_threads,
         prefs.share_linkedin,
@@ -66,19 +64,16 @@ pub(crate) fn rows(prefs: &Prefs, x_check: &XShareCheck) -> Vec<ShareRow> {
     .into_iter()
     .map(|item| {
         let (command, label) = command_and_label(item);
-        let is_twitter = item == ShareMenuItem::Platform(SharePlatform::Twitter);
         let enabled = match item {
             ShareMenuItem::Export => true,
-            ShareMenuItem::Platform(SharePlatform::Twitter) => x_check.fits,
             _ => has_text,
         };
-        let detail = (is_twitter && x_check.is_too_long()).then(|| "Too long".to_string());
         ShareRow {
             id: item.id().to_string(),
             label: label.to_string(),
             keys: keycap::primary_chord(&prefs.keybindings, command).unwrap_or_default(),
             enabled,
-            detail,
+            detail: None,
         }
     })
     .collect()
@@ -514,8 +509,7 @@ mod tests {
 
     #[test]
     fn defaults_show_twitter_and_export_only() {
-        let short = crate::share::x_share_check("Short calm note.");
-        let r = rows(&Prefs::default(), &short);
+        let r = rows(&Prefs::default(), true);
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
         assert_eq!(r[0].keys, "");
@@ -527,14 +521,12 @@ mod tests {
     }
 
     #[test]
-    fn over_limit_doc_keeps_two_rows_with_twitter_disabled_and_too_long_detail() {
-        let long = crate::share::x_share_check(&"Calm writing takes time. ".repeat(40));
-        assert!(long.is_too_long());
-        let r = rows(&Prefs::default(), &long);
+    fn twitter_row_stays_enabled_without_passive_detail_for_any_non_empty_doc() {
+        let r = rows(&Prefs::default(), true);
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
-        assert!(!r[0].enabled);
-        assert_eq!(r[0].detail.as_deref(), Some("Too long"));
+        assert!(r[0].enabled);
+        assert_eq!(r[0].detail, None);
         assert_eq!(r[1].label, "Export…");
         assert!(r[1].enabled);
         assert_eq!(r[1].detail, None);
@@ -548,8 +540,7 @@ mod tests {
             share_obsidian: true,
             ..Prefs::default()
         };
-        let empty = crate::share::x_share_check("");
-        let r = rows(&prefs, &empty);
+        let r = rows(&prefs, false);
         assert_eq!(
             ids(&r),
             ["twitter", "threads", "linkedin", "obsidian", "export"]

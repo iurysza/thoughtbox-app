@@ -1,12 +1,22 @@
 //! Typography and editor geometry choices shared by Prefs and the Settings controls.
 
-pub const DEFAULT_FONT: &str = "IBM Plex Mono";
-/// The curated list under Settings > Appearance > Font.
+pub const DEFAULT_FONT: &str = "Geist Mono";
+/// The curated 7-font roster under Settings > Appearance > Font and Pick Font:
+/// 3 bundled mono faces + 2 bundled editorial/prose faces + 2 macOS built-ins.
 pub const FONTS: &[&str] = &[
-    "IBM Plex Mono",
-    "SF Mono",
+    "Geist Mono",
+    "Paper Mono",
+    "JetBrains Mono",
+    "Newsreader",
+    "Geist",
     "New York",
     "Charter",
+];
+
+/// Removed legacy curated font IDs that fall back gracefully to [`DEFAULT_FONT`].
+const REMOVED_LEGACY_FONTS: &[&str] = &[
+    "IBM Plex Mono",
+    "SF Mono",
     "Iowan Old Style",
     "SF Pro",
     "Avenir Next",
@@ -73,14 +83,12 @@ pub fn line_height_of(font_size: f32) -> f32 {
     (font_size_from(font_size) / DEFAULT_FONT_SIZE * DEFAULT_LINE).round()
 }
 
-/// Maps Thoughtbox's display font names for Apple's system faces (`SF Mono`, `New York`, `SF Pro`)
-/// to the CoreText family names GPUI resolves on macOS, passing all other family names through.
+/// Maps Thoughtbox's display font names for macOS system faces (`New York`) to the
+/// CoreText family names GPUI resolves on macOS, passing all other family names through.
 pub fn resolve_font_family(name: &str) -> &str {
     #[cfg(target_os = "macos")]
     match name {
-        "SF Mono" => ".SF NS Mono",
         "New York" => ".New York",
-        "SF Pro" => ".AppleSystemUIFont",
         _ => name,
     }
     #[cfg(not(target_os = "macos"))]
@@ -89,12 +97,16 @@ pub fn resolve_font_family(name: &str) -> &str {
     }
 }
 
-/// font.ts `nameFrom`: trimmed, 1..=100 chars, no control characters, else the default.
+/// font.ts `nameFrom`: trimmed, 1..=100 chars, no control characters, and migrates
+/// removed legacy curated font IDs to [`DEFAULT_FONT`].
 pub fn font_from(name: &str) -> String {
     let name = name.trim();
     if name.is_empty()
         || name.chars().count() > 100
         || name.chars().any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f)
+        || REMOVED_LEGACY_FONTS
+            .iter()
+            .any(|legacy| legacy.eq_ignore_ascii_case(name))
     {
         DEFAULT_FONT.to_string()
     } else {

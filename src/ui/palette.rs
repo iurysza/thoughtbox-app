@@ -340,7 +340,7 @@ pub(crate) fn command_enabled(
         "lab.apply" | "lab.walk" => lab.is_open(),
         "post" => {
             let plain = editor::format::plain_text(doc.blocks(), true, false, false);
-            crate::share::x_share_check(&plain).fits
+            !plain.trim().is_empty()
         }
         _ => true,
     }
@@ -878,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn post_command_is_disabled_when_empty_or_too_long_for_x() {
+    fn post_command_is_disabled_only_when_empty_and_stays_enabled_for_long_docs() {
         let lab = LabPhase::Closed;
 
         let empty = Editor::new(String::new());
@@ -899,10 +899,19 @@ mod tests {
             DrawerVisibility::Closed
         ));
 
-        let long = Editor::new("a".repeat(281));
-        assert!(!command_enabled(
+        let medium = Editor::new("a".repeat(500));
+        assert!(command_enabled(
             "post",
-            &long,
+            &medium,
+            0,
+            &lab,
+            DrawerVisibility::Closed
+        ));
+
+        let very_long = Editor::new("a".repeat(30_000));
+        assert!(command_enabled(
+            "post",
+            &very_long,
             0,
             &lab,
             DrawerVisibility::Closed

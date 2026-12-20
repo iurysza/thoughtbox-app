@@ -797,8 +797,7 @@ pub(crate) fn build_app_window(
             Some("share") => {
                 let plain =
                     editor::format::plain_text(editor.read(cx).doc().blocks(), true, false, false);
-                let rows =
-                    crate::ui::share::rows(&loaded_prefs, &crate::share::x_share_check(&plain));
+                let rows = crate::ui::share::rows(&loaded_prefs, !plain.trim().is_empty());
                 let selected = rows.iter().position(|r| r.enabled).unwrap_or(0);
                 ui.overlay = ActiveOverlay::Share { selected };
             }

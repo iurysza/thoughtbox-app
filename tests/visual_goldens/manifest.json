@@ -15,8 +15,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 254625,
-      "sha256": "7473e071f626956185fc36d2a9bd36455ada80812bd14533af4b683851ca05c3"
+      "bytes": 257755,
+      "sha256": "449e3ed955c7ce907a3780d0e9199761ee26f42e3a11e04cfab0493cb84d1ab3"
     },
     "02-editor-light": {
       "file": "02-editor-light.png",
@@ -24,8 +24,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 132639,
-      "sha256": "cde1f92491bd557bdad035561b397630c5608f95d4d5d1706d5c00cce1239e74"
+      "bytes": 132575,
+      "sha256": "cad22c672e922d3da14078ee7bdcfbb78da5fe785f5238f1f0bff87fc06b78c7"
     },
     "03-read-mode": {
       "file": "03-read-mode.png",
@@ -33,8 +33,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 245055,
-      "sha256": "9c32a68d1560e17f873598a5b04bf2090897c2053392b41a2c18fe188c9f763d"
+      "bytes": 248146,
+      "sha256": "1b050b47eca3f2775772fcc29c34aac38da7640ac6ea5a5b775df28f97cac362"
     },
     "04-rich-formatting": {
       "file": "04-rich-formatting.png",
@@ -42,8 +42,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 127385,
-      "sha256": "c76a6feaf8c28db73414e18ebd3c8b88f402ece4085670e31cc5df74ef3161d3"
+      "bytes": 127772,
+      "sha256": "9c4d19514e56bde1c1eac7163faf13c4f962d764a1ecf68672562ee8761d4494"
     },
     "05-selection-block": {
       "file": "05-selection-block.png",
@@ -51,8 +51,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 230964,
-      "sha256": "41b7a79148d36b1cf955b461e00b0dbdc3fd296dd4775fc1766188c8711af149"
+      "bytes": 232122,
+      "sha256": "ac12c511d428b56766359b45c35c067072ad937694ff4c3aabadc05da035abaf"
     },
     "06-vim-normal": {
       "file": "06-vim-normal.png",
@@ -60,8 +60,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 256149,
-      "sha256": "b73b91bfa19877425ba559dab7b4ffa0f97c8c842efd9c81d4b744286a1ba4f0"
+      "bytes": 259344,
+      "sha256": "79a81a5764eb973fe235ae715b774de6a0c1323e2e43c814010a31849c8449ca"
     },
     "07-vim-visual": {
       "file": "07-vim-visual.png",
@@ -69,8 +69,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 257068,
-      "sha256": "7b2d8ea7c51ff1fa07a2c9b284b2b2065bc11b06dcee0b5789b47ea10a872d22"
+      "bytes": 260448,
+      "sha256": "62338b887ae74a90448b320825c5c7e7faa6eef52b3b418c92b002689266e05d"
     },
     "08-alternatives-sidebar": {
       "file": "08-alternatives-sidebar.png",
@@ -78,8 +78,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 231942,
-      "sha256": "1c89bef7f045e814f8f4a904a8ac29fec99d6cdaa9033d3f234df63938d77acc"
+      "bytes": 232931,
+      "sha256": "357d03ec3e0a993359c1de1b1c5f2eefe9bc515209ec4b84eaf2efa140169d92"
     },
     "09-review-sidebar": {
       "file": "09-review-sidebar.png",
@@ -87,8 +87,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 296459,
-      "sha256": "7739e784e1122b00163fdced2bfe3ee74a37110c4c60c5a932d1cde53e9c221b"
+      "bytes": 301234,
+      "sha256": "b37c6cb050095c9c28ff509420717c46e1ee1623c30fc006f69924e4c2305c47"
     },
     "10-overflow-sidebar": {
       "file": "10-overflow-sidebar.png",
@@ -96,8 +96,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 295724,
-      "sha256": "3af03024a95cd7d201191326f97244675f7ea06e9527c536c875420dc5716f74"
+      "bytes": 299984,
+      "sha256": "44b803485808ca331185510a000f9fdf76e6dea8991a719c61b1c6d51e9f1e49"
     },
     "11-command-palette": {
       "file": "11-command-palette.png",
@@ -105,8 +105,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 246538,
-      "sha256": "c40de0f7585197f03a3d771b7cd675f4f8001f77d5ebc86dac087e647b0e51be"
+      "bytes": 247846,
+      "sha256": "6cce87fad0336f82b7603949ec0560733a840c8ccba569ae191b484a04fcd983"
     },
     "12-pick-theme": {
       "file": "12-pick-theme.png",
@@ -114,8 +114,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 225199,
-      "sha256": "b6d1c3da2a5d7c16796c2c29fecc3f1fd468b3bd3fa5032c7903538a86a31a0f"
+      "bytes": 228206,
+      "sha256": "1ff43813b2fab1fdf351eacda7ab1b0d207964c81160d36bd73d370cf8c41e16"
     },
     "13-pick-font": {
       "file": "13-pick-font.png",
@@ -123,8 +123,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 224713,
-      "sha256": "6f317f9069d3330f152ebdd7708d343a73126428d6c97cabf63a8ea9bc2007d6"
+      "bytes": 227020,
+      "sha256": "bae688561bd3806e24c54880c685f0a6e223616db5873d9de4922a2d8debdf49"
     },
     "14-shortcuts-card": {
       "file": "14-shortcuts-card.png",
@@ -132,8 +132,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 240120,
-      "sha256": "019fa6479cc5efebb0c2481d2fed7c7a4e9b14e81a0d4fc9be2cc9561510f6da"
+      "bytes": 242565,
+      "sha256": "75db2f64d051c99759a3489ce2eb3e9a07beece5cf2987b3d2637a0c69c73e9f"
     },
     "15-link-popover": {
       "file": "15-link-popover.png",
@@ -141,8 +141,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 141792,
-      "sha256": "f02c3a6bb986246d060dc7ec1aa8167f158749292e05aa7ddc00c2f3533ffaf5"
+      "bytes": 142058,
+      "sha256": "13f7d5d0b468da081429a704914c47d980de2fec77605f3166a0697d38ae9a4b"
     },
     "16-share-popover": {
       "file": "16-share-popover.png",
@@ -150,8 +150,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 266511,
-      "sha256": "15a95e6557ec81b54bb601f7541402ab1ddbe6f9f6136cd096712354dc5eaee7"
+      "bytes": 268934,
+      "sha256": "73c77a617ccfd6afccb776f2a49315b14f032efb56e44177257fe510eb2f306d"
     },
     "17-lab-menu": {
       "file": "17-lab-menu.png",
@@ -159,8 +159,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 254718,
-      "sha256": "c6cc1aa3bbdac2816f16c18a141126862f526440f7e6027758b6dbd0e09ada4e"
+      "bytes": 256937,
+      "sha256": "3d5bb63f3c99e6d368085e5f083be38bdce81bea4b68e12c77bc201671959c80"
     },
     "18-lab-typos-proposal": {
       "file": "18-lab-typos-proposal.png",
@@ -168,8 +168,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 142837,
-      "sha256": "ad17886ee8aa97690e1e26cafd3eb58a99511e9098abc4d553fb9d7d05062aae"
+      "bytes": 145031,
+      "sha256": "3d19d4185dd78bb7b9c54581d8eb321b010c0030cc3b7f582f6841023b02cbcc"
     },
     "19-lab-trim-walk": {
       "file": "19-lab-trim-walk.png",
@@ -177,8 +177,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 219569,
-      "sha256": "2ea9a4eaf580bcad56e0c6d88fc13deea214c53aefea06186614870ecdfa6aa3"
+      "bytes": 221395,
+      "sha256": "7620c98c6fff9a7e071bf6cc29d9aba4e27edb71e7c7df429458cbf08c51c234"
     },
     "20-settings-general": {
       "file": "20-settings-general.png",
@@ -195,8 +195,8 @@
       "logical_size": "780x520",
       "width": 780,
       "height": 520,
-      "bytes": 116931,
-      "sha256": "01dbfbd8b194f40543a98172ea1c850260d8a37e9c553c5e7bc3c88a679b647f"
+      "bytes": 117242,
+      "sha256": "91646cbd8d6a731b4c790c1f8c5d2f466187f3dd4546480ba70617f01bc3299e"
     },
     "22-settings-ai": {
       "file": "22-settings-ai.png",

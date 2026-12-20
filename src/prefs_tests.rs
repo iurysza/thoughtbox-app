@@ -5,7 +5,7 @@ mod tests {
     #[test]
     fn defaults_match_the_user_guide() {
         let p = Prefs::default();
-        assert_eq!(p.font, "IBM Plex Mono");
+        assert_eq!(p.font, "Geist Mono");
         assert_eq!(p.font_size, 20.0);
         assert_eq!(p.width, 780.0);
         assert_eq!(p.ui_scale, 1.0);
@@ -13,13 +13,8 @@ mod tests {
         assert_eq!(p.theme, "thoughtbox");
         assert_eq!(p.colors(), (0x050a1c, 0xf5d1c0, 0x817cd4));
         assert_eq!(p.line_height(), 36.0);
-        assert!(
-            !p.vim_mode
-                && !p.translucent
-                && !p.highlight_current_line
-                && !p.blink_caret
-                && !p.spell_check
-        );
+        assert!(p.translucent);
+        assert!(!p.vim_mode && !p.highlight_current_line && !p.blink_caret && !p.spell_check);
     }
 
     #[test]
@@ -102,21 +97,57 @@ mod tests {
 
     #[test]
     fn next_font_cycles_curated_list() {
+        assert_eq!(
+            FONTS,
+            &[
+                "Geist Mono",
+                "Paper Mono",
+                "JetBrains Mono",
+                "Newsreader",
+                "Geist",
+                "New York",
+                "Charter",
+            ]
+        );
         let mut p = Prefs::default();
         p.next_font();
-        assert_eq!(p.font, "SF Mono");
+        assert_eq!(p.font, "Paper Mono");
         for _ in 0..6 {
             p.next_font();
         }
-        assert_eq!(p.font, "IBM Plex Mono");
+        assert_eq!(p.font, "Geist Mono");
         p.set_font("Comic Sans");
         assert_eq!(p.font, "Comic Sans");
         p.next_font();
-        assert_eq!(p.font, "IBM Plex Mono");
+        assert_eq!(p.font, "Geist Mono");
         p.set_font("  ");
         assert_eq!(p.font, DEFAULT_FONT);
         p.set_font("bad\u{7}name");
         assert_eq!(p.font, DEFAULT_FONT);
+    }
+
+    #[test]
+    fn removed_legacy_fonts_fall_back_gracefully_to_default() {
+        for legacy in [
+            "IBM Plex Mono",
+            "ibm plex mono",
+            "SF Mono",
+            "Iowan Old Style",
+            "SF Pro",
+            "Avenir Next",
+        ] {
+            let json = format!(r#"{{"font":"{legacy}"}}"#);
+            let loaded = Prefs::from_json(&json).unwrap();
+            assert_eq!(
+                loaded.font, DEFAULT_FONT,
+                "legacy font {legacy:?} must migrate to {DEFAULT_FONT}"
+            );
+        }
+        // Retained and custom system fonts survive prefs load untouched.
+        let charter = Prefs::from_json(r#"{"font":"Charter"}"#).unwrap();
+        assert_eq!(charter.font, "Charter");
+        let custom = Prefs::from_json(r#"{"font":"Menlo"}"#).unwrap();
+        assert_eq!(custom.font, "Menlo");
     }
 
     #[test]

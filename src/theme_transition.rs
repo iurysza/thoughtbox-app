@@ -647,13 +647,13 @@ mod tests {
         sound_only.sound = !base.sound;
         assert!(!theme_visually_changed(&base, &sound_only));
 
-        let mut translucent = base.clone();
-        translucent.translucent = !base.translucent;
-        assert!(theme_visually_changed(&base, &translucent));
+        let mut opaque = base.clone();
+        opaque.translucent = !base.translucent;
+        assert!(theme_visually_changed(&base, &opaque));
 
-        let mut strength = translucent.clone();
-        strength.translucent_strength = (translucent.translucent_strength + 0.1).min(1.0);
-        assert!(theme_visually_changed(&translucent, &strength));
+        let mut strength = base.clone();
+        strength.translucent_strength = (base.translucent_strength + 10.0).min(100.0);
+        assert!(theme_visually_changed(&base, &strength));
     }
 
     #[test]

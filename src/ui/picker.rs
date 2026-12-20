@@ -34,9 +34,9 @@ pub(crate) fn placeholder(kind: PickerKind) -> &'static str {
 /// Curated typography category tag matching `ui/settings/appearance.rs`.
 pub(crate) fn font_category(name: &str) -> &'static str {
     match name {
-        "IBM Plex Mono" | "SF Mono" => "Mono",
-        "New York" | "Charter" | "Iowan Old Style" => "Serif",
-        "SF Pro" | "Avenir Next" => "Sans",
+        "Geist Mono" | "Paper Mono" | "JetBrains Mono" => "Mono",
+        "Newsreader" | "New York" | "Charter" => "Serif",
+        "Geist" => "Sans",
         _ => "Custom",
     }
 }
@@ -957,21 +957,21 @@ mod tests {
         // Category filter matches all serif fonts.
         let serifs = rows(PickerKind::Font, "serif", &prefs);
         let names: Vec<&str> = serifs.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(names, vec!["New York", "Charter", "Iowan Old Style"]);
+        assert_eq!(names, vec!["Newsreader", "New York", "Charter"]);
 
-        // Mono filter matches monospace fonts.
+        // Mono filter matches all curated monospace fonts.
         let monos = rows(PickerKind::Font, "mono", &prefs);
         let mono_names: Vec<&str> = monos.iter().map(|r| r.label.as_str()).collect();
-        assert_eq!(mono_names, vec!["IBM Plex Mono", "SF Mono"]);
+        assert_eq!(
+            mono_names,
+            vec!["Geist Mono", "Paper Mono", "JetBrains Mono"]
+        );
 
         // Custom font set via Settings > Other… appears and is pre-selected.
-        prefs.set_font("JetBrains Mono");
+        prefs.set_font("Menlo");
         let with_custom = rows(PickerKind::Font, "", &prefs);
         assert_eq!(with_custom.len(), FONTS.len() + 1);
-        assert_eq!(
-            with_custom[initial_selected(&with_custom)].id,
-            "JetBrains Mono"
-        );
+        assert_eq!(with_custom[initial_selected(&with_custom)].id, "Menlo");
         assert_eq!(
             with_custom[initial_selected(&with_custom)].category,
             "Custom"
