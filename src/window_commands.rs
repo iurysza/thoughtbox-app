@@ -155,10 +155,10 @@ impl AppWindow {
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
                                 notice,
-                                crate::status_note::ERROR_NOTE_TTL,
+                                crate::status_note::BRIEF_NOTE_TTL,
                                 now,
                             );
-                            self.set_error_note(notice, cx);
+                            self.set_brief_note(notice, cx);
                         }
                         share::ShareAction::TooLong { notice } => {
                             let now = cx.background_executor().now();

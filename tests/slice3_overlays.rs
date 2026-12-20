@@ -1199,12 +1199,15 @@ fn slice3_share_keyboard_nav_up_down_home_end_wrap_enter_space_and_esc(cx: &mut 
     );
 }
 
-/// 16. Long posts between 281 and 25,000 chars keep Twitter enabled with zero passive
-/// `"Too long"` text; clicking Twitter copies the text and opens X's compose page reliably.
+/// 16. Drafts exceeding 10,000 encoded URL bytes (and <= 25,000 weighted chars) keep Twitter
+/// enabled with zero passive detail; clicking Twitter copies the text, opens
+/// `https://x.com/compose/post`, and shows a calm brief info note (NOT a 10 s error note).
 #[gpui::test]
 fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestAppContext) {
-    let body = vec!["calm"; 900].join(" ");
-    assert!(body.chars().count() > 4000 && body.chars().count() <= 25_000);
+    // 2,000 words (~9,999 chars, ~14,000 encoded URL bytes) exceeds 10,000 URL bytes while
+    // staying well within X's 25,000-char limit.
+    let body = vec!["calm"; 2_000].join(" ");
+    assert!(body.chars().count() > 9_000 && body.chars().count() <= 25_000);
     let mut prefs = quiet_prefs();
     prefs.keybindings.set("post", &["Ctrl+Shift+P"]).unwrap();
     let (mut vcx, handle) = open_window(cx, &body, prefs);
@@ -1227,47 +1230,99 @@ fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestA
     assert!(s.share_items[1].enabled, "Export… must stay enabled");
     assert_eq!(share_selected(&s), 0, "Twitter row selected by default");
 
-    // Clicking Twitter on a 4,500-char post copies to clipboard and opens bare X compose URL.
+    // Clicking Twitter copies full text to clipboard and opens `https://x.com/compose/post`.
     click_control(&mut vcx, handle, "share.row.twitter");
-    assert_eq!(snap(&mut vcx, handle).overlay, ActiveOverlay::None);
+    let after = snap(&mut vcx, handle);
+    assert_eq!(after.overlay, ActiveOverlay::None);
     match effects(&mut vcx, handle).as_slice() {
         [
             OutsideEffect::WriteClipboard(copied),
             OutsideEffect::OpenUrl(url),
         ] => {
             assert_eq!(copied, &body);
-            assert_eq!(url, "https://x.com/intent/post");
+            assert_eq!(url, "https://x.com/compose/post");
         }
         other => panic!(
-            "expected WriteClipboard + OpenUrl for long post within 25,000 chars, got {other:?}"
+            "expected WriteClipboard + OpenUrl(https://x.com/compose/post) over 10,000 encoded bytes, got {other:?}"
         ),
     }
+
+    // Notice uses calm non-error copy with BRIEF_NOTE_TTL (3 s), NOT ERROR_NOTE_TTL (10 s).
+    let msg = after
+        .status_message
+        .as_deref()
+        .expect("expected calm clipboard notice after CopyThenOpen");
+    assert_eq!(msg, "Copied to clipboard. Press ⌘V to paste.");
+    assert!(!msg.to_lowercase().contains("too long"));
+    assert!(!msg.to_lowercase().contains("premium"));
+    assert!(!msg.contains('\u{2014}'));
+    assert_eq!(after.chrome.tooltip_text.as_deref(), Some(msg));
+
+    advance_ms(&mut vcx, 3_200);
+    let settled = snap(&mut vcx, handle);
+    assert_eq!(
+        settled.status_message, None,
+        "CopyThenOpen notice must auto-clear at BRIEF_NOTE_TTL (3 s), not linger as an error note"
+    );
+    assert_eq!(
+        settled.chrome.tooltip_text, None,
+        "CopyThenOpen chrome tooltip must auto-clear at BRIEF_NOTE_TTL (3 s)"
+    );
 }
 
-/// 16b. Short doc click on Twitter opens prefilled intent URL cleanly with no detail note.
+/// 16b. Posts of 500, 1,500, 3,000, and 6,000 English chars all open a full prefilled
+/// `https://x.com/intent/post?text=...` URL directly (no clipboard fallback, no empty dialog).
 #[gpui::test]
-fn slice3_share_short_doc_click_opens_prefilled_intent_url(cx: &mut TestAppContext) {
-    let body = "Calm notes from a morning run.";
-    let (mut vcx, handle) = open(cx, body);
-    open_share(&mut vcx, handle);
-    let s = snap(&mut vcx, handle);
-    assert_eq!(
-        labels(&s.share_items, |r| r.label.as_str()),
-        ["Twitter", "Export…"]
-    );
-    assert!(s.share_items[0].enabled);
-    assert_eq!(s.share_items[0].detail, None);
-
-    click_control(&mut vcx, handle, "share.row.twitter");
-    match effects(&mut vcx, handle).as_slice() {
-        [OutsideEffect::OpenUrl(url)] => {
-            assert!(
-                url.starts_with("https://x.com/intent/post?text=Calm"),
-                "short doc must open prefilled X intent URL, got {url:?}"
-            );
-            assert!(url.len() <= 2000);
+fn slice3_share_prefills_english_posts_up_to_6000_chars_in_intent_url(cx: &mut TestAppContext) {
+    let make_prose = |len: usize| -> String {
+        let sentence = "Calm notes from a morning run by the river, thinking clearly. ";
+        let mut out = String::with_capacity(len);
+        while out.len() < len {
+            let need = len - out.len();
+            if need >= sentence.len() {
+                out.push_str(sentence);
+            } else {
+                out.push_str(&sentence[..need]);
+            }
         }
-        other => panic!("expected single OpenUrl for short doc, got {other:?}"),
+        out
+    };
+
+    cx.update(app::init);
+    for len in [500, 1_500, 3_000, 6_000] {
+        let body = make_prose(len);
+        let (mut vcx, handle) = open_window(cx, &body, quiet_prefs());
+        open_share(&mut vcx, handle);
+        let s = snap(&mut vcx, handle);
+        assert_eq!(
+            labels(&s.share_items, |r| r.label.as_str()),
+            ["Twitter", "Export…"]
+        );
+        assert!(s.share_items[0].enabled);
+        assert_eq!(s.share_items[0].detail, None);
+
+        click_control(&mut vcx, handle, "share.row.twitter");
+        match effects(&mut vcx, handle).as_slice() {
+            [OutsideEffect::OpenUrl(url)] => {
+                assert!(
+                    url.starts_with("https://x.com/intent/post?text=Calm"),
+                    "{len}-char English post must open prefilled X intent URL, got {url:?}"
+                );
+                assert!(
+                    url.len() <= 10_000,
+                    "{len}-char post URL must stay within 10,000-byte guard, got {}",
+                    url.len()
+                );
+                assert!(
+                    url.len() > len,
+                    "{len}-char post URL must carry full prefilled ?text=, got len {}",
+                    url.len()
+                );
+            }
+            other => panic!(
+                "expected single OpenUrl with prefilled ?text= for {len}-char post, got {other:?}"
+            ),
+        }
     }
 }
 

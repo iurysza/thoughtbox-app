@@ -16,7 +16,7 @@ use serde_json::Value;
 /// refuse a request much past 14,000 bytes, and browser headers and cookies count too.
 pub const MOST_CHARACTERS: usize = 4000;
 pub const MOST_LINK: usize = 8000;
-pub const TOO_LONG: &str = "Too long to fill in: it is on the clipboard, ready to paste.";
+pub const COPIED_TO_CLIPBOARD_NOTICE: &str = "Copied to clipboard. Press ⌘V to paste.";
 
 #[path = "share_x.rs"]
 mod x;
@@ -24,8 +24,10 @@ mod x;
 pub use x::{X_POST_LIMIT, x_weighted_len};
 
 /// Maximum safe encoded URL length for `https://x.com/intent/post?text=...`.
-/// Beyond this, X's intent endpoint / redirect chain drops `text=` and opens blank.
-pub const X_INTENT_MAX_URL_BYTES: usize = 2_000;
+/// X's HTTP/2 endpoint accepts up to ~18 KB of total request headers (~11.8 KB URL with
+/// logged-in cookies, returning HTTP 431 above that); 10,000 bytes stays safely under the
+/// limit while pre-filling up to ~7,000 characters of English prose directly into `?text=`.
+pub const X_INTENT_MAX_URL_BYTES: usize = 10_000;
 
 /// Formats a count with en-US thousands separators (`1420` -> `"1,420"`).
 pub fn format_grouped(n: usize) -> String {
@@ -88,6 +90,15 @@ impl SharePlatform {
         }
     }
 
+    /// The compose page opened after copying the post to the clipboard when the encoded
+    /// text exceeds safe URL length limits.
+    pub fn compose_fallback(self) -> &'static str {
+        match self {
+            SharePlatform::Twitter => "https://x.com/compose/post",
+            SharePlatform::Threads | SharePlatform::LinkedIn => self.compose(),
+        }
+    }
+
     /// What joins the compose address and `text=`.
     pub fn separator(self) -> char {
         match self {
@@ -130,7 +141,7 @@ pub fn build_share_url(platform: SharePlatform, text: &str) -> ShareUrl {
         url: if fits {
             filled
         } else {
-            platform.compose().to_string()
+            platform.compose_fallback().to_string()
         },
         fits,
     }
@@ -179,7 +190,7 @@ pub fn post_action(platform: SharePlatform, text: &str) -> ShareAction {
         ShareAction::CopyThenOpen {
             text: text.to_string(),
             url,
-            notice: TOO_LONG,
+            notice: COPIED_TO_CLIPBOARD_NOTICE,
         }
     }
 }
