@@ -13,7 +13,9 @@ use crate::chrome::{MONO_FONT, ThemePalette, hsla_hex_alpha};
 use crate::design::keycap;
 use crate::panels::{PanelAction, PanelCallback};
 use crate::prefs::Prefs;
-use crate::share::{ShareMenuItem, menu_items};
+use crate::share::{
+    ShareMenuItem, SharePlatform, X_COPY_HANDOFF_HINT, menu_items, x_uses_clipboard_handoff,
+};
 use crate::state::ShareRow;
 
 #[cfg(feature = "test-support")]
@@ -54,8 +56,11 @@ fn command_and_label(item: ShareMenuItem) -> (&'static str, &'static str) {
 }
 
 /// The rows the popover shows, in order. Twitter stays clickable whenever the piece has
-/// text and never displays a passive length warning; length is checked only on press.
-pub(crate) fn rows(prefs: &Prefs, has_text: bool) -> Vec<ShareRow> {
+/// text and never shows a disabled or `"Too long"` state; when the piece uses the
+/// clipboard handoff (`CopyThenOpen`), the row displays a subtle right-aligned hint.
+pub(crate) fn rows(prefs: &Prefs, plain: &str) -> Vec<ShareRow> {
+    let has_text = !plain.trim().is_empty();
+    let x_handoff = x_uses_clipboard_handoff(plain);
     menu_items(
         prefs.share_threads,
         prefs.share_linkedin,
@@ -68,12 +73,18 @@ pub(crate) fn rows(prefs: &Prefs, has_text: bool) -> Vec<ShareRow> {
             ShareMenuItem::Export => true,
             _ => has_text,
         };
+        let detail = match item {
+            ShareMenuItem::Platform(SharePlatform::Twitter) if x_handoff => {
+                Some(X_COPY_HANDOFF_HINT.to_string())
+            }
+            _ => None,
+        };
         ShareRow {
             id: item.id().to_string(),
             label: label.to_string(),
             keys: keycap::primary_chord(&prefs.keybindings, command).unwrap_or_default(),
             enabled,
-            detail: None,
+            detail,
         }
     })
     .collect()
@@ -411,7 +422,7 @@ impl Render for Share {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(14.0))
+                .gap(px(16.0))
                 .font_family(MONO_FONT)
                 .text_size(px(13.0 * scale))
                 .line_height(px(32.0 * scale))
@@ -429,10 +440,11 @@ impl Render for Share {
                 .when_some(row.detail.as_ref(), |d, detail| {
                     d.child(
                         div()
-                            .font_family(MONO_FONT)
+                            .flex_none()
+                            .font_family(keycap::UI_FONT)
                             .text_size(px(11.5 * scale))
                             .line_height(px(32.0 * scale))
-                            .text_color(off_detail)
+                            .text_color(if row.enabled { keys_color } else { off_detail })
                             .whitespace_nowrap()
                             .child(detail.clone()),
                     )
@@ -509,7 +521,7 @@ mod tests {
 
     #[test]
     fn defaults_show_twitter_and_export_only() {
-        let r = rows(&Prefs::default(), true);
+        let r = rows(&Prefs::default(), "Short note.");
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
         assert_eq!(r[0].keys, "");
@@ -521,15 +533,25 @@ mod tests {
     }
 
     #[test]
-    fn twitter_row_stays_enabled_without_passive_detail_for_any_non_empty_doc() {
-        let r = rows(&Prefs::default(), true);
+    fn twitter_row_shows_handoff_hint_only_for_copy_then_open_drafts() {
+        let long_draft = vec!["calm"; 800].join(" ");
+        let r = rows(&Prefs::default(), &long_draft);
         assert_eq!(ids(&r), ["twitter", "export"]);
         assert_eq!(r[0].label, "Twitter");
         assert!(r[0].enabled);
-        assert_eq!(r[0].detail, None);
+        assert_eq!(
+            r[0].detail.as_deref(),
+            Some("Copy & open X \u{b7} \u{2318}V")
+        );
         assert_eq!(r[1].label, "Export…");
         assert!(r[1].enabled);
         assert_eq!(r[1].detail, None);
+
+        // Over 25,000 weighted chars keeps Twitter enabled without any passive Too long detail.
+        let huge_draft = "Calm ".repeat(5_100);
+        let r_huge = rows(&Prefs::default(), &huge_draft);
+        assert!(r_huge[0].enabled);
+        assert_eq!(r_huge[0].detail, None);
     }
 
     #[test]
@@ -540,7 +562,7 @@ mod tests {
             share_obsidian: true,
             ..Prefs::default()
         };
-        let r = rows(&prefs, false);
+        let r = rows(&prefs, "");
         assert_eq!(
             ids(&r),
             ["twitter", "threads", "linkedin", "obsidian", "export"]

@@ -85,6 +85,45 @@ impl EffectsPort {
         }
     }
 
+    /// Shows a non-blocking native macOS notification banner in live desktop sessions.
+    /// Never blocks the UI thread and never spawns `osascript` in tests or smoke runs.
+    pub(crate) fn notify_user(&self, title: &str, subtitle: &str, body: &str, cx: &App) {
+        match self {
+            Self::Live { .. } => {
+                let script = applescript_notification(title, subtitle, body);
+                #[cfg(all(target_os = "macos", not(test), not(feature = "test-support")))]
+                {
+                    cx.background_executor()
+                        .spawn(async move {
+                            if let Err(err) = std::process::Command::new("/usr/bin/osascript")
+                                .arg("-e")
+                                .arg(&script)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status()
+                            {
+                                eprintln!("thoughtbox: failed to show macOS notification: {err}");
+                            }
+                        })
+                        .detach();
+                }
+                #[cfg(not(all(target_os = "macos", not(test), not(feature = "test-support"))))]
+                let _unused = (script, cx);
+            }
+            Self::Hermetic { .. } => {
+                #[cfg(feature = "test-support")]
+                self.record(test_support::OutsideEffect::Notify {
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    body: body.to_string(),
+                });
+                #[cfg(not(feature = "test-support"))]
+                let _unused = (title, subtitle, body, cx);
+            }
+        }
+    }
+
     pub(crate) fn read_clipboard_text(&self, cx: &App) -> String {
         match self {
             Self::Live { .. } => cx
@@ -384,5 +423,47 @@ impl EffectsPort {
                 false
             }
         }
+    }
+}
+
+fn applescript_notification(title: &str, subtitle: &str, body: &str) -> String {
+    fn escape(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' | '\r' => out.push(' '),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+    format!(
+        "display notification \"{}\" with title \"{}\" subtitle \"{}\"",
+        escape(body),
+        escape(title),
+        escape(subtitle),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::applescript_notification;
+
+    #[test]
+    fn applescript_notification_formats_and_escapes_cleanly() {
+        assert_eq!(
+            applescript_notification(
+                "Thoughtbox",
+                "Copied for X",
+                "Press \u{2318}V to paste into the composer."
+            ),
+            "display notification \"Press \u{2318}V to paste into the composer.\" with title \"Thoughtbox\" subtitle \"Copied for X\""
+        );
+        assert_eq!(
+            applescript_notification("A\"B\\C", "Sub\nline", "Body"),
+            "display notification \"Body\" with title \"A\\\"B\\\\C\" subtitle \"Sub line\""
+        );
     }
 }

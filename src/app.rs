@@ -164,7 +164,15 @@ pub mod test_support {
     pub enum OutsideEffect {
         OpenUrl(String),
         WriteClipboard(String),
-        ExportFile { ext: String, name: Option<String> },
+        Notify {
+            title: String,
+            subtitle: String,
+            body: String,
+        },
+        ExportFile {
+            ext: String,
+            name: Option<String>,
+        },
         PlaySound(String),
         WritePrefs,
         CheckUpdates,

@@ -130,16 +130,16 @@ fn trim_proposal_card_and_walk() {
     };
     phase.deliver(vec![sug(0..3, ""), sug(6..9, "")], text);
     let card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(card.state_text, "\u{2212}2 words \u{b7} 10 \u{2192} 8");
+    assert_eq!(card.state_text, "2 words removed");
     assert_eq!(card.name, "Trim 10%");
-    assert_eq!(card.hint_text, "Faded words will be ghosted.");
+    assert!(card.hint_text.is_empty());
     assert_eq!(
         card.actions.iter().map(|a| a.label).collect::<Vec<_>>(),
-        vec!["Ghost all", "Step through", "Done"]
+        vec!["Accept all", "Step through", "Cancel"]
     );
     assert!(phase.click(1));
     let card = LabCardModel::from_phase(&phase).unwrap();
-    assert_eq!(card.state_text, "\u{2212}1 word \u{b7} 10 \u{2192} 9");
+    assert_eq!(card.state_text, "1 word removed");
     assert_eq!(phase.walk(), LabEffect::Reveal(0..3));
     assert_eq!(phase.step(), Some((1, 2)));
     phase.choose(WalkCommand::Next);

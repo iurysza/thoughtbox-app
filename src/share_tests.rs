@@ -267,6 +267,38 @@ mod tests {
     }
 
     #[test]
+    fn x_uses_clipboard_handoff_matches_copy_then_open_window() {
+        assert!(!x_uses_clipboard_handoff(""));
+        assert!(!x_uses_clipboard_handoff("   \n\t  "));
+        assert!(!X_COPY_HANDOFF_HINT.to_lowercase().contains("premium"));
+        assert!(!X_COPY_HANDOFF_HINT.contains('\u{2014}'));
+        assert_eq!(X_COPY_HANDOFF_HINT, "Copy & open X \u{b7} \u{2318}V");
+
+        for sample in [
+            english_prose(50),
+            english_prose(500),
+            english_prose(1_200),
+            english_prose(2_000),
+            english_prose(3_000),
+            english_prose(7_000),
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}".repeat(50),
+            "b".repeat(X_POST_LIMIT),
+            "b".repeat(X_POST_LIMIT + 1),
+        ] {
+            let expected = matches!(
+                post_action(SharePlatform::Twitter, &sample),
+                ShareAction::CopyThenOpen { .. }
+            );
+            assert_eq!(
+                x_uses_clipboard_handoff(&sample),
+                expected,
+                "handoff helper must match ShareAction::CopyThenOpen for len={}",
+                sample.len()
+            );
+        }
+    }
+
+    #[test]
     fn encodes_like_javascript() {
         assert_eq!(encode_uri_component("A-z_0.9!~*'()"), "A-z_0.9!~*'()");
         assert_eq!(

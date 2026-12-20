@@ -714,13 +714,14 @@ fn trim_walk_single_toggle_button_flips_revive_and_ghost_without_cancel(cx: &mut
     let (mut vcx, handle) = open_workspace(cx, text, false);
     start_offline(&mut vcx, handle, LabKind::Trim(TrimLevel::Half));
 
-    // Trim Proposal: Ghost all, Step through, Done (no Cancel).
+    // Trim Proposal: Accept all, Step through, Cancel (no redundant subtitle).
     let prop = handle
         .update(&mut vcx, |ws, _, cx| ws.lab_card_snapshot(cx).unwrap())
         .unwrap();
     assert_eq!(prop.phase, LabCardPhase::Proposal);
-    assert_eq!(prop.hint_text, "Faded words will be ghosted.");
-    assert_eq!(prop.actions, vec!["Ghost all", "Step through", "Done"]);
+    assert!(prop.state_text.ends_with(" removed"), "{}", prop.state_text);
+    assert!(prop.hint_text.is_empty());
+    assert_eq!(prop.actions, vec!["Accept all", "Step through", "Cancel"]);
 
     // Enter Trim Walk -> focused item is Proposed (cut) -> single Revive button, zero Cancel.
     vcx.simulate_keystrokes("cmd-shift-enter");

@@ -19,7 +19,7 @@ pub const GUIDE_LABEL: &str = "Lens guide…";
 /// Note shown beside the guide row.
 pub const GUIDE_NOTE: &str = "Overview";
 /// The guide card's Trim entry (`TRIMS_ABOUT`, `lab.ts:197`).
-pub const TRIMS_ABOUT: &str = "Fades passages you can spare, from 10% to 50% of your draft. Click any faded passage to revive it, or select Ghost all to apply.";
+pub const TRIMS_ABOUT: &str = "Fades passages you can spare, from 10% to 50% of your draft. Click any faded passage to revive it, or select Accept all to apply.";
 /// The guide card's closing callout (`GUIDE_NOTE`, `lab.ts:198`).
 pub const GUIDE_CALLOUT: &str = "Lens never rewrites your prose. It only marks and trims, and every typo fix waits for your approval.";
 
@@ -239,7 +239,7 @@ impl LabKind {
 /// Concise post-completion card hint for a family (`HINTS`).
 pub const fn family_hint(family: LabFamily) -> &'static str {
     match family {
-        LabFamily::Trim => "Faded words will be ghosted.",
+        LabFamily::Trim => "",
         LabFamily::Typos => "Hover a mark to preview.",
         LabFamily::Marks => "Hover a mark to inspect.",
     }

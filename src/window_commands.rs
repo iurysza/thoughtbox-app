@@ -151,6 +151,17 @@ impl AppWindow {
                         share::ShareAction::CopyThenOpen { text, url, notice } => {
                             self.write_clipboard(text, None, cx);
                             self.app.effects.open_url(&url, cx);
+                            let subtitle = match platform {
+                                share::SharePlatform::Twitter => "Copied for X",
+                                share::SharePlatform::Threads => "Copied for Threads",
+                                share::SharePlatform::LinkedIn => "Copied for LinkedIn",
+                            };
+                            self.app.effects.notify_user(
+                                "Thoughtbox",
+                                subtitle,
+                                "Press \u{2318}V to paste into the composer.",
+                                cx,
+                            );
                             let now = cx.background_executor().now();
                             self.tooltip.say(
                                 crate::chrome::ChromeControl::Share,
@@ -865,8 +876,8 @@ impl AppWindow {
     }
 
     pub(crate) fn share_rows(&self, cx: &App) -> Vec<ShareRow> {
-        let has_text = !self.share_plain_text(cx).trim().is_empty();
-        share_menu::rows(&self.prefs, has_text)
+        let plain = self.share_plain_text(cx);
+        share_menu::rows(&self.prefs, &plain)
     }
 
     pub(crate) fn copy_review_skill(&mut self, cx: &mut Context<Self>) {

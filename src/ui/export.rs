@@ -2,7 +2,7 @@
 //!
 //! Three read-only previews of the piece without ghost text: syntax-tinted Markdown, plain
 //! text, and a rich-text rendering. The footer shows the original's stats line and the
-//! `Copy` / `Export…` controls. Side effects stay with the window via [`PanelAction`].
+//! `Copy` / `Save as…` controls. Side effects stay with the window via [`PanelAction`].
 
 use std::ops::Range;
 
@@ -20,6 +20,7 @@ use std::{cell::RefCell, rc::Rc};
 
 const UI_FONT: &str = ".AppleSystemUIFont";
 const LINE: f32 = 1.72;
+const SAVE_AS_BUTTON_LABEL: &str = "Save as…";
 
 pub(crate) struct ExportProps {
     pub palette: ThemePalette,
@@ -764,7 +765,7 @@ impl Render for Export {
             false,
             state.copied,
         );
-        let export = button("Export…", 14.0, true, false);
+        let export = button(SAVE_AS_BUTTON_LABEL, 14.0, true, false);
         #[cfg(feature = "test-support")]
         let copy = copy.child(measure(&self.controls, "source.copy"));
         #[cfg(feature = "test-support")]
@@ -854,6 +855,11 @@ mod tests {
 
     fn doc(md: &str) -> editor::Editor {
         editor::Editor::decode(md)
+    }
+
+    #[test]
+    fn save_button_uses_save_as_label() {
+        assert_eq!(SAVE_AS_BUTTON_LABEL, "Save as…");
     }
 
     #[test]

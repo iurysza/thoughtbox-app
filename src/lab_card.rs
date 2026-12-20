@@ -193,21 +193,14 @@ impl LabCardModel {
                     LabFamily::Trim => {
                         let (before, after) = p.trim_counts();
                         let cut = before.saturating_sub(after);
-                        let state = if cut > 0 {
-                            format!(
-                                "\u{2212}{cut} word{} \u{b7} {before} \u{2192} {after}",
-                                plural(cut)
-                            )
-                        } else {
-                            format!("0 words cut \u{b7} {before} word{}", plural(before))
-                        };
+                        let state = format!("{cut} word{} removed", plural(cut));
                         (
                             kind.short_label().to_string(),
                             state,
                             vec![
-                                primary_act("Ghost all", &apply_badge, CardActionKind::ApplyAll),
+                                primary_act("Accept all", &apply_badge, CardActionKind::ApplyAll),
                                 act("Step through", &walk_badge, CardActionKind::Walk),
-                                act("Done", ESC, CardActionKind::Dismiss),
+                                act("Cancel", ESC, CardActionKind::Dismiss),
                             ],
                         )
                     }
@@ -346,7 +339,7 @@ impl LabCardModel {
                 }
             }
             (LabFamily::Typos, LabCardPhase::Proposal) => 512.0,
-            (LabFamily::Trim, LabCardPhase::Proposal) => 532.0,
+            (LabFamily::Trim, LabCardPhase::Proposal) => 480.0,
             (LabFamily::Trim, LabCardPhase::Walking) => 512.0,
             (LabFamily::Typos, LabCardPhase::Walking) => 560.0,
             (LabFamily::Marks, LabCardPhase::Walking) => 520.0,
@@ -476,6 +469,57 @@ mod tests {
             LabCardModel::from_phase_with_focus_and_keys(&phase, None, &custom).unwrap();
         assert_eq!(custom_model.actions[0].badge, "F8");
         assert_eq!(custom_model.actions[1].badge, "");
+    }
+
+    #[test]
+    fn trim_proposal_card_copy_is_concise_and_singular_aware() {
+        // 0 words removed
+        let zero = LabPhase::Proposal(LabProposal::new(
+            LabKind::Trim(TrimLevel::Slight),
+            None,
+            Vec::new(),
+            "One two three.".into(),
+        ));
+        let card0 = LabCardModel::from_phase(&zero).unwrap();
+        assert_eq!(card0.state_text, "0 words removed");
+        assert!(card0.hint_text.is_empty());
+        assert_eq!(
+            card0.actions.iter().map(|a| a.label).collect::<Vec<_>>(),
+            vec!["Accept all", "Step through", "Cancel"]
+        );
+        assert_eq!(card0.actions[0].badge, "⌘↩");
+        assert_eq!(card0.actions[1].badge, "⇧⌘↩");
+        assert_eq!(card0.actions[2].badge, "Esc");
+
+        // 1 word removed (singular)
+        let one = LabPhase::Proposal(LabProposal::new(
+            LabKind::Trim(TrimLevel::Tighten),
+            None,
+            vec![Suggestion {
+                range: 0..4,
+                replacement: String::new(),
+                reason: String::new(),
+            }],
+            "One two three.".into(),
+        ));
+        let card1 = LabCardModel::from_phase(&one).unwrap();
+        assert_eq!(card1.state_text, "1 word removed");
+        assert!(card1.hint_text.is_empty());
+
+        // Plural words removed
+        let many = LabPhase::Proposal(LabProposal::new(
+            LabKind::Trim(TrimLevel::Tighten),
+            None,
+            vec![Suggestion {
+                range: 0..8,
+                replacement: String::new(),
+                reason: String::new(),
+            }],
+            "One two three four.".into(),
+        ));
+        let card2 = LabCardModel::from_phase(&many).unwrap();
+        assert_eq!(card2.state_text, "2 words removed");
+        assert!(card2.hint_text.is_empty());
     }
 
     #[test]

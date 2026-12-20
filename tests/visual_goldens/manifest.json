@@ -150,8 +150,8 @@
       "logical_size": "1280x800",
       "width": 1280,
       "height": 800,
-      "bytes": 309865,
-      "sha256": "792c62352c1ca23557b41fff8a115ae3812c50f1240f02a05e2299bd847d0412"
+      "bytes": 313026,
+      "sha256": "da876a58b5329b2c4fdbe5b448561036ac653de850de8c7ab05ab66a1cd83cac"
     },
     "17-lab-menu": {
       "file": "17-lab-menu.png",

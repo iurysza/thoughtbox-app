@@ -17,6 +17,8 @@ use serde_json::Value;
 pub const MOST_CHARACTERS: usize = 4000;
 pub const MOST_LINK: usize = 8000;
 pub const COPIED_TO_CLIPBOARD_NOTICE: &str = "Copied to clipboard. Press ⌘V to paste.";
+/// Subtle right-aligned hint on the Twitter Share row when the piece uses the clipboard handoff.
+pub const X_COPY_HANDOFF_HINT: &str = "Copy & open X \u{b7} \u{2318}V";
 
 #[path = "share_x.rs"]
 mod x;
@@ -167,6 +169,17 @@ pub enum ShareAction {
     TooLong { notice: String },
 }
 
+/// Returns `true` when sharing `text` to X will use the clipboard handoff flow
+/// (`CopyThenOpen`: encoded intent URL exceeds [`X_INTENT_MAX_URL_BYTES`], while staying
+/// within [`X_POST_LIMIT`]).
+pub fn x_uses_clipboard_handoff(text: &str) -> bool {
+    if text.trim().is_empty() || x_weighted_len(text) > X_POST_LIMIT {
+        return false;
+    }
+    let prefix_len = SharePlatform::Twitter.compose().len() + 1 + "text=".len();
+    prefix_len + encoded_uri_component_len(text) > X_INTENT_MAX_URL_BYTES
+}
+
 /// Decides how to post `text` to `platform`.
 ///
 /// Checked only when the user invokes Share. For X, posts up to [`X_POST_LIMIT`] (25,000)
@@ -248,6 +261,18 @@ pub fn encode_uri_component(text: &str) -> String {
         }
     }
     out
+}
+
+fn encoded_uri_component_len(text: &str) -> usize {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                1
+            } else {
+                3
+            }
+        })
+        .sum()
 }
 
 // ---------------------------------------------------------------------------------------

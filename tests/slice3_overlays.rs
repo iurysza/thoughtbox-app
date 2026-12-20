@@ -1200,8 +1200,9 @@ fn slice3_share_keyboard_nav_up_down_home_end_wrap_enter_space_and_esc(cx: &mut 
 }
 
 /// 16. Drafts exceeding 2,000 encoded URL bytes (and <= 25,000 weighted chars, e.g. 7,000 chars)
-/// keep Twitter enabled with zero passive detail; clicking Twitter copies the text, opens
-/// `https://x.com/compose/post`, and shows a calm brief info note (NOT a 10 s error note).
+/// keep Twitter enabled with the subtle right-aligned `"Copy & open X · ⌘V"` handoff hint;
+/// clicking Twitter copies the text, opens `https://x.com/compose/post`, fires the macOS
+/// notification effect, and shows a calm brief info note (NOT a 10 s error note).
 #[gpui::test]
 fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestAppContext) {
     // 1,400 words (~6,999 chars, ~9,800 encoded URL bytes) exceeds the verified 2,000-byte
@@ -1223,14 +1224,24 @@ fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestA
         "Twitter must stay clickable regardless of document length"
     );
     assert_eq!(
-        s.share_items[0].detail, None,
-        "Share popover must never show passive Too long text before pressing"
+        s.share_items[0].detail.as_deref(),
+        Some("Copy & open X \u{b7} \u{2318}V"),
+        "Share popover must show subtle handoff hint when CopyThenOpen applies"
+    );
+    assert!(
+        !s.share_items[0]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains("premium")
     );
     assert_eq!(s.share_items[1].label, "Export…");
     assert!(s.share_items[1].enabled, "Export… must stay enabled");
     assert_eq!(share_selected(&s), 0, "Twitter row selected by default");
 
-    // Clicking Twitter copies full text to clipboard and opens `https://x.com/compose/post`.
+    // Clicking Twitter copies full text to clipboard, opens `https://x.com/compose/post`,
+    // and dispatches the macOS notification banner effect.
     click_control(&mut vcx, handle, "share.row.twitter");
     let after = snap(&mut vcx, handle);
     assert_eq!(after.overlay, ActiveOverlay::None);
@@ -1238,12 +1249,23 @@ fn slice3_share_long_post_stays_clickable_and_copies_then_opens_x(cx: &mut TestA
         [
             OutsideEffect::WriteClipboard(copied),
             OutsideEffect::OpenUrl(url),
+            OutsideEffect::Notify {
+                title,
+                subtitle,
+                body: notify_body,
+            },
         ] => {
             assert_eq!(copied, &body);
             assert_eq!(url, "https://x.com/compose/post");
+            assert_eq!(title, "Thoughtbox");
+            assert_eq!(subtitle, "Copied for X");
+            assert_eq!(notify_body, "Press \u{2318}V to paste into the composer.");
+            assert!(!subtitle.to_lowercase().contains("premium"));
+            assert!(!notify_body.to_lowercase().contains("premium"));
+            assert!(!notify_body.contains('\u{2014}'));
         }
         other => panic!(
-            "expected WriteClipboard + OpenUrl(https://x.com/compose/post) over 2,000 encoded bytes, got {other:?}"
+            "expected WriteClipboard + OpenUrl(https://x.com/compose/post) + Notify over 2,000 encoded bytes, got {other:?}"
         ),
     }
 
