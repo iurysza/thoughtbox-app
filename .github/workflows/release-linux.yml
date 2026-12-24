@@ -1,0 +1,99 @@
+name: Release (Linux)
+
+# Builds Linux packages for a version tag and adds them to that tag's GitHub Release.
+# `scripts/release.sh --publish` creates the release from macOS, so the upload waits for it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload to (empty builds this ref without uploading)
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+jobs:
+  package:
+    name: Package (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
+
+      - name: Check that the tag matches Cargo.toml
+        if: env.TAG != ''
+        run: test "${TAG}" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+
+      - name: Install system packages
+        run: ./scripts/linux-deps.sh --smoke
+
+      - name: Install Rust toolchain
+        run: |
+          TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml | head -n 1)"
+          test -n "${TOOLCHAIN}"
+          rustup toolchain install "${TOOLCHAIN}" --profile minimal
+          echo "PILOT_TOOLCHAIN=${TOOLCHAIN}" >> "$GITHUB_ENV"
+
+      - name: Set up vendored GPUI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./setup
+
+      - name: Build and package
+        run: ./scripts/package-linux.sh
+
+      - name: Install the .deb and open a window
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          ./scripts/smoke-linux.sh /usr/bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  upload:
+    name: Upload to the GitHub Release
+    needs: package
+    if: github.event_name == 'push' || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum -- * | tee ../SHA256SUMS-linux.txt
+
+      - name: Wait for the release, then upload
+        run: |
+          for _ in $(seq 60); do
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" dist/* SHA256SUMS-linux.txt --clobber
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::No release for ${TAG} after an hour. Publish it, then re-run this job."
+          exit 1
