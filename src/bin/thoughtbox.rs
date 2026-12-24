@@ -259,6 +259,7 @@ Global options:
                     not apply it again.
   --window <id>     Target window ID from `thoughtbox windows` (default: frontmost)
   --json            Emit JSON output
+  -V, --version     Show version
   -h, --help        Show this help
 
 Examples:
@@ -421,6 +422,13 @@ fn run(raw: &[String]) -> Result<()> {
         out(MAIN_HELP);
         return Ok(());
     };
+    if command == "-V" || command == "--version" {
+        if let Some(extra) = tail.first() {
+            return usage(format!("Unexpected argument for `{command}`: {extra}"));
+        }
+        out(concat!("thoughtbox ", env!("CARGO_PKG_VERSION")));
+        return Ok(());
+    }
     let client = SocketClient {
         path: resolve_socket(leading.socket),
         request_id: leading.request_id.unwrap_or_else(new_uuid),

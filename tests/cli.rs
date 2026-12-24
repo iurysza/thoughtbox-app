@@ -247,7 +247,33 @@ fn direct_edit_commands_are_usage_errors() {
 
     let help = thoughtbox_cli(&socket, &["--help"], None);
     assert!(help.status.success());
-    assert!(text(&help.stdout).starts_with("thoughtbox — read-and-review CLI for Thoughtbox"));
+    let help_stdout = text(&help.stdout);
+    assert!(help_stdout.starts_with("thoughtbox — read-and-review CLI for Thoughtbox"));
+    assert!(
+        help_stdout.contains("-V, --version"),
+        "help output should document -V, --version:\n{help_stdout}"
+    );
+}
+
+#[test]
+fn version_flag_prints_package_version() {
+    let expected = format!("thoughtbox {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V"] {
+        let out = Command::new(CLI)
+            .arg(flag)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run thoughtbox --version");
+        assert!(
+            out.status.success(),
+            "thoughtbox {flag} failed: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stdout), expected, "flag {flag}");
+        assert!(out.stderr.is_empty(), "flag {flag} stderr should be empty");
+    }
 }
 
 #[test]

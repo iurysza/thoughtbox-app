@@ -569,8 +569,10 @@ pub(super) fn render_cloud_rows(
 
 /// Renders the Local mode rows (Ollama / LM Studio detection, optional server switch, local model
 /// dropdown + Refresh / Rescan button).
-#[allow(clippy::too_many_arguments)]
-// Groups local detection state and selection handlers cleanly for the Local mode card.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "groups local detection state and selection handlers cleanly for the Local mode card"
+)]
 pub(super) fn render_local_rows(
     look: Look,
     detection: &LocalDetection,

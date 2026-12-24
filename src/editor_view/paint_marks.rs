@@ -12,7 +12,7 @@ use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, WrappedLine, fill, 
 use super::alt_geom::{InlineTintRowInput, compute_inline_tint_strips, inline_alt_metrics};
 use super::links::RunColorCursor;
 use super::metrics;
-use super::text::{StyledRun, TextLayout};
+use super::text::{StyledRun, TextLayout, TextSpec};
 use super::view::{CaretLead, EditorView};
 use crate::anim::{Easing, HOVER_TINT_FADE};
 use crate::chrome::{ThemePalette, hsla_hex, hsla_hex_alpha};
@@ -655,17 +655,15 @@ pub(super) fn code_pill_pad_x(font_size: f32, tight: bool) -> f32 {
 }
 
 /// Paints rounded bordered inline code chips (`web/styles/editor.css:347-356`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_code_pills(
     w: &mut Window,
     rects: &[Bounds<Pixels>],
     lh: Pixels,
-    font_size: f32,
+    spec: &TextSpec,
     left_tight: bool,
     right_tight: bool,
-    bg: Hsla,
-    edge: Hsla,
 ) {
+    let font_size = spec.size;
     let pad_open = code_pill_pad_x(font_size, false);
     let pad_tight = code_pill_pad_x(font_size, true);
     let glyph_h = (font_size * 1.18).min(f32::from(lh));
@@ -691,10 +689,10 @@ pub(super) fn paint_code_pills(
             ),
         );
         w.paint_quad(
-            fill(pill, bg)
+            fill(pill, spec.code_bg)
                 .corner_radii(px(5.0))
                 .border_widths(px(1.0))
-                .border_color(edge),
+                .border_color(spec.code_edge),
         );
     }
 }
@@ -702,7 +700,10 @@ pub(super) fn paint_code_pills(
 /// Paints a single-line heading with CSS `letter-spacing` (`web/styles/editor.css:300-314`)
 /// by offsetting each shaped glyph horizontally via [`Window::paint_glyph`] while respecting
 /// per-run colors/opacity (ghost, Lab trim, panel dimming).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint pass takes shaped line, style runs, geometry, tracking, fallback color, and window"
+)]
 pub(super) fn paint_tracked_line(
     line: &WrappedLine,
     line_start: usize,
@@ -777,7 +778,10 @@ pub(super) fn resolve_active_panel_range(
 /// Resolves a singleton (1-variant) inline `Word` or `Sentence` alternative group while the
 /// Alternatives panel is open on it (`decor.ts:278, 324-352, 606-624`), so its wavy underline
 /// and `max(variants, active_panel_rows)` dots render before a second variant is committed.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure resolver keeps panel state, document groups, block span, and palette explicit"
+)]
 pub(super) fn resolve_singleton_inline_alt(
     active_panel_vid: Option<&str>,
     active_panel_rows: usize,

@@ -14,7 +14,7 @@ body:
     id: app_version
     attributes:
       label: Thoughtbox version and build
-      description: Found in Thoughtbox > About Thoughtbox
+      description: Found in Thoughtbox > About Thoughtbox, or by running `thoughtbox --version`
       placeholder: "0.2.1 (build 183)"
     validations:
       required: true

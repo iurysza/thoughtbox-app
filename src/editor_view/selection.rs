@@ -394,7 +394,10 @@ pub(super) fn morph_frame_metrics(t: f32) -> (f32, f32, f32) {
 /// `morph_t` smoothly interpolates frame padding from pill-tight (`0.0`) to full blockwise
 /// frame (`1.0`). When `first_block` or `last_block` is scrolled off-screen in the virtualized
 /// list, the frame extends cleanly past the viewport edge.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure frame calculation keeps block bounds, layout cache, viewport geometry, and morph factor explicit"
+)]
 fn compute_blockwise_frame(
     first_block: usize,
     last_block: usize,

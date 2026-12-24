@@ -446,6 +446,40 @@ def has_allow_marker(raw_lines: list[str], line: int, marker: str) -> bool:
     return False
 
 
+def has_non_doc_justification_comment(line: str) -> bool:
+    """Return True if `line` contains a non-doc `// ...` comment (excluding `///` and `//!`)."""
+    idx = line.find("//")
+    if idx < 0:
+        return False
+    after = line[idx + 2 :]
+    if after.startswith(("/", "!")):
+        return False
+    return bool(after.strip())
+
+
+def check_lint_suppressions(
+    rel: str, prod: str, raw_lines: list[str], violations: list[Violation], metrics: Metrics
+) -> None:
+    """Ratchets dead-code/unused allows and requires non-doc justification on clippy allows."""
+    for m in ALLOW_RE.finditer(prod):
+        inner = m.group(2)
+        ln = line_of(prod, m.start())
+        if "dead_code" in inner or "unused" in inner:
+            metrics.allow_dead_code[rel] = metrics.allow_dead_code.get(rel, 0) + 1
+        elif "clippy::" in inner:
+            # Require a non-doc `// ...` justification comment on the same or immediately preceding line.
+            ctx_lines = raw_lines[max(0, ln - 2) : ln]
+            if not any(has_non_doc_justification_comment(l) for l in ctx_lines):
+                violations.append(
+                    Violation(
+                        "unjustified-clippy-allow",
+                        rel,
+                        ln,
+                        f"`#[allow({inner})]` requires a one-line non-doc `// ...` justification comment or `#[expect(..., reason = \"...\")]`",
+                    )
+                )
+
+
 def check_ui_thread_hygiene(
     rel: str, prod: str, raw_lines: list[str], violations: list[Violation], metrics: Metrics
 ) -> None:
@@ -873,23 +907,7 @@ def main() -> int:
             metrics.oversized_files[rel] = total_lines
 
         # 3. Dead-code & lint suppression checks
-        for m in ALLOW_RE.finditer(prod):
-            inner = m.group(2)
-            ln = line_of(prod, m.start())
-            if "dead_code" in inner or "unused" in inner:
-                metrics.allow_dead_code[rel] = metrics.allow_dead_code.get(rel, 0) + 1
-            elif "clippy::" in inner:
-                # Require an inline justification comment on the same or immediately preceding line.
-                ctx_lines = raw_lines[max(0, ln - 2) : ln]
-                if not any("//" in l for l in ctx_lines):
-                    violations.append(
-                        Violation(
-                            "unjustified-clippy-allow",
-                            rel,
-                            ln,
-                            f"`#[allow({inner})]` requires a one-line `// ...` justification comment",
-                        )
-                    )
+        check_lint_suppressions(rel, prod, raw_lines, violations, metrics)
 
         # 4. Forbidden macros in non-test production code
         for name, rx in FORBIDDEN_MACROS:

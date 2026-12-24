@@ -279,7 +279,10 @@ pub(super) fn compute_block_caret_geometry(
 }
 
 /// Paints the Vim Normal/Visual block caret behind the active glyph (`web/styles/editor.css:457`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "caret paint pass keeps text state, layout, style spec, enclosing pills, and GPUI window explicit"
+)]
 pub(super) fn paint_block_caret(
     text: &str,
     caret: usize,
@@ -338,7 +341,10 @@ pub(super) fn paint_block_caret(
 }
 
 /// Paints the non-Vim / Insert line caret over text.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "caret paint pass keeps text state, layout, style spec, and GPUI window explicit"
+)]
 pub(super) fn paint_line_caret(
     text: &str,
     caret: usize,

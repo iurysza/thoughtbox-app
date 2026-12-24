@@ -957,7 +957,10 @@ fn slider_value_at(x: Pixels, track: Bounds<Pixels>) -> f32 {
 }
 
 /// Canonical 28px-tall slider row control with 4px track and 16px shadowed circular knob.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "stateless slider builder keeps look tokens, id, state cells, change callback, and GPUI context explicit"
+)]
 pub(super) fn slider<V: 'static>(
     look: Look,
     id: &'static str,

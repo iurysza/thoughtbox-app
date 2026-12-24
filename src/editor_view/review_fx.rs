@@ -290,7 +290,10 @@ fn scale_bounds_centered(rect: Bounds<Pixels>, scale_x: f32, scale_y: f32) -> Bo
 
 /// Paints review highlights (inline wash+underline, paragraph wash+margin bar) and active
 /// one-shot `review-pulse` / `review-applied-flash` overlays behind text.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint pass takes window, layout metrics, and the three review mark slices in one underlay pass"
+)]
 pub(super) fn paint_review_underlays(
     w: &mut Window,
     layout: &TextLayout,

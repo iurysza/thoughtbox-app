@@ -993,16 +993,7 @@ impl Element for RichTextElement {
                     .get(cr.end..)
                     .and_then(|s| s.chars().next())
                     .is_some_and(|c| !c.is_whitespace());
-                paint_code_pills(
-                    window,
-                    &rects,
-                    lh,
-                    self.spec.size,
-                    left_tight,
-                    right_tight,
-                    self.spec.code_bg,
-                    self.spec.code_edge,
-                );
+                paint_code_pills(window, &rects, lh, &self.spec, left_tight, right_tight);
             }
 
             // 2. UNDERLAY: Review highlights (inline wash+underline, paragraph wash+bar) & flashes.

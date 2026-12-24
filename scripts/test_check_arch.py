@@ -229,6 +229,38 @@ mod tests {
         )
         self.assertEqual(self._macos_ffi("src/macos_main_thread.rs", gate_with_test), [])
 
+    def _lint_suppressions(self, rel: str, src: str) -> list:
+        cleaned = check_arch.strip_comments_and_strings(src)
+        prod = check_arch.strip_cfg_test_blocks(cleaned)
+        violations: list[check_arch.Violation] = []
+        metrics = check_arch.Metrics()
+        check_arch.check_lint_suppressions(rel, prod, src.splitlines(), violations, metrics)
+        return violations
+
+    def test_clippy_allow_rejects_doc_comments_and_accepts_non_doc_justification(self) -> None:
+        src = (
+            "//! Inner doc comment\n"
+            "#![allow(clippy::too_many_arguments)]\n"
+            "/// Outer doc comment\n"
+            "#[allow(clippy::too_many_arguments)]\n"
+            "fn rejected_outer_doc() {}\n"
+            "//\n"
+            "#[allow(clippy::too_many_arguments)]\n"
+            "fn rejected_empty_comment() {}\n"
+            "// Explicitly bundles paint coordinates without extra wrapper struct.\n"
+            "#[allow(clippy::too_many_arguments)]\n"
+            "fn accepted_preceding_comment() {}\n"
+            "/// Outer doc comment plus inline justification.\n"
+            "#[allow(clippy::too_many_arguments)] // Keeps paint targets explicit.\n"
+            "fn accepted_inline_comment() {}\n"
+            "/// Outer doc comment above expect with reason.\n"
+            '#[expect(clippy::too_many_arguments, reason = "paint pass stays flat")]\n'
+            "fn accepted_expect() {}\n"
+        )
+        violations = self._lint_suppressions("src/editor_view/paint_marks.rs", src)
+        self.assertEqual([v.line for v in violations], [2, 4, 7])
+        self.assertTrue(all(v.rule == "unjustified-clippy-allow" for v in violations))
+
 
 if __name__ == "__main__":
     unittest.main()

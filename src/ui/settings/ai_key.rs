@@ -368,8 +368,10 @@ pub(super) fn report_key(
 /// Renders the API key row: one calm single row with masked dots + neutral check glyph + compact
 /// `×` remove button when stored in Keychain, or direct-click editable `KeyInput` (saving on
 /// paste/blur/Enter, quietly keeping the existing key on Esc or empty blur).
-#[allow(clippy::too_many_arguments)]
-// Groups the key row state, callbacks, and look tokens cleanly without duplicating SettingsWindow borrows.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "groups key row state, callbacks, and look tokens without duplicating SettingsWindow borrows"
+)]
 pub(super) fn render_api_key_row(
     look: Look,
     key_entity: Entity<KeyInput>,

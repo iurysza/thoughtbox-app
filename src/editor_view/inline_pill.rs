@@ -178,7 +178,10 @@ pub(super) fn paint_lab_underlines(
 
 /// Paints inline selection pills for standalone `RichTextElement` text fields and returns them for
 /// caret nesting.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "paint helper takes text selection, layout metrics, pill/edge colors, and GPUI window"
+)]
 pub(super) fn paint_standalone_selection(
     text_empty: bool,
     sel: &Range<usize>,
