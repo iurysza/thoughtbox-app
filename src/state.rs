@@ -870,6 +870,33 @@ impl UiState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRow {
+    pub id: String,
+    pub label: String,
+    pub keys: String,
+    pub enabled: bool,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    pub label: String,
+    pub keys: String,
+    pub enabled: bool,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverlayMotion {
+    pub palette_animating: bool,
+    pub card_animating: bool,
+    pub source_animating: bool,
+    pub share_animating: bool,
+    pub link_animating: bool,
+    pub menu_animating: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1152,31 +1179,4 @@ mod tests {
         assert_eq!(gen_all.len(), 1);
         assert_eq!(notes_all.len(), 1);
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShareRow {
-    pub id: String,
-    pub label: String,
-    pub keys: String,
-    pub enabled: bool,
-    pub detail: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuRow {
-    pub label: String,
-    pub keys: String,
-    pub enabled: bool,
-}
-
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OverlayMotion {
-    pub palette_animating: bool,
-    pub card_animating: bool,
-    pub source_animating: bool,
-    pub share_animating: bool,
-    pub link_animating: bool,
-    pub menu_animating: bool,
 }

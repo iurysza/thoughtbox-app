@@ -36,10 +36,9 @@ jobs:
           TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)"/\1/p' rust-toolchain.toml | head -n 1)"
           test -n "${TOOLCHAIN}"
           rustup toolchain install "${TOOLCHAIN}" --profile minimal --component rustfmt --component clippy
-          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default "${TOOLCHAIN}"
+          echo "PILOT_TOOLCHAIN=${TOOLCHAIN}" >> "$GITHUB_ENV"
           rustup run "${TOOLCHAIN}" rustc --version
-          rustup run stable rustc --version
 
       - name: Cache vendored GPUI (refs/quiet-md)
         uses: actions/cache@v4
@@ -66,9 +65,9 @@ jobs:
         run: ./setup
 
       - name: Run static checks (./pilot check)
-        run: env -u RUSTUP_TOOLCHAIN PILOT_TOOLCHAIN=stable ./pilot check
+        run: env -u RUSTUP_TOOLCHAIN ./pilot check
 
       - name: Run headless Rust tests
         run: |
-          env -u RUSTUP_TOOLCHAIN cargo +stable test -p editor --quiet
-          env -u RUSTUP_TOOLCHAIN cargo +stable test --lib --quiet
+          env -u RUSTUP_TOOLCHAIN rustup run "${PILOT_TOOLCHAIN}" cargo test -p editor --quiet
+          env -u RUSTUP_TOOLCHAIN rustup run "${PILOT_TOOLCHAIN}" cargo test --lib --quiet
