@@ -102,3 +102,20 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, ed),
     ]);
 }
+
+/// Word-wise and document keys as Linux editors have them.
+pub(crate) fn bind_linux_keys(cx: &mut App) {
+    let ed = Some("Editor");
+    cx.bind_keys([
+        KeyBinding::new("ctrl-left", WordLeft, ed),
+        KeyBinding::new("ctrl-right", WordRight, ed),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, ed),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, ed),
+        KeyBinding::new("ctrl-backspace", DeleteWordBack, ed),
+        KeyBinding::new("ctrl-delete", DeleteWordForward, ed),
+        KeyBinding::new("ctrl-home", DocStart, ed),
+        KeyBinding::new("ctrl-end", DocEnd, ed),
+        KeyBinding::new("ctrl-shift-home", SelectToDocStart, ed),
+        KeyBinding::new("ctrl-shift-end", SelectToDocEnd, ed),
+    ]);
+}

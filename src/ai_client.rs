@@ -28,6 +28,7 @@ use std::process::Child;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::platform::primary_key;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -43,6 +44,8 @@ pub mod ai_openrouter;
 mod ai_providers;
 #[path = "ai_transport.rs"]
 mod ai_transport;
+#[path = "secret_store.rs"]
+mod secret_store;
 
 pub use ai_diagnostics::{ConnectionDiagnostic, DiagnosticTone};
 #[cfg(test)]
@@ -50,7 +53,7 @@ pub use ai_keychain::MemoryKeychain;
 use ai_keychain::find_key_with_migration;
 pub use ai_keychain::{
     DEFAULT_KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, Keychain, LEGACY_KEYCHAIN_SERVICE, NoKeychain,
-    OPENROUTER_KEYCHAIN_ACCOUNT, SystemKeychain,
+    OPENROUTER_KEYCHAIN_ACCOUNT, SystemKeychain, linux_store,
 };
 pub use ai_local::{
     DetectedLocalServer, LocalDetection, LocalServerKind, detect_local_cached, detect_local_fresh,
@@ -76,9 +79,15 @@ use ai_transport::{curl_config, exchange_curl};
 
 use crate::studio;
 
-pub const NO_KEY: &str = "No API key \u{2014} add one in Settings (\u{2318},)";
-pub const IN_THE_CLEAR: &str =
-    "Only an address on this Mac or its own network may be plain http. Use https.";
+pub const NO_KEY: &str = concat!(
+    "No API key \u{2014} add one in Settings (",
+    primary_key!(","),
+    ")"
+);
+pub const IN_THE_CLEAR: &str = crate::platform::copy(
+    "Only an address on this Mac or its own network may be plain http. Use https.",
+    "Only an address on this computer or its own network may be plain http. Use https.",
+);
 /// The most room a request is ever given.
 pub const MOST_ROOM: u32 = 32_000;
 /// Cap for local Ollama / LM Studio responses so reasoning-free JSON answers stay crisp.
@@ -1049,7 +1058,11 @@ impl OfflineReason {
                 "No local server detected \u{2014} start Ollama or LM Studio to run models locally."
             }
             OfflineReason::NotAnAddress => {
-                "The address in Settings (\u{2318},) is not a web address."
+                concat!(
+                    "The address in Settings (",
+                    primary_key!(","),
+                    ") is not a web address."
+                )
             }
             OfflineReason::InTheClear => IN_THE_CLEAR,
         }
@@ -1230,15 +1243,27 @@ impl AiError {
             AiError::Offline(reason) => reason.message().to_string(),
             AiError::Refused(r) => match r.status {
                 401 | 403 if r.keyed => format!(
-                    "The key was not accepted ({}). Check it in Settings (\u{2318},).",
+                    concat!(
+                        "The key was not accepted ({}). Check it in Settings (",
+                        primary_key!(","),
+                        ")."
+                    ),
                     r.status
                 ),
                 401 | 403 => format!(
-                    "This service wants a key ({}). Add one in Settings (\u{2318},).",
+                    concat!(
+                        "This service wants a key ({}). Add one in Settings (",
+                        primary_key!(","),
+                        ")."
+                    ),
                     r.status
                 ),
                 300..=399 => format!(
-                    "The address in Settings (\u{2318},) sends requests on elsewhere ({}), and they are not followed.",
+                    concat!(
+                        "The address in Settings (",
+                        primary_key!(","),
+                        ") sends requests on elsewhere ({}), and they are not followed."
+                    ),
                     r.status
                 ),
                 429 => "Too many requests, or out of quota (429). Try again in a moment.".into(),
@@ -1257,10 +1282,12 @@ impl AiError {
             }
             AiError::Cancelled => "The request was cancelled.".into(),
             AiError::Timeout => "The AI took too long to answer.".into(),
-            AiError::Unreachable => {
-                "Could not reach the AI service. Check the network, and the address in Settings (\u{2318},)."
-                    .into()
-            }
+            AiError::Unreachable => concat!(
+                "Could not reach the AI service. Check the network, and the address in Settings (",
+                primary_key!(","),
+                ")."
+            )
+            .into(),
             AiError::Lost => "The connection was lost before the answer was complete.".into(),
             AiError::Insecure => "A secure connection to the AI service could not be made.".into(),
             AiError::Other(_) => "The request to the AI service failed.".into(),

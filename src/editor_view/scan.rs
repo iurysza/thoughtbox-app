@@ -160,6 +160,10 @@ pub(super) fn paint_scan_shader(
         point(px(scan_left), px(frame.y - strip_half)),
         size(px(scan_w), px(strip_half * 2.0)),
     );
+    if !crate::platform::MACOS {
+        crate::gpu_fx::soft_beam(w, bounds, chrome::hsla_hex_alpha(palette.lab, frame.alpha));
+        return;
+    }
     w.paint_scan_shader(
         bounds,
         px(text_left),

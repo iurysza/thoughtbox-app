@@ -430,7 +430,10 @@ fn theme_card(
             setting_row(
                 look,
                 "Theme",
-                "Choose Light, Dark, or follow macOS.",
+                crate::platform::copy(
+                    "Choose Light, Dark, or follow macOS.",
+                    "Choose Light, Dark, or follow the system.",
+                ),
                 segmented_control(
                     look,
                     "appearance-theme-mode",
@@ -558,7 +561,10 @@ fn text_card(
     let font_note = if here {
         "Applies to the document, Overflow, and Source view.".to_string()
     } else {
-        format!("{chosen} is not installed on this Mac. Using {DEFAULT_FONT} until it returns.")
+        format!(
+            "{chosen} is not installed {}. Using {DEFAULT_FONT} until it returns.",
+            crate::platform::copy("on this Mac", "on this computer")
+        )
     };
 
     let mut font_items: Vec<SelectItem<SettingsWindow>> = Vec::new();

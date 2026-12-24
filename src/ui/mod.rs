@@ -57,7 +57,12 @@ fn sidebar_input<'a>(
         "global"
     };
     let cmd = crate::window_input::command_for_scope(prefs, &chord, scope);
-    crate::input_router::InputRouter::sidebar(focus, ks.into(), chord.as_deref(), cmd)
+    crate::input_router::InputRouter::sidebar(
+        focus,
+        ks.into(),
+        chord.map(crate::platform_input::canonical_chord).as_deref(),
+        cmd,
+    )
 }
 
 /// Frosted-glass backdrop blur radius (`web/styles/review.css:29-30`, `panels.css:27-28`).
@@ -67,17 +72,11 @@ pub(crate) const PANEL_SATURATION: f32 = 1.25;
 /// Paints a full-bleed native Metal frosted-glass backdrop (`blur(24px) saturate(1.25)`)
 /// behind an open sidebar drawer.
 pub(crate) fn frosted_panel_backdrop(tint: gpui::Hsla) -> gpui::AnyElement {
-    use gpui::{Corners, IntoElement, Styled, canvas, px};
+    use gpui::{IntoElement, Styled, canvas, px};
     canvas(
         |_, _, _| (),
         move |bounds, _, w, _| {
-            w.paint_backdrop_blur(
-                bounds,
-                Corners::default(),
-                px(PANEL_BLUR_PX),
-                PANEL_SATURATION,
-                tint,
-            );
+            crate::gpu_fx::backdrop(w, bounds, px(PANEL_BLUR_PX), PANEL_SATURATION, tint);
         },
     )
     .absolute()

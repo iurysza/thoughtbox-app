@@ -305,10 +305,12 @@ pub(super) fn test_connection_summary(client: &AiClient) -> String {
     };
     let mut said = String::new();
     match client.ask(&asked, &mut |t| said.push_str(t)) {
-        Ok(_) if said.trim().is_empty() => {
-            "The service answered, but said nothing. Check the model in Settings (\u{2318},)."
-                .into()
-        }
+        Ok(_) if said.trim().is_empty() => concat!(
+            "The service answered, but said nothing. Check the model in Settings (",
+            crate::platform::primary_key!(","),
+            ")."
+        )
+        .into(),
         Ok(answer) => {
             let key = answer.key_source.map_or_else(
                 || "no key".to_string(),

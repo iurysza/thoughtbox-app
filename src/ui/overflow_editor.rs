@@ -527,7 +527,7 @@ impl OverflowEditor {
         );
 
         // 2. Standard Cmd clipboard/select/undo shortcuts when in modal Vim context ("OverflowVim").
-        if modal && m.platform && !m.control && !m.alt {
+        if modal && crate::platform_input::primary_held(&m) && !m.alt {
             match (m.shift, ks.key.as_str()) {
                 (false, "a") => {
                     self.doc.select_all();
@@ -809,6 +809,8 @@ impl Render for OverflowEditor {
         let focus = self.focus.clone();
         let key_ctx = if block_caret {
             "OverflowVim"
+        } else if self.doc.vim_mode() == VimMode::Insert {
+            "TextField VimInsert"
         } else {
             "TextField"
         };

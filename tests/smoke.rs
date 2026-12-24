@@ -1,6 +1,9 @@
 //! Native UI smoke check: `thoughtbox-app --smoke <png>` must open the real GPUI window, render
 //! it, write a PNG of what it drew and exit 0. A missing, empty or single-colour image fails.
 
+// GPUI renders offscreen only on macOS; `scripts/smoke-linux.sh` opens a window on Linux.
+#![cfg(target_os = "macos")]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;

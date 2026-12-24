@@ -162,21 +162,53 @@ impl Record {
 }
 
 /// Untitled draft files held by an open `Storage` in this process.
-static CLAIMED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static CLAIMED: Mutex<Vec<(PathBuf, Option<File>)>> = Mutex::new(Vec::new());
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn claim(file: &Path) -> bool {
     let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
-    if claimed.iter().any(|f| f == file) {
+    if claimed.iter().any(|(f, _)| f == file) {
         return false;
     }
-    claimed.push(file.to_path_buf());
+    // macOS runs one app process. Linux starts another per launch, so a draft also needs
+    // a lock that other processes see.
+    let lock = if crate::platform::MACOS {
+        None
+    } else {
+        match lock_draft(file) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => return false,
+            Err(err) => {
+                eprintln!("thoughtbox: could not lock a draft: {err}");
+                None
+            }
+        }
+    };
+    claimed.push((file.to_path_buf(), lock));
     true
+}
+
+/// Takes the lock beside `file`, or `None` while another holder has it. The lock file is
+/// left in place: removing it would let two processes lock different files of one name.
+fn lock_draft(file: &Path) -> io::Result<Option<File>> {
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(file.with_extension("lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(err)) => Err(err),
+    }
 }
 
 fn release(file: &Path) {
     let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
-    claimed.retain(|f| f != file);
+    claimed.retain(|(f, _)| f != file);
 }
 
 /// Background-safe handle to a document's draft destination.
@@ -827,26 +859,19 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Canonical Application Support directory for Thoughtbox (`~/Library/Application Support/Thoughtbox`).
-pub fn app_support_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox")
+/// Drafts and runtime state (`~/Library/Application Support/Thoughtbox` on macOS).
+pub use crate::app_paths::{data_dir as app_support_dir, default_socket_path};
+
+/// `prefs.json`, `keybindings.json` and saved keys. The same directory as
+/// [`app_support_dir`] on macOS, `~/.config/thoughtbox` on Linux.
+pub fn config_dir() -> PathBuf {
+    crate::app_paths::app_dir("XDG_CONFIG_HOME", ".config")
 }
 
 /// Legacy Application Support directory from earlier builds (`Thoughtbox RS`).
 pub fn legacy_app_support_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     Path::new(&home).join("Library/Application Support/Thoughtbox RS")
-}
-
-/// Control socket path: `$THOUGHTBOX_SOCKET` (or legacy `$WRITEON_SOCKET`), else canonical App Support.
-pub fn default_socket_path() -> PathBuf {
-    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
-        if let Some(env) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
-            return PathBuf::from(env);
-        }
-    }
-    app_support_dir().join("control.sock")
 }
 
 /// Outcome of one-time legacy Application Support directory migration.

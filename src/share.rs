@@ -3,6 +3,7 @@
 //!
 //! Pure string/file helpers only; opening links and the clipboard stay in the shell.
 
+use crate::platform::primary_key;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -16,9 +17,13 @@ use editor::{Block, format as editor_format};
 /// refuse a request much past 14,000 bytes, and browser headers and cookies count too.
 pub const MOST_CHARACTERS: usize = 4000;
 pub const MOST_LINK: usize = 8000;
-pub const COPIED_TO_CLIPBOARD_NOTICE: &str = "Copied to clipboard. Press ⌘V to paste.";
+pub const COPIED_TO_CLIPBOARD_NOTICE: &str = concat!(
+    "Copied to clipboard. Press ",
+    primary_key!("V"),
+    " to paste."
+);
 /// Subtle right-aligned hint on the Twitter Share row when the piece uses the clipboard handoff.
-pub const X_COPY_HANDOFF_HINT: &str = "Copy & open X \u{b7} \u{2318}V";
+pub const X_COPY_HANDOFF_HINT: &str = concat!("Copy & open X \u{b7} ", primary_key!("V"));
 
 #[path = "share_x.rs"]
 mod x;

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Thoughtbox
+GenericName=Markdown Editor
+Comment=A place to think
+Exec=thoughtbox-app %f
+Icon=dev.iurysouza.thoughtbox
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;
+StartupWMClass=dev.iurysouza.thoughtbox

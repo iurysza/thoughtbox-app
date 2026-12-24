@@ -54,7 +54,7 @@ pub fn display_href(href: &str, max_len: usize) -> String {
 /// Full tooltip copy matching `web/src/features/links.ts:329`: `"{displayHref} · ⌘Click"`.
 pub fn format_link_tooltip(href: &str) -> String {
     format!(
-        "{} \u{00b7} \u{2318}Click",
+        concat!("{} \u{00b7} ", crate::platform::primary_key!("Click")),
         display_href(href, DISPLAY_HREF_MAX_LEN)
     )
 }

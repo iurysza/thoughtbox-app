@@ -218,6 +218,7 @@ fn build(
                 appears_transparent: true,
                 ..Default::default()
             }),
+            app_id: Some(crate::platform::APP_ID.into()),
             show,
             focus: show,
             ..Default::default()
@@ -555,6 +556,7 @@ impl Render for SettingsWindow {
                     ),
             )
             .children(sheet)
+            .children(crate::window_frame::client_frame(look.text, w))
             .children(theme_iris_frame.map(crate::theme_transition::overlay_view))
     }
 }

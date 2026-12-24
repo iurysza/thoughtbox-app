@@ -9,6 +9,8 @@ use gpui::{prelude::*, *};
 use crate::app::{SharedApp, keystroke_to_chord};
 use crate::chrome::palette_from_theme;
 use crate::design::keycap;
+use crate::platform::copy;
+use crate::platform_input::canonical_chord;
 use crate::prefs::{self, Keybindings, Prefs};
 use crate::text_field::{TextField, TextFieldEvent};
 
@@ -214,13 +216,13 @@ impl ShortcutPage {
             if crate::input_router::InputRouter::shortcut_recording_cancel(ks.into()) {
                 self.banner = Banner::Idle;
                 cx.notify();
-            } else if let Some(chord) = keystroke_to_chord(ks) {
+            } else if let Some(chord) = keystroke_to_chord(ks).map(canonical_chord) {
                 self.recorded(&chord, cx);
             }
             return true;
         }
         if matches!(self.search_mode, SearchMode::ByKey(_)) {
-            if let Some(chord) = keystroke_to_chord(ks) {
+            if let Some(chord) = keystroke_to_chord(ks).map(canonical_chord) {
                 self.capture_reverse_chord(chord, cx);
             }
             return true;
@@ -936,7 +938,7 @@ impl ShortcutPage {
     }
 
     fn configuration_card(&self, look: Look, cx: &mut Context<Self>) -> Div {
-        let path = key_file::path(&self.shared.support_dir);
+        let path = key_file::path(&self.shared.config_dir);
         let shown = path.display().to_string();
         card(
             look,
@@ -951,7 +953,7 @@ impl ShortcutPage {
                         "shortcuts-reveal",
                         ButtonVariant::Secondary,
                         true,
-                        "Reveal in Finder",
+                        copy("Reveal in Finder", "Show in folder"),
                         cx.listener(move |page, _, _, cx| {
                             if page.shared.is_live() {
                                 cx.reveal_path(&path);

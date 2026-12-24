@@ -88,6 +88,13 @@ pub(super) fn apply_smoke_selection(doc: &mut Editor, sel: &SmokeSelection) {
     }
 }
 
+/// The tutorial, with its shortcuts spelled for this platform.
+pub(super) fn welcome_doc() -> Editor {
+    Editor::decode(&crate::design::keycap::localize_prose(include_str!(
+        "../welcome.md"
+    )))
+}
+
 pub(super) struct LaunchOptions {
     pub smoke: Option<PathBuf>,
     pub file: Option<PathBuf>,

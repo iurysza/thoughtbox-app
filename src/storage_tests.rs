@@ -68,6 +68,19 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_lock_excludes_other_holders_until_dropped() {
+        let dir = std::env::temp_dir().join(format!("tbx-draft-lock-{}", std::process::id()));
+        let draft = dir.join("untitled-1.draft");
+        let held = lock_draft(&draft).unwrap();
+        assert!(held.is_some());
+        assert!(lock_draft(&draft).unwrap().is_none());
+        assert!(lock_draft(&dir.join("untitled-2.draft")).unwrap().is_some());
+        drop(held);
+        assert!(lock_draft(&draft).unwrap().is_some());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn opens_and_saves_an_existing_file() {
         let s = Scratch::new("existing");
         let doc = s.doc("a.md");

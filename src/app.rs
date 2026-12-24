@@ -50,6 +50,7 @@ pub fn open_window(cx: &mut App, launch: Launch) -> gpui::Result<WindowHandle<Wo
         workspace,
         windows: Arc::new(Mutex::new(Vec::new())),
         support_dir: std::env::temp_dir(),
+        config_dir: std::env::temp_dir(),
         is_smoke: false,
         effects: EffectsPort::hermetic(),
     };
@@ -517,6 +518,7 @@ pub(crate) struct SharedApp {
     pub(crate) workspace: Arc<Mutex<ControlWorkspace>>,
     pub(crate) windows: Arc<Mutex<Vec<WeakEntity<AppWindow>>>>,
     pub(crate) support_dir: PathBuf,
+    pub(crate) config_dir: PathBuf,
     pub(crate) is_smoke: bool,
     pub(crate) effects: EffectsPort,
 }
@@ -557,7 +559,7 @@ impl SharedApp {
             .is_ok_and(|prefs| prefs.keybindings != updated.keybindings);
         if self.is_live()
             && keys_changed
-            && let Err(err) = settings::key_file::save(&self.support_dir, &updated.keybindings)
+            && let Err(err) = settings::key_file::save(&self.config_dir, &updated.keybindings)
         {
             eprintln!("thoughtbox: failed to write keybindings: {err}");
         }
@@ -667,7 +669,7 @@ pub(crate) fn open_document_window(
         }
     };
     let mut doc = if force_welcome {
-        Editor::decode(include_str!("welcome.md"))
+        startup::welcome_doc()
     } else {
         match recovered {
             Some(text) => Editor::decode(&text),
@@ -696,12 +698,10 @@ pub(crate) fn open_document_window(
     let _ = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some(crate::platform::APP_ID.into()),
             window_background: bg_appearance,
             show: true,
-            titlebar: Some(TitlebarOptions {
-                appears_transparent: true,
-                ..Default::default()
-            }),
+            titlebar: Some(crate::window_frame::titlebar()),
             ..Default::default()
         },
         move |w, cx| {
@@ -734,14 +734,6 @@ pub(crate) fn open_document_window(
     );
 }
 
-pub(crate) fn app_support_dir() -> PathBuf {
-    storage::app_support_dir()
-}
-
-fn default_socket_path() -> PathBuf {
-    storage::default_socket_path()
-}
-
 pub(crate) fn load_prefs(path: &Path) -> prefs::Prefs {
     fs::read_to_string(path)
         .ok()
@@ -759,7 +751,7 @@ pub fn run_cli() {
     let support_dir = if is_smoke {
         std::env::temp_dir().join(format!("thoughtbox-smoke-{}", std::process::id()))
     } else {
-        let dir = app_support_dir();
+        let dir = storage::app_support_dir();
         if let Err(err) =
             storage::migrate_legacy_support_dir(&storage::legacy_app_support_dir(), &dir)
         {
@@ -767,10 +759,15 @@ pub fn run_cli() {
         }
         dir
     };
-    let prefs_path = (!is_smoke).then(|| support_dir.join("prefs.json"));
+    let config_dir = if is_smoke {
+        support_dir.clone()
+    } else {
+        storage::config_dir()
+    };
+    let prefs_path = (!is_smoke).then(|| config_dir.join("prefs.json"));
     let mut loaded_prefs = prefs_path.as_deref().map(load_prefs).unwrap_or_default();
     if !is_smoke {
-        match settings::key_file::load(&support_dir, &loaded_prefs.keybindings) {
+        match settings::key_file::load(&config_dir, &loaded_prefs.keybindings) {
             Ok(keys) => loaded_prefs.keybindings = keys,
             Err(err) => eprintln!("thoughtbox: could not read keybindings: {err}"),
         }
@@ -787,7 +784,7 @@ pub fn run_cli() {
     let mut doc = match recovered {
         Some(text) => Editor::decode(&text),
         None if opts.file.is_some() => Editor::new(String::new()),
-        None => Editor::decode(include_str!("welcome.md")),
+        None => startup::welcome_doc(),
     };
     if loaded_prefs.vim_mode {
         doc.set_vim(true);
@@ -854,6 +851,7 @@ pub fn run_cli() {
         workspace: Arc::clone(&workspace),
         windows: Arc::new(Mutex::new(Vec::new())),
         support_dir,
+        config_dir,
         is_smoke,
         effects: if is_smoke {
             EffectsPort::hermetic()
@@ -863,7 +861,10 @@ pub fn run_cli() {
     };
 
     let quit_handle: Option<QuitHandle> = if !is_smoke || opts.socket.is_some() {
-        let sock = opts.socket.clone().unwrap_or_else(default_socket_path);
+        let sock = opts
+            .socket
+            .clone()
+            .unwrap_or_else(storage::default_socket_path);
         match Server::start(&sock) {
             Ok(server) => {
                 let handle = server.quit_handle();
@@ -955,12 +956,10 @@ pub fn run_cli() {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    app_id: Some(crate::platform::APP_ID.into()),
                     window_background: bg_appearance,
                     show: smoke_out.is_none(),
-                    titlebar: Some(TitlebarOptions {
-                        appears_transparent: true,
-                        ..Default::default()
-                    }),
+                    titlebar: Some(crate::window_frame::titlebar()),
                     ..Default::default()
                 },
                 move |w, cx| {

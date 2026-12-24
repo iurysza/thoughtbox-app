@@ -880,7 +880,7 @@ pub fn link_tooltip_view(
                 .line_height(px(line_height))
                 .text_color(hint_fg)
                 .whitespace_nowrap()
-                .child("\u{2318}")
+                .child(crate::platform::primary_key!(""))
                 .child("Click"),
         );
 

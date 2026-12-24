@@ -37,7 +37,7 @@ pub fn symbol_font_fallbacks() -> FontFallbacks {
         .get_or_init(|| {
             FontFallbacks::from_fonts(vec![
                 MONO_FONT.to_string(),
-                ".AppleSystemUIFont".to_string(),
+                crate::design::keycap::UI_FONT.to_string(),
             ])
         })
         .clone()

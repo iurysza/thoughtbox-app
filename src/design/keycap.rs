@@ -10,9 +10,10 @@
 use gpui::{prelude::*, *};
 
 use crate::chrome::{ThemePalette, hsla_hex_alpha};
+use crate::platform::{MACOS, rewrite_glyph_chords};
 
 /// macOS system UI font (SF Pro) with first-class modifier and key glyphs.
-pub const UI_FONT: &str = ".AppleSystemUIFont";
+pub const UI_FONT: &str = crate::platform::copy(".AppleSystemUIFont", ".SystemUIFont");
 
 /// Standard Apple modifier display order: Control, Option, Shift, Command.
 const MODIFIER_ORDER: [(u8, &str); 4] = [
@@ -130,24 +131,55 @@ pub fn parse_chord_tokens(chord: &str) -> Vec<String> {
 
     // Case 3: Single key or named key ("Tab", "Escape", "esc", "N", "+", "F5").
     let key = format_key_token(chord);
-    if key.is_empty() {
-        Vec::new()
-    } else {
-        vec![key]
-    }
+    assemble_tokens(0, &key)
 }
 
 fn assemble_tokens(mods_mask: u8, key: &str) -> Vec<String> {
+    assemble_tokens_on(MACOS, mods_mask, key)
+}
+
+/// Glyphs in Apple's order on macOS; `Ctrl` `+` `Shift` `+` `A` elsewhere, where Cmd is Ctrl.
+fn assemble_tokens_on(macos: bool, mods_mask: u8, key: &str) -> Vec<String> {
     let mut out = Vec::with_capacity(5);
-    for (bit, glyph) in MODIFIER_ORDER {
-        if mods_mask & (1 << bit) != 0 {
-            out.push(glyph.to_string());
+    if macos {
+        for (bit, glyph) in MODIFIER_ORDER {
+            if mods_mask & (1 << bit) != 0 {
+                out.push(glyph.to_string());
+            }
+        }
+        if !key.is_empty() {
+            out.push(key.to_string());
+        }
+        return out;
+    }
+    let mut parts = Vec::with_capacity(4);
+    for (mask, name) in [(0b1001, "Ctrl"), (0b0010, "Alt"), (0b0100, "Shift")] {
+        if mods_mask & mask != 0 {
+            parts.push(name);
         }
     }
-    if !key.is_empty() {
-        out.push(key.to_string());
+    parts.push(match key {
+        "\u{21a9}" => "Enter",
+        "\u{232b}" => "Backspace",
+        "\u{2326}" => "Delete",
+        "\u{21e5}" => "Tab",
+        other => other,
+    });
+    for part in parts.into_iter().filter(|p| !p.is_empty()) {
+        if !out.is_empty() {
+            out.push("+".to_string());
+        }
+        out.push(part.to_string());
     }
     out
+}
+
+/// Spells the shortcuts inside prose for this platform (`⇧⌘A` becomes `Ctrl+Shift+A`).
+pub fn localize_prose(text: &str) -> String {
+    if MACOS {
+        return text.to_owned();
+    }
+    rewrite_glyph_chords(text, format_chord)
 }
 
 /// Splits a whitespace-separated binding sequence (e.g. `"g g"` or `"Ctrl+K Ctrl+S"`) into
@@ -179,8 +211,7 @@ pub fn prefer_cmd_first(chords: &[String]) -> Vec<&str> {
     let mut cmd_first: Vec<&str> = Vec::with_capacity(chords.len());
     let mut others: Vec<&str> = Vec::with_capacity(chords.len());
     for chord in chords {
-        let tokens = parse_chord_tokens(chord);
-        if tokens.iter().any(|t| t == "\u{2318}") && !tokens.iter().any(|t| t == "\u{2303}") {
+        if chord.contains("Cmd+") && !chord.contains("Ctrl+") {
             cmd_first.push(chord.as_str());
         } else {
             others.push(chord.as_str());
@@ -471,6 +502,34 @@ mod tests {
         assert_eq!(format_chord("Left"), "←");
         assert_eq!(format_chord("Right"), "→");
         assert_eq!(format_chord("f5"), "F5");
+    }
+
+    #[test]
+    fn linux_chords_are_words_with_ctrl_for_cmd() {
+        let linux = |mask, key| assemble_tokens_on(false, mask, key).concat();
+        assert_eq!(linux(0b1100, "A"), "Ctrl+Shift+A");
+        assert_eq!(linux(0b1001, "K"), "Ctrl+K");
+        assert_eq!(linux(0b0110, "\u{21a9}"), "Alt+Shift+Enter");
+        assert_eq!(linux(0b1000, "+"), "Ctrl++");
+        assert_eq!(linux(0, "Esc"), "Esc");
+    }
+
+    #[test]
+    fn the_tutorial_still_parses_with_linux_shortcuts() {
+        let linux = rewrite_glyph_chords(include_str!("../welcome.md"), |chord| {
+            let mask = chord
+                .chars()
+                .filter_map(modifier_bit_char)
+                .fold(0, |m, b| m | 1 << b);
+            let key = chord.trim_start_matches(|c| modifier_bit_char(c).is_some());
+            assemble_tokens_on(false, mask, &format_key_token(key)).concat()
+        });
+        assert!(linux.contains("`Ctrl+Shift+A`") && linux.contains("Ctrl+Enter"));
+        assert!(!linux.contains(['\u{2318}', '\u{2325}', '\u{21e7}', '\u{2303}']));
+        let parsed = editor::format::parse(&linux);
+        assert_eq!(parsed.note, None);
+        let doc = editor::Editor::decode(&linux);
+        assert_eq!(doc.alternatives().len(), 5);
     }
 
     #[test]

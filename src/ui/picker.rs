@@ -666,14 +666,11 @@ fn popover_scroll_fade(
             if bands.is_empty() {
                 return;
             }
-            w.paint_vertical_fade(
-                viewport,
-                surface,
-                px(bands.top_solid),
-                px(bands.top_end),
-                px(bands.bottom_solid),
-                px(bands.bottom_end),
-            );
+            let bands = crate::gpu_fx::FadeBands {
+                top: (bands.top_solid, bands.top_end),
+                bottom: (bands.bottom_solid, bands.bottom_end),
+            };
+            crate::gpu_fx::vertical_fade(w, viewport, surface, bands);
         },
     )
     .absolute()

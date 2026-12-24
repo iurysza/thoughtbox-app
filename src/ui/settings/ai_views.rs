@@ -100,7 +100,11 @@ pub(super) fn active_engine_subtitle(
                 "Scanning for Ollama or LM Studio\u{2026}".to_string()
             } else if let Some(server) = active {
                 if let Some(model) = resolve_local_model(server, &prefs.ai_model) {
-                    format!("Using {} \u{00b7} {model} on this Mac", server.kind.name())
+                    format!(
+                        "Using {} \u{00b7} {model} {}",
+                        server.kind.name(),
+                        crate::platform::copy("on this Mac", "on this computer")
+                    )
                 } else {
                     format!(
                         "{} running \u{00b7} no models installed",

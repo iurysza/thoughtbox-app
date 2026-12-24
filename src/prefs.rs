@@ -3,6 +3,7 @@
 //!
 //! Pure data and rules. No file or platform access: callers read and write the JSON.
 
+use crate::platform::{MACOS, chord_name, copy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -481,7 +482,8 @@ impl Default for Prefs {
             read_mode: true,
             vim_mode: false,
             vim_wrapped_lines: false,
-            translucent: true,
+            // Not every Linux compositor blurs, and sharp windows behind text are distracting.
+            translucent: MACOS,
             translucent_strength: DEFAULT_TRANSLUCENCY,
             highlight_current_line: false,
             blink_caret: false,
@@ -855,6 +857,12 @@ const fn cmd(
     }
 }
 
+// Where Ctrl stands in for Cmd, a `Ctrl` default would shadow the `Cmd` command it equals.
+const REVIEW_NEXT: &[&str] = &[copy("Ctrl+Shift+]", "Cmd+Shift+]")];
+const REVIEW_PREVIOUS: &[&str] = &[copy("Ctrl+Shift+[", "Cmd+Shift+[")];
+const REVIEW_APPLY: &[&str] = &[copy("Ctrl+Shift+Return", "Alt+Shift+Return")];
+const REVIEW_RESOLVE: &[&str] = &[copy("Ctrl+Shift+E", "Alt+Shift+E")];
+
 pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     cmd("read", &["Cmd+Shift+R"], "Read Mode"),
     cmd("alternatives", &["Cmd+Shift+A"], "Alternatives"),
@@ -880,18 +888,10 @@ pub const DEFAULT_COMMANDS: &[CommandDef] = &[
     cmd("stash", &["Cmd+Shift+X"], "Stash in Overflow"),
     cmd("overflow", &["Cmd+Shift+D"], "Overflow"),
     cmd("review", &["Cmd+Shift+C"], "Review Sidebar"),
-    cmd("review.next", &["Ctrl+Shift+]"], "Review: Next Note"),
-    cmd(
-        "review.previous",
-        &["Ctrl+Shift+["],
-        "Review: Previous Note",
-    ),
-    cmd(
-        "review.apply",
-        &["Ctrl+Shift+Return"],
-        "Review: Apply Suggestion",
-    ),
-    cmd("review.resolve", &["Ctrl+Shift+E"], "Review: Resolve Note"),
+    cmd("review.next", REVIEW_NEXT, "Review: Next Note"),
+    cmd("review.previous", REVIEW_PREVIOUS, "Review: Previous Note"),
+    cmd("review.apply", REVIEW_APPLY, "Review: Apply Suggestion"),
+    cmd("review.resolve", REVIEW_RESOLVE, "Review: Resolve Note"),
     cmd("review.copySkill", &[], "Review: Copy Agent Skill"),
     cmd("source", &["Cmd+Shift+E"], "Export"),
     cmd("save", &["Cmd+S"], "Save"),
@@ -991,18 +991,23 @@ fn must_keep_key(command: &str) -> Option<&'static str> {
 
 /// Why a chord cannot be recorded for `command` in Settings > Shortcuts, or `None`.
 pub fn reserved_reason(chord: &str, command: &str) -> Option<String> {
-    if let Some((_, owner)) = SYSTEM_RESERVED.iter().find(|(c, _)| *c == chord) {
-        return Some(format!("{chord} is reserved by {owner}."));
+    if let Some((_, owner)) = SYSTEM_RESERVED
+        .iter()
+        .find(|(c, owner)| *c == chord && (MACOS || owner.starts_with("Edit")))
+    {
+        return Some(format!("{} is reserved by {owner}.", chord_name(chord)));
     }
     if let Some((_, owner_cmd, owner)) = COMMAND_OWNED.iter().find(|(c, _, _)| *c == chord)
         && *owner_cmd != command
     {
-        return Some(format!("{chord} is reserved by {owner}."));
+        return Some(format!("{} is reserved by {owner}.", chord_name(chord)));
     }
     let first = chord.split(' ').next().unwrap_or(chord);
     if !has_heavy_modifier(first) && !is_function_key(first) {
         return Some(format!(
-            "{chord} needs Control, Command, Option, or a function key."
+            "{} needs {}, or a function key.",
+            chord_name(chord),
+            copy("Control, Command, Option", "Ctrl, Alt")
         ));
     }
     None

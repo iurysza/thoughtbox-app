@@ -31,6 +31,7 @@ const SCROLLBAR_MIN_H: f32 = 28.0;
 const SCROLLBAR_ALPHA_REST: f32 = 0.22;
 const SCROLLBAR_ALPHA_HOVER: f32 = 0.40;
 const SCROLLBAR_ALPHA_HELD: f32 = 0.56;
+use crate::platform_input::primary_held;
 use crate::prefs::Prefs;
 use crate::state::{RowKind, SidebarRow, overflow_preview_text};
 
@@ -443,7 +444,7 @@ impl Render for OverflowPanel {
             .track_focus(&self.focus)
             .key_context("OverflowDrawer")
             .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, w, cx| {
-                this.cmd_dragging = e.modifiers.platform;
+                this.cmd_dragging = e.modifiers.platform || primary_held(&e.modifiers);
                 this.editor.update(cx, |ed, cx| ed.focus_keep_cursor(w, cx));
                 cx.emit(OverflowEvent::PointerDown);
             }))

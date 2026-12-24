@@ -26,13 +26,17 @@ use super::text::{
 use super::view::{CaretLead, DragMode, EditorLabView, EditorView, EditorViewEvent, LabPaintKind};
 use crate::chrome::{self, ThemePalette, hsla_hex, hsla_hex_alpha};
 use crate::lab_scan::{LabRevealState, ScanChoreography, ScanLookConfig};
+use crate::platform_input::{primary_held, secondary_click};
 use crate::prefs;
 use crate::startup_trace;
 
 fn paint_scroll_fade(b: Bounds<Pixels>, bg: Hsla, w: &mut Window) {
-    let solid = px(metrics::SCROLL_FADE_SOLID_PX);
-    let end = px(metrics::SCROLL_FADE_END_PX);
-    w.paint_vertical_fade(b, bg, solid, end, solid, end);
+    let edge = (metrics::SCROLL_FADE_SOLID_PX, metrics::SCROLL_FADE_END_PX);
+    let bands = crate::gpu_fx::FadeBands {
+        top: edge,
+        bottom: edge,
+    };
+    crate::gpu_fx::vertical_fade(w, b, bg, bands);
 }
 
 pub(super) struct BlockRenderCtx<'a> {
@@ -631,6 +635,7 @@ impl Render for EditorView {
         // Thoughtbox's Read Mode hides chrome/decor but remains a live editable canvas.
         let key_ctx = match self.doc.vim_mode() {
             VimMode::Normal | VimMode::Visual | VimMode::VisualLine => "EditorVim",
+            VimMode::Insert => "Editor VimInsert",
             _ => "Editor",
         };
 
@@ -941,7 +946,7 @@ impl Render for EditorView {
                         return;
                     }
                     // macOS Control+Click is a secondary click: open the context menu.
-                    if e.modifiers.control && !e.modifiers.platform {
+                    if secondary_click(&e.modifiers) {
                         this.cancel_smooth_scroll();
                         this.clear_pointer_hovers(cx);
                         if this.prepare_context_menu_at(e.position, w, cx) {
@@ -954,8 +959,7 @@ impl Render for EditorView {
                     }
                     // macOS Cmd+Click on an inline link opens it in the default browser
                     // without starting a drag or clobbering the caret/selection.
-                    if e.modifiers.platform
-                        && !e.modifiers.control
+                    if primary_held(&e.modifiers)
                         && let Some(link) = this.hit_link_at(e.position)
                     {
                         w.prevent_default();

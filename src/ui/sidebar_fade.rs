@@ -7,7 +7,7 @@
 //! frosted-glass surface painted by `frosted_panel_backdrop` so opaque dark, opaque light,
 //! and translucent frosted-glass themes all dissolve cleanly with zero seam or opaque bar.
 
-use gpui::{Bounds, Hsla, IntoElement, Pixels, Rgba, ScrollHandle, Styled, canvas, px};
+use gpui::{Bounds, Hsla, IntoElement, Pixels, Rgba, ScrollHandle, Styled, canvas};
 
 use crate::chrome::ThemePalette;
 
@@ -118,6 +118,10 @@ pub(crate) fn sidebar_fade_surface(
     translucent: bool,
     strength: f32,
 ) -> Hsla {
+    if !crate::platform::MACOS {
+        // The backdrop there is this colour, opaque.
+        return palette.panel_glass_hsla(translucent, strength).alpha(1.0);
+    }
     let bg_rgba: Rgba = palette.bg_hsla_translucent(translucent, strength).into();
     let tint_rgba: Rgba = palette.panel_glass_hsla(translucent, strength).into();
 
@@ -171,14 +175,11 @@ pub(crate) fn sidebar_scroll_fade(
             if bands.is_empty() {
                 return;
             }
-            w.paint_vertical_fade(
-                viewport,
-                surface,
-                px(bands.top_solid),
-                px(bands.top_end),
-                px(bands.bottom_solid),
-                px(bands.bottom_end),
-            );
+            let bands = crate::gpu_fx::FadeBands {
+                top: (bands.top_solid, bands.top_end),
+                bottom: (bands.bottom_solid, bands.bottom_end),
+            };
+            crate::gpu_fx::vertical_fade(w, viewport, surface, bands);
         },
     )
     .absolute()
