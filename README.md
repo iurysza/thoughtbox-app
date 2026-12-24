@@ -6,7 +6,7 @@
   <img alt="Thoughtbox: Play around with ideas. A tool for thinking." src="./assets/thoughtbox-banner-dark.png">
 </picture>
 
-A native macOS writing workbench written in Rust with GPUI and Metal, built for thinking clearly and playing around with your ideas. Try the interactive demo at [thoughtbox.iurysouza.dev](https://thoughtbox.iurysouza.dev).
+A native writing workbench for macOS and Linux, written in Rust with GPUI, built for thinking clearly and playing around with your ideas. Try the interactive demo at [thoughtbox.iurysouza.dev](https://thoughtbox.iurysouza.dev).
 
 Keep several versions of a word, phrase, sentence or paragraph in place, fade lines out without deleting them and scan drafts with a local or cloud model. Everything saves into one plain Markdown file that other editors can still read.
 
@@ -29,6 +29,23 @@ curl -fsSL https://thoughtbox.iurysouza.dev/install | sh
 
 You can also download the latest Apple Silicon `.dmg` directly from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest).
 
+## Install on Linux
+
+Thoughtbox runs on x86_64 and arm64 desktops with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 or newer), on Wayland or X11, with a Vulkan driver.
+
+```sh
+curl -fsSL https://thoughtbox.iurysouza.dev/install | sh
+```
+
+This verifies the download with SHA-256, then installs the app, the `thoughtbox` CLI, a launcher entry and an icon under `~/.local`. Linux builds start with the first release after 0.2.1. On Ubuntu and Debian you can instead download the `.deb` from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest), which also installs the libraries it needs.
+
+What differs on Linux:
+
+- Shortcuts use `Ctrl` wherever this page says `Cmd`. In Vim modes, `Ctrl` keys that Vim uses keep their Vim meaning.
+- Drafts live in `~/.local/share/thoughtbox`, settings in `~/.config/thoughtbox`. Both follow `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
+- API keys go to your desktop keyring when `secret-tool` (package `libsecret-tools`) works. Otherwise they are saved unencrypted in `~/.config/thoughtbox/credentials.json`, readable only by your user. You can also set `THOUGHTBOX_API_KEY`.
+- Sound effects, predictive text, sidebar blur and the animated theme change are macOS only. Scroll fades and the Lens scan use simpler graphics.
+
 ## How a draft flows
 
 For a single Markdown file:
@@ -44,7 +61,7 @@ Lens never rewrites your prose. It marks issues or fades proposed cuts so you de
 
 ## Review with external agents
 
-The bundled `thoughtbox` CLI talks to the running app over `~/Library/Application Support/Thoughtbox/control.sock`. External tools can read open drafts and attach non-destructive comments or in-place suggestions without editing document text:
+The bundled `thoughtbox` CLI talks to the running app over a local socket (`~/Library/Application Support/Thoughtbox/control.sock` on macOS, `~/.local/share/thoughtbox/control.sock` on Linux). External tools can read open drafts and attach non-destructive comments or in-place suggestions without editing document text:
 
 ```sh
 thoughtbox windows --json
@@ -109,7 +126,7 @@ To run the pure document model tests directly:
 env -u RUSTUP_TOOLCHAIN cargo +1.100.1 test -p editor
 ```
 
-The pure zero-dependency UTF-8 document model, Alternatives tree, Vim engine and structural-sharing undo history live in `crates/editor/`. The native GPUI macOS app, Metal shaders, Lens client, settings and `thoughtbox` CLI live in `src/`. Integration, CLI and visual golden tests live in `tests/`.
+The pure zero-dependency UTF-8 document model, Alternatives tree, Vim engine and structural-sharing undo history live in `crates/editor/`. The native GPUI app, Metal shaders, Lens client, settings and `thoughtbox` CLI live in `src/`. Integration, CLI and visual golden tests live in `tests/`.
 
 ## License
 
