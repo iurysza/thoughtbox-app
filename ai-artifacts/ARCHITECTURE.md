@@ -229,7 +229,7 @@ sequenceDiagram
         Local->>Probe: Probe Ollama (11434) and LM Studio (1234)
         Probe-->>Local: DetectedLocalServer or None
         Local-->>Caller: Route::Live(local) or Route::Offline(NoLocalServer)
-    else Cloud provider (Gemini, OpenAI, Anthropic, LunaRoute, Custom)
+    else Cloud provider (OpenRouter, Gemini, OpenAI, Anthropic, LunaRoute, Custom)
         Local->>Direct: resolve_direct(AiConfig)
         Direct->>KC: Lookup Keychain (with legacy migration) then env vars
         KC-->>Direct: Option<Key>
@@ -315,7 +315,7 @@ Because Thoughtbox compiles Metal shaders at runtime (`runtime_shaders` feature)
 
 `./pilot verify` executes the standalone verification pipeline without screen takeover or host contamination:
 
-- Static gates (`./pilot check`): checks `rustfmt`, enforces layer import boundaries and UI-thread blocking-I/O budgets, checks `dead_code` budgets against a committed baseline, verifies `refs/quiet-md` matches the base SHA plus `patches/quiet-md` byte-for-byte, runs Python gate self-tests and runs Clippy with `-D warnings` on both default and `test-support` builds.
+- Static gates (`./pilot check`): checks `rustfmt`, enforces layer import boundaries and UI-thread blocking-I/O budgets, checks `dead_code` budgets against a committed baseline, scans added lines for public-repo leaks, verifies `refs/quiet-md` matches the base SHA plus `patches/quiet-md` byte-for-byte, runs Python gate self-tests and runs Clippy with `-D warnings` on both default and `test-support` builds.
 - Unit and property suites: runs `editor` tests (including fuzzers and golden format cases) and `thoughtbox` unit tests (including the 3,600-cell keyboard precedence matrix).
 - Headless GPUI integration suites: automatically discovers every integration test target under `tests/`, launching hermetic GPUI windows via `EffectsPort::Hermetic` and asserting against read-only `UiSnapshot` state.
 - Offscreen visual golden regression (`./pilot visual`): renders 23 screens in parallel via `thoughtbox-app --smoke` inside isolated temporary `HOME` directories (`THOUGHTBOX_KEYCHAIN=off`, AI env stripped) and verifies pixel accuracy with `pixel_diff`.

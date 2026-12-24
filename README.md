@@ -12,7 +12,7 @@ Keep several versions of a word, phrase, sentence or paragraph in place, fade li
 
 - Keep nested versions of a word, phrase, sentence or paragraph in place and cycle through them with the keyboard.
 - Fade text out (`Cmd+/`) instead of deleting it, or stash passages in Overflow (`Cmd+Shift+D`) and preview where they land at your cursor before inserting them in one undoable step.
-- Scan drafts with Lens (`Cmd+K`) for typos, Trim cuts (10%, 20%, 30% or half) and five Marks passes (weak, long, convoluted, tone and filler). Lens detects running Ollama or LM Studio servers on loopback with zero setup, connects to Gemini, OpenAI, Anthropic, LunaRoute or custom endpoints, and falls back to local or offline heuristics automatically.
+- Scan drafts with Lens (`Cmd+K`) for typos, Trim cuts (10%, 20%, 30% or half) and five Marks passes (weak, long, convoluted, tone and filler). Lens detects running Ollama or LM Studio servers on loopback with zero setup, connects to OpenRouter, Gemini, OpenAI, Anthropic, LunaRoute or custom endpoints, and falls back to local or offline heuristics automatically.
 - Edit in Vim Normal, Insert, Visual and VisualLine modes with wrapped-line awareness, rebind any shortcut and collaborate with external tools through the read-and-review `thoughtbox` CLI.
 
 ## Install on macOS
@@ -24,7 +24,7 @@ Thoughtbox runs on macOS 13 or later.
 Install `Thoughtbox.app` and the `thoughtbox` CLI from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest) with SHA-256 verification and no Gatekeeper prompt:
 
 ```sh
-curl -fsSL https://thoughtbox.iurysouza.dev/install.sh | sh
+curl -fsSL https://thoughtbox.iurysouza.dev/install | sh
 ```
 
 You can also download the latest Apple Silicon `.dmg` directly from [GitHub Releases](https://github.com/iurysza/thoughtbox-app/releases/latest).

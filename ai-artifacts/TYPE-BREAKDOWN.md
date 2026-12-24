@@ -41,7 +41,7 @@ pub struct Editor {
 }
 
 pub struct Block {
-    pub kind: BlockKind,           // P, H(u8), Code, Quote, Ul, Ol, TableHeader, TableRow, Blank
+    pub kind: BlockKind,           // P, H(u8), Code, Quote, Ul, Ol, Task(bool), TableHeader, TableRow, Blank
     pub vid: Option<String>,       // Paragraph-scope Alternative Group id
     pub runs: Vec<Run>,
     pub table_aligns: Vec<TableAlign>,

@@ -23,7 +23,8 @@ Rendering: `lines() -> Vec<Line>` (range, `LineKind`, paragraph group), `spans()
 (groups with two or more versions).
 
 Formatting: `toggle_bold/italic/underline/code`, `set_link`, `toggle_ghost`, `toggle_heading(level)`,
-`toggle_code_block/quote/bullet_list/numbered_list`. Keys: `key("Ctrl+B")`, `key("Escape")` and so on.
+`toggle_code_block/quote/bullet_list/numbered_list/task_list`, `toggle_task_checked`,
+`toggle_task_checked_at_selection` and `format_markdown`. Keys: `key("Ctrl+B")`, `key("Escape")` and so on.
 Vim: `set_vim(true)`, `vim_mode()`, `key("d")`, `key("w")`. Wrapped-line motions (`gj`, `gk`,
 `Ctrl+D`, `Ctrl+U`, and `j`/`k` when the layout says so) read the app's layout through the
 `VimLayout` trait: `key_with_layout(chord, &mut layout)`. Without one, each block is one line and
@@ -31,10 +32,12 @@ a half page is `set_vim_half_page(n)` lines. An app that measures lines itself c
 `vim_count()` and then `vim_move_to_byte(byte)`, which keeps operators, visual selections and
 counts working.
 
-Typed Markdown (`autoformat`, on by default, `set_autoformat(false)` to turn it off): a closing
-`**`, `*` or `` ` `` formats the words, and `# ` to `###### `, `> `, `- `, `1. ` and ```` ``` ````
-at the start of a paragraph change the line kind. Each is its own undo step, so one undo brings
-the typed markers back.
+Automatic lists (`auto_lists`, on by default, `set_auto_lists(false)` to turn it off): `- `
+(or `* `, `+ `), `1. `, and `- [ ] ` / `- [x] ` (including two-step `- ` then `[ ] `) at the
+start of a paragraph promote the line to a bullet, numbered or task-list item. Full typed
+Markdown (`autoformat`, off by default, `set_autoformat(true)` to turn it on) also converts
+closing `**`, `*` or `` ` `` inline markers and `# ` to `###### `, `> ` and ```` ``` ```` line
+prefixes. Each conversion is its own undo step, so one undo brings the typed markers back.
 
 Reviews: `reviews()` and `set_reviews(items)` (`review::ReviewItem`, UTF-16 anchors as on the
 `thoughtbox` wire). They are saved in the `thoughtbox` record and remapped on every edit, undo and
