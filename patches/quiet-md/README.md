@@ -10,6 +10,7 @@ checkout is ours, so re-cloning it and running `./setup` gives back the exact tr
 | `0001-style-gpui-rustfmt-vendored-zed-gpui-crates.patch` | `rustfmt` (stable, edition 2024) over 47 vendored GPUI files. Formatting only, no behaviour change. Kept separate so the real changes below read cleanly. |
 | `0002-fix-gpui-build-on-stable-Rust-map_or_default-empty-d.patch` | Stable Rust compat: `Option::map_or_default` → `map_or_else(Default::default, …)` in `gpui_macos/src/window.rs` (still feature-gated on 1.96), and drops an empty `//` line in an `animation.rs` test. |
 | `0003-feat-gpui_apple-Metal-post-process-shaders-BackdropB.patch` | The Metal post-process shaders: `BackdropBlur` (frosted glass), `ScanShader` (Lab scan beam: Beam/Liquid/Prism/Comet, full-width margins, Shrink-to-Hairline), `VerticalFade` (dual-source blended scroll fades), `ThemeTransition` (private GPU snapshot + Radial Iris Bloom). Touches `scene.rs` (primitives + batching), `window.rs` (`paint_*` APIs), `platform.rs` + `gpui_macos/src/window.rs` (`capture_theme_snapshot` / `release_theme_snapshot`), `gpui_apple/{build.rs,shaders.metal,metal_renderer.rs}` (the shaders, pipelines, scratch-texture passes; `framebufferOnly(false)` always, depth-always state so post-process passes composite in order), and no-op arms in the WGPU and DirectX renderers. |
+| `0004-fix-gpui_wgpu-drop-unbalanced-binding-in-the-no-op-s.patch` | Fixes the WGPU no-op arm from `0003`, which bound a name in only one alternative and so failed to compile with the Linux window backends on. |
 
 ## How it is enforced
 

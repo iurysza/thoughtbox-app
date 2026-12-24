@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iury souza <iurysza@gmail.com>
+Date: Thu, 24 Dec 2026 23:23:11 +0200
+Subject: [PATCH] fix(gpui_wgpu): drop unbalanced binding in the no-op surface
+ arm
+
+---
+ vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs b/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
+index fc7aa6ceed795985473c324fa811f1f3c83b6f6a..9d9371d17e881a98b1120db97d1428af2d0b9b7f 100644
+--- a/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
++++ b/vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs
+@@ -1543,7 +1543,7 @@ impl WgpuRendererCore {
+                     }
+                     // Surfaces and Metal post-process shaders are macOS/iOS-only
+                     // and not implemented by the WGPU renderer.
+-                    PrimitiveBatch::Surfaces(_surfaces)
++                    PrimitiveBatch::Surfaces(_)
+                     | PrimitiveBatch::BackdropBlurs(_)
+                     | PrimitiveBatch::ScanShaders(_)
+                     | PrimitiveBatch::VerticalFades(_)
