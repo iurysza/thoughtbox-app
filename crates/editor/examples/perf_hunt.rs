@@ -165,6 +165,27 @@ fn main() {
             },
         );
         bench.case("paste_document", n, 1, || base.clone(), |e| e.paste(&md));
+        let mut yanked = base.clone();
+        yanked.set_vim(true);
+        yanked.key("escape");
+        for key in ["y", "w"] {
+            yanked.key(key);
+        }
+        for (name, keys) in [("vim_put", "p"), ("vim_put_50", "50p")] {
+            bench.case(
+                name,
+                n,
+                1,
+                || yanked.clone(),
+                |e| {
+                    let before = e.text().len();
+                    for key in keys.chars() {
+                        e.key(&key.to_string());
+                    }
+                    assert!(e.text().len() > before, "the put must add text");
+                },
+            );
+        }
         bench.case(
             "undo",
             n,
