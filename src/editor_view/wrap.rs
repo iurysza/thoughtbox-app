@@ -99,25 +99,43 @@ pub(super) fn row_starts(line: &WrappedLine) -> Vec<(usize, Pixels)> {
     out
 }
 
-fn slice_runs(runs: &[TextRun], lo: usize, hi: usize) -> Vec<TextRun> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    for r in runs {
-        let r_start = pos;
-        let r_end = pos + r.len;
-        pos = r_end;
-        if r_end <= lo || r_start >= hi {
-            continue;
-        }
-        let a = r_start.max(lo);
-        let b = r_end.min(hi);
-        if a < b {
-            let mut copy = r.clone();
-            copy.len = b - a;
-            out.push(copy);
-        }
+/// Cuts style runs into consecutive byte ranges in one forward pass over the runs.
+struct RunSlicer<'a> {
+    runs: &'a [TextRun],
+    /// Byte offset where `runs[0]` starts.
+    start: usize,
+}
+
+impl<'a> RunSlicer<'a> {
+    fn new(runs: &'a [TextRun]) -> Self {
+        Self { runs, start: 0 }
     }
-    out
+
+    /// The runs covering `lo..hi`. `lo` must not go backwards between calls.
+    fn slice(&mut self, lo: usize, hi: usize) -> Vec<TextRun> {
+        while let Some((first, rest)) = self.runs.split_first()
+            && self.start + first.len <= lo
+        {
+            self.start += first.len;
+            self.runs = rest;
+        }
+        let mut out = Vec::new();
+        let mut pos = self.start;
+        for r in self.runs {
+            if pos >= hi {
+                break;
+            }
+            let a = pos.max(lo);
+            pos += r.len;
+            let b = pos.min(hi);
+            if a < b {
+                let mut copy = r.clone();
+                copy.len = b - a;
+                out.push(copy);
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -293,8 +311,9 @@ pub(super) fn shape_css_wrapped_segments(
     }
 
     let mut out = Vec::with_capacity(plan.len());
+    let mut slicer = RunSlicer::new(runs);
     for seg in plan {
-        let seg_runs = slice_runs(runs, seg.range.start, seg.range.end);
+        let seg_runs = slicer.slice(seg.range.start, seg.range.end);
         let seg_wrap = (!seg.hanging).then_some(max_w);
         let Some(slice) = raw.get(seg.range.clone()) else {
             continue;
@@ -322,8 +341,10 @@ pub(super) fn shape_css_wrapped_segments(
 
 #[cfg(test)]
 mod tests {
-    use super::{PlannedSegment, plan_css_wrap_segments};
-    use gpui::{FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, point, px};
+    use super::{PlannedSegment, RunSlicer, plan_css_wrap_segments};
+    use gpui::{
+        FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, TextRun, black, font, point, px,
+    };
 
     /// Builds a synthetic monospace `LineLayout` with `char_w` advance per Unicode scalar.
     fn mono_layout(text: &str, char_w: f32) -> LineLayout {
@@ -351,6 +372,49 @@ mod tests {
                 glyphs,
             }],
             len: text.len(),
+        }
+    }
+
+    /// Reference: scans every run for every range.
+    fn slice_by_full_scan(runs: &[TextRun], lo: usize, hi: usize) -> Vec<TextRun> {
+        let mut pos = 0;
+        let mut out = Vec::new();
+        for r in runs {
+            let (a, b) = (pos.max(lo), (pos + r.len).min(hi));
+            pos += r.len;
+            if a < b {
+                out.push(TextRun {
+                    len: b - a,
+                    ..r.clone()
+                });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn slicing_runs_forward_matches_a_full_scan() {
+        let mut rng = editor::model::Rng::new(7);
+        let mut pick = |n: usize| (rng.next_f64() * n as f64) as usize;
+        for _ in 0..500 {
+            let runs: Vec<TextRun> = (0..pick(12))
+                .map(|i| TextRun {
+                    len: pick(9),
+                    font: font(format!("Font {i}")),
+                    color: black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                })
+                .collect();
+            let mut slicer = RunSlicer::new(&runs);
+            let mut lo = 0;
+            for _ in 0..8 {
+                lo += pick(3);
+                let hi = lo + pick(20);
+                assert_eq!(slicer.slice(lo, hi), slice_by_full_scan(&runs, lo, hi));
+                lo = hi;
+            }
         }
     }
 
