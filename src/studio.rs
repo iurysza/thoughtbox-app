@@ -1239,7 +1239,7 @@ struct FixMark {
 fn guard_fixes(paras: &[Para], fixes: &[LabFix]) -> (Vec<FixMark>, Rejected) {
     let mut items = Vec::new();
     let mut rejected = Rejected::default();
-    let mut taken: HashMap<usize, Vec<Range<usize>>> = HashMap::new();
+    let mut taken: HashMap<usize, HashSet<Range<usize>>> = HashMap::new();
     for entry in fixes {
         let Some((n, quote, replace)) = place(paras, entry.n, &entry.find, &entry.replace) else {
             rejected.unmatched += 1;
@@ -1273,7 +1273,7 @@ fn guard_fixes(paras: &[Para], fixes: &[LabFix]) -> (Vec<FixMark>, Rejected) {
         {
             continue;
         }
-        ranges.push(range.clone());
+        ranges.insert(range.clone());
         items.push(FixMark {
             n,
             range,
@@ -1985,7 +1985,7 @@ const MISSPELLINGS: [(&str, &str); 44] = [
 
 /// Whether the guard, reading `quote`, lands on `range`: every earlier place the quote
 /// appears must already be taken by an earlier fix.
-fn lands_on(text: &str, quote: &str, range: &Range<usize>, taken: &[Range<usize>]) -> bool {
+fn lands_on(text: &str, quote: &str, range: &Range<usize>, taken: &HashSet<Range<usize>>) -> bool {
     let mut found = locate(text, quote, 0);
     while let Some(r) = found {
         if r == *range {
@@ -2008,7 +2008,7 @@ fn quoted_fix(
     to: usize,
     fixed: &str,
     reason: &str,
-    taken: &mut Vec<Range<usize>>,
+    taken: &mut HashSet<Range<usize>>,
 ) -> LabFix {
     let span = |a: usize, b: usize| tokens[a].0..tokens[b - 1].0 + tokens[b - 1].1.len();
     let core = span(from, to);
@@ -2031,7 +2031,7 @@ fn quoted_fix(
         let range = span(a, b);
         if lands_on(p.text, &p.text[range.clone()], &range, taken) || (a == 0 && b == tokens.len())
         {
-            taken.push(range.clone());
+            taken.insert(range.clone());
             let replace = format!(
                 "{}{fixed}{}",
                 &p.text[range.start..core.start],
@@ -2058,7 +2058,7 @@ fn mock_typo_answer(paras: &[Para]) -> Vec<LabFix> {
     let mut out = Vec::new();
     for p in paras {
         let tokens = tokenize(p.text);
-        let mut taken: Vec<Range<usize>> = Vec::new();
+        let mut taken: HashSet<Range<usize>> = HashSet::new();
         let mut fix = |from: usize, to: usize, fixed: String, reason: &str| {
             quoted_fix(p, &tokens, from, to, &fixed, reason, &mut taken)
         };
