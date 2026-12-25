@@ -61,7 +61,7 @@ DEST="${DEST%/}"
 APP_BIN="$ROOT/target/${PROFILE}/thoughtbox-app"
 CLI_BIN="$ROOT/target/${PROFILE}/thoughtbox"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
-VERSION="${VERSION:-0.2.1}"
+VERSION="${VERSION:-0.2.2}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
 

@@ -130,7 +130,7 @@ if [ -n "$NOTES_FILE" ]; then
 fi
 
 VERSION="${VERSION_OVERRIDE:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)}"
-VERSION="${VERSION:-0.2.1}"
+VERSION="${VERSION:-0.2.2}"
 TAG="v${VERSION}"
 BUILD_NUM="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
