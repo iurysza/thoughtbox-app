@@ -3,6 +3,7 @@
 //! This is the Rust side of the original `AppDelegate.handleControlRequest` plus the page's
 //! `cli.*` answers. Text stays inside `editor::Editor`; this module only reads it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -108,7 +109,7 @@ impl Window {
             self.editor.sync_selection_and_mode_from(source);
             return;
         }
-        self.editor = source.clone_without_history();
+        self.editor.mirror_from(source);
         self.synced_key = Some(key);
         self.sync();
     }
@@ -136,26 +137,59 @@ impl Window {
         }
         let text_key = (self.editor.doc_id(), self.editor.text_rev());
         if self.seen_key != Some(text_key) {
-            let now = editor::review::block_texts(self.editor.blocks());
-            if now != self.seen {
-                let stepped = self.editor.reviews();
-                self.reviews = review::remap_reviews(&self.reviews, &self.seen, &now)
-                    .into_iter()
-                    .map(|item| match stepped.iter().find(|e| e.id == item.id) {
-                        Some(own) if own.anchor.is_some() => ReviewItem {
-                            anchor: own.anchor.clone(),
-                            ..item
-                        },
-                        _ => item,
-                    })
-                    .collect();
-                self.seen = now;
-            }
+            self.follow_text();
             self.seen_key = Some(text_key);
         }
         if self.editor.reviews() != self.reviews.as_slice() {
             self.editor.set_reviews(self.reviews.clone());
         }
+    }
+
+    /// Moves the review anchors from the `seen` texts to the editor's text.
+    fn follow_text(&mut self) {
+        let blocks = self.editor.blocks();
+        let same = |seen: &String, block: &editor::Block| {
+            let mut rest = seen.as_str();
+            block.runs.iter().all(|run| {
+                rest.strip_prefix(run.text.as_str())
+                    .map(|r| rest = r)
+                    .is_some()
+            }) && rest.is_empty()
+        };
+        if self.seen.len() == blocks.len() && self.seen.iter().zip(blocks).all(|(s, b)| same(s, b))
+        {
+            return;
+        }
+        let stepped: HashMap<&str, &ReviewItem> = self
+            .editor
+            .reviews()
+            .iter()
+            .filter(|e| e.anchor.is_some())
+            .map(|e| (e.id.as_str(), e))
+            .collect();
+        // The whole-document remap is only for anchors the editor did not step itself.
+        if self
+            .reviews
+            .iter()
+            .any(|item| item.anchor.is_some() && !stepped.contains_key(item.id.as_str()))
+        {
+            let now = editor::review::block_texts(blocks);
+            self.reviews = review::remap_reviews(&self.reviews, &self.seen, &now);
+        }
+        for item in &mut self.reviews {
+            if let Some(own) = stepped.get(item.id.as_str()) {
+                item.anchor.clone_from(&own.anchor);
+            }
+        }
+        self.seen.truncate(blocks.len());
+        for (seen, block) in self.seen.iter_mut().zip(blocks) {
+            if !same(seen, block) {
+                *seen = block.text();
+            }
+        }
+        let known = self.seen.len();
+        self.seen
+            .extend(blocks[known..].iter().map(editor::Block::text));
     }
 
     pub fn blocks(&self) -> Vec<Block> {

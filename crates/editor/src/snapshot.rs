@@ -43,6 +43,94 @@ impl Editor {
         }
     }
 
+    /// Makes `self` what `source.clone_without_history()` would be, copying only the blocks
+    /// that differ. Blocks still sharing their snapshot `Arc` with `source` are left alone, so
+    /// following one keystroke copies one block rather than the document.
+    pub fn mirror_from(&mut self, source: &Editor) {
+        // No `..`: a new field must be handled here before this compiles.
+        let Editor {
+            doc_id,
+            text_rev,
+            content_rev,
+            blocks,
+            block_arcs,
+            groups,
+            groups_arc,
+            overflow,
+            overflow_arc,
+            reviews,
+            text,
+            starts,
+            anchor,
+            head,
+            history: _,
+            clock,
+            rng,
+            mode,
+            vim,
+            register,
+            goal,
+            goal_x,
+            half_page,
+            autoformat,
+            auto_lists,
+            note,
+            composition,
+            doc_rev,
+            last_yank,
+            pending_open_link,
+            last_cycle,
+        } = source;
+        self.mirror_blocks(blocks, block_arcs);
+        self.doc_id = *doc_id;
+        self.text_rev = *text_rev;
+        self.content_rev = *content_rev;
+        self.groups.clone_from(groups);
+        self.groups_arc.clone_from(groups_arc);
+        self.overflow.clone_from(overflow);
+        self.overflow_arc.clone_from(overflow_arc);
+        self.reviews.clone_from(reviews);
+        self.text.clone_from(text);
+        self.starts.clone_from(starts);
+        self.anchor = *anchor;
+        self.head = *head;
+        self.history = History::default();
+        self.clock.clone_from(clock);
+        self.rng.clone_from(rng);
+        self.mode = *mode;
+        self.vim.clone_from(vim);
+        self.register.clone_from(register);
+        self.goal = *goal;
+        self.goal_x = *goal_x;
+        self.half_page = *half_page;
+        self.autoformat = *autoformat;
+        self.auto_lists = *auto_lists;
+        self.note.clone_from(note);
+        self.composition.clone_from(composition);
+        self.doc_rev = *doc_rev;
+        self.last_yank.clone_from(last_yank);
+        self.pending_open_link.clone_from(pending_open_link);
+        self.last_cycle.clone_from(last_cycle);
+    }
+
+    fn mirror_blocks(&mut self, blocks: &[Block], arcs: &[Arc<Block>]) {
+        let shared = |(a, b): &(&Arc<Block>, &Arc<Block>)| Arc::ptr_eq(a, b);
+        let (old_len, new_len) = (self.block_arcs.len(), arcs.len());
+        let prefix = self.block_arcs.iter().zip(arcs).take_while(shared).count();
+        let suffix = self
+            .block_arcs
+            .iter()
+            .rev()
+            .zip(arcs.iter().rev())
+            .take(old_len.min(new_len) - prefix)
+            .take_while(shared)
+            .count();
+        let (old, new) = (prefix..old_len - suffix, prefix..new_len - suffix);
+        self.blocks
+            .splice(old.clone(), blocks[new.clone()].iter().cloned());
+        self.block_arcs.splice(old, arcs[new].iter().cloned());
+    }
+
     /// Stable identifier for this editor instance (preserved across `clone_without_history`).
     pub fn doc_id(&self) -> u64 {
         self.doc_id
@@ -357,5 +445,46 @@ mod tests {
             ),
             snap_final
         );
+    }
+
+    #[test]
+    fn mirror_from_matches_a_fresh_clone_after_every_edit() {
+        let show = |e: &Editor| {
+            let mut e = e.clone();
+            e.history = History::default();
+            format!("{e:?}")
+        };
+        let mut ed = Editor::decode("One **bold** line.\n\nTwo.\n\n- item\n\nLast line.");
+        ed.set_time_ms(0);
+        let mut mirror = Editor::new("An unrelated document".into());
+        let edits: [fn(&mut Editor) -> bool; 12] = [
+            |e| e.insert("typed"),
+            Editor::enter,
+            |e| e.insert("two\nlines"),
+            Editor::backspace,
+            |e| {
+                e.select(0..e.text().len() / 2);
+                e.toggle_bold()
+            },
+            |e| e.set_overflow("kept for later".into()),
+            Editor::undo,
+            Editor::undo,
+            Editor::redo,
+            |e| {
+                e.set_vim(true);
+                true
+            },
+            |e| {
+                e.select_all();
+                e.cut().is_some()
+            },
+            Editor::undo,
+        ];
+        for (i, edit) in edits.iter().enumerate() {
+            edit(&mut ed);
+            mirror.mirror_from(&ed);
+            assert_eq!(show(&mirror), show(&ed.clone_without_history()), "edit {i}");
+            assert!(!mirror.can_undo());
+        }
     }
 }
