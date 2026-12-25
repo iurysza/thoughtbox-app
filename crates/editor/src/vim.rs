@@ -830,16 +830,25 @@ pub fn put_register(
     } else {
         Pos::new(from.block, next_grapheme_offset(&text, from.offset, 1))
     };
-    let mut next = blocks.to_vec();
-    let mut caret = insert_at;
+    // Outside tables a put only changes the block it lands in, so repeat it there and splice the
+    // result in once. In a cell, a multi-line register also restyles the rows below.
+    let work = if blocks[from.block].kind.is_table() {
+        0..blocks.len()
+    } else {
+        from.block..from.block + 1
+    };
+    let mut made = blocks[work.clone()].to_vec();
+    let mut caret = Pos::new(from.block - work.start, insert_at.offset);
     for _ in 0..n {
         let placed = match &register.runs {
-            Some(runs) => insert_runs(&next, caret, runs),
-            None => insert_text(&next, caret, &register.text),
+            Some(runs) => insert_runs(&made, caret, runs),
+            None => insert_text(&made, caret, &register.text),
         };
-        next = placed.blocks;
+        made = placed.blocks;
         caret = placed.caret;
     }
+    let next = [&blocks[..work.start], &made[..], &blocks[work.end..]].concat();
+    let caret = Pos::new(work.start + caret.block, caret.offset);
     let dest = next[caret.block].text();
     let land = if caret.offset > 0 {
         Pos::new(caret.block, prev_grapheme_offset(&dest, caret.offset, 1))
