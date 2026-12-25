@@ -245,6 +245,12 @@ pub mod test_support {
         window.refresh();
     }
 
+    /// Sends the event the Review drawer's Clear button emits.
+    pub fn press_review_clear(ws: &Workspace, cx: &mut App) {
+        ws.review_panel
+            .update(cx, |_, cx| cx.emit(crate::ui::ReviewEvent::ClearResolved));
+    }
+
     /// Seeds a paragraph-scoped review item into the workspace control store and returns its id.
     pub fn seed_paragraph_review(
         ws: &mut Workspace,

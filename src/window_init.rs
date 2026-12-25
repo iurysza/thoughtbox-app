@@ -646,9 +646,7 @@ pub(crate) fn build_app_window(
                     ReviewEvent::ClearResolved => {
                         let all_ids: Vec<String> =
                             win.cached_reviews.iter().map(|r| r.id.clone()).collect();
-                        for id in all_ids {
-                            win.delete_review_by_id(&id, cx);
-                        }
+                        win.delete_reviews_by_id(&all_ids, cx);
                         win.sync_sidebar_props(cx);
                     }
                     ReviewEvent::CopySkill => {

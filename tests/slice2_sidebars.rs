@@ -4393,3 +4393,43 @@ fn slice2_overflow_use_works_when_open_and_respects_rebind_guard(cx: &mut TestAp
         .expect("read overflow");
     assert_eq!(remaining.trim(), "Third spare.");
 }
+
+#[gpui::test]
+fn slice2_review_clear_removes_every_note_and_keeps_the_text(cx: &mut TestAppContext) {
+    let (mut vcx, handle) = open_test_workspace(cx, "Alpha one.\n\nBeta two.\n\nGamma three.");
+    let note = |quote: &str, replace: Option<&str>| SeedReview {
+        body: "Check this".into(),
+        author: None,
+        quote: Some(quote.into()),
+        replace: replace.map(Into::into),
+    };
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            let items = vec![
+                note("Alpha", None),
+                note("Beta", Some("Delta")),
+                note("Gamma", None),
+            ];
+            test_support::seed_reviews(ws, items, w, cx);
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+    let before = snap(&mut vcx, handle);
+    assert_eq!(before.review_open_count, 3);
+
+    handle
+        .update(&mut vcx, |ws, _, cx| {
+            test_support::press_review_clear(ws, cx)
+        })
+        .expect("workspace open");
+    vcx.run_until_parked();
+
+    let after = snap(&mut vcx, handle);
+    let left = handle
+        .update(&mut vcx, |ws, _, _| ws.review_ids())
+        .expect("workspace open");
+    assert!(left.is_empty(), "notes left: {left:?}");
+    assert_eq!(after.review_open_count, 0);
+    assert_eq!(after.active_review_id, None);
+    assert_eq!(after.markdown, before.markdown);
+}

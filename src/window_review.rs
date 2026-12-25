@@ -199,16 +199,19 @@ impl AppWindow {
         }
     }
 
-    pub(crate) fn delete_review_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.with_workspace("delete_review_by_id", |ws| {
+    /// Deletes `ids` in order, as if one by one, then syncs the window once.
+    pub(crate) fn delete_reviews_by_id(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.with_workspace("delete_reviews_by_id", |ws| {
             if let Some(win) = ws.window_mut(&self.window_id) {
-                let next_active = if win.active_id.as_deref() == Some(id) {
-                    next_open_after_visual(&win.reviews, id)
-                } else {
-                    win.active_id.clone()
-                };
-                win.reviews.retain(|item| item.id != id);
-                win.active_id = next_active;
+                for id in ids {
+                    if win.active_id.as_deref() == Some(id.as_str()) {
+                        win.active_id = next_open_after_visual(&win.reviews, id);
+                    }
+                    win.reviews.retain(|item| item.id != *id);
+                }
             }
         });
         self.after_edit(cx);
