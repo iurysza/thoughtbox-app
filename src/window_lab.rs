@@ -539,12 +539,7 @@ impl AppWindow {
                 let count = ranges.len();
                 self.editor.update(cx, |ed, cx| {
                     let sel = ed.doc().selection();
-                    for r in ranges {
-                        if r.end <= ed.doc().text().len() {
-                            ed.doc_mut().select(r);
-                            ed.doc_mut().toggle_ghost();
-                        }
-                    }
+                    ed.doc_mut().toggle_ghost_ranges(&ranges);
                     if sel.end <= ed.doc().text().len() {
                         ed.doc_mut().select(sel);
                     }

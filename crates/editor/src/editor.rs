@@ -1483,7 +1483,7 @@ impl Editor {
         let (anchor, head) = (self.anchor, self.head);
         self.change(None, true, |d| {
             for (s, e) in ranges {
-                d.blocks = blocks::set_ghost(&d.blocks, s, e, !revive);
+                blocks::set_ghost_in(&mut d.blocks, s, e, !revive);
             }
             d.selection = Some((anchor, head));
         })

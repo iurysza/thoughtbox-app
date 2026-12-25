@@ -78,6 +78,33 @@ impl Editor {
         }
         changed
     }
+
+    /// Ghosts (or revives, by the rules of [`Editor::toggle_ghost`]) each UTF-8 byte range in
+    /// one atomic undo step. Text never changes, so the ranges stay valid throughout; the
+    /// selection stays where it is. Out-of-bounds ranges are skipped.
+    pub fn toggle_ghost_ranges(&mut self, ranges: &[Range<usize>]) -> bool {
+        let spans: Vec<(Pos, Pos)> = ranges
+            .iter()
+            .filter(|r| r.start <= r.end && r.end <= self.text().len())
+            .map(|r| (self.pos_of(r.start), self.pos_of(r.end)))
+            .collect();
+        self.change(None, true, |d| {
+            for (start, end) in spans {
+                let Some((revive, found)) = blocks::ghost_plan(&d.blocks, start, end) else {
+                    continue;
+                };
+                for (s, e) in found {
+                    blocks::set_ghost_in(&mut d.blocks, s, e, !revive);
+                    // Cell separators never stay ghosted, or the next range would find them.
+                    for block in &mut d.blocks[s.block..=e.block] {
+                        if block.kind.is_table() {
+                            block.runs = crate::table::sanitize_table_runs(&block.runs);
+                        }
+                    }
+                }
+            }
+        })
+    }
 }
 
 fn apply_single_replacement(blocks: &mut Vec<Block>, start: Pos, end: Pos, rep: &str) -> Pos {
@@ -158,6 +185,40 @@ mod tests {
 
             assert!(ed.undo());
             assert_eq!(ed.text(), "I wrote teh wierd sentence.");
+        }
+    }
+
+    #[test]
+    fn toggle_ghost_ranges_matches_one_toggle_per_range_and_undoes_at_once() {
+        let md = "# Title here\n\nThe **quick** brown 👍🏽 fox <span data-ghost>jumps over</span> it.\n\n\
+                  - item é one\n\n| A b | C d |\n| --- | --- |\n| one two | three |\n\nLast words here.";
+        let mut rng = crate::model::Rng::new(7);
+        let mut pick = |n: usize| ((rng.next_f64() * n as f64) as usize).min(n - 1);
+        for _ in 0..500 {
+            let mut batch = Editor::decode(md);
+            let before = batch.encode();
+            let len = batch.text().len();
+            let ranges: Vec<Range<usize>> = (0..1 + pick(6))
+                .map(|_| {
+                    let a = pick(len + 1);
+                    a..a + pick(24)
+                })
+                .collect();
+            let mut each = batch.clone();
+            for r in &ranges {
+                if r.end <= len {
+                    each.select(r.clone());
+                    each.toggle_ghost();
+                }
+            }
+            let changed = batch.toggle_ghost_ranges(&ranges);
+            assert_eq!(batch.encode(), each.encode(), "{ranges:?}");
+            assert_eq!(changed, batch.encode() != before, "{ranges:?}");
+            if changed {
+                assert!(batch.undo());
+                assert_eq!(batch.encode(), before, "{ranges:?}");
+                assert!(!batch.undo());
+            }
         }
     }
 

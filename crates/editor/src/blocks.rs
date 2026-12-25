@@ -496,6 +496,11 @@ pub fn insert_runs(blocks: &[Block], pos: Pos, lines: &[Vec<Run>]) -> BlockEdit 
 
 fn map_range(blocks: &[Block], start: Pos, end: Pos, change: impl Fn(&Run) -> Run) -> Vec<Block> {
     let mut out = blocks.to_vec();
+    map_range_in(&mut out, start, end, change);
+    out
+}
+
+fn map_range_in(blocks: &mut [Block], start: Pos, end: Pos, change: impl Fn(&Run) -> Run) {
     for i in start.block..=end.block.min(blocks.len().saturating_sub(1)) {
         let block = &blocks[i];
         let from = if i == start.block { start.offset } else { 0 };
@@ -509,19 +514,25 @@ fn map_range(blocks: &[Block], start: Pos, end: Pos, change: impl Fn(&Run) -> Ru
         }
         let (before, rest) = split_runs(&block.runs, from);
         let (inside, after) = split_runs(&rest, to - from);
-        out[i] = like(
+        blocks[i] = like(
             block,
             [before, inside.iter().map(&change).collect(), after].concat(),
         );
     }
-    out
 }
 
 pub fn set_ghost(blocks: &[Block], start: Pos, end: Pos, on: bool) -> Vec<Block> {
-    map_range(blocks, start, end, |r| Run {
+    let mut out = blocks.to_vec();
+    set_ghost_in(&mut out, start, end, on);
+    out
+}
+
+/// [`set_ghost`] in place, for callers that ghost many ranges.
+pub(crate) fn set_ghost_in(blocks: &mut [Block], start: Pos, end: Pos, on: bool) {
+    map_range_in(blocks, start, end, |r| Run {
         ghost: on,
         ..r.clone()
-    })
+    });
 }
 
 pub fn set_mark(blocks: &[Block], start: Pos, end: Pos, mark: Mark, on: bool) -> Vec<Block> {
