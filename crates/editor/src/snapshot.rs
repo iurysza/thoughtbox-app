@@ -168,6 +168,11 @@ impl Editor {
         let same = new_block == self.blocks[idx];
         if !same {
             self.record_history_lazy(key);
+            if !self.reviews.is_empty() {
+                let texts = (0..self.starts.len()).map(|i| self.line_text(i)).collect();
+                self.reviews =
+                    review::remap_one_block(&self.reviews, texts, idx, &new_block.text());
+            }
             self.blocks[idx] = new_block;
             self.block_arcs[idx] = Arc::new(self.blocks[idx].clone());
             self.doc_rev = self.doc_rev.wrapping_add(1);

@@ -35,6 +35,7 @@ mod overflow_ops;
 pub mod paste;
 mod range_edit;
 pub mod review;
+mod review_texts;
 pub mod table;
 pub mod tasks;
 pub mod text;

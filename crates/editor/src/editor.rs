@@ -1131,7 +1131,6 @@ impl Editor {
         let (start, end) = self.ordered();
         if start.block == end.block
             && !text.contains(['\n', '\r'])
-            && self.reviews.is_empty()
             && !block_has_groups(&self.blocks[start.block])
             && !self.blocks[start.block].kind.is_table()
         {
@@ -1202,7 +1201,6 @@ impl Editor {
             return false;
         }
         if start.block == end.block
-            && self.reviews.is_empty()
             && !block_has_groups(&self.blocks[start.block])
             && !self.blocks[start.block].kind.is_table()
         {
@@ -1232,7 +1230,7 @@ impl Editor {
             start.block,
             vim::prev_grapheme_offset(&text, start.offset, 1),
         );
-        if self.reviews.is_empty() && !block_has_groups(block) && !block.kind.is_table() {
+        if !block_has_groups(block) && !block.kind.is_table() {
             return self.delete_within_single_block(from, start);
         }
         self.step(
@@ -1260,7 +1258,7 @@ impl Editor {
             start.block,
             vim::next_grapheme_offset(&text, start.offset, 1),
         );
-        if self.reviews.is_empty() && !block_has_groups(block) && !block.kind.is_table() {
+        if !block_has_groups(block) && !block.kind.is_table() {
             return self.delete_within_single_block(start, to);
         }
         self.step(

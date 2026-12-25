@@ -13,6 +13,7 @@
 
 use crate::json::Json;
 use crate::model::Block;
+use crate::review_texts::{Texts, Units};
 
 /// How much text either side of an inline quote an anchor remembers, in UTF-16 units.
 pub const CONTEXT_CHARS: usize = 24;
@@ -350,8 +351,6 @@ pub fn block_texts(blocks: &[Block]) -> Vec<String> {
 
 // --- remapping ----------------------------------------------------------------------------
 
-type Units = Vec<u16>;
-
 fn units(text: &str) -> Units {
     text.encode_utf16().collect()
 }
@@ -400,31 +399,17 @@ struct Hit {
     end: usize,
 }
 
-fn find_quote(texts: &[Units], quote: &[u16], from: usize, to: usize) -> Vec<Hit> {
-    let mut hits = Vec::new();
-    if quote.is_empty() {
-        return hits;
-    }
-    for (b, text) in texts
-        .iter()
-        .enumerate()
-        .take(to.min(texts.len()))
-        .skip(from)
-    {
-        if text.len() < quote.len() {
-            continue;
-        }
-        for at in 0..=text.len() - quote.len() {
-            if text[at..at + quote.len()] == *quote {
-                hits.push(Hit {
-                    block: b,
-                    start: at,
-                    end: at + quote.len(),
-                });
-            }
-        }
-    }
-    hits
+fn find_quote(texts: &Texts, quote: &str, from: usize, to: usize) -> Vec<Hit> {
+    let len = quote.encode_utf16().count();
+    texts
+        .find(quote, from, to)
+        .into_iter()
+        .map(|at| Hit {
+            block: at.block,
+            start: at.start,
+            end: at.start + len,
+        })
+        .collect()
 }
 
 struct Wanted {
@@ -449,7 +434,7 @@ fn sides(text: &[u16], hit: Hit) -> (&[u16], &[u16]) {
 
 /// (context score, block distance, offset distance): higher score first, then nearer.
 fn score(
-    texts: &[Units],
+    texts: &Texts,
     hit: Hit,
     anchor: &Anchor,
     want: &Wanted,
@@ -477,14 +462,14 @@ fn score(
 }
 
 fn context_confirms(
-    texts: &[Units],
+    texts: &Texts,
     hit: Hit,
     anchor: &Anchor,
     want: &Wanted,
     target: usize,
 ) -> bool {
     if want.before.is_empty() && want.after.is_empty() {
-        return string(&texts[hit.block]) == anchor.quote || hit.block == target;
+        return texts.str(hit.block) == anchor.quote || hit.block == target;
     }
     let (before, after) = sides(&texts[hit.block], hit);
     let before_ok = !want.before.is_empty()
@@ -495,7 +480,7 @@ fn context_confirms(
 }
 
 fn pick_best(
-    texts: &[Units],
+    texts: &Texts,
     hits: Vec<Hit>,
     anchor: &Anchor,
     target: usize,
@@ -523,7 +508,7 @@ fn pick_best(
     Some(scored[0].0)
 }
 
-fn attach(texts: &[Units], hit: Hit, quote: &str, hash: &str) -> Anchor {
+fn attach(texts: &Texts, hit: Hit, quote: &str, hash: &str) -> Anchor {
     let (context_before, context_after) = context_around(&texts[hit.block], hit.start, hit.end);
     Anchor {
         block: hit.block,
@@ -569,7 +554,7 @@ fn slice_eq(text: &[u16], start: usize, end: usize, quote: &[u16]) -> bool {
     end <= text.len() && start <= end && text[start..end] == *quote
 }
 
-fn remap_inline(anchor: &Anchor, prev: &[Units], next: &[Units], e: &Edit) -> Anchor {
+fn remap_inline(anchor: &Anchor, prev: &Texts, next: &Texts, e: &Edit) -> Anchor {
     if anchor.quote.is_empty() {
         return detach(anchor);
     }
@@ -581,7 +566,7 @@ fn remap_inline(anchor: &Anchor, prev: &[Units], next: &[Units], e: &Edit) -> An
     if anchor.detached {
         return pick_best(
             next,
-            find_quote(next, &quote, 0, next.len()),
+            find_quote(next, &anchor.quote, 0, next.len()),
             anchor,
             home,
             true,
@@ -638,19 +623,19 @@ fn remap_inline(anchor: &Anchor, prev: &[Units], next: &[Units], e: &Edit) -> An
             }
         }
     }
-    let local = find_quote(next, &quote, e.prefix, e.next_end);
+    let local = find_quote(next, &anchor.quote, e.prefix, e.next_end);
     if let Some(hit) = pick_best(next, local, anchor, home, true) {
         return attach_at(hit);
     }
-    let global = find_quote(next, &quote, 0, next.len());
+    let global = find_quote(next, &anchor.quote, 0, next.len());
     if let Some(hit) = pick_best(next, global, anchor, home, true) {
         return attach_at(hit);
     }
     detach(anchor)
 }
 
-fn remap_paragraph(anchor: &Anchor, suggestion: bool, next: &[Units], e: &Edit) -> Anchor {
-    let quote = units(&anchor.quote);
+fn remap_paragraph(anchor: &Anchor, suggestion: bool, next: &Texts, e: &Edit) -> Anchor {
+    let quote = anchor.quote.as_str();
     let hash = expected_hash(anchor);
     let fresh = |block: usize, quote: String, hash: String| Anchor {
         block,
@@ -662,10 +647,10 @@ fn remap_paragraph(anchor: &Anchor, suggestion: bool, next: &[Units], e: &Edit) 
         context_after: String::new(),
         detached: false,
     };
-    let whole = |block: usize| fresh(block, string(&next[block]), hash.clone());
+    let whole = |block: usize| fresh(block, next.str(block).to_string(), hash.clone());
     let exact_nearest = |from: usize, to: usize| -> Option<usize> {
         let mut best: Option<usize> = None;
-        for (b, text) in next.iter().enumerate().take(to.min(next.len())).skip(from) {
+        for (b, text) in next.strs().iter().enumerate().take(to).skip(from) {
             if *text == quote
                 && best.is_none_or(|x| b.abs_diff(anchor.block) < x.abs_diff(anchor.block))
             {
@@ -702,7 +687,7 @@ fn remap_paragraph(anchor: &Anchor, suggestion: bool, next: &[Units], e: &Edit) 
     }
     if !suggestion {
         let rehash = |b: usize| {
-            let text = string(&next[b]);
+            let text = next.str(b).to_string();
             let hash = content_hash(&text);
             fresh(b, text, hash)
         };
@@ -730,11 +715,17 @@ fn remap_paragraph(anchor: &Anchor, suggestion: bool, next: &[Units], e: &Edit) 
 /// The items after the text went from `prev` to `next` (block texts): each anchor follows its
 /// text, re-attaches where its quote came back, or detaches (the original's `remapReviews`).
 pub fn remap_reviews(reviews: &[ReviewItem], prev: &[String], next: &[String]) -> Vec<ReviewItem> {
+    remap_strs(
+        reviews,
+        prev.iter().map(String::as_str).collect(),
+        next.iter().map(String::as_str).collect(),
+    )
+}
+
+fn remap_strs(reviews: &[ReviewItem], prev: Vec<&str>, next: Vec<&str>) -> Vec<ReviewItem> {
     if reviews.is_empty() || prev == next {
         return reviews.to_vec();
     }
-    let prev: Vec<Units> = prev.iter().map(|t| units(t)).collect();
-    let next: Vec<Units> = next.iter().map(|t| units(t)).collect();
     let shortest = prev.len().min(next.len());
     let prefix = (0..shortest).take_while(|i| prev[*i] == next[*i]).count();
     let suffix = (0..shortest - prefix)
@@ -746,6 +737,37 @@ pub fn remap_reviews(reviews: &[ReviewItem], prev: &[String], next: &[String]) -
         next_end: next.len() - suffix,
         delta: next.len() as isize - prev.len() as isize,
     };
+    remap_edit(reviews, prev, next, &edit)
+}
+
+/// `remap_reviews` when only block `index` changed, from `prev[index]` to `text`.
+pub(crate) fn remap_one_block(
+    reviews: &[ReviewItem],
+    prev: Vec<&str>,
+    index: usize,
+    text: &str,
+) -> Vec<ReviewItem> {
+    if reviews.is_empty() || prev[index] == text {
+        return reviews.to_vec();
+    }
+    let mut next = prev.clone();
+    next[index] = text;
+    let edit = Edit {
+        prefix: index,
+        prev_end: index + 1,
+        next_end: index + 1,
+        delta: 0,
+    };
+    remap_edit(reviews, prev, next, &edit)
+}
+
+fn remap_edit(
+    reviews: &[ReviewItem],
+    prev: Vec<&str>,
+    next: Vec<&str>,
+    edit: &Edit,
+) -> Vec<ReviewItem> {
+    let (prev, next) = (Texts::new(prev), Texts::new(next));
     reviews
         .iter()
         .map(|item| {
@@ -757,9 +779,9 @@ pub fn remap_reviews(reviews: &[ReviewItem], prev: &[String], next: &[String]) -
                 return item.clone();
             };
             let moved = if item.scope == Scope::Paragraph {
-                remap_paragraph(anchor, item.kind == Kind::Suggestion, &next, &edit)
+                remap_paragraph(anchor, item.kind == Kind::Suggestion, &next, edit)
             } else {
-                remap_inline(anchor, &prev, &next, &edit)
+                remap_inline(anchor, &prev, &next, edit)
             };
             ReviewItem {
                 anchor: Some(moved),
