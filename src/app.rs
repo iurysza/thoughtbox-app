@@ -992,7 +992,7 @@ pub fn run_cli() {
             )
             .map(Into::into)
         };
-        drop(metal_prewarm);
+        metal_prewarm.release();
         let handle = match result {
             Ok(h) => h,
             Err(err) => {

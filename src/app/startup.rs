@@ -488,6 +488,9 @@ impl MetalPrewarm {
         }
         startup_trace::mark("metal_prewarm_ready");
     }
+
+    /// Releases the background Metal warm-up handle once the real window renderer is created.
+    pub(crate) fn release(self) {}
 }
 
 pub(super) fn seed_sample_reviews(ws: &mut crate::control::workspace::Workspace) {
