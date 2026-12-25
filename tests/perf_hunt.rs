@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use editor::Editor;
 use editor::review::{Anchor, Kind, ReviewItem, Scope, Status};
 use gpui::{
-    Modifiers, MouseMoveEvent, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+    Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    WindowHandle, point, px, size,
 };
 use thoughtbox::Workspace;
 use thoughtbox::app::{self, Launch, test_support};
@@ -241,5 +242,45 @@ fn bench_lens(cx: &mut TestAppContext) {
             "APP ghost_all    blocks={blocks:<6} reviews=0    median={:>9.3}ms min={:>9.3}ms max={:>9.3}ms",
             times[2], times[0], times[4]
         );
+    }
+}
+
+/// Prints how far each Export tab scrolls, so two builds can be compared for layout changes.
+#[gpui::test]
+#[ignore = "layout trace, run by hand"]
+fn trace_export_layout(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    let part = "# Title\n\nA **bold** and *soft* paragraph with `code` that is long enough to wrap \
+                over more than one line in the preview, whatever the tab, because it keeps going \
+                and going.\n\n> quoted one\n\n> quoted two\n\n- first\n- second\n\n1. one\n2. two\n\n\
+                - [ ] open\n- [x] done\n\n```\nlet x = 1;\n# not a title\n```\n\n## Next\n\n\
+                | A | B |\n| --- | --- |\n| one | two |\n\nLast words.\n\n";
+    for repeat in [1, 3, 12] {
+        for format in ["markdown", "plain", "rich"] {
+            let (mut vcx, handle) = open(cx, part.repeat(repeat));
+            for command in ["source".to_string(), format!("source.format.{format}")] {
+                handle
+                    .update(&mut vcx, |ws, w, cx| {
+                        ws.run_command_for_test(&command, w, cx)
+                    })
+                    .expect("window open");
+                vcx.run_until_parked();
+            }
+            vcx.cx
+                .background_executor
+                .advance_clock(std::time::Duration::from_secs(1));
+            redraw(&mut vcx, handle);
+            for _ in 0..200 {
+                vcx.simulate_event(ScrollEvent {
+                    position: point(px(640.0), px(380.0)),
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    ..ScrollEvent::default()
+                });
+            }
+            let y = handle
+                .update(&mut vcx, |ws, w, cx| ws.snapshot(w, cx).export_scroll_y)
+                .expect("window open");
+            println!("LAYOUT {format} x{repeat} scrolls {y:?}");
+        }
     }
 }
