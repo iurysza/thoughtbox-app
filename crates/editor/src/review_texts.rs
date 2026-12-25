@@ -68,6 +68,28 @@ impl Index<usize> for Texts<'_> {
     }
 }
 
+/// Converts a UTF-16 code-unit offset inside `text` to its exact UTF-8 byte offset,
+/// returning `None` if out of bounds or landing inside a surrogate pair.
+pub(crate) fn utf16_to_byte(text: &str, target_u16: usize) -> Option<usize> {
+    // Each character's units are counted at its first byte, so whole chunks can be skipped.
+    let units = |b: &u8| usize::from(b & 0xC0 != 0x80) + usize::from(*b >= 0xF0);
+    let bytes = text.as_bytes();
+    let (mut at, mut seen) = (0, 0);
+    for chunk in bytes.chunks(128) {
+        let next = seen + chunk.iter().map(units).sum::<usize>();
+        if next >= target_u16 {
+            break;
+        }
+        seen = next;
+        at += chunk.len();
+    }
+    while at < bytes.len() && (seen < target_u16 || !text.is_char_boundary(at)) {
+        seen += units(&bytes[at]);
+        at += 1;
+    }
+    (seen == target_u16).then_some(at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +113,36 @@ mod tests {
         }
         assert!(texts.find("", 0, strs.len()).is_empty());
         assert_eq!(texts.find("aa", 1, 5), Vec::new());
+    }
+
+    #[test]
+    fn utf16_offsets_match_a_walk_over_every_character() {
+        fn walk(text: &str, target: usize) -> Option<usize> {
+            let mut units = 0;
+            for (at, ch) in text.char_indices() {
+                if units == target {
+                    return Some(at);
+                }
+                units += ch.len_utf16();
+            }
+            (units == target).then_some(text.len())
+        }
+        let chars = ['a', '\u{e9}', '\u{4e2d}', '\u{1f600}', '\u{301}', ' '];
+        let mut seed = 7u64;
+        for len in 0..400 {
+            let text: String = (0..len)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    chars[(seed >> 33) as usize % chars.len()]
+                })
+                .collect();
+            for target in 0..text.encode_utf16().count() + 3 {
+                assert_eq!(
+                    super::utf16_to_byte(&text, target),
+                    walk(&text, target),
+                    "{text:?} {target}"
+                );
+            }
+        }
     }
 }

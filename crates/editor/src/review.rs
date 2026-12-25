@@ -13,6 +13,7 @@
 
 use crate::json::Json;
 use crate::model::Block;
+use crate::review_texts::utf16_to_byte;
 use crate::review_texts::{Texts, Units};
 
 /// How much text either side of an inline quote an anchor remembers, in UTF-16 units.
@@ -821,22 +822,6 @@ pub fn anchor_holds(item: &ReviewItem, blocks: &[Block]) -> bool {
         && start <= end
         && string(&text[start..end]) == anchor.quote
         && content_hash(&anchor.quote) == expected_hash(anchor)
-}
-
-/// Converts a UTF-16 code-unit offset inside `text` to its exact UTF-8 byte offset,
-/// returning `None` if out of bounds or landing inside a surrogate pair.
-fn utf16_to_byte(text: &str, target_u16: usize) -> Option<usize> {
-    let mut u16_pos = 0usize;
-    for (byte_idx, ch) in text.char_indices() {
-        if u16_pos == target_u16 {
-            return Some(byte_idx);
-        }
-        if u16_pos > target_u16 {
-            return None;
-        }
-        u16_pos += ch.len_utf16();
-    }
-    (u16_pos == target_u16).then_some(text.len())
 }
 
 /// Resolves an anchored [`ReviewItem`] to its exact UTF-8 byte range in `doc_text`.
