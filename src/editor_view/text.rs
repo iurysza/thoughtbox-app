@@ -74,7 +74,12 @@ impl TextLayout {
     }
 
     fn row_for_disp(&self, index: usize) -> usize {
-        for (i, r) in self.rows.iter().enumerate() {
+        self.row_for_disp_from(index, 0)
+    }
+
+    /// The first row holding `index`, looking from row `first` on.
+    fn row_for_disp_from(&self, index: usize, first: usize) -> usize {
+        for (i, r) in self.rows.iter().enumerate().skip(first) {
             let last_of_hard = self.rows.get(i + 1).is_none_or(|n| n.hard != r.hard);
             if index >= r.range.start
                 && (index < r.range.end || (last_of_hard && index == r.range.end))
@@ -111,6 +116,14 @@ impl TextLayout {
     pub fn position_for(&self, index: usize) -> Point<Pixels> {
         let d = self.disp_idx(index);
         self.position_in_row(self.row_for_disp(d), d)
+    }
+
+    /// [`Self::position_for`] when row ends never decrease: skips the rows that end before
+    /// `index`, none of which can hold it.
+    pub(super) fn position_for_sorted(&self, index: usize) -> Point<Pixels> {
+        let d = self.disp_idx(index);
+        let first = self.rows.partition_point(|r| r.range.end < d);
+        self.position_in_row(self.row_for_disp_from(d, first), d)
     }
 
     pub fn position_at_row_end(&self, index: usize) -> Point<Pixels> {

@@ -169,6 +169,14 @@ impl VimLayout for CacheVimLayout<'_> {
             }
             super::text::BlockLayout::Text(t) => t,
         };
+        let sorted = layout.rows.is_sorted_by_key(|r| r.range.end);
+        let position_for = |index| {
+            if sorted {
+                layout.position_for_sorted(index)
+            } else {
+                layout.position_for(index)
+            }
+        };
         let mut out = Vec::new();
         for r in layout.rows.iter() {
             let mut items = Vec::new();
@@ -178,8 +186,8 @@ impl VimLayout for CacheVimLayout<'_> {
                 for g in graphemes(&text[slice_start..slice_end]) {
                     let byte_offset = slice_start + g.start;
                     let next_b = (slice_start + g.end).min(slice_end);
-                    let p0 = layout.position_for(byte_offset);
-                    let p1 = layout.position_for(next_b);
+                    let p0 = position_for(byte_offset);
+                    let p1 = position_for(next_b);
                     let left = f32::from(p0.x - layout.bounds.left());
                     let width = if (f32::from(p1.y) - f32::from(p0.y)).abs() < 2.0 {
                         f32::from(p1.x - p0.x).max(1.0)

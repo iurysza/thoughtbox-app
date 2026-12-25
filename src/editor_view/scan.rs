@@ -505,4 +505,27 @@ mod tests {
         assert!(partial.has_blocks_above);
         assert!(!partial.has_blocks_below);
     }
+
+    #[test]
+    fn sorted_position_matches_the_full_row_scan() {
+        // Soft wraps share an edge, hard lines leave a gap, and empty lines have empty rows.
+        let ranges = [0..5, 5..9, 9..9, 10..10, 11..11, 12..20, 20..26, 27..27];
+        let BlockLayout::Text(mut layout) = synthetic_layout(50.0, &ranges, 20.0) else {
+            unreachable!()
+        };
+        let hard = [0, 0, 0, 1, 2, 3, 3, 4];
+        let mut rows = layout.rows.to_vec();
+        for (row, hard) in rows.iter_mut().zip(hard) {
+            row.hard = hard;
+        }
+        layout.rows = Rc::from(rows);
+        layout.lines = (0..5).map(|_| (0, gpui::WrappedLine::default())).collect();
+        for index in 0..32 {
+            assert_eq!(
+                layout.position_for_sorted(index),
+                layout.position_for(index),
+                "{index}"
+            );
+        }
+    }
 }
