@@ -18,9 +18,11 @@ impl EditorView {
         }
         let map = self.cache.borrow();
         let mut out = Vec::new();
-        for (bi, span) in self.block_spans.iter().enumerate() {
-            if span.end <= range.start || span.start >= range.end {
-                continue;
+        // Spans are in document order, so only the blocks `range` touches are visited.
+        let first = self.block_spans.partition_point(|s| s.end <= range.start);
+        for (bi, span) in self.block_spans.iter().enumerate().skip(first) {
+            if span.start >= range.end {
+                break;
             }
             let Some(layout) = map.get(&bi) else {
                 continue;
