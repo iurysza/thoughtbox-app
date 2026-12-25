@@ -284,3 +284,106 @@ fn trace_export_layout(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Times common keys on documents of several shapes, to find work that grows with the document.
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_key_sweep(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    let sentence = "Some words with **bold** and *soft* text run on and on. ";
+    let list = |n: usize| (0..n).map(|i| format!("{}. Item {i}\n", i + 1)).collect();
+    let code = |n: usize| format!("```\n{}```\n", "let x = 1;\n".repeat(n));
+    let shapes: [(&str, [String; 2]); 5] = [
+        ("paragraphs", [document(500, 0), document(5_000, 0)]),
+        ("reviewed", [document(500, 50), document(500, 500)]),
+        ("one_para", [sentence.repeat(200), sentence.repeat(2_000)]),
+        ("numbered", [list(500), list(5_000)]),
+        ("code", [code(500), code(5_000)]),
+    ];
+    for (shape, sizes) in shapes {
+        for (step, markdown) in sizes.into_iter().enumerate() {
+            let bytes = markdown.len();
+            let (mut vcx, handle) = open(cx, markdown);
+            println!("SWEEP {shape} size={step} bytes={bytes}");
+            report("draw", step, 0, || redraw(&mut vcx, handle));
+            for keys in [
+                "x",
+                "backspace",
+                "down",
+                "right",
+                "alt-right",
+                "cmd-right",
+                "shift-down",
+                "pagedown",
+                "cmd-down",
+                "enter",
+                "cmd-up",
+                "cmd-b",
+                "cmd-z",
+                "cmd-a",
+                "cmd-c",
+            ] {
+                report(keys, step, 0, || vcx.simulate_keystrokes(keys));
+            }
+        }
+    }
+}
+
+/// Types into one very long paragraph for long enough to attach a profiler.
+#[gpui::test]
+#[ignore = "profiling loop, run by hand"]
+fn profile_long_paragraph(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    let text = "Some words with **bold** and *soft* text run on and on. ".repeat(2_000);
+    let (mut vcx, _) = open(cx, text);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        vcx.simulate_input("x");
+    }
+}
+
+/// Presses Clear in the Review drawer with every note open.
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_review_clear(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    for (blocks, reviews) in [(200, 20), (1_000, 100), (1_000, 400)] {
+        let mut times: Vec<f64> = (0..5)
+            .map(|_| {
+                let (mut vcx, handle) = open(cx, document(blocks, reviews));
+                handle
+                    .update(&mut vcx, |ws, w, cx| {
+                        ws.run_command_for_test("review", w, cx)
+                    })
+                    .expect("window open");
+                vcx.run_until_parked();
+                vcx.cx
+                    .background_executor
+                    .advance_clock(Duration::from_secs(1));
+                redraw(&mut vcx, handle);
+                let before = handle
+                    .update(&mut vcx, |ws, _, _| ws.review_ids().len())
+                    .expect("window open");
+                assert_eq!(before, reviews, "every note must be loaded");
+                let start = Instant::now();
+                handle
+                    .update(&mut vcx, |ws, _, cx| {
+                        test_support::press_review_clear(ws, cx)
+                    })
+                    .expect("window open");
+                vcx.run_until_parked();
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let left = handle
+                    .update(&mut vcx, |ws, _, _| ws.review_ids().len())
+                    .expect("window open");
+                assert_eq!(left, 0, "every note must be gone");
+                ms
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "APP review_clear blocks={blocks:<6} reviews={reviews:<4} median={:>9.3}ms min={:>9.3}ms max={:>9.3}ms",
+            times[2], times[0], times[4]
+        );
+    }
+}
