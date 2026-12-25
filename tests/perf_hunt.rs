@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 
 use editor::Editor;
 use editor::review::{Anchor, Kind, ReviewItem, Scope, Status};
-use gpui::{TestAppContext, VisualTestContext, px, size};
-use thoughtbox::app::{self, Launch};
+use gpui::{
+    Modifiers, MouseMoveEvent, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+};
+use thoughtbox::Workspace;
+use thoughtbox::app::{self, Launch, test_support};
+use thoughtbox::lab::{CardActionKind, LabKind, TrimLevel};
 use thoughtbox::prefs::Prefs;
 
 const WARMUP: usize = 3;
@@ -108,5 +112,134 @@ fn bench_typing_and_redraw(cx: &mut TestAppContext) {
             .update(&mut vcx, |ws, w, cx| ws.snapshot(w, cx).markdown)
             .expect("window open");
         assert!(text.contains("xxxx"), "typing must reach the document");
+    }
+}
+
+fn open(cx: &mut TestAppContext, markdown: String) -> (VisualTestContext, WindowHandle<Workspace>) {
+    let handle = cx
+        .update(|cx| {
+            app::open_window(
+                cx,
+                Launch {
+                    markdown,
+                    prefs: Prefs::default(),
+                    size: size(px(1280.0), px(807.0)),
+                },
+            )
+        })
+        .expect("window opens");
+    let vcx = VisualTestContext::from_window(handle.into(), cx);
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+fn redraw(vcx: &mut VisualTestContext, handle: WindowHandle<Workspace>) {
+    handle
+        .update(vcx, |_, w, cx| {
+            cx.notify();
+            w.refresh();
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_table_redraw(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    for rows in [20, 200, 2_000, 10_000] {
+        let mut md = String::from("| Name | Role | Notes |\n| --- | --- | --- |\n");
+        for i in 0..rows {
+            md.push_str(&format!(
+                "| Person {i} | Writer | Some **notes** about row {i} |\n"
+            ));
+        }
+        let (mut vcx, handle) = open(cx, md);
+        report("table_draw", rows, 0, || redraw(&mut vcx, handle));
+        report("table_type", rows, 0, || vcx.simulate_input("x"));
+    }
+}
+
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_export_preview(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    for blocks in [100, 1_000, 5_000] {
+        let (mut vcx, handle) = open(cx, document(blocks, 0));
+        report("plain_draw", blocks, 0, || redraw(&mut vcx, handle));
+        handle
+            .update(&mut vcx, |ws, w, cx| {
+                ws.run_command_for_test("source", w, cx)
+            })
+            .expect("window open");
+        vcx.run_until_parked();
+        report("export_draw", blocks, 0, || redraw(&mut vcx, handle));
+    }
+}
+
+/// Opens a Lens pass over `blocks` paragraphs that each hold one filler phrase.
+fn lens_pass(
+    cx: &mut TestAppContext,
+    blocks: usize,
+    kind: LabKind,
+) -> (VisualTestContext, WindowHandle<Workspace>) {
+    let md = (0..blocks)
+        .map(|i| {
+            format!("Paragraph {i} is really basically just a draft. In order to test carefully, I kind of wrote the sentence with extra filler words.\n\n")
+        })
+        .collect();
+    let (mut vcx, handle) = open(cx, md);
+    handle
+        .update(&mut vcx, |ws, w, cx| {
+            test_support::start_lab(ws, kind, w, cx);
+            test_support::deliver_offline_lab(ws, cx);
+        })
+        .expect("window open");
+    vcx.run_until_parked();
+    (vcx, handle)
+}
+
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_lens(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    for blocks in [100, 500, 2_000] {
+        let (mut vcx, _) = lens_pass(cx, blocks, LabKind::Filler);
+        let mut x = 0.0;
+        report("lens_hover", blocks, 0, || {
+            x += 1.0;
+            vcx.simulate_event(MouseMoveEvent {
+                position: point(px(20.0 + x), px(700.0)),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            });
+        });
+        let mut times: Vec<f64> = (0..5)
+            .map(|_| {
+                let (mut vcx, handle) = lens_pass(cx, blocks, LabKind::Trim(TrimLevel::Half));
+                let start = Instant::now();
+                handle
+                    .update(&mut vcx, |ws, w, cx| {
+                        test_support::lab_card_action(ws, CardActionKind::ApplyAll, w, cx);
+                    })
+                    .expect("window open");
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let status = handle
+                    .update(&mut vcx, |ws, w, cx| ws.snapshot(w, cx).status_message)
+                    .expect("window open")
+                    .unwrap_or_default();
+                assert!(
+                    status.starts_with("Ghosted"),
+                    "nothing was ghosted: {status:?}"
+                );
+                eprintln!("{status}");
+                ms
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "APP ghost_all    blocks={blocks:<6} reviews=0    median={:>9.3}ms min={:>9.3}ms max={:>9.3}ms",
+            times[2], times[0], times[4]
+        );
     }
 }
