@@ -701,8 +701,8 @@ impl AppWindow {
                         self.export_format = format;
                         self.export_view
                             .read(cx)
-                            .scroll
-                            .set_offset(point(px(0.), px(0.)));
+                            .list
+                            .scroll_to(ListOffset::default());
                     }
                 }
             }

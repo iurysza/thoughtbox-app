@@ -1104,7 +1104,10 @@ impl AppWindow {
                 self.lab_guide_view.clone().into_any_element()
             }
             ActiveOverlay::Source(st) => {
-                let doc = self.editor.read(cx).doc().clone_without_history();
+                let doc = self
+                    .export_view
+                    .read(cx)
+                    .doc_for(self.editor.read(cx).doc());
                 self.export_view.update(cx, |view, cx| {
                     frame(&mut view.frame);
                     view.props = Some(ExportProps {

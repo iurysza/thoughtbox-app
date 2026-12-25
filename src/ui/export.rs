@@ -5,6 +5,7 @@
 //! `Copy` / `Save as…` controls. Side effects stay with the window via [`PanelAction`].
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use editor::model::{Block, BlockKind, Run};
 use gpui::{prelude::*, *};
@@ -16,7 +17,7 @@ use crate::prefs::Prefs;
 use crate::state::{ExportFormat, SourceOverlayState};
 
 #[cfg(feature = "test-support")]
-use std::{cell::RefCell, rc::Rc};
+use std::cell::RefCell;
 
 const UI_FONT: &str = crate::design::keycap::UI_FONT;
 const LINE: f32 = 1.72;
@@ -25,7 +26,7 @@ const SAVE_AS_BUTTON_LABEL: &str = "Save as…";
 pub(crate) struct ExportProps {
     pub palette: ThemePalette,
     pub prefs: Prefs,
-    pub doc: editor::Editor,
+    pub doc: Rc<editor::Editor>,
     pub state: SourceOverlayState,
     pub on_action: PanelCallback,
 }
@@ -35,7 +36,8 @@ pub(crate) type ControlBounds = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
 
 pub(crate) struct Export {
     pub(crate) frame: Frame,
-    pub(crate) scroll: ScrollHandle,
+    pub(crate) list: ListState,
+    preview: Option<Rc<Preview>>,
     pub(crate) props: Option<ExportProps>,
     /// Window bounds of each header/footer control, keyed `source.tab.*`, `source.copy`,
     /// `source.export`; refreshed on every paint.
@@ -47,12 +49,78 @@ impl Export {
     pub fn new(cx: &mut App) -> Self {
         Self {
             frame: Frame::new("Source", cx),
-            scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            preview: None,
             props: None,
             #[cfg(feature = "test-support")]
             controls: Rc::default(),
         }
     }
+
+    /// The document to show: the copy already held while `live` has not changed, else a new one.
+    pub fn doc_for(&self, live: &editor::Editor) -> Rc<editor::Editor> {
+        match &self.props {
+            Some(p) if doc_rev(&p.doc) == doc_rev(live) => Rc::clone(&p.doc),
+            _ => Rc::new(live.clone_without_history()),
+        }
+    }
+
+    /// Rows for the current props, rebuilt only when the text, tab, font or scale changed.
+    fn preview(&mut self) -> Option<Rc<Preview>> {
+        let p = self.props.as_ref()?;
+        let key = PreviewKey {
+            doc: doc_rev(&p.doc),
+            format: p.state.format,
+            font: p.prefs.font.clone(),
+            scale: ui_scale(&p.prefs),
+        };
+        if let Some(held) = self.preview.as_ref().filter(|held| held.key == key) {
+            return Some(held.clone());
+        }
+        let made = Rc::new(Preview {
+            rows: preview_rows(&p.doc, key.format, &p.palette, key.scale),
+            stats: stats(&p.doc, key.format),
+            key,
+        });
+        let top = self.list.logical_scroll_top();
+        self.list.reset(made.rows.len());
+        self.list.scroll_to(top);
+        self.preview = Some(made.clone());
+        Some(made)
+    }
+}
+
+fn doc_rev(doc: &editor::Editor) -> (u64, u64) {
+    (doc.doc_id(), doc.content_rev())
+}
+
+#[derive(PartialEq)]
+struct PreviewKey {
+    doc: (u64, u64),
+    format: ExportFormat,
+    font: String,
+    scale: f32,
+}
+
+/// The open tab, split into rows so that only the visible ones are laid out.
+struct Preview {
+    key: PreviewKey,
+    rows: Vec<Row>,
+    stats: String,
+}
+
+enum Row {
+    Markdown {
+        line: String,
+        in_fence: bool,
+    },
+    Plain(String),
+    /// Blocks that draw as one element, and the space above it.
+    Rich {
+        blocks: Range<usize>,
+        gap: f32,
+    },
+    Empty,
 }
 
 // ---------------------------------------------------------------------------
@@ -203,48 +271,82 @@ fn tok_style(tok: Tok, palette: &ThemePalette) -> HighlightStyle {
     }
 }
 
-fn markdown_preview(doc: &editor::Editor, palette: &ThemePalette, scale: f32) -> Div {
-    let size = 13.5 * scale;
-    let mut col = div()
-        .flex()
-        .flex_col()
-        .font_family(MONO_FONT)
-        .text_size(px(size))
-        .line_height(px(size * LINE))
-        .text_color(palette.text_hsla());
-    let mut in_fence = false;
-    for line in as_markdown(doc).split('\n') {
-        let highlights: Vec<_> = markdown_tokens(line, in_fence)
-            .into_iter()
-            .map(|(r, t)| (r, tok_style(t, palette)))
-            .collect();
-        if line.starts_with("```") {
-            in_fence = !in_fence;
+fn preview_rows(
+    doc: &editor::Editor,
+    format: ExportFormat,
+    palette: &ThemePalette,
+    scale: f32,
+) -> Vec<Row> {
+    match format {
+        ExportFormat::Markdown => {
+            let mut in_fence = false;
+            as_markdown(doc)
+                .split('\n')
+                .map(|line| {
+                    let row = Row::Markdown {
+                        line: line.to_string(),
+                        in_fence,
+                    };
+                    in_fence ^= line.starts_with("```");
+                    row
+                })
+                .collect()
         }
-        col = col.child(
-            div()
-                .min_h(px(size * LINE))
-                .child(StyledText::new(line.to_string()).with_highlights(highlights)),
-        );
+        ExportFormat::PlainText => as_plain(doc)
+            .split('\n')
+            .map(|line| Row::Plain(line.to_string()))
+            .collect(),
+        ExportFormat::RichText => rich_rows(doc.blocks(), palette, scale),
     }
-    col
 }
 
-fn plain_preview(doc: &editor::Editor, palette: &ThemePalette, prefs: &Prefs, scale: f32) -> Div {
-    let size = 15.5 * scale;
-    let mut col = div()
-        .flex()
-        .flex_col()
-        // `max-width: 62ch`, with a `ch` of about half an em in the writing face.
-        .max_w(px(62.0 * size * 0.5))
-        .font_family(crate::prefs::resolve_font_family(&prefs.font).to_string())
-        .text_size(px(size))
-        .line_height(px(size * LINE))
-        .text_color(palette.text_hsla());
-    for line in as_plain(doc).split('\n') {
-        col = col.child(div().min_h(px(size * LINE)).child(line.to_string()));
+fn row_element(
+    row: &Row,
+    doc: &editor::Editor,
+    palette: &ThemePalette,
+    prefs: &Prefs,
+    scale: f32,
+) -> Div {
+    let writing = |size: f32| {
+        div()
+            // `max-width: 62ch`, with a `ch` of about half an em in the writing face.
+            .max_w(px(62.0 * size * 0.5))
+            .font_family(crate::prefs::resolve_font_family(&prefs.font).to_string())
+            .text_size(px(size))
+            .line_height(px(size * LINE))
+            .text_color(palette.text_hsla())
+    };
+    match row {
+        Row::Markdown { line, in_fence } => {
+            let size = 13.5 * scale;
+            let highlights: Vec<_> = markdown_tokens(line, *in_fence)
+                .into_iter()
+                .map(|(r, t)| (r, tok_style(t, palette)))
+                .collect();
+            div()
+                .font_family(MONO_FONT)
+                .text_size(px(size))
+                .line_height(px(size * LINE))
+                .text_color(palette.text_hsla())
+                .min_h(px(size * LINE))
+                .child(StyledText::new(line.clone()).with_highlights(highlights))
+        }
+        Row::Plain(line) => {
+            let size = 15.5 * scale;
+            writing(size).min_h(px(size * LINE)).child(line.clone())
+        }
+        Row::Rich { blocks, gap } => writing(15.5 * scale).pt(px(*gap)).children(
+            rich_elements(&doc.blocks()[blocks.clone()], palette, scale)
+                .into_iter()
+                .map(|(_, flow)| flow.el),
+        ),
+        Row::Empty => div()
+            .font_family(UI_FONT)
+            .text_size(px(13.5 * scale))
+            .line_height(px(15.5 * scale * LINE))
+            .text_color(palette.dim_text_hsla())
+            .child("Nothing to export yet."),
     }
-    col
 }
 
 // ---------------------------------------------------------------------------
@@ -287,9 +389,15 @@ struct Flow {
     bottom: f32,
 }
 
-fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Flow> {
+/// Each element with the blocks it draws.
+fn rich_elements(
+    blocks: &[Block],
+    palette: &ThemePalette,
+    scale: f32,
+) -> Vec<(Range<usize>, Flow)> {
     let em = 15.5 * scale;
-    let mut out = Vec::new();
+    let mut out: Vec<Flow> = Vec::new();
+    let mut ranges = Vec::new();
     let mut i = 0;
     let run_of = |i: &mut usize, kind: BlockKind| {
         let start = *i;
@@ -300,6 +408,7 @@ fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Fl
     };
     while i < blocks.len() {
         let kind = blocks[i].kind;
+        let first = i;
         match kind {
             BlockKind::Blank => i += 1,
             BlockKind::Code => {
@@ -578,39 +687,29 @@ fn rich_elements(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Fl
                 }
             }
         }
+        if ranges.len() < out.len() {
+            ranges.push(first..i);
+        }
     }
-    out
+    ranges.into_iter().zip(out).collect()
 }
 
-fn rich_preview(doc: &editor::Editor, palette: &ThemePalette, prefs: &Prefs, scale: f32) -> Div {
-    let em = 15.5 * scale;
-    let article = div()
-        .flex()
-        .flex_col()
-        .max_w(px(62.0 * em * 0.5))
-        .font_family(crate::prefs::resolve_font_family(&prefs.font).to_string())
-        .text_size(px(em))
-        .line_height(px(em * LINE))
-        .text_color(palette.text_hsla());
-    let flow = rich_elements(doc.blocks(), palette, scale);
-    if flow.is_empty() {
-        return article.child(
-            div()
-                .font_family(UI_FONT)
-                .text_size(px(13.5 * scale))
-                .text_color(palette.dim_text_hsla())
-                .child("Nothing to export yet."),
-        );
-    }
-    // First child loses its top margin, last its bottom; neighbours collapse to the larger.
+/// First child loses its top margin; neighbours collapse to the larger one.
+fn rich_rows(blocks: &[Block], palette: &ThemePalette, scale: f32) -> Vec<Row> {
     let mut prev_bottom: Option<f32> = None;
-    let mut article = article;
-    for Flow { el, top, bottom } in flow {
-        let gap = prev_bottom.map_or(0.0, |b| b.max(top));
-        article = article.child(el.mt(px(gap)));
-        prev_bottom = Some(bottom);
+    let rows: Vec<Row> = rich_elements(blocks, palette, scale)
+        .into_iter()
+        .map(|(blocks, flow)| {
+            let gap = prev_bottom.map_or(0.0, |b| b.max(flow.top));
+            prev_bottom = Some(flow.bottom);
+            Row::Rich { blocks, gap }
+        })
+        .collect();
+    if rows.is_empty() {
+        vec![Row::Empty]
+    } else {
+        rows
     }
-    article
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +732,9 @@ fn measure(controls: &ControlBounds, id: &'static str) -> impl IntoElement {
 
 impl Render for Export {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(shown) = self.preview() else {
+            return div();
+        };
         let Some(p) = &self.props else { return div() };
         let ExportProps {
             palette,
@@ -738,10 +840,23 @@ impl Render for Export {
             .child(tabs)
             .child(head_right);
 
-        let preview = match state.format {
-            ExportFormat::Markdown => markdown_preview(doc, palette, scale),
-            ExportFormat::PlainText => plain_preview(doc, palette, prefs, scale),
-            ExportFormat::RichText => rich_preview(doc, palette, prefs, scale),
+        let stats_line = shown.stats.clone();
+        let preview = {
+            let (doc, palette, prefs) = (Rc::clone(doc), *palette, prefs.clone());
+            let last = shown.rows.len().saturating_sub(1);
+            list(self.list.clone(), move |ix, _, _| {
+                let Some(row) = shown.rows.get(ix) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .w_full()
+                    .px(px(40.0))
+                    .when(ix == 0, |d| d.pt(px(28.0)))
+                    .when(ix == last, |d| d.pb(px(34.0)))
+                    .child(row_element(row, &doc, &palette, &prefs, scale))
+                    .into_any_element()
+            })
+            .size_full()
         };
 
         let button = |label: &'static str, pad: f32, filled: bool, done: bool| {
@@ -787,7 +902,7 @@ impl Render for Export {
                     .font_family(UI_FONT)
                     .text_size(px(12.0 * scale))
                     .text_color(dim)
-                    .child(stats(doc, state.format)),
+                    .child(stats_line),
             )
             .child(
                 div()
@@ -832,11 +947,7 @@ impl Render for Export {
                     .id("source-preview-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .pt(px(28.0))
-                    .pb(px(34.0))
-                    .px(px(40.0))
+                    .overflow_hidden()
                     .cursor_text()
                     .child(preview),
             )

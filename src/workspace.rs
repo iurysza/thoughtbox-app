@@ -395,9 +395,13 @@ impl Workspace {
             ActiveOverlay::LabGuide => {
                 Some(-f32::from(self.lab_guide_view.read(cx).scroll.offset().y))
             }
-            ActiveOverlay::Source(_) => {
-                Some(-f32::from(self.export_view.read(cx).scroll.offset().y))
-            }
+            ActiveOverlay::Source(_) => Some(-f32::from(
+                self.export_view
+                    .read(cx)
+                    .list
+                    .scroll_px_offset_for_scrollbar()
+                    .y,
+            )),
             _ => None,
         };
         let sidebar_selected = if let Some(alt) = &self.ui.left_drawer {
