@@ -55,6 +55,7 @@ pub(super) struct BlockRenderCtx<'a> {
     pub(super) lab_reveal: LabRevealState,
     pub(super) vw_total: f32,
     pub(super) col_w: f32,
+    pub(super) table: &'a super::table::TableFrameMemo,
 }
 
 impl EditorView {
@@ -671,6 +672,7 @@ impl Render for EditorView {
             selection_rects_out: self.selection_rects_geom.clone(),
         };
 
+        let table_memo = super::table::TableFrameMemo::default();
         let doc_list = list(self.list.clone(), move |ix, _w, cx| {
             if ix == 0 {
                 return div().w_full().h(px(top_pad)).into_any_element();
@@ -695,6 +697,7 @@ impl Render for EditorView {
                 lab_reveal,
                 vw_total,
                 col_w,
+                table: &table_memo,
             };
             if doc_lines_list
                 .get(bi)

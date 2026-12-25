@@ -380,6 +380,38 @@ pub(super) struct TableGeometry {
     pub line_height: f32,
 }
 
+/// What every row of one table shares, solved once per frame.
+pub(super) struct TableFrame {
+    span: Range<usize>,
+    geom: TableGeometry,
+    aligns: Vec<TableAlign>,
+}
+
+/// The table drawn last in this frame. It lives only as long as the frame's row builder, so
+/// an edit, resize or font change can never see stale widths.
+pub(super) type TableFrameMemo = RefCell<Option<Rc<TableFrame>>>;
+
+fn table_frame(
+    memo: &TableFrameMemo,
+    blocks: &[Block],
+    index: usize,
+    vw_total: f32,
+    col_w: f32,
+    body_font_size: f32,
+) -> Option<Rc<TableFrame>> {
+    if let Some(hit) = memo.borrow().as_ref().filter(|t| t.span.contains(&index)) {
+        return Some(hit.clone());
+    }
+    let span = editor::table::table_span(blocks, index)?;
+    let made = Rc::new(TableFrame {
+        geom: compute_table_geometry(blocks, span.clone(), vw_total, col_w, body_font_size),
+        aligns: editor::table::table_aligns_at(blocks, index),
+        span,
+    });
+    *memo.borrow_mut() = Some(made.clone());
+    Some(made)
+}
+
 fn estimate_run_width(text: &str, fs: f32, is_code: bool, is_header: bool) -> f32 {
     let char_em = if is_code {
         0.58
@@ -646,17 +678,17 @@ impl EditorView {
             return div().into_any_element();
         };
         let blocks = self.doc.blocks();
-        let Some(span) = editor::table::table_span(blocks, block_idx) else {
-            return div().into_any_element();
-        };
-        let geom = compute_table_geometry(
+        let Some(table) = table_frame(
+            ctx.table,
             blocks,
-            span.clone(),
+            block_idx,
             ctx.vw_total,
             ctx.col_w,
             self.opts.prefs.font_size,
-        );
-        let aligns = editor::table::table_aligns_at(blocks, block_idx);
+        ) else {
+            return div().into_any_element();
+        };
+        let TableFrame { span, geom, aligns } = table.as_ref();
         let is_header = block_line.kind == LineKind::TableHeader;
         let is_first = block_idx == span.start;
         let is_last = block_idx + 1 == span.end;
