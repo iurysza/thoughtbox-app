@@ -108,3 +108,8 @@ required-features = ["test-support"]
 [[test]]
 name = "lab_card"
 required-features = ["test-support"]
+
+# Run by hand; not part of the test suite.
+[[bench]]
+name = "perf_hunt"
+required-features = ["test-support"]

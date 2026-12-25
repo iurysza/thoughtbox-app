@@ -1,6 +1,6 @@
 #![cfg(feature = "test-support")]
 //! Whole-app scaling benchmark on generated documents. Ignored by default because it only times:
-//! `cargo test --release --features test-support --test perf_hunt -- --ignored --nocapture`
+//! `cargo test --release --features test-support --bench perf_hunt -- --ignored --nocapture`
 
 use std::time::{Duration, Instant};
 
