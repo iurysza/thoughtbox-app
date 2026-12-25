@@ -1,14 +1,15 @@
 #!/bin/sh
-# Thoughtbox macOS installer (Apple Silicon / arm64).
+# Thoughtbox installer for macOS (Apple Silicon) and Linux (x86_64, arm64).
 # Usage:
 #   curl -fsSL https://thoughtbox.iurysouza.dev/install | sh
 #
 # Optional environment variables:
 #   THOUGHTBOX_VERSION       Pin a specific release (e.g. v0.1.0 or 0.1.0)
-#   THOUGHTBOX_APP_DIR       Install destination (default: /Applications, else ~/Applications)
-#   THOUGHTBOX_BIN_DIR       CLI symlink dir (default: /opt/homebrew/bin, else ~/.local/bin)
+#   THOUGHTBOX_APP_DIR       macOS: install destination (default: /Applications, else ~/Applications)
+#   THOUGHTBOX_BIN_DIR       macOS: CLI symlink dir (default: /opt/homebrew/bin, else ~/.local/bin)
+#   THOUGHTBOX_PREFIX        Linux: install prefix for bin/ and share/ (default: ~/.local)
 #   THOUGHTBOX_REPO          GitHub release repo (default: iurysza/thoughtbox-app)
-#   THOUGHTBOX_LOCAL_ZIP     Offline verification: path to a local Thoughtbox-*-arm64.zip
+#   THOUGHTBOX_LOCAL_ZIP     Offline verification: path to a local release .zip or .tar.gz
 #   THOUGHTBOX_LOCAL_SHA256  Offline verification: expected SHA-256 hex digest or SHA256SUMS.txt
 set -eu
 
@@ -44,13 +45,164 @@ extract_sha_from_file() {
   ' "$sums_file"
 }
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# Sets TAG and VER from THOUGHTBOX_VERSION, else from the latest GitHub release.
+resolve_release() {
+  if [ -n "${THOUGHTBOX_VERSION:-}" ]; then
+    VER="${THOUGHTBOX_VERSION#v}"
+    TAG="v${VER}"
+    return
+  fi
+  say "==> Checking latest Thoughtbox release..."
+  API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+  RELEASE_JSON="$(curl -fsSL \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    -H "User-Agent: Thoughtbox-Installer" \
+    "$API_URL")" || die "failed to query latest release from ${API_URL}"
+  TAG="$(printf '%s\n' "$RELEASE_JSON" | tr ',' '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  [ -n "$TAG" ] || die "could not determine latest release tag from GitHub"
+  VER="${TAG#v}"
+}
+
+# Checks the archive $1 against the digest $2.
+verify_sha() {
+  EXPECTED_SHA="$(lower_hex "$2")"
+  ACTUAL_SHA="$(lower_hex "$(sha256_of "$1")")"
+  if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    die "SHA-256 mismatch! expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}"
+  fi
+  say "==> SHA-256 verified (${ACTUAL_SHA})"
+}
+
+# Prints the expected digest of the local archive $1.
+local_sha() {
+  [ -f "$1" ] || die "THOUGHTBOX_LOCAL_ZIP not found: $1"
+  [ -n "${THOUGHTBOX_LOCAL_SHA256:-}" ] || die "THOUGHTBOX_LOCAL_SHA256 is required when THOUGHTBOX_LOCAL_ZIP is set"
+  if [ ! -f "$THOUGHTBOX_LOCAL_SHA256" ]; then
+    printf '%s' "$THOUGHTBOX_LOCAL_SHA256"
+    return
+  fi
+  LOCAL_NAME="$(basename "$1")"
+  LOCAL_SUM="$(extract_sha_from_file "$THOUGHTBOX_LOCAL_SHA256" "$LOCAL_NAME")"
+  [ -n "$LOCAL_SUM" ] || die "no checksum entry for ${LOCAL_NAME} in ${THOUGHTBOX_LOCAL_SHA256}"
+  printf '%s' "$LOCAL_SUM"
+}
+
+# Copies $1 to $2 with mode $3 through a rename, so a running app is not disturbed.
+place() {
+  mkdir -p "$(dirname "$2")"
+  cp "$1" "$2.new.$$"
+  chmod "$3" "$2.new.$$"
+  mv -f "$2.new.$$" "$2"
+}
+
+install_linux() {
+  case "$ARCH" in
+    x86_64 | amd64) LINUX_ARCH="x86_64" ;;
+    aarch64 | arm64) LINUX_ARCH="aarch64" ;;
+    *) die "Thoughtbox for Linux needs an x86_64 or arm64 machine. Detected architecture: ${ARCH}." ;;
+  esac
+  need_cmd tar
+  need_cmd gzip
+  need_cmd mktemp
+  need_cmd awk
+  need_cmd sed
+  command -v sha256sum >/dev/null 2>&1 || need_cmd shasum
+  # The app itself uses curl for AI requests and update checks.
+  need_cmd curl
+
+  REPO="${THOUGHTBOX_REPO:-iurysza/thoughtbox-app}"
+  PREFIX="${THOUGHTBOX_PREFIX:-${HOME}/.local}"
+  mkdir -p "$PREFIX" || die "could not create ${PREFIX}"
+  PREFIX="$(cd "$PREFIX" && pwd)"
+
+  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/thoughtbox-install.XXXXXX")"
+  trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+  if [ -n "${THOUGHTBOX_LOCAL_ZIP:-}" ]; then
+    ARCHIVE="$THOUGHTBOX_LOCAL_ZIP"
+    WANT_SHA="$(local_sha "$ARCHIVE")" || exit 1
+    TAG="${THOUGHTBOX_VERSION:-local ($(basename "$ARCHIVE"))}"
+  else
+    resolve_release
+    NAME="thoughtbox-${VER}-linux-${LINUX_ARCH}.tar.gz"
+    BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+    ARCHIVE="${TMP_DIR}/${NAME}"
+    say "==> Downloading Thoughtbox ${TAG} (Linux ${LINUX_ARCH})..."
+    curl -fsSL -o "$ARCHIVE" "${BASE_URL}/${NAME}" \
+      || die "failed to download ${BASE_URL}/${NAME} (this release may have no Linux build)"
+    curl -fsSL -o "${TMP_DIR}/sums" "${BASE_URL}/SHA256SUMS-linux.txt" \
+      || die "failed to download ${BASE_URL}/SHA256SUMS-linux.txt"
+    WANT_SHA="$(extract_sha_from_file "${TMP_DIR}/sums" "$NAME")"
+    [ -n "$WANT_SHA" ] || die "checksum for ${NAME} was not found in SHA256SUMS-linux.txt"
+  fi
+  verify_sha "$ARCHIVE" "$WANT_SHA"
+
+  mkdir "${TMP_DIR}/extract"
+  tar -xzf "$ARCHIVE" -C "${TMP_DIR}/extract"
+  SRC="${TMP_DIR}/extract/thoughtbox"
+  [ -f "${SRC}/bin/thoughtbox-app" ] || die "thoughtbox-app was not found inside the archive"
+
+  APP_ID="dev.iurysouza.thoughtbox"
+  DESKTOP="share/applications/${APP_ID}.desktop"
+  ICON="share/icons/hicolor/512x512/apps/${APP_ID}.png"
+  for font in "${SRC}/share/thoughtbox/fonts/"*; do
+    place "$font" "${PREFIX}/share/thoughtbox/fonts/$(basename "$font")" 644
+  done
+  place "${SRC}/${ICON}" "${PREFIX}/${ICON}" 644
+  place "${SRC}/bin/thoughtbox" "${PREFIX}/bin/thoughtbox" 755
+  place "${SRC}/bin/thoughtbox-app" "${PREFIX}/bin/thoughtbox-app" 755
+  # Desktop sessions often lack ~/.local/bin on PATH, so the launcher names the full path.
+  while IFS= read -r line; do
+    case "$line" in
+      Exec=*) printf 'Exec="%s/bin/thoughtbox-app" %%f\n' "$PREFIX" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <"${SRC}/${DESKTOP}" >"${TMP_DIR}/desktop"
+  place "${TMP_DIR}/desktop" "${PREFIX}/${DESKTOP}" 644
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${PREFIX}/share/applications" >/dev/null 2>&1 || true
+  fi
+
+  say ""
+  say "Installed Thoughtbox ${TAG}:"
+  say "  App: ${PREFIX}/bin/thoughtbox-app"
+  say "  CLI: ${PREFIX}/bin/thoughtbox"
+  path_note "${PREFIX}/bin"
+  say ""
+  say "Start Thoughtbox from your app launcher, or run: thoughtbox-app"
+}
+
+path_note() {
+  case ":${PATH}:" in
+    *":$1:"*) ;;
+    *)
+      say ""
+      say "Note: $1 is not currently on your PATH. Add it to your shell profile:"
+      say "  export PATH=\"$1:\$PATH\""
+      ;;
+  esac
+}
+
 main() {
   OS="$(uname -s 2>/dev/null || printf 'unknown')"
   ARCH="$(uname -m 2>/dev/null || printf 'unknown')"
+  case "$OS" in
+    Darwin) install_macos ;;
+    Linux) install_linux ;;
+    *) die "Thoughtbox runs on macOS and Linux, not on ${OS}." ;;
+  esac
+}
 
-  if [ "$OS" != "Darwin" ]; then
-    die "Thoughtbox is a native macOS app for Apple Silicon (M1-M4) and does not run on ${OS}."
-  fi
+install_macos() {
   if [ "$ARCH" != "arm64" ]; then
     die "Thoughtbox requires an Apple Silicon Mac (M1, M2, M3, or M4). Detected architecture: ${ARCH}."
   fi
@@ -115,35 +267,13 @@ main() {
   DISPLAY_VERSION=""
 
   if [ -n "${THOUGHTBOX_LOCAL_ZIP:-}" ]; then
-    [ -f "$THOUGHTBOX_LOCAL_ZIP" ] || die "THOUGHTBOX_LOCAL_ZIP not found: ${THOUGHTBOX_LOCAL_ZIP}"
-    [ -n "${THOUGHTBOX_LOCAL_SHA256:-}" ] || die "THOUGHTBOX_LOCAL_SHA256 is required when THOUGHTBOX_LOCAL_ZIP is set"
     ZIP_FILE="$THOUGHTBOX_LOCAL_ZIP"
+    EXPECTED_SHA="$(local_sha "$ZIP_FILE")" || exit 1
     ZIP_BASENAME="$(basename "$ZIP_FILE")"
-    if [ -f "$THOUGHTBOX_LOCAL_SHA256" ]; then
-      EXPECTED_SHA="$(extract_sha_from_file "$THOUGHTBOX_LOCAL_SHA256" "$ZIP_BASENAME")"
-      [ -n "$EXPECTED_SHA" ] || die "no checksum entry for ${ZIP_BASENAME} in ${THOUGHTBOX_LOCAL_SHA256}"
-    else
-      EXPECTED_SHA="$THOUGHTBOX_LOCAL_SHA256"
-    fi
     DISPLAY_VERSION="${THOUGHTBOX_VERSION:-local (${ZIP_BASENAME})}"
     say "==> Installing Thoughtbox from local archive ${ZIP_BASENAME}..."
   else
-    if [ -n "${THOUGHTBOX_VERSION:-}" ]; then
-      VER="${THOUGHTBOX_VERSION#v}"
-      TAG="v${VER}"
-    else
-      say "==> Checking latest Thoughtbox release..."
-      API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-      RELEASE_JSON="$(curl -fsSL \
-        -H "Accept: application/vnd.github+json" \
-        -H "X-GitHub-Api-Version: 2022-11-28" \
-        -H "User-Agent: Thoughtbox-Installer" \
-        "$API_URL")" || die "failed to query latest release from ${API_URL}"
-      TAG="$(printf '%s\n' "$RELEASE_JSON" | tr ',' '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-      [ -n "$TAG" ] || die "could not determine latest release tag from GitHub"
-      VER="${TAG#v}"
-    fi
-
+    resolve_release
     DISPLAY_VERSION="$TAG"
     ZIP_NAME="Thoughtbox-${VER}-arm64.zip"
     BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
@@ -160,12 +290,7 @@ main() {
     [ -n "$EXPECTED_SHA" ] || die "checksum for ${ZIP_NAME} was not found in SHA256SUMS.txt"
   fi
 
-  EXPECTED_SHA="$(lower_hex "$EXPECTED_SHA")"
-  ACTUAL_SHA="$(lower_hex "$(shasum -a 256 "$ZIP_FILE" | awk '{print $1}')")"
-  if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-    die "SHA-256 mismatch! expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}"
-  fi
-  say "==> SHA-256 verified (${ACTUAL_SHA})"
+  verify_sha "$ZIP_FILE" "$EXPECTED_SHA"
 
   EXTRACT_DIR="${TMP_DIR}/extract"
   mkdir -p "$EXTRACT_DIR"
@@ -232,14 +357,7 @@ main() {
     say "  CLI: ${CLI_LINK} -> ${CLI_TARGET}"
   fi
 
-  case ":${PATH}:" in
-    *":${BIN_DIR}:"*) ;;
-    *)
-      say ""
-      say "Note: ${BIN_DIR} is not currently on your PATH. Add it to your shell profile:"
-      say "  export PATH=\"${BIN_DIR}:\$PATH\""
-      ;;
-  esac
+  path_note "$BIN_DIR"
 
   say ""
   say "Next steps:"

@@ -39,7 +39,8 @@ pub(crate) use vim_fx::keystroke_to_vim_chord;
 
 /// Locates the directory containing Thoughtbox's bundled `.ttf` fonts:
 /// 1. `<exe>/../Resources/Fonts` when running inside `Thoughtbox.app`
-/// 2. `<CARGO_MANIFEST_DIR>/assets/fonts` when running via `cargo` / tests / dev binaries
+/// 2. `<exe>/../share/thoughtbox/fonts` when installed on Linux
+/// 3. `<CARGO_MANIFEST_DIR>/assets/fonts` when running via `cargo` / tests / dev binaries
 fn bundled_font_dir() -> Option<std::path::PathBuf> {
     match std::env::current_exe() {
         Ok(exe) => {
@@ -47,6 +48,10 @@ fn bundled_font_dir() -> Option<std::path::PathBuf> {
                 let bundle_fonts = contents.join("Resources").join("Fonts");
                 if bundle_fonts.is_dir() {
                     return Some(bundle_fonts);
+                }
+                let linux_fonts = contents.join("share/thoughtbox/fonts");
+                if !cfg!(target_os = "macos") && linux_fonts.is_dir() {
+                    return Some(linux_fonts);
                 }
             }
         }
@@ -228,10 +233,16 @@ pub fn load_fonts(cx: &mut gpui::App) {
 #[cfg(test)]
 mod font_loader_tests {
     use super::{bundled_font_dir, cached_font_bytes, load_fonts};
-    use crate::prefs::{FONTS, resolve_font_family};
-    use gpui::{Font, FontFeatures, FontId, FontStyle, FontWeight, TestAppContext};
+    use crate::prefs::FONTS;
+    #[cfg(target_os = "macos")]
+    use crate::prefs::resolve_font_family;
+    use gpui::TestAppContext;
+    #[cfg(target_os = "macos")]
+    use gpui::{Font, FontFeatures, FontId, FontStyle, FontWeight};
+    #[cfg(target_os = "macos")]
     use std::collections::HashSet;
 
+    #[cfg(target_os = "macos")]
     fn make_font(family: &str, weight: FontWeight, style: FontStyle) -> Font {
         Font {
             family: family.to_string().into(),

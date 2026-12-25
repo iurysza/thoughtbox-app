@@ -47,7 +47,7 @@ pub(crate) fn load(support: &Path, fallback: &Keybindings) -> io::Result<Keybind
 }
 
 pub(crate) fn watch(shared: SharedApp, cx: &mut App) {
-    let file = path(&shared.support_dir);
+    let file = path(&shared.config_dir);
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let mut last = stamp(&file);
@@ -61,7 +61,7 @@ pub(crate) fn watch(shared: SharedApp, cx: &mut App) {
             let Ok(mut prefs) = shared.prefs.lock().map(|value| value.clone()) else {
                 break;
             };
-            match load(&shared.support_dir, &prefs.keybindings) {
+            match load(&shared.config_dir, &prefs.keybindings) {
                 Ok(keys) if prefs.keybindings != keys => {
                     prefs.keybindings = keys;
                     cx.update(|cx| shared.apply_prefs(None, &prefs, cx));

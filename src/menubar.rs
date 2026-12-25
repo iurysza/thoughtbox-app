@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::design::keycap;
+use crate::platform::MACOS;
 use crate::prefs::Keybindings;
 
 actions!(
@@ -336,12 +337,19 @@ pub fn sync_gpui_keymap(bindings: &Keybindings, cx: &mut App) {
     crate::ui::link::bind_keys(cx);
 
     let mut out = Vec::new();
+    // On Linux Close is Ctrl+W, which deletes a word in Vim Insert mode.
+    let close_ctx = (!MACOS)
+        .then(|| KeyBindingContextPredicate::parse("!VimInsert").ok())
+        .flatten()
+        .map(Rc::new);
     // Global macOS app/window shortcuts (active across main window, Settings, Palette, Picker).
-    push_binding(&mut out, "cmd-h", Box::new(HideApp), None, cx);
-    push_binding(&mut out, "cmd-alt-h", Box::new(HideOthers), None, cx);
+    if MACOS {
+        push_binding(&mut out, "cmd-h", Box::new(HideApp), None, cx);
+        push_binding(&mut out, "cmd-alt-h", Box::new(HideOthers), None, cx);
+    }
     push_command_bindings(&mut out, bindings, "quit", QuitApp, None, cx);
     push_command_bindings(&mut out, bindings, "minimize", MinimizeWindow, None, cx);
-    push_command_bindings(&mut out, bindings, "close", CloseWindow, None, cx);
+    push_command_bindings(&mut out, bindings, "close", CloseWindow, close_ctx, cx);
     push_command_bindings(&mut out, bindings, "settings", OpenSettings, None, cx);
 
     // Display-only menu bar bindings so every bound macOS menu item shows its live shortcut.
@@ -427,6 +435,9 @@ pub fn sync_gpui_keymap(bindings: &Keybindings, cx: &mut App) {
     }
 
     cx.bind_keys(out);
+    if !MACOS {
+        crate::platform_input::bind_linux_keys(cx);
+    }
     if cx.has_global::<MenusInstalled>() {
         cx.set_menus(menu_bar());
     }

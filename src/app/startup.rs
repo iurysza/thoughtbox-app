@@ -88,6 +88,13 @@ pub(super) fn apply_smoke_selection(doc: &mut Editor, sel: &SmokeSelection) {
     }
 }
 
+/// The tutorial, with its shortcuts spelled for this platform.
+pub(super) fn welcome_doc() -> Editor {
+    Editor::decode(&crate::design::keycap::localize_prose(include_str!(
+        "../welcome.md"
+    )))
+}
+
 pub(super) struct LaunchOptions {
     pub smoke: Option<PathBuf>,
     pub file: Option<PathBuf>,
@@ -481,6 +488,9 @@ impl MetalPrewarm {
         }
         startup_trace::mark("metal_prewarm_ready");
     }
+
+    /// Releases the background Metal warm-up handle once the real window renderer is created.
+    pub(crate) fn release(self) {}
 }
 
 pub(super) fn seed_sample_reviews(ws: &mut crate::control::workspace::Workspace) {

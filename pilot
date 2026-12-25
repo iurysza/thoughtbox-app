@@ -269,6 +269,7 @@ run_check() {
     step arch-selftest python3 "$ROOT/scripts/test_check_arch.py"
     step leaks-selftest python3 "$ROOT/scripts/check_public_leaks.py" --self-test
     step test-floor-selftest python3 "$ROOT/scripts/test_check_test_floor.py"
+    step installer-selftest python3 "$ROOT/scripts/test_install.py"
     step visual-selftest python3 "$ROOT/scripts/test_check_visual_goldens.py"
   fi
   if [ -z "$only" ] || [ "$only" = clippy ]; then

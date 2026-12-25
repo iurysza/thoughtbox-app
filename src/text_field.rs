@@ -106,6 +106,19 @@ pub fn bind_keys(cx: &mut App) {
     }
 }
 
+/// Word-wise keys as Linux editors have them.
+pub(crate) fn bind_linux_keys(cx: &mut App) {
+    let c = Some("TextField");
+    cx.bind_keys([
+        KeyBinding::new("ctrl-left", WordLeft, c),
+        KeyBinding::new("ctrl-right", WordRight, c),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, c),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, c),
+        KeyBinding::new("ctrl-backspace", DeleteWordBack, c),
+        KeyBinding::new("ctrl-delete", DeleteWordForward, c),
+    ]);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextFieldEvent {
     Changed(String),

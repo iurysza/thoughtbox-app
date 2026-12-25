@@ -118,11 +118,9 @@ impl LabMenuView {
     fn classify(&self, e: &KeyDownEvent) -> Option<(LabMenuKey, Option<String>)> {
         let menu = self.shown.as_ref()?;
         let chord = crate::keystroke_to_chord(&e.keystroke)?;
-        let command = self
-            .prefs
-            .keybindings
-            .command_for(&chord)
-            .map(str::to_string);
+        let command =
+            crate::platform_input::command_for_scope(&self.prefs.keybindings, &chord, "global")
+                .map(str::to_string);
         let key = menu.classify(&chord, command.as_deref());
         Some((key, command))
     }
@@ -437,7 +435,7 @@ impl Render for LabMenuView {
                 MouseButton::Left,
                 cx.listener(|_, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    if e.modifiers.control && !e.modifiers.platform {
+                    if crate::platform_input::secondary_click(&e.modifiers) {
                         cx.emit(LabMenuEvent::RightClickOutside(e.position));
                     } else {
                         cx.emit(LabMenuEvent::Dismiss);

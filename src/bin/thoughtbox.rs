@@ -1,10 +1,13 @@
 //! thoughtbox: read-and-review CLI for Thoughtbox. It talks newline-delimited JSON-RPC
 //! to the app's control socket and never edits document text.
 
+#[path = "../app_paths.rs"]
+mod app_paths;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -41,15 +44,7 @@ fn resolve_socket(explicit: Option<String>) -> PathBuf {
     if let Some(path) = explicit.filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
-    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
-        if let Ok(env) = std::env::var(key)
-            && !env.is_empty()
-        {
-            return PathBuf::from(env);
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox/control.sock")
+    app_paths::default_socket_path()
 }
 
 fn new_uuid() -> String {
@@ -253,7 +248,7 @@ Commands:
 
 Global options:
   --socket <path>   Override control socket path (default: $THOUGHTBOX_SOCKET or
-                    ~/Library/Application Support/Thoughtbox/control.sock)
+                    control.sock in the app's data directory)
   --request-id <id> Idempotency key for the request (default: a new UUID). Retrying a
                     review change with the same id returns the first answer and does
                     not apply it again.

@@ -148,11 +148,20 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
     })?;
     let arm64_name = format!("{ASSET_PREFIX}{version}-arm64.zip");
     let legacy_name = format!("{ASSET_PREFIX}{version}.zip");
+    let linux_name = format!(
+        "thoughtbox-{version}-linux-{}.tar.gz",
+        std::env::consts::ARCH
+    );
+    let names = if crate::platform::MACOS {
+        [arm64_name, legacy_name]
+    } else {
+        [linux_name.clone(), linux_name]
+    };
     let zip = feed
         .assets
         .iter()
-        .find(|a| a.name == arm64_name)
-        .or_else(|| feed.assets.iter().find(|a| a.name == legacy_name))
+        .find(|a| a.name == names[0])
+        .or_else(|| feed.assets.iter().find(|a| a.name == names[1]))
         .map(|a| a.browser_download_url.clone());
     Ok(Release {
         version,
@@ -355,7 +364,7 @@ fn get_with_curl(
     headers: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<(u16, Vec<u8>), String> {
-    let mut command = Command::new("/usr/bin/curl");
+    let mut command = Command::new(crate::platform::copy("/usr/bin/curl", "curl"));
     command
         .args([
             "--silent",

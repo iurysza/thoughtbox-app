@@ -164,7 +164,11 @@ impl AppWindow {
                             self.app.effects.notify_user(
                                 "Thoughtbox",
                                 subtitle,
-                                "Press \u{2318}V to paste into the composer.",
+                                concat!(
+                                    "Press ",
+                                    crate::platform::primary_key!("V"),
+                                    " to paste into the composer."
+                                ),
                                 cx,
                             );
                             let now = cx.background_executor().now();

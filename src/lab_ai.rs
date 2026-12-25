@@ -575,7 +575,7 @@ mod tests {
         let cfg = if env.contains_key("THOUGHTBOX_AI_PROVIDER") {
             crate::ai_client::AiConfig::from_env(&env)
         } else {
-            let prefs = crate::app::load_prefs(&crate::app::app_support_dir().join("prefs.json"));
+            let prefs = crate::app::load_prefs(&crate::storage::config_dir().join("prefs.json"));
             crate::ui::settings::ai_config(&prefs)
         };
         let client = AiClient::from_environment(&cfg);

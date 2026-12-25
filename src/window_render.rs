@@ -915,6 +915,7 @@ impl Render for AppWindow {
         }
 
         // LAYER 5 (post-process): Native Metal Radial Iris Bloom theme transition (0 cost when idle).
+        root = root.children(crate::window_frame::client_frame(palette.text_hsla(), w));
         if let Some(frame) = theme_iris_frame {
             root = root.child(crate::theme_transition::overlay_view(frame));
         }

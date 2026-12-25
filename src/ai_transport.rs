@@ -767,7 +767,7 @@ pub(super) fn exchange_curl(
     }
     let idle_seconds = watch.timeouts.idle.as_secs().max(1).to_string();
     let total_seconds = watch.timeouts.total.as_secs().max(1).to_string();
-    let mut child = Command::new("/usr/bin/curl")
+    let mut child = Command::new(crate::platform::copy("/usr/bin/curl", "curl"))
         .args([
             "--silent",
             "--show-error",

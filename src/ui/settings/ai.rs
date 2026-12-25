@@ -1036,10 +1036,16 @@ fn test_connection(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
                     && let Err(why) = store_key_blocking(live, keychain_account, Some(&typed))
                 {
                     return (
-                        Some(format!("Could not save key to Keychain: {why}")),
+                        Some(format!(
+                            "Could not save key to {}: {why}",
+                            crate::platform::KEY_STORE
+                        )),
                         ConnectionDiagnostic {
                             tone: DiagnosticTone::Error,
-                            headline: format!("Could not save key to Keychain: {why}"),
+                            headline: format!(
+                                "Could not save key to {}: {why}",
+                                crate::platform::KEY_STORE
+                            ),
                             detail: None,
                             suggested_model: None,
                             fetched_models: None,

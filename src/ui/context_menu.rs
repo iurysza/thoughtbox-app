@@ -242,8 +242,7 @@ impl Render for ContextMenu {
         let panel = stop_clicks(panel).on_mouse_down_out(move |event, window, cx| {
             let is_secondary = event.button == MouseButton::Right
                 || (event.button == MouseButton::Left
-                    && event.modifiers.control
-                    && !event.modifiers.platform);
+                    && crate::platform_input::secondary_click(&event.modifiers));
             if !is_secondary {
                 close_out(PanelAction::CloseOverlays, window, cx);
             }

@@ -8,6 +8,7 @@ use crate::input_router::{
 };
 use crate::lab::LabPhase;
 use crate::panels::PanelAction;
+use crate::platform_input;
 use crate::prefs::Prefs;
 use crate::state::{ActiveOverlay, PickerKind, RightDrawer};
 use crate::{AppWindow, keystroke_to_chord};
@@ -15,10 +16,11 @@ use crate::{AppWindow, keystroke_to_chord};
 impl<'a> From<&'a Keystroke> for InputKey<'a> {
     fn from(ks: &'a Keystroke) -> Self {
         let m = ks.modifiers;
+        let (cmd, ctrl) = platform_input::router_modifiers(ks);
         Self {
             name: &ks.key,
-            cmd: m.platform,
-            ctrl: m.control,
+            cmd,
+            ctrl,
             alt: m.alt,
             shift: m.shift,
             function: m.function,
@@ -28,7 +30,7 @@ impl<'a> From<&'a Keystroke> for InputKey<'a> {
 
 /// Resolve a configurable binding before crossing the pure router boundary.
 pub(crate) fn command_for<'a>(prefs: &'a Prefs, chord: &Option<String>) -> Option<&'a str> {
-    prefs.keybindings.command_for(chord.as_deref()?)
+    command_for_scope(prefs, chord, "global")
 }
 
 /// Resolve a configurable binding preferring a specific modal/drawer scope (`"lab"`, `"overflow"`).
@@ -37,9 +39,7 @@ pub(crate) fn command_for_scope<'a>(
     chord: &Option<String>,
     scope: &str,
 ) -> Option<&'a str> {
-    prefs
-        .keybindings
-        .command_for_scope(chord.as_deref()?, scope)
+    platform_input::command_for_scope(&prefs.keybindings, chord.as_deref()?, scope)
 }
 
 impl From<&ActiveOverlay> for Overlay {

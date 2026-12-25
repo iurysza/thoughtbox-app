@@ -6,6 +6,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use super::secret_store::SecretStore;
 use super::{present, wait_with_deadline};
 
 /// Thoughtbox's login keychain service.
@@ -56,8 +57,8 @@ impl Keychain for MemoryKeychain {
     }
 }
 
-/// The macOS login keychain through `/usr/bin/security`. Never consulted under
-/// `cargo test`, off macOS, or with `THOUGHTBOX_KEYCHAIN=off`, so a test can never raise
+/// The macOS login keychain through `/usr/bin/security`, or [`SecretStore`] on Linux.
+/// Never consulted under `cargo test` or with `THOUGHTBOX_KEYCHAIN=off`, so a test can never raise
 /// the system's "allow access" prompt. Gives up after ten seconds; the item's own access
 /// list decides whether macOS asks.
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,7 +68,7 @@ impl SystemKeychain {
     pub fn enabled() -> bool {
         let off = std::env::var("THOUGHTBOX_KEYCHAIN")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "no"));
-        !cfg!(test) && cfg!(target_os = "macos") && !off
+        !cfg!(test) && !off
     }
 }
 
@@ -75,6 +76,9 @@ impl Keychain for SystemKeychain {
     fn find(&self, service: &str, account: &str) -> Option<String> {
         if !SystemKeychain::enabled() {
             return None;
+        }
+        if !cfg!(target_os = "macos") {
+            return linux_store().find(service, account);
         }
         let child = Command::new("/usr/bin/security")
             .args(["find-generic-password", "-s", service, "-a", account, "-w"])
@@ -89,6 +93,12 @@ impl Keychain for SystemKeychain {
 
     fn copy_to(&self, service: &str, account: &str, key: &str) {
         if !SystemKeychain::enabled() {
+            return;
+        }
+        if !cfg!(target_os = "macos") {
+            if let Err(err) = linux_store().store(service, account, key) {
+                eprintln!("thoughtbox: could not migrate a saved key: {err}");
+            }
             return;
         }
         let mut child = match Command::new("/usr/bin/security")
@@ -122,6 +132,11 @@ impl Keychain for SystemKeychain {
             eprintln!("thoughtbox: keychain migration did not complete");
         }
     }
+}
+
+/// Where Linux keeps keys.
+pub fn linux_store() -> SecretStore {
+    SecretStore::new("secret-tool", &crate::storage::config_dir())
 }
 
 pub(super) fn find_key_with_migration(

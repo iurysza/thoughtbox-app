@@ -85,31 +85,31 @@ impl EffectsPort {
         }
     }
 
-    /// Shows a non-blocking native macOS notification banner in live desktop sessions.
+    /// Shows a non-blocking native notification banner in live desktop sessions.
     /// Never blocks the UI thread and never spawns `osascript` in tests or smoke runs.
     pub(crate) fn notify_user(&self, title: &str, subtitle: &str, body: &str, cx: &App) {
         match self {
             Self::Live { .. } => {
-                let script = applescript_notification(title, subtitle, body);
-                #[cfg(all(target_os = "macos", not(test), not(feature = "test-support")))]
+                let (program, args) =
+                    notification_command(cfg!(target_os = "macos"), title, subtitle, body);
+                #[cfg(not(any(test, feature = "test-support")))]
                 {
                     cx.background_executor()
                         .spawn(async move {
-                            if let Err(err) = std::process::Command::new("/usr/bin/osascript")
-                                .arg("-e")
-                                .arg(&script)
+                            if let Err(err) = std::process::Command::new(program)
+                                .args(&args)
                                 .stdin(std::process::Stdio::null())
                                 .stdout(std::process::Stdio::null())
                                 .stderr(std::process::Stdio::null())
                                 .status()
                             {
-                                eprintln!("thoughtbox: failed to show macOS notification: {err}");
+                                eprintln!("thoughtbox: failed to show a notification: {err}");
                             }
                         })
                         .detach();
                 }
-                #[cfg(not(all(target_os = "macos", not(test), not(feature = "test-support"))))]
-                let _unused = (script, cx);
+                #[cfg(any(test, feature = "test-support"))]
+                let _unused = (program, args, cx);
             }
             Self::Hermetic { .. } => {
                 #[cfg(feature = "test-support")]
@@ -426,6 +426,21 @@ impl EffectsPort {
     }
 }
 
+/// The program and arguments that show a notification: `osascript`, or `notify-send`.
+fn notification_command(
+    macos: bool,
+    title: &str,
+    subtitle: &str,
+    body: &str,
+) -> (&'static str, Vec<String>) {
+    if macos {
+        let script = applescript_notification(title, subtitle, body);
+        return ("/usr/bin/osascript", vec!["-e".into(), script]);
+    }
+    let args = ["--app-name", title, "--", subtitle, body];
+    ("notify-send", args.map(String::from).to_vec())
+}
+
 fn applescript_notification(title: &str, subtitle: &str, body: &str) -> String {
     fn escape(s: &str) -> String {
         let mut out = String::with_capacity(s.len());
@@ -449,7 +464,14 @@ fn applescript_notification(title: &str, subtitle: &str, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::applescript_notification;
+    use super::{applescript_notification, notification_command};
+
+    #[test]
+    fn linux_notifications_pass_text_as_arguments() {
+        let (program, args) = notification_command(false, "Thoughtbox", "-x", "$(body)");
+        assert_eq!(program, "notify-send");
+        assert_eq!(args, ["--app-name", "Thoughtbox", "--", "-x", "$(body)"]);
+    }
 
     #[test]
     fn applescript_notification_formats_and_escapes_cleanly() {

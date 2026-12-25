@@ -25,6 +25,8 @@ use crate::ai_client::{
 };
 use crate::app::SharedApp;
 use crate::menubar;
+use crate::platform::{KEY_STORE, copy};
+use crate::platform_input::primary_held;
 
 const KEY_NAMES: [&str; 2] = ["THOUGHTBOX_API_KEY", "LUNAROUTE_API_KEY"];
 const ADDRESS_NAMES: [&str; 3] = [
@@ -160,8 +162,10 @@ impl Render for KeyInput {
                 let ks = &e.keystroke;
                 let mods = ks.modifiers;
                 match ks.key.as_str() {
-                    "v" if mods.platform && !mods.control && !mods.alt => this.paste(cx),
-                    "backspace" if mods.platform || mods.alt => this.value.clear(),
+                    "v" if primary_held(&mods) && !mods.alt => this.paste(cx),
+                    "backspace" if mods.platform || mods.alt || primary_held(&mods) => {
+                        this.value.clear()
+                    }
                     "backspace" => {
                         this.value.pop();
                     }
@@ -208,6 +212,14 @@ pub(super) fn store_key_blocking(
 ) -> Result<(), String> {
     if !live || !SystemKeychain::enabled() {
         return Err("the keychain is off in this window".into());
+    }
+    if !cfg!(target_os = "macos") {
+        let store = ai_client::linux_store();
+        return match key {
+            Some(key) => store.store(KEYCHAIN_SERVICE, account, key),
+            None => store.remove(KEYCHAIN_SERVICE, account),
+        }
+        .map_err(|err| err.to_string());
     }
     let res = run_security_keychain(KEYCHAIN_SERVICE, account, key);
     if key.is_none()
@@ -460,7 +472,7 @@ pub(super) fn render_api_key_row(
         let subtitle = if key_rejected {
             "Rejected by endpoint. Click to replace."
         } else {
-            "Stored in Keychain."
+            copy("Stored in Keychain.", "Stored on this computer.")
         };
         return div()
             .flex()
@@ -497,7 +509,7 @@ pub(super) fn render_api_key_row(
     let subtitle = if !key_editing && report.from_env {
         "Using key from environment."
     } else {
-        "Stored in Keychain."
+        copy("Stored in Keychain.", "Stored on this computer.")
     };
     let sub_text = key_error
         .map(str::to_string)
@@ -575,7 +587,7 @@ pub(super) fn save_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWindo
                 cx.notify();
             }
             Err(why) => {
-                view.ai.key_error = Some(format!("Could not save key to Keychain: {why}"));
+                view.ai.key_error = Some(format!("Could not save key to {KEY_STORE}: {why}"));
                 cx.notify();
             }
         });
@@ -672,7 +684,7 @@ pub(super) fn forget_key(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
                 cx.notify();
             }
             Err(why) => {
-                view.ai.key_error = Some(format!("Could not remove key from Keychain: {why}"));
+                view.ai.key_error = Some(format!("Could not remove key from {KEY_STORE}: {why}"));
                 cx.notify();
             }
         });

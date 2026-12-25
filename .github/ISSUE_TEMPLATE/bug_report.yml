@@ -3,10 +3,10 @@ description: Report a bug or unexpected behavior in Thoughtbox
 labels: ["bug"]
 body:
   - type: input
-    id: macos_version
+    id: os_version
     attributes:
-      label: macOS version
-      placeholder: "macOS 15.3 (Apple Silicon M3)"
+      label: Operating system and version
+      placeholder: "macOS 15.3 (Apple Silicon M3) or Ubuntu 24.04 (GNOME, Wayland)"
     validations:
       required: true
 

@@ -25,7 +25,9 @@ pub(crate) fn write_rich_clipboard(copied: &CopiedSelection, cx: &mut App) {
 /// GPUI's in-memory test clipboard.
 pub(crate) fn read_rich_clipboard(live: bool, cx: &App) -> ClipboardPayload {
     let item = cx.read_from_clipboard();
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS falls back
     let mut plain = item.as_ref().and_then(ClipboardItem::text);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS falls back
     let mut html = item.as_ref().and_then(extract_gpui_html);
 
     #[cfg(target_os = "macos")]

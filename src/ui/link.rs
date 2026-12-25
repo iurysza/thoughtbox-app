@@ -172,7 +172,8 @@ impl Render for Link {
             let remove = on_click(
                 button(
                     "Remove",
-                    "Cmd+Backspace",
+                    // Ctrl+Backspace deletes a word on Linux.
+                    crate::platform::copy("Cmd+Backspace", ""),
                     palette.lab_hsla(),
                     hsla_hex_alpha(palette.lab, 0.62),
                     hsla_hex_alpha(palette.lab, 0.14),

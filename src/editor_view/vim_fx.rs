@@ -494,7 +494,13 @@ impl EditorView {
             pending: false,
         };
         let chord = crate::keystroke_to_chord(&e.keystroke);
-        let command = if self.opts.overflow_drawer.is_visible() {
+        // Vim's Ctrl+W beats the Close it stands for on Linux.
+        let vim_word_delete = vim_mode == VimMode::Insert
+            && !crate::platform::MACOS
+            && chord.as_deref() == Some("Ctrl+W");
+        let command = if vim_word_delete {
+            None
+        } else if self.opts.overflow_drawer.is_visible() {
             crate::window_input::command_for_scope(&self.opts.prefs, &chord, "overflow")
         } else {
             crate::window_input::command_for(&self.opts.prefs, &chord)

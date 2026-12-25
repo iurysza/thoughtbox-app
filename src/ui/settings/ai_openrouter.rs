@@ -316,7 +316,12 @@ pub(super) fn start_connect(view: &mut SettingsWindow, cx: &mut Context<Settings
                     return Err(PkceError::Cancelled);
                 }
                 store_key_blocking(live, OPENROUTER_KEYCHAIN_ACCOUNT, Some(&api_key)).map_err(
-                    |why| PkceError::Exchange(format!("could not save key to Keychain: {why}")),
+                    |why| {
+                        PkceError::Exchange(format!(
+                            "could not save key to {}: {why}",
+                            crate::platform::KEY_STORE
+                        ))
+                    },
                 )?;
                 let balance = ai_openrouter::fetch_balance(&api_key);
                 Ok::<Option<f64>, PkceError>(balance)
@@ -579,7 +584,10 @@ pub(super) fn render_account_row(
             .child(disconnect_btn);
 
         let prefix = if page.report.saved_here {
-            "Stored in Keychain. Top up at "
+            crate::platform::copy(
+                "Stored in Keychain. Top up at ",
+                "Stored on this computer. Top up at ",
+            )
         } else {
             "Using key from environment. Top up at "
         };

@@ -19,6 +19,7 @@ use super::widgets::{
 };
 use crate::app::SharedApp;
 use crate::chrome::palette_from_theme;
+use crate::platform::{MACOS, copy};
 use crate::prefs::{Prefs, SoundPack};
 use crate::share::{self, ObsidianVault};
 use crate::text_field::{TextField, TextFieldEvent};
@@ -501,12 +502,15 @@ fn writing_card(prefs: &Prefs, look: Look, cx: &mut Context<SettingsWindow>) -> 
         vec![setting_row(
             look,
             "Predictive text",
-            "Inline macOS completions as you type. Tab accepts; ⌥Esc cycles.",
+            copy(
+                "Inline macOS completions as you type. Tab accepts; ⌥Esc cycles.",
+                "Not available on Linux yet.",
+            ),
             toggle_switch(
                 look,
                 "general-predictive-text",
-                prefs.predictive_text,
-                true,
+                MACOS && prefs.predictive_text,
+                MACOS,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.change(cx, |p| p.predictive_text = !p.predictive_text);
                 }),
@@ -526,12 +530,15 @@ fn sound_card(
     let mut rows = vec![setting_row(
         look,
         "Play sounds",
-        "Sound effects for cycling alternatives, ghosting, and Lens.",
+        copy(
+            "Sound effects for cycling alternatives, ghosting, and Lens.",
+            "Not available on Linux yet.",
+        ),
         toggle_switch(
             look,
             "general-sound",
-            prefs.sound,
-            true,
+            MACOS && prefs.sound,
+            MACOS,
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 let mut enabled = false;
                 this.change(cx, |p| {
@@ -546,7 +553,7 @@ fn sound_card(
         ),
     )];
 
-    if prefs.sound {
+    if MACOS && prefs.sound {
         let pack_items: Vec<SelectItem<SettingsWindow>> = SoundPack::ALL
             .into_iter()
             .map(|pack| {

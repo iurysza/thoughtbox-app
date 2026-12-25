@@ -9,6 +9,8 @@
 //!   close <id>    close a window                     -> `closed <id>`
 //!   quit          refuse new requests, finish in-flight ones, exit
 
+#[path = "../app_paths.rs"]
+mod app_paths;
 #[path = "../control/mod.rs"]
 mod control;
 
@@ -50,22 +52,9 @@ struct Options {
     files: Vec<PathBuf>,
 }
 
-/// `$THOUGHTBOX_SOCKET` (or legacy `$WRITEON_SOCKET`), else `~/Library/Application Support/Thoughtbox/control.sock`.
-pub fn default_socket() -> PathBuf {
-    for key in ["THOUGHTBOX_SOCKET", "WRITEON_SOCKET"] {
-        if let Ok(env) = std::env::var(key)
-            && !env.is_empty()
-        {
-            return PathBuf::from(env);
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    Path::new(&home).join("Library/Application Support/Thoughtbox/control.sock")
-}
-
 fn parse(args: Vec<String>) -> Result<Option<Options>, String> {
     let mut options = Options {
-        socket: default_socket(),
+        socket: app_paths::default_socket_path(),
         read: false,
         timeout: None,
         slow: Vec::new(),

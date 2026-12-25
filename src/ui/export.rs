@@ -18,7 +18,7 @@ use crate::state::{ExportFormat, SourceOverlayState};
 #[cfg(feature = "test-support")]
 use std::{cell::RefCell, rc::Rc};
 
-const UI_FONT: &str = ".AppleSystemUIFont";
+const UI_FONT: &str = crate::design::keycap::UI_FONT;
 const LINE: f32 = 1.72;
 const SAVE_AS_BUTTON_LABEL: &str = "Save as…";
 
