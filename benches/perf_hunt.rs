@@ -387,3 +387,107 @@ fn bench_review_clear(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Suspects that only show in unusual documents: wrapped Vim motion and many notes in one
+/// long paragraph, and notes whose quote is gone.
+#[gpui::test]
+#[ignore = "benchmark, run by hand"]
+fn bench_rare_shapes(cx: &mut TestAppContext) {
+    cx.update(app::init);
+    let sentence = "Some words with **bold** and *soft* text run on and on. ";
+    for repeat in [20, 200, 2_000] {
+        let markdown = sentence.repeat(repeat);
+        let handle = cx
+            .update(|cx| {
+                app::open_window(
+                    cx,
+                    Launch {
+                        markdown,
+                        prefs: Prefs {
+                            vim_mode: true,
+                            ..Prefs::default()
+                        },
+                        size: size(px(1280.0), px(807.0)),
+                    },
+                )
+            })
+            .expect("window opens");
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.run_until_parked();
+        report("vim_gj", repeat, 0, || vcx.simulate_keystrokes("g j"));
+        report("vim_w", repeat, 0, || vcx.simulate_keystrokes("w"));
+    }
+    for (repeat, reviews) in [(200, 100), (2_000, 100), (2_000, 500)] {
+        for detached in [false, true] {
+            let mut ed = Editor::decode(&sentence.repeat(repeat));
+            let len = ed.text().len();
+            let items = (0..reviews)
+                .map(|i| {
+                    let at = i * (len - 60) / reviews;
+                    let quote = if detached {
+                        "gone for good".to_string()
+                    } else {
+                        ed.text()[at..at + 9].to_string()
+                    };
+                    let mut anchor = Anchor::new(0, at, at + 9, &quote);
+                    anchor.detached = detached;
+                    ReviewItem {
+                        id: format!("r{i}"),
+                        kind: Kind::Comment,
+                        scope: Scope::Inline,
+                        body: "Check this".into(),
+                        status: Status::Open,
+                        created_at: 0,
+                        author: None,
+                        suggestion: None,
+                        anchor: Some(anchor),
+                    }
+                })
+                .collect();
+            ed.set_reviews(items);
+            let (mut vcx, handle) = open(cx, ed.encode());
+            let kind = if detached { "gone" } else { "held" };
+            report(&format!("{kind}_draw"), repeat, reviews, || {
+                redraw(&mut vcx, handle)
+            });
+            report(&format!("{kind}_type"), repeat, reviews, || {
+                vcx.simulate_input("x")
+            });
+        }
+    }
+}
+
+/// Offline Lens passes run on the UI thread when a pass is delivered.
+#[test]
+#[ignore = "benchmark, run by hand"]
+fn bench_offline_lens() {
+    let prose = "I think we should definately just really try to utilize teh plan in order to \
+                 make it very good. ";
+    for (shape, text) in [
+        ("prose_x100", format!("{prose}\n\n").repeat(100)),
+        ("prose_x1000", format!("{prose}\n\n").repeat(1_000)),
+        ("one_para_x100", prose.repeat(100)),
+        ("one_para_x400", prose.repeat(400)),
+    ] {
+        let bytes = text.len();
+        for (name, kind) in [
+            ("typos", LabKind::Typos),
+            ("weak", LabKind::Weak),
+            ("filler", LabKind::Filler),
+            ("trim", LabKind::Trim(TrimLevel::Tighten)),
+        ] {
+            let mut times: Vec<f64> = (0..5)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(thoughtbox::lab::offline_suggestions(&text, kind, None));
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "LENS {name:<7} {shape:<14} bytes={bytes:<7} median={:>10.3}ms min={:>10.3}ms max={:>10.3}ms",
+                times[2], times[0], times[4]
+            );
+        }
+    }
+}
